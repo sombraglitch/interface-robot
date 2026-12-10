@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toCanvas as domToCanvas } from "html-to-image";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import { FIELDS } from "./generated-field-props";
 import { api, type ApiResponse } from "./api";
 import {
   primeVoice,
@@ -21,7 +21,6 @@ import {
   speakVoice,
   stopVoice,
 } from "./voice";
-import type { Actions } from "../../server/src/actions";
 import {
   DEFAULT_DETECT,
   MAX_TRACKS,
@@ -43,8 +42,6 @@ import {
   type BodyTrackStatus,
   type Pt,
 } from "./pose";
-
-const FIELDS = actionFields<typeof Actions>();
 
 const PROC_WIDTH = 320;
 

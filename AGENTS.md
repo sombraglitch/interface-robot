@@ -1,23 +1,82 @@
-# Building this web artifact
+# Interface Robot — standalone repo
 
-This directory is a web artifact — a TypeScript space: a React client in
-`client/`, server actions in `server/src/actions.ts`, the schema in
-`server/src/schema.ts`, and Drizzle SQL migrations in `drizzle/` (see
-`space.json` for its runtime and slug).
+A camera-first canvas app where an agent builds interfaces on live
+video. React client in `client/`, server actions in
+`server/src/actions.ts`, Drizzle schema in `server/src/schema.ts`,
+migrations in `drizzle/`. This repo is the standalone home of the app
+(it started as a Muse Space; `space.json` is kept as a record of that
+origin — the standalone server does not read it).
 
-Build, audit, and ship it only through the web-artifact tools your builder
-instructions describe. Do not hand-edit the built bundle under
-`~/workspace/ts-spaces/<slug>/.space-build/`, and do not `bun run build`:
-neither publishes the artifact.
+## One-to-one rule
 
-If you are not the builder subagent (for example, the main assistant landed
-here), do not build from this directory. List the existing artifacts and
-request a change by describing the edit — that spawns a builder to do the
-work.
+The Spaces version and this version share one codebase: same client,
+same 26 actions, same prompts and schemas. The harness adapter is the
+single point of difference. Keep it that way — a behavior difference
+between the two versions must be a harness difference, never an app
+difference. `server/src/actions.ts` differs from the Space version in
+exactly two import lines; keep it that way.
 
-## This artifact's data
+## Build, run, test
 
-This artifact's data lives in `~/workspace/ts-spaces/<slug>/app.db`, managed by
-the app. If you are the main agent, follow your own Artifacts instructions for
-reading and changing a web artifact's records. Do not run sqlite or scripts
-against `~/workspace/ts-spaces/<slug>/app.db`.
+```sh
+bun install
+cp .env.example .env   # fill in keys (see below); never commit .env
+bun run build          # client bundle -> client/dist/
+bun run start          # serves client + POST /actions on $PORT (default 3000)
+bun run dev            # build + start
+bun run typecheck      # client + server
+bun run migrate        # replay drizzle/0001-0007 (also runs on start)
+```
+
+Smoke test (stub agent, no keys needed):
+
+```sh
+IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
+```
+
+## The harness seam
+
+`server/src/seam.ts` is the interface the app calls instead of Muse's
+`ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak`.
+Adapters live in `server/src/adapters/`. The app owns the prompts and
+the zod schemas; the harness owns the model call. See `HARNESS.md`
+for the contracts and `API.md` for the 26 actions.
+
+- To add a provider, add an adapter behind the seam — never change
+  the action names, schemas, prompts, or handler logic to fit a
+  provider.
+- `server/src/adapters/muse-reference.ts` documents what the Spaces
+  version would implement through the same seam. It cannot run here.
+- Without keys, adapters fail honestly with a message naming the
+  missing key. `IR_STUB_AGENT=1` returns deterministic "[stub]"-marked
+  replies for UI smoke tests only — never a live agent reply.
+
+## Keys
+
+The app needs API keys for live agent behavior, all in `.env`
+(see `.env.example`): `LLM_API_KEY` (+ `LLM_BASE_URL`, `LLM_MODEL`),
+`SEARCH_API_KEY`, `TTS_API_KEY` (+ `TTS_VOICE`). Never invent a key,
+sign up for a service, or put a real value in the repo. `data/` (the
+local SQLite file and blob store) is private local state — never
+commit it.
+
+## Driving the running app
+
+Any harness drives it over HTTP: `POST /actions` with JSON
+`{action, args}` (see `API.md`). Slots, dock windows, and targeting
+config are JSON, readable/writable through those actions (or directly
+in the SQLite DB at `data/app.db`). OpenCode wiring lives in
+`opencode.jsonc` (default model, least-privilege shell permissions,
+the `robot-driver` agent).
+
+## Don't break
+
+- The 26 action names and their zod request/response schemas.
+- The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
+- The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
+- The slot edit modes (`keep` / `replace` / `patch`) and the rule that
+  slot CSS never sets `position`, `inset`, `width`, or `height` on
+  `#ov-root`.
+- Per-session-only conversation memory (never persisted server-side).
+- `client/src/generated-field-props.ts` is generated — run
+  `bun run build:client` to regenerate, don't hand-edit it.

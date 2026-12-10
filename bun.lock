@@ -5,7 +5,7 @@
     "": {
       "name": "hatch-ts-space-__SPACE_SLUG__",
       "dependencies": {
-        "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
+        "@libsql/client": "0.14.0",
         "@mediapipe/tasks-vision": "^1.3.0",
         "@tanstack/react-query": "5.100.10",
         "@types/acorn": "^4.0.6",
@@ -23,6 +23,7 @@
         "@types/bun": "1.4.2",
         "@types/react": "19.2.14",
         "@types/react-dom": "19.2.3",
+        "bun-plugin-tailwind": "0.0.15",
         "tailwindcss": "4.1.13",
         "tailwindcss-safe-area": "1.3.0",
         "typescript": "5.6.3",
@@ -33,8 +34,6 @@
     "@babel/runtime": ["@babel/runtime@7.29.10", "", {}, "sha512-NpugTzbKgGrNe45Ui32cN8vCFFMxVtP/9rtfwv0nP5FRDAjvYBxJcLVpYA9mr1jxP6cnIT7x9LUzuDTbWYYNRA=="],
 
     "@dimforge/rapier3d-compat": ["@dimforge/rapier3d-compat@0.12.0", "", {}, "sha512-uekIGetywIgopfD97oDL5PfeezkFpNhwlzlaEYNOA0N6ghdsOvh/HYjSMek5Q2O1PYvRSDFcqFVJl4r4ZBwOow=="],
-
-    "@hatch/space-sdk": ["@hatch/space-sdk@/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz", { "dependencies": { "bun-plugin-tailwind": "0.0.15", "zod": "4.4.3" }, "peerDependencies": { "@libsql/client": "^0.14", "@tanstack/react-query": "^5", "drizzle-orm": "^0.45", "react": "^18 || ^19", "typescript": "^5" } }, "sha512-E46Zh4ltrrb4iA+hrDGoFu0o2aaohqECH6Rt54zvCPuqA+pFCWjwD5DBJrBXSgAZnPuOLOcGlj8ezAoQ9jU30Q=="],
 
     "@libsql/client": ["@libsql/client@0.14.0", "", { "dependencies": { "@libsql/core": "^0.14.0", "@libsql/hrana-client": "^0.7.0", "js-base64": "^3.7.5", "libsql": "^0.4.4", "promise-limit": "^2.7.0" } }, "sha512-/9HEKfn6fwXB5aTEEoMeFh4CtG0ZzbncBb1e++OCdVpgKZ/xyMsIVYXm0w7Pv4RUel803vE6LwniB3PqD72R0Q=="],
 
