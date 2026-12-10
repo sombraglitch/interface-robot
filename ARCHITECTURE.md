@@ -1,0 +1,171 @@
+# Architecture
+
+How Interface Robot fits together. This describes the code as exported from
+the Muse Space (`edge-tracker`). The standalone server that replaces the
+Spaces runtime does not exist yet — see [HARNESS.md](HARNESS.md) for what it
+must provide.
+
+## The two halves
+
+```
+┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
+│ React 19 app — client/src/                                                  │
+│  App.tsx        stage, chips, dock, chat bar, deck, avatar, intro, zoom    │
+│  tracker.ts     Sobel edge detection + connected components (fallback)      │
+│  objectdetect.ts MediaPipe ObjectDetector (EfficientDet-Lite0, COCO)        │
+│  pose.ts        MediaPipe HandLandmarker + FaceLandmarker                   │
+│  voice.ts       browser SpeechRecognition input                             │
+│  grid3d.ts      three.js 3D marker grid (parked, not deleted)               │
+│  markers.ts     marker anchors                                              │
+│  api.ts         typed RPC client — POSTs {action, args} to ./actions        │
+└──────────────────────────────────────────────────────────────────────────────┘
+                                    │  POST ./actions
+                                    ▼
+┌────────────────────────────── SERVER ────────────────────────────────────────┐
+│ server/src/actions.ts  26 actions, zod request/response schemas, prompts    │
+│ server/src/schema.ts   Drizzle tables (6)                                    │
+│ server/src/privileged.ts  TTS contract (host `tts` CLI — Muse-only)         │
+│ drizzle/0001–0007      migrations (SQLite dialect)                           │
+│ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
+└──────────────────────────────────────────────────────────────────────────────┘
+```
+
+The client is typed directly against the server actions: `api.ts` imports
+`type { Actions }` from `server/src/actions.ts` and `createActionClient`
+returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
+shape change to an action breaks the client build.** The 26 actions, their
+names, and their zod schemas are the contract — see [API.md](API.md).
+
+## Client: what runs in the browser
+
+- **Stage** — the camera feed (or a picked photo/video, or nothing — the
+  hybrid: chat and canvas work with the feed off). The overlay root
+  (`#ov-root`) holds the agent-authored HTML/CSS/JS slots. Slot CSS must
+  never set `position`, `inset`, `width`, or `height` on `#ov-root` (that
+  collapsed the Pac-Man piece once).
+- **Tracker** — two sources merge into one `Tracker`: MediaPipe
+  ObjectDetector first (whole objects, ~80 COCO classes, labels like "car"),
+  the hand-rolled edge detector as fallback for unknown things. Hard cap: 3
+  tracked objects, enforced at every boundary. Rectangles are numbered 1, 2,
+  3 on screen; voice commands use those numbers.
+- **Tracking gate** — tracking is OFF by default in camera mode. The edge
+  detector / live loop do not run until the agent activates tracking; the
+  gate resets off for every fresh feed. Hand tracking, snapshots, and other
+  functions still work while the gate is off.
+- **Slots** — three code slots (HTML ≤ 24,000 chars, CSS ≤ 16,000, JS ≤
+  24,000). Each pass the agent returns one edit per slot: `keep`, `replace`,
+  or `patch` (one exact snippet). JS runs against the live overlay DOM with
+  access to tracked rectangles, face, hands, fingertips, and pinch state.
+  Every agent-written script is parse-checked before shipping; a provably
+  missing brace is repaired, otherwise the previous working script is kept.
+- **Chips** — dock, camera, chat. Draggable anywhere on stage; positions
+  persist. Camera chip holds the on/off toggle and the Media button (native
+  picker for a photo or video, treated as the feed). Chat chip opens chat
+  mode, a separate read-only page.
+- **Orb dock** — tap the side chip to open the slot machine; scroll saved
+  windows sideways; tap to restore; drag a window card into the glowing orb
+  to save; pinching a window small turns it into its icon. Restored windows
+  are linked to their dock row — agent or code-panel edits auto-update that
+  row. The × on the canvas clears the window from screen but never touches
+  the dock copy.
+- **Avatar** — state machines defined as JSON (states: face, body motion,
+  optional bubble line; triggers: tap, timer, reply mood, speech end,
+  pinch, drag, shake, tap-frenzy). The idle robot glides to center and
+  becomes a takeover avatar, then glides back. Thinking state lives in the
+  avatar machine (eyes up, fist under chin, "…" bubble); the green Thinking
+  chip is fallback only.
+- **Pinch zoom** — overlay-only, 0.25×–4×, pan at scale ≠ 1, decoupled from
+  feed/tracking/hand layers. Browser page pinch is suppressed.
+- **Voice** — replies synthesized (server-side, `speakReply`) in Muse's
+  default voice; input via browser SpeechRecognition. Voice on by default
+  for asks. A dedicated voice slot lets the agent answer on screen, by
+  voice, or both.
+
+## Server: the 26 actions
+
+Grouped by what they touch. Full request/response schemas:
+[API.md](API.md).
+
+| Group | Actions |
+|---|---|
+| Vision Q&A | `askAboutRegion`, `askAboutScene`, `identifyItem` |
+| Live loop | `analyzeFrame` |
+| Authoring | `drawFrame`, `placeOverlay`, `webSearch` |
+| Chat | `chatReply`, `speakReply` |
+| History | `listHistory`, `deleteHistoryEntry` |
+| Captures | `saveCapture`, `listCaptures`, `deleteCapture` |
+| Grid interfaces | `saveInterface`, `listInterfaces`, `deleteInterface` |
+| Canvas memory | `getCanvasMemory`, `saveCanvasMemory`, `clearCanvasMemory`, `repairSavedScripts` |
+| Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
+
+Nine actions have the agent's inference at their core (`askAboutRegion`,
+`askAboutScene`, `analyzeFrame`, `drawFrame`, `placeOverlay`, `saveCapture`,
+`identifyItem`, `webSearch`, `chatReply`). Their prompts live in
+`server/src/actions.ts` and carry the agent's charter and instruction sets —
+they port as text; only the *caller* (`ctx.inference.complete`) changes.
+
+Two request patterns to know:
+
+- **Composite snapshot** — `drawFrame` / `placeOverlay` / `webSearch`
+  receive the camera frame with the rendered overlay composited on top, so
+  the agent sees its own work. `placeOverlay` runs feed-less (no image)
+  when the camera is off.
+- **Chains** — one request can carry several steps. The first pass completes
+  step one and returns the rest in `chainSteps`; the client runs each as its
+  own pass. A camera-order pass (turn camera on / flip lens) auto-follows-up
+  with the frame attached. A plan never ends on a setup step.
+
+## Database (Drizzle, SQLite dialect)
+
+`server/src/schema.ts`, migrations `drizzle/0001–0007` (replay in order; do
+not squash without replaying the backfill logic — 0001's `entries` table is
+dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`).
+
+| Table | Purpose |
+|---|---|
+| `region_questions` | Q&A history: question, answer, label, `image_blob_key` |
+| `captures` | Saved stills: label, note, `image_blob_key` |
+| `saved_interfaces` | 3D grid-desktop interfaces: name, `elements_json` |
+| `canvas_state` | Single row (id=1): html/css/js slots + `dock_window_id` link |
+| `canvas_creations` | Build log: one row per thing created/changed (last 30 ride along in passes) |
+| `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim |
+
+Images live in blob storage; only `image_blob_key` is stored in SQL.
+Conversation memory is per-session only, held by the client and sent per
+call — never persisted server-side.
+
+## The JSON seams (the harness interface)
+
+Everything the agent touches is JSON, and that is what makes the app
+harness-agnostic:
+
+- **Slots** — `{html, css, js}` with per-slot `keep` / `replace` / `patch`
+  edits. The overlay is the instruction set; the client renders it.
+- **Dock windows** — `{name, slotsJson, thumbGlyph, thumbColor, thumbAnim}`.
+  A window is a JSON snapshot; restoring re-applies its slots.
+- **Targeting config** — `{active, targets: [{key, title, detail, color,
+  trackId}]}` (max 3 targets). The agent activates and aims the tracker
+  through this JSON; passes re-bind targets to live tracks.
+- **Avatar machines** — JSON state machines (`start`, `states`, `transitions`).
+
+A harness reads and writes these shapes; the app owns the prompts and the
+schemas. See [HARNESS.md](HARNESS.md).
+
+## What the Spaces version did that the standalone server replaces
+
+- `@hatch/space-sdk` — action RPC (`defineAction`, `createActionClient`,
+  `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
+  dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
+  — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
+  a small HTTP server exposing the same 26 actions at the same paths/shapes,
+  plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
+- `space.json` — runtime `typescript`, `platformVersion` 31, entry
+  `client/dist/index.html`. Kept in this repo as a record; the standalone
+  server does not read it.
+- `server/.generated/privileged.contract.ts` — build-generated by the SDK;
+  the replacement build must generate or drop it.
+- `ctx.invalidateQueries` — becomes ordinary client-side React Query
+  invalidation after the RPC layer is replaced.
+- `bunfig.toml` — the Space's Bun install config (own install cache dir
+  `.bun-cache`). The cache-dir setting is Space-specific; the standalone
+  install can use the default cache.

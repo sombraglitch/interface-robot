@@ -1,0 +1,100 @@
+// Drizzle schema for this space.
+//
+// region_questions: one row per question the user asked about a tracked
+// camera region. The crop image itself lives in ctx.blobs; only its key
+// is stored here.
+
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+
+export const regionQuestions = sqliteTable("region_questions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  question: text("question").notNull(),
+  answer: text("answer").notNull(),
+  label: text("label").notNull(),
+  imageBlobKey: text("image_blob_key"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// captures: one row per still the user told the scanner to capture and
+// save ("capture rectangle one and save it"). The image lives in
+// ctx.blobs; only its key is stored here.
+export const captures = sqliteTable("captures", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  label: text("label").notNull(),
+  note: text("note").notNull(),
+  imageBlobKey: text("image_blob_key"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// saved_interfaces: one row per interface the user saved from the
+// 3D grid desktop — a named set of HTML overlay pieces, stored as
+// the JSON array the client authored them with. An icon placed on
+// the grid links to a row here; tapping the icon re-opens the
+// interface by regenerating the pieces from this JSON.
+export const savedInterfaces = sqliteTable("saved_interfaces", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  elementsJson: text("elements_json").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// canvas_state: the agent's canvas memory — a single row (id = 1)
+// holding the overlay's current three code slots (HTML, CSS, JS)
+// as the agent last left them, so the canvas it built survives the
+// app closing and reopening instead of starting from empty slots.
+// dock_window_id is the canvas window's DOCK LINK, stored with
+// the canvas so it survives the app closing and reopening too:
+// when the window on the canvas was restored from a dock_windows
+// row, this holds that row's id, and edits to the window keep
+// updating that row by themselves. Null when the window on the
+// canvas was never saved to the dock (or has left the canvas).
+export const canvasState = sqliteTable("canvas_state", {
+  id: integer("id").primaryKey(),
+  html: text("html").notNull(),
+  css: text("css").notNull(),
+  js: text("js").notNull(),
+  dockWindowId: integer("dock_window_id"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// canvas_creations: the agent's build log — one row per thing it
+// created or changed on the canvas (a placement, a rebuild, a
+// patch), newest kept. The recent entries ride along in the
+// drawing/placement prompts as the agent's memory of what it made,
+// across passes and across app sessions.
+export const canvasCreations = sqliteTable("canvas_creations", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  summary: text("summary").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// dock_windows: the orb dock's saved windows — one row per window
+// the user put away into the slot machine. A window is a JSON
+// snapshot: its name, its three overlay code slots (HTML/CSS/JS)
+// exactly as they were when saved, and its animated thumbnail
+// (glyph, color, animation) — pre-generated from the window's own
+// content when the window was created, so it was ready to save
+// from the moment the window existed — which the slot machine
+// shows while the user scrolls the saved windows. Restoring a
+// window re-applies its slots to the canvas from this JSON.
+export const dockWindows = sqliteTable("dock_windows", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  slotsJson: text("slots_json").notNull(),
+  thumbGlyph: text("thumb_glyph").notNull(),
+  thumbColor: text("thumb_color").notNull(),
+  thumbAnim: text("thumb_anim").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
