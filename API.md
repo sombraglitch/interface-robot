@@ -1,0 +1,402 @@
+# API — the 26 actions
+
+The complete server action surface. The client (`client/src/api.ts`) is
+typed directly against these: it POSTs `{action, args}` to `./actions` and
+expects the typed response. **Do not rename an action or change a schema —
+the client build breaks.**
+
+All schemas are zod, defined in `server/src/actions.ts`. Field limits below
+are the zod constraints (e.g. `max(1500)` means the request is rejected
+past that length). Images are base64 JPEG/PNG, max 4,000,000 chars each.
+Coordinates are a 0–1000 relative grid (x, y = top-left; w, h = size).
+At most 3 tracked rectangles and 3 targeting targets, everywhere.
+
+## Shared types
+
+```ts
+conversationTurn = { question: string (1–500), answer: string (1–1200) }
+gridBox          = { x, y, w, h: number (0–1000) }
+gridHand         = gridBox & { fingertips?: [{x, y}] (≤5), pinching?: boolean }
+drawShape        = "rect" | "ellipse" | "circle" | "cube" | "line" | "arrow" | "point" | "label"
+drawColor        = "green" | "amber" | "cyan" | "magenta" | "red" | "white"
+cameraAction     = "none" | "on" | "off" | "selfie" | "rear"
+                 | "flashOn" | "flashOff" | "hideFeed" | "showFeed"
+trackingOrder    = "on" | "off"
+cameraState      = { feed: "camera" | "photo" | "none" | "video",
+                     feedHidden: boolean, torchOn: boolean, torchSupported: boolean }
+stageSize        = { w, h: int (0–10000) }            // stage in CSS pixels
+overlaySlots     = { html: string (≤24000), css: string (≤16000), js: string (≤24000) }
+slotEdit         = { mode: "keep" | "replace" | "patch", code: string, find: string }
+slotEdits        = { html: slotEdit, css: slotEdit, js: slotEdit }
+drawAnnotation   = { id: string (1–40), shape: drawShape, color: drawColor,
+                     label: string (≤60), note: string (≤200),
+                     anchorTrackIds: int[] (≤6),
+                     bodyPart: "face" | "hand" | null, bodyIndex: int (0–3),
+                     x, y: number (-600–1600), w, h: number (-1600–1600) }
+worldObject      = { id: string (1–40), kind: "cube" | "sphere" | "pyramid" | "point" | "icon",
+                     color: drawColor, gx, gy: number (-2.5–2.5), gz: number (0–1.5),
+                     label?: string (≤40) }
+scenarioOffer    = { scenario: string (≤160), tool: string (≤80), instruction: string (≤300) }
+targetingTarget  = { key: string (1–24), title: string (≤48), detail: string (≤160),
+                     color: drawColor, trackId: int | null }
+targetingState   = { active: boolean, targets: targetingTarget[] (≤3) }
+avatarSpec       = { form: "orb" | "robot" | "blob" | "star" | "ghost" | "heart" | "intro",
+                     color: drawColor,
+                     mood: "happy" | "excited" | "silly" | "proud" | "sleepy" | "calm"
+                         | "curious" | "idle" | "dancing" | "dizzy" | "angry" | "thinking",
+                     bubbles: string[] (≤3, each ≤120), dodge: boolean,
+                     machine: { start: string, states: [{ name, face, motion, line }],
+                                transitions: [{ from, to, on, seconds, mood }] } | null }
+askSource        = { title: string, url: string, source: string }
+```
+
+## Responses
+
+```ts
+askResponse        = { id: number, label: string, answer: string, sources: askSource[] }
+speechResponse     = { audioBase64: string, mimeType: string }
+chatReplyResponse  = { reply: string (1–1500) }
+historyResponse    = { entries: [{ id, question, answer, label, imageUrl: string | null, createdAt }] }
+okResponse         = { ok: true }
+analyzeResponse    = { narration: string, focusTrackId: number | null,
+                       offer: scenarioOffer | null, tracking: trackingOrder | null,
+                       targeting: targetingState | null,
+                       labels: [{ trackId, label, note, relevance: "high" | "medium" | "low" }] (≤3),
+                       worldObjects: worldObject[] (≤12) }
+drawResponse       = { narration: string, voice: string, camera: cameraAction,
+                       offer: scenarioOffer | null, tracking: trackingOrder | null,
+                       targeting: targetingState | null, avatar: avatarSpec | null,
+                       dockThumb: { id, glyph, color, anim } | null,
+                       dockOpenId: number | null,
+                       annotations: drawAnnotation[] (≤12), slots: slotEdits,
+                       worldObjects: worldObject[] (≤12) }
+placeResponse      = drawResponse & { chainSteps: string[] (≤6, each ≤300), stepFailed: boolean }
+webSearchResponse  = drawResponse & { query: string, sources: askSource[] }
+itemInfoResponse   = { identified: boolean, name: string, category: string, detail: string,
+                       priceRange: string | null, facts: string[],
+                       links: [{ title, url, source }] }
+captureResponse    = { id: number, label: string, note: string, imageUrl: string | null }
+captureListResponse= { entries: [{ id, label, note, imageUrl: string | null, createdAt }] }
+canvasMemoryResponse = { slots: { html, css, js } | null, dockWindowId: number | null,
+                         creations: [{ id, summary, createdAt }] }
+repairSavedScriptsResponse = { ok: true, repairedCanvas: boolean, repairedWindows: string[] }
+```
+
+## Vision Q&A
+
+### `askAboutRegion` → `askResponse` · persists to `region_questions`
+
+Answers a question about a cropped region of the feed. When the crop can't
+hold the fact, runs a web lookup and composes a second-pass answer with
+sources. Saves the Q&A (crop image to blobs).
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            question: string (1–500), history: conversationTurn[] (≤8, default []),
+            facing?: "user" | "environment" }
+```
+
+### `askAboutScene` → `askResponse` · persists to `region_questions`
+
+Same as `askAboutRegion` for the whole frame ("what is that?" with nothing
+tapped). Same request shape.
+
+### `identifyItem` → `itemInfoResponse` · ephemeral
+
+Identifies the specific item in a rectangle crop (car model, branded
+product) when genuinely recognizable; grounds price range, facts, and links
+in a real web search. Falls back to basic info when not identifiable.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string }
+```
+
+## Live loop
+
+### `analyzeFrame` → `analyzeResponse` · ephemeral
+
+One full-frame snapshot: narration, per-rectangle labels with relevance,
+`focusTrackId`, an optional next-step offer, tracking order, targeting
+updates, and the 3D-grid object list. Nothing is saved.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            facing?: "user" | "environment",
+            tracks: [{ id: int+, num?: int+, label?: string (≤40),
+                       x, y, w, h: number (0–1000) }] (≤3),
+            worldObjects: worldObject[] (≤12, default []),
+            gridState?: "searching" | "attached" | "frozen",
+            cameraState?: cameraState, targeting?: targetingState,
+            trackingOn?: boolean }
+```
+
+## Authoring
+
+### `drawFrame` → `drawResponse` · ephemeral (canvas saves are separate)
+
+Drawing pass over a composite snapshot (frame + rendered overlay). Returns
+marks, one slot edit per slot, grid objects, camera order, offer, tracking
+and targeting updates, and an optional avatar takeover. On an instructed
+pass it may ask for a web lookup or a video search; the action searches and
+re-runs the pass with the results.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
+            annotations: drawAnnotation[] (≤12), slots: overlaySlots,
+            focusTrackId: number | null,
+            instruction?: string (1–300),
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            facing?: "user" | "environment",
+            memory: string[] (≤12, default []),
+            worldObjects: worldObject[] (≤12, default []),
+            gridState?: "searching" | "attached" | "frozen",
+            cameraState?: cameraState, targeting?: targetingState,
+            trackingOn?: boolean, stage?: stageSize }
+```
+
+### `placeOverlay` → `placeResponse` · ephemeral (canvas saves are separate)
+
+Puts something on screen at the user's request (or removes a named piece).
+Authors the overlay slots, returns marks, grid objects, narration, voice
+slot, camera order, avatar takeover, chain steps, and dock open/thumb
+fields. The image is **optional** — with the camera off the pass runs
+feed-less. A camera-order pass auto-follows-up with the frame attached.
+
+```ts
+request = { imageBase64?: string (100–4_000_000), mimeType: string,
+            tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
+            annotations: drawAnnotation[] (≤12), slots: overlaySlots,
+            focusTrackId: number | null,
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            facing?: "user" | "environment",
+            memory: string[] (≤12, default []),
+            worldObjects: worldObject[] (≤12, default []),
+            gridState?: "searching" | "attached" | "frozen",
+            cameraState?: cameraState, targeting?: targetingState,
+            trackingOn?: boolean, stage?: stageSize,
+            history: conversationTurn[] (≤8, default []),
+            instruction: string (1–300),
+            followUp?: boolean,
+            chainStep?: int (2–8), chainTotal?: int (2–8),
+            chainOriginal?: string (1–300) }
+```
+
+### `webSearch` → `webSearchResponse` · ephemeral
+
+The user asked for something that needs the web. Runs a real search on the
+user's words, then designs an answer interface (card, badge) into the
+overlay slots and returns the source links (URLs copied verbatim). Empty
+search yields an honest "came up empty" card.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
+            annotations: drawAnnotation[] (≤12), slots: overlaySlots,
+            focusTrackId: number | null,
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            facing?: "user" | "environment",
+            worldObjects: worldObject[] (≤12, default []),
+            gridState?: "searching" | "attached" | "frozen",
+            stage?: stageSize, query: string (1–300) }
+```
+
+## Chat
+
+### `chatReply` → `chatReplyResponse` · read-only, nothing persisted
+
+Answers one message in chat mode — the separate plain chat page. Read-only:
+answers questions about the app and the platform; cannot see the camera,
+draw, or change anything. History is per-session (client-held, sent per
+call).
+
+```ts
+request = { message: string (1–1000), history: conversationTurn[] (≤8, default []) }
+```
+
+### `speakReply` → `speechResponse` · ephemeral
+
+Synthesizes reply text into spoken audio (MP3, base64) in Muse's default
+voice, via the privileged `synthesizeSpeech` contract (host `tts` CLI).
+Replaced by a TTS API adapter in the standalone server.
+
+```ts
+request = { text: string (1–1500) }
+```
+
+## History
+
+### `listHistory` → `historyResponse`
+
+Lists past region questions, newest first.
+
+```ts
+request = { limit: int+ (≤100, default 30) }
+```
+
+### `deleteHistoryEntry` → `okResponse`
+
+Deletes one saved region question.
+
+```ts
+request = { id: int+ }
+```
+
+## Captures
+
+### `saveCapture` → `captureResponse` · persists to `captures` + blobs
+
+Saves a still captured from a tracked rectangle: labels it with vision
+inference, stores the image as a blob, records it in the captures list.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string }
+```
+
+### `listCaptures` → `captureListResponse`
+
+Lists saved stills, newest first.
+
+```ts
+request = { limit: int+ (≤100, default 60) }
+```
+
+### `deleteCapture` → `okResponse`
+
+Deletes one saved capture and its stored image.
+
+```ts
+request = { id: int+ }
+```
+
+## Grid interfaces
+
+### `saveInterface` → `{ id: number }` · persists to `saved_interfaces`
+
+Saves a named interface for the 3D grid desktop: the current set of HTML
+overlay pieces as their JSON array. A grid icon links to it; tapping the
+icon regenerates the pieces from this JSON.
+
+```ts
+request = { name: string (1–60), elementsJson: string (2–200_000) }
+```
+
+### `listInterfaces` → `{ entries: [{ id, name, elementsJson, createdAt }] }`
+
+Lists saved grid-desktop interfaces, newest first, with their overlay-piece
+JSON.
+
+```ts
+request = { limit: int+ (≤100, default 60) }
+```
+
+### `deleteInterface` → `okResponse`
+
+Deletes one saved grid-desktop interface.
+
+```ts
+request = { id: int+ }
+```
+
+## Canvas memory
+
+### `getCanvasMemory` → `canvasMemoryResponse`
+
+Returns the canvas memory: the overlay's three code slots exactly as the
+agent last left them, the dock link (`dockWindowId`, or null), and the build
+log, newest first.
+
+```ts
+request = {}
+```
+
+### `saveCanvasMemory` → `canvasMemoryResponse` · persists to `canvas_state` + `canvas_creations`
+
+Saves the overlay's current slots; when a summary is given, appends one
+build-log entry. Carries the dock link (stored only while it names a dock
+row that still exists; an empty canvas never carries a link). Returns the
+refreshed memory.
+
+```ts
+request = { slots: overlaySlots, summary?: string (1–400),
+            dockWindowId?: int+ | null }
+```
+
+### `clearCanvasMemory` → `canvasMemoryResponse`
+
+Forgets the canvas memory entirely: wipes the saved slots and the whole
+build log.
+
+```ts
+request = {}
+```
+
+### `repairSavedScripts` → `repairSavedScriptsResponse` · persists repairs
+
+Repairs saved overlay scripts that no longer parse: checks the canvas
+memory's JS slot and every dock window's saved JS, restores provably-missing
+closing braces, and saves the repaired script back. A repair is saved only
+when the result parses and top-level functions are back at the top level;
+anything unprovable is left exactly as it was. Safe to run on every app
+load.
+
+```ts
+request = {}
+```
+
+## Dock
+
+### `saveDockWindow` → `{ id: number }` · persists to `dock_windows`
+
+Saves one window into the orb dock: name, slots serialized as JSON, and its
+pre-generated animated thumbnail (glyph, color, animation).
+
+```ts
+request = { name: string (1–80), slotsJson: string (2–80_000),
+            thumbGlyph: string (1–8), thumbColor: string (/#[0-9a-fA-F]{6}/, default "#3dff73"),
+            thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
+                     | "drift" | "bounce" | "dance" | "wave" | "wobble" (default "pulse") }
+```
+
+### `listDockWindows` → `{ entries: [{ id, name, slotsJson, thumbGlyph, thumbColor, thumbAnim, createdAt }] }`
+
+Lists dock windows, newest first, with slots JSON for restoring and the
+thumbnail.
+
+```ts
+request = { limit: int+ (≤100, default 60) }
+```
+
+### `deleteDockWindow` → `okResponse`
+
+Deletes one saved window from the orb dock.
+
+```ts
+request = { id: int+ }
+```
+
+### `updateDockWindow` → `{ id: number }` · persists to `dock_windows`
+
+Updates one saved window **in place** — name, slots JSON, thumbnail — on
+the very row it was saved as. This is the update path for a window restored
+from the dock: restoring links the canvas window to its dock row, and the
+client writes edits back through this action automatically.
+
+```ts
+request = { id: int+, name: string (1–80), slotsJson: string (2–80_000),
+            thumbGlyph: string (1–8), thumbColor: string (/#[0-9a-fA-F]{6}/, default "#3dff73"),
+            thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
+                     | "drift" | "bounce" | "dance" | "wave" | "wobble" (default "pulse") }
+```
+
+### `updateDockWindowThumb` → `okResponse` · persists to `dock_windows`
+
+Changes one saved dock window's thumbnail (glyph, color, animation),
+leaving its name and saved JSON untouched.
+
+```ts
+request = { id: int+, thumbGlyph: string (1–8),
+            thumbColor: string (/#[0-9a-fA-F]{6}/),
+            thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
+                     | "drift" | "bounce" | "dance" | "wave" | "wobble" }
+```

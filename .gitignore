@@ -1,0 +1,24 @@
+# Dependencies and build output
+node_modules/
+dist/
+client/dist/
+client/dist-cvm/
+server/dist/
+
+# Local data (private — never commit)
+app.db
+app.db-shm
+app.db-wal
+blobs/
+data/
+
+# Secrets
+.env
+
+# Space build artifacts and history (not source)
+.space-build/
+.space-build-cvm/
+.bun-cache/
+.harness/
+audits/
+*.tsbuildinfo

@@ -1,0 +1,8 @@
+{
+  "entry": "client/dist/index.html",
+  "managedCronJobs": [],
+  "name": "Interface Robot",
+  "platformVersion": 31,
+  "runtime": "typescript",
+  "slug": "edge-tracker"
+}
