@@ -17,7 +17,9 @@ drive this app.
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
 > standalone Bun server serving all 26 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
-> smoke test passes 32/32 checks against the stub agent (see
+> general-purpose tool library is in (2026-12-10): five working apps in the
+> dock's second list, operable by the agent through the library channel.
+> The smoke test passes 32/32 checks against the stub agent (see
 > [Verify it works](#verify-it-works)). What still needs you: API keys in
 > `.env` for live agent replies (`LLM_API_KEY`), web lookups
 > (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
@@ -37,6 +39,16 @@ drive this app.
   in three code slots (HTML, CSS, JS) that run live against the overlay DOM.
 - **Orb dock** — save a built window, scroll saved windows like a feed,
   tap to restore. Restored windows stay linked: edits update the dock copy.
+- **Tool library** — the dock's second list: five built-in general-purpose
+  apps (Calculator, Notes, Timer, Weather, Video player) as overlay
+  windows. Tap the permanent 🔧 "Tool library" card and the orb turns
+  into a tool; tap it again and you're back to your saved windows. The
+  agent can *operate* every app — calculate, set the timer, write a
+  note, check the weather, load a video — through the library channel
+  (see [API.md](API.md#library-channel)). Each app carries its own
+  instruction set, shown only while that app is displayed or when you
+  ask about it; the main instruction set carries just a one-line pointer
+  per app, so it stays uncluttered.
 - **Targeting** — lock onto up to three things; Terminator-style lock-on
   plates ride the tracked thing itself.
 - **Voice** — replies are spoken aloud; voice input via the browser's speech

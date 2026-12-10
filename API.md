@@ -163,6 +163,10 @@ slot, camera order, avatar takeover, chain steps, and dock open/thumb
 fields. The image is **optional** — with the camera off the pass runs
 feed-less. A camera-order pass auto-follows-up with the frame attached.
 
+Both `drawFrame` and `placeOverlay` responses also carry the library
+channel — see [Library channel](#library-channel) below: `libraryOpenId`
+(open a built-in app by id) and `libraryAction` (operate it).
+
 ```ts
 request = { imageBase64?: string (100–4_000_000), mimeType: string,
             tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
@@ -181,6 +185,37 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
             chainStep?: int (2–8), chainTotal?: int (2–8),
             chainOriginal?: string (1–300) }
 ```
+
+### Library channel · on `drawFrame` / `placeOverlay` responses
+
+The dock's second list holds five built-in general-purpose apps
+(`client/src/library.ts`): Calculator, Notes, Timer, Weather, Video
+player. The agent opens and operates them through two response fields —
+it never rebuilds a library app in the slots.
+
+```ts
+libraryOpenId: string | null   // app id to open by name ("open the calculator")
+libraryAction: { appId: string, op: string,
+                 expression?: string, text?: string,
+                 seconds?: number, url?: string } | null
+```
+
+| App id | Ops |
+| --- | --- |
+| `calculator` | `calculate` (expression), `clear` |
+| `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
+| `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
+| `weather` | `check`, `refresh`, `read` |
+| `video` | `load` (url), `demo`, `stop` |
+
+Validated server-side by `cleanLibraryResult` against the catalog in
+`server/src/actions.ts` (`LIBRARY_CATALOG`): unknown app/op dropped,
+fields capped; a video URL must at least be an http(s) link (the player
+itself enforces YouTube/Vimeo). The client opens the app first when it
+isn't the live one, then hands the action to the app's control surface
+(`root.__lib.exec`); re-opening the live app is a no-op. Per-app
+instruction sets ride along only while the app is displayed or named —
+see [HARNESS.md](HARNESS.md#the-tool-library-the-docks-second-list).
 
 ### `webSearch` → `webSearchResponse` · ephemeral
 
