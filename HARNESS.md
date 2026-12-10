@@ -201,7 +201,7 @@ change.
 
 The orb dock holds a second list beside the saved windows: five built-in
 general-purpose apps, authored as overlay slots in `client/src/library.ts`
-(Calculator, Notes, Timer, Weather, Video player). They are not just
+(Calculator, Notes, Timer, Weather, Media). They are not just
 windows to display — the agent **operates** them on the user's behalf
 through the library channel, and the harness drives that channel through
 the same two response fields on `drawFrame` / `placeOverlay`:
@@ -224,7 +224,11 @@ the same two response fields on `drawFrame` / `placeOverlay`:
 | `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
 | `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
 | `weather` | `check`, `refresh`, `read` |
-| `video` | `load` (url), `demo`, `stop` |
+| `media` | `load` (url), `open`, `stop` |
+
+The old `video` id maps to `media` server-side; the `demo` op is gone
+with the demo clip. `open` pops the device file picker for the user —
+the agent cannot pick a file itself, and its instructions say so.
 
 Per-app instruction sets, pointer-style: the main instruction set carries
 only a one-line pointer per app (`LIBRARY_CATALOG` in
@@ -238,10 +242,27 @@ sealed away.
 Notes on the apps themselves: Notes persists in the browser's localStorage
 on the phone; Weather fetches live Springdale, Arkansas conditions from
 Open-Meteo (no key, CORS-open) and covers Springdale only — other places
-go through a web lookup; the video player recycles the existing YouTube /
-Vimeo embed player plus a built-in code-made demo clip; re-opening the app
+go through a web lookup; Media shows the user's own photos and videos and
+plays their audio files from the device file picker (nothing uploaded or
+stored), and still loads YouTube / Vimeo links; re-opening the app
 that is already live is a no-op, so a half-typed note or a running timer is
 never wiped.
+
+Reaching the library (the swipe design, 2026-12-10): there is no tool
+card in the windows feed. Swipe up on the orb while it is displayed but
+unselected and it flips into the tool — displayed only, the library does
+not open. Tap the displayed tool to open the library; tap it again to
+put the library away (back to the tool displayed, swipe re-armed). A
+tiny "↑ swipe" hint rides under the orb/tool while the swipe is armed.
+The mode is a saved state (localStorage): the dock reopens in whichever
+form it was left in, and the dock chip wears the matching icon (green
+orb / amber wrench). Dragging the current window's icon onto the tool
+files it into the library (`dock_windows.list = "library"`, migration
+0008); dropping it on the orb files it with the saved windows, and a
+window can be moved between the lists by dragging it onto the other
+form. The menu's "Tool library" button and the "open the library" voice
+command still raise the library open — they are explicit open commands,
+not the gesture.
 
 ## What a harness must NOT change
 

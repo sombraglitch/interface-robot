@@ -25,7 +25,7 @@ bun run build          # client bundle -> client/dist/
 bun run start          # serves client + POST /actions on $PORT (default 3000)
 bun run dev            # build + start
 bun run typecheck      # client + server
-bun run migrate        # replay drizzle/0001-0007 (also runs on start)
+bun run migrate        # replay drizzle/0001-0008 (also runs on start)
 ```
 
 Smoke test (stub agent, no keys needed):
@@ -72,13 +72,20 @@ the `robot-driver` agent).
 ## The tool library
 
 The dock's second list (`client/src/library.ts`): Calculator, Notes,
-Timer, Weather, Video player. The agent opens and operates them through
+Timer, Weather, Media. The agent opens and operates them through
 the library channel (`libraryOpenId` / `libraryAction` on `drawFrame` /
 `placeOverlay` — see API.md). Each app has its own instruction set,
 surfaced only while displayed or asked about; the main set carries a
 one-line pointer per app. Never rebuild a library app in the slots — open
 or operate the built-in one. Notes persists in localStorage; Weather is
-Springdale-only via Open-Meteo (no key).
+Springdale-only via Open-Meteo (no key). Media (renamed from Video
+player, 2026-12-10): the demo clip is gone; Open file shows the user's
+own photos/videos and plays their audio from the device picker — nothing
+uploaded. The library is reached by swiping up on the displayed orb,
+which only flips the orb into the tool — tap the tool to open the
+library, tap again to put it away; the mode is a saved state and the
+dock chip wears the matching icon. Windows dragged onto the tool file
+into the library (`dock_windows.list`, migration 0008).
 
 ## Don't break
 

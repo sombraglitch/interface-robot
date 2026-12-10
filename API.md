@@ -189,8 +189,8 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
 ### Library channel · on `drawFrame` / `placeOverlay` responses
 
 The dock's second list holds five built-in general-purpose apps
-(`client/src/library.ts`): Calculator, Notes, Timer, Weather, Video
-player. The agent opens and operates them through two response fields —
+(`client/src/library.ts`): Calculator, Notes, Timer, Weather, Media.
+The agent opens and operates them through two response fields —
 it never rebuilds a library app in the slots.
 
 ```ts
@@ -206,13 +206,19 @@ libraryAction: { appId: string, op: string,
 | `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
 | `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
 | `weather` | `check`, `refresh`, `read` |
-| `video` | `load` (url), `demo`, `stop` |
+| `media` | `load` (url), `open`, `stop` |
 
-Validated server-side by `cleanLibraryResult` against the catalog in
+The old `video` id still opens Media (mapped server-side, for saved
+windows and habits from before the rename); the `demo` op is gone with
+the demo clip. `open` pops the device file picker for the user — the
+agent cannot pick a file itself. Validated server-side by
+`cleanLibraryResult` against the catalog in
 `server/src/actions.ts` (`LIBRARY_CATALOG`): unknown app/op dropped,
-fields capped; a video URL must at least be an http(s) link (the player
-itself enforces YouTube/Vimeo). The client opens the app first when it
-isn't the live one, then hands the action to the app's control surface
+fields capped; a video URL must at least be an http(s) link (Media
+itself enforces YouTube/Vimeo for links; device files play by kind —
+image, video, or audio — from an object URL, nothing uploaded). The
+client opens the app first when it isn't the live one, then hands the
+action to the app's control surface
 (`root.__lib.exec`); re-opening the live app is a no-op. Per-app
 instruction sets ride along only while the app is displayed or named —
 see [HARNESS.md](HARNESS.md#the-tool-library-the-docks-second-list).
@@ -387,13 +393,19 @@ Saves one window into the orb dock: name, slots serialized as JSON, and its
 pre-generated animated thumbnail (glyph, color, animation).
 
 ```ts
-request = { name: string (1–80), slotsJson: string (2–80_000),
+request = { name: string (1–80),
+            list: "windows" | "library" (default "windows"),
+            slotsJson: string (2–80_000),
             thumbGlyph: string (1–8), thumbColor: string (/#[0-9a-fA-F]{6}/, default "#3dff73"),
             thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
                      | "drift" | "bounce" | "dance" | "wave" | "wobble" (default "pulse") }
 ```
 
-### `listDockWindows` → `{ entries: [{ id, name, slotsJson, thumbGlyph, thumbColor, thumbAnim, createdAt }] }`
+`list` files the window into one of the dock's two lists: the
+saved-windows list (dropped on the orb) or the tool library (dropped on
+the tool, the orb's tool form).
+
+### `listDockWindows` → `{ entries: [{ id, name, slotsJson, thumbGlyph, thumbColor, thumbAnim, list, createdAt }] }`
 
 Lists dock windows, newest first, with slots JSON for restoring and the
 thumbnail.
@@ -419,6 +431,8 @@ client writes edits back through this action automatically.
 
 ```ts
 request = { id: int+, name: string (1–80), slotsJson: string (2–80_000),
+            list: "windows" | "library" (optional — a put-away drop files/moves
+              the row; automatic edit syncs omit it and never move a window),
             thumbGlyph: string (1–8), thumbColor: string (/#[0-9a-fA-F]{6}/, default "#3dff73"),
             thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
                      | "drift" | "bounce" | "dance" | "wave" | "wobble" (default "pulse") }

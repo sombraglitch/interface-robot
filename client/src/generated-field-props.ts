@@ -1372,6 +1372,9 @@ export const FIELDS = {
       "required": true,
       "maxLength": 80
     },
+    "list": {
+      "name": "list"
+    },
     "slotsJson": {
       "name": "slotsJson",
       "minLength": 2,
@@ -1437,6 +1440,9 @@ export const FIELDS = {
       "step": 1,
       "required": true,
       "min": 1
+    },
+    "list": {
+      "name": "list"
     },
     "name": {
       "name": "name",

@@ -11,15 +11,27 @@ The dock's second list holds five built-in apps (`client/src/library.ts`):
 Calculator (full keypad, chained operations), Notes (persists in the
 browser's localStorage on the phone), Timer (countdown presets/custom +
 stopwatch, timestamp-based), Weather (live Springdale conditions from
-Open-Meteo — no key needed), Video player (recycles the existing
-YouTube/Vimeo embed player + a built-in code-made demo clip). The agent
-operates every app through the library channel (`libraryOpenId` /
-`libraryAction` on `drawFrame` / `placeOverlay` — see API.md); each app
-has its own instruction set, shown only while displayed or asked about.
-Things that look like bugs but aren't: re-opening the live app is a
-deliberate no-op (a running timer or half-typed note is never wiped);
-Weather covers Springdale only — other places go through a web lookup;
-the video player rejects anything that isn't a YouTube/Vimeo video.
+Open-Meteo — no key needed), Media (renamed from Video player,
+2026-12-10: the demo clip is gone; an Open file button shows the user's
+own photos and videos and plays their audio files from the device file
+picker — nothing uploaded or stored — and YouTube/Vimeo links still
+load). The agent operates every app through the library channel
+(`libraryOpenId` / `libraryAction` on `drawFrame` / `placeOverlay` —
+see API.md); each app has its own instruction set, shown only while
+displayed or asked about. The library is reached by swiping up on the
+displayed orb, which only flips the orb into the tool — tap the tool
+to open the library, tap again to put it away; the mode is a saved
+state and the dock chip wears the matching icon. Windows dragged onto
+the tool file into the library (`dock_windows.list`, migration 0008);
+"open media" opens the Media app ("open the library" / "video player"
+still work as aliases). Things that look like bugs but aren't:
+re-opening the live app is a deliberate no-op (a running timer or
+half-typed note is never wiped); Weather covers Springdale only — other
+places go through a web lookup; Media rejects links that aren't
+YouTube/Vimeo. Honest probe gap from the Space build: the literal
+pointer swipe was not driven by the probe (no drag/swipe op) — the flip
+was verified through the menu route and the armed state, hint, and aria
+were inspected; the user's thumb is the real test.
 
 ## The standalone server works; live agent behavior needs keys
 

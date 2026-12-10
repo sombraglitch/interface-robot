@@ -314,18 +314,21 @@ const DOCK_ANIMS: DockAnim[] = [
 // the general-purpose library: a shelf of reusable general-
 // purpose apps the robot can pull out and work with — the
 // desktop's general tool set, living in the dock. It is reached
-// through the TOOL CARD, a permanent first card in the windows
-// feed: the card is part of the dock itself, not a saved
-// window, so it carries no delete × and can never be erased.
-// Tapping it turns the orb into a tool (the orb wears a wrench
-// on an amber glow) and swaps the feed to the library list;
-// tapping the tool — the orb — again turns it back into the
-// orb and returns the saved-windows list. Opening or closing
-// the dock always lands on the windows list.
+// by SWIPING UP on the orb while the orb is displayed but the
+// machine is not selected (no list is up): the swipe only
+// DISPLAYS the tool (a wrench on an amber glow) — the library
+// itself opens on the tool's TAP, and tapping the tool again
+// puts the library away, back to the tool displayed; a swipe
+// up on the tool flips it back into the orb the same
+// display-only way.
+// The mode is a saved state — the dock reopens in whichever
+// form it was left in, and the dock chip wears the form's
+// icon. Windows the user drags onto the tool are saved INTO
+// the library and ride its feed beside the built-in apps.
 //
 // THE APPS: LIBRARY_APPS (client/src/library.ts) is the
 // library's catalog — Calculator, Notes, Timer, Weather, and
-// the Video player — each a real working app authored as
+// Media — each a real working app authored as
 // overlay slots, rendered as a card in the library feed in the
 // windows feed's exact design. Tapping a card puts the app on
 // the canvas. The apps are AGENT-OPERABLE too: each registers
@@ -333,7 +336,7 @@ const DOCK_ANIMS: DockAnim[] = [
 // the library channel on its passes (libraryOpenId /
 // libraryAction — see openLibraryApp / applyLibraryResult and
 // the server's LIBRARY_GUIDE), so the agent can calculate, set
-// the timer, write a note, check the weather, or load a video
+// the timer, write a note, check the weather, or load media
 // on the user's behalf, not just show the window.
 type LibraryApp = LibraryAppDef;
 
@@ -551,6 +554,39 @@ function saveChipSpots(spots: ChipSpots): void {
   } catch {
     // Storage unavailable (private mode, quota): the chips
     // still move for this session, they just won't persist.
+  }
+}
+
+// ---- The dock's saved mode (orb / tool) ----
+// The dock carries two lists — the saved windows and the
+// general-purpose library — and which one it is showing is a
+// STATE THE DOCK KEEPS: swipe up on the displayed orb and it
+// turns into the tool (library mode) — displayed only, no list
+// opens; swipe up on the displayed tool and it turns back into
+// the orb (windows mode). Tapping either form opens its list.
+// The mode is saved
+// (localStorage, like the chip spots) so the dock reopens in
+// the mode it was left in, and the dock chip wears the mode's
+// icon — the orb, or the tool — so the saved state is visible
+// even while the dock is away.
+const DOCK_MODE_KEY = "interface-robot.dock-mode.v1";
+
+function loadDockMode(): "windows" | "library" {
+  try {
+    return window.localStorage.getItem(DOCK_MODE_KEY) === "library"
+      ? "library"
+      : "windows";
+  } catch {
+    return "windows";
+  }
+}
+
+function saveDockMode(mode: "windows" | "library"): void {
+  try {
+    window.localStorage.setItem(DOCK_MODE_KEY, mode);
+  } catch {
+    // Storage unavailable: the mode still holds for this
+    // session, it just won't persist.
   }
 }
 
@@ -4522,16 +4558,18 @@ export function App() {
   // the orb itself always stays visible.
   //
   // The dock's SECOND list — the general-purpose library —
-  // rides the same machine: the windows feed's first card is
-  // the permanent TOOL CARD (part of the dock itself, no
-  // delete ×, never erasable), and tapping it switches the
-  // machine to library mode (dockMode): the orb turns into a
-  // tool (a wrench on an amber glow) and the feed swaps to
-  // the library's list, same design. Tapping the tool turns
-  // it back into the orb and returns the saved-windows list.
-  // The library's apps (LIBRARY_APPS in library.ts) are real
-  // working apps — tapping one puts it on the canvas, and the
-  // agent can operate each one through the library channel.
+  // rides the same machine: swiping up on the displayed,
+  // unselected orb switches the machine to library mode
+  // (dockMode): the orb turns into a tool (a wrench on an
+  // amber glow) — displayed only; the library's list itself
+  // opens on the tool's tap, and tapping the tool again puts
+  // the list away, back to the tool displayed. A swipe up on
+  // the displayed tool flips it back into the orb. The mode
+  // is saved, so the dock reopens in the form it was left in.
+  // The library's
+  // apps (LIBRARY_APPS in library.ts) are real working apps —
+  // tapping one puts it on the canvas, and the agent can
+  // operate each one through the library channel.
   type DockWindowEntry = ApiResponse<
     typeof api,
     "listDockWindows"
@@ -4541,14 +4579,23 @@ export function App() {
   const [dockIconsHidden, setDockIconsHidden] = useState(false);
   // Which of the dock's two lists the machine is showing:
   // "windows" — the saved windows, the dock's home list — or
-  // "library" — the general-purpose library, reached through
-  // the permanent tool card in the windows feed. In library
-  // mode the orb itself turns into a tool, and tapping the
-  // tool returns the windows list. Raising or closing the
-  // dock always lands back on the windows list.
+  // "library" — the general-purpose library. In library mode
+  // the orb itself turns into a tool, and tapping the tool
+  // returns the windows list. The way IN is a swipe: with the
+  // orb displayed but the machine not selected (the windows
+  // aren't up), swiping up on the orb flips it into the tool —
+  // nothing else uses that gesture while the orb just sits
+  // there. The mode is a SAVED state (loadDockMode /
+  // saveDockMode): raising or closing the dock no longer
+  // resets it, so the dock reopens in the mode it was left in,
+  // and the dock chip wears the mode's icon — orb or tool —
+  // while the dock is away.
   const [dockMode, setDockMode] = useState<"windows" | "library">(
-    "windows",
+    () => loadDockMode(),
   );
+  useEffect(() => {
+    saveDockMode(dockMode);
+  }, [dockMode]);
   // The dock dismissed: the machine is shut and nothing of
   // the dock shows but its chip on the stage's left edge.
   // This is the dock's state from the moment the app loads —
@@ -4572,10 +4619,23 @@ export function App() {
     queryKey: ["dockWindows"],
     queryFn: () => api.listDockWindows({ limit: 60 }),
   });
-  const dockWindows: DockWindowEntry[] =
+  // The dock's saved rows, split by the list each was filed
+  // into: dockWindows is the saved-windows list (dropped on
+  // the orb); libraryWindows is what was dropped on the tool —
+  // those ride the library feed beside the built-in apps. The
+  // ref holds ALL rows: lookups by id or title (a thumbnail
+  // change, an open-by-name) don't care which list a window
+  // lives in.
+  const allDockEntries: DockWindowEntry[] =
     dockWindowsQuery.data?.entries ?? [];
+  const dockWindows: DockWindowEntry[] = allDockEntries.filter(
+    (e) => e.list !== "library",
+  );
+  const libraryWindows: DockWindowEntry[] = allDockEntries.filter(
+    (e) => e.list === "library",
+  );
   const dockWindowsRef = useRef<DockWindowEntry[]>([]);
-  dockWindowsRef.current = dockWindows;
+  dockWindowsRef.current = allDockEntries;
   const dockHasWindow = !!(slots.html || slots.css || slots.js);
 
   // The current window's dock icon + thumbnail animation,
@@ -4722,9 +4782,11 @@ export function App() {
     resetView();
     setDockActive(false);
     setDockIconsHidden(false);
-    // The dock always opens on its home list — the saved
-    // windows; the library is one tap of the tool card away.
-    setDockMode("windows");
+    // The dock opens in the mode it was left in — the mode is
+    // a saved state (orb/windows or tool/library), not a thing
+    // raising the dock resets. It opens unselected either way:
+    // the orb (or the tool) displayed, its list one tap away —
+    // or, one swipe up, the other form displayed instead.
     // However the machine is raised — the chip, the menu, a
     // command, a pinch — any chip dismissal is over.
     setDockChipHidden(false);
@@ -4737,9 +4799,10 @@ export function App() {
     setDockOpen(false);
     setDockActive(false);
     setDockIconsHidden(false);
-    // Away means away: the next raise starts on the saved
-    // windows again, the orb itself once more.
-    setDockMode("windows");
+    // The mode is NOT reset here: it is the dock's saved
+    // state, so the dock comes back as the orb or as the tool
+    // exactly as it was left, and the chip keeps wearing the
+    // mode's icon while the dock is away.
     setMiniDrag(null);
     miniDragRef.current = null;
     // Closing ALWAYS puts the dock fully away — dismissed,
@@ -4768,11 +4831,12 @@ export function App() {
     openDock();
   }, [dockOpen, closeDock, openDock]);
 
-  /** The tool card's tap — and the menu / chat / voice route
-   *  to the same place: raise the dock straight into its
-   *  second list, the general-purpose library. The orb turns
-   *  into a tool and the feed swaps to the library's cards,
-   *  same design as the saved windows. */
+  /** The menu / chat / voice route into the library — the
+   *  gesture route is the swipe up on the displayed orb (see
+   *  the orb's swipe handlers below): raise the dock straight
+   *  into its second list, the general-purpose library. The
+   *  orb turns into a tool and the feed swaps to the library's
+   *  cards, same design as the saved windows. */
   const openLibrary = useCallback(() => {
     openDock();
     setDockMode("library");
@@ -4780,14 +4844,109 @@ export function App() {
     setDockIconsHidden(false);
   }, [openDock]);
 
-  /** The tool's tap while the library is up: the orb turns
-   *  back into the orb and the dock's original list — the
-   *  saved windows — returns, the machine still live. */
+  /** Straight back to the saved windows: the orb form and
+   *  its list, the machine still live. This is the typed /
+   *  voice command route and the empty library shelf's button
+   *  — NOT the tool's tap anymore: tapping the tool while its
+   *  list is up just puts the library away (see the orb's
+   *  click handler), leaving the tool displayed so the swipe
+   *  can flip it back into the orb. */
   const backToDockWindows = useCallback(() => {
     setDockMode("windows");
     setDockActive(true);
     setDockIconsHidden(false);
   }, []);
+
+  // ---- Swipe up on the orb: flip its form, nothing more ----
+  // The gesture the user designed, refined by their follow-up:
+  // while the orb is DISPLAYED but the machine is not selected
+  // — no list is up — nothing else uses a swipe on it, so
+  // swiping up flips ONLY its form: the orb becomes the tool,
+  // displayed, the library NOT opened; the tool becomes the
+  // orb again the same way. The mode switches (and saves — see
+  // the dockMode persistence above) and the chip icon follows,
+  // but no list comes up: opening a list is the TAP's job (tap
+  // the tool and the library opens; tap it again and the
+  // library is put away, back to the tool displayed — so the
+  // swipe is armed again and the forms flip back and forth).
+  // Once the machine is selected and displaying its list, the
+  // swipe is NOT armed — the feed owns the vertical gesture
+  // there. A tiny "swipe" hint rides underneath the orb while
+  // the gesture is armed, so the way in is discoverable. The
+  // pointer handlers live on the orb button; a fired swipe
+  // swallows the click the release would otherwise produce
+  // (orbSwipeFiredRef), so the flip never also toggles the
+  // icons.
+  const orbSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    fired: boolean;
+  } | null>(null);
+  const orbSwipeFiredRef = useRef(false);
+  // The machine is "displaying its windows" only while the
+  // feed is actually up: activated and not icons-hidden.
+  const orbFeedShowing = dockActive && !dockIconsHidden;
+  const orbSwipeArmed = dockOpen && !orbFeedShowing;
+
+  // The swipe's whole job: swap the displayed form. No list
+  // opens, nothing activates — the dock stays exactly as
+  // unselected as it was, wearing the other form.
+  const flipOrbForm = () => {
+    if (dockMode === "windows") {
+      setDockMode("library");
+      setNotice({
+        kind: "ok",
+        text: dockHasWindow
+          ? "The orb is a tool now — just displayed. Tap it to open the library, drag the window's icon into it to save the window there, or swipe up on it to turn it back into the orb."
+          : "The orb is a tool now — just displayed. Tap it to open the library, or swipe up on it to turn it back into the orb.",
+      });
+    } else {
+      setDockMode("windows");
+      setNotice({
+        kind: "ok",
+        text: "The tool is the orb again — just displayed. Tap it to scroll your saved windows, or swipe up on it to turn it back into the tool.",
+      });
+    }
+  };
+
+  const onOrbPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!orbSwipeArmed) {
+      orbSwipeRef.current = null;
+      return;
+    }
+    // Capture the pointer so a quick flick that leaves the
+    // orb's edge still reports its move events here.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // No capture available: moves on the orb itself still
+      // reach the handler, which is enough for a short swipe.
+    }
+    orbSwipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      fired: false,
+    };
+  };
+  const onOrbPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const s = orbSwipeRef.current;
+    if (!s || s.pointerId !== e.pointerId || s.fired) return;
+    const dy = e.clientY - s.startY;
+    const dx = e.clientX - s.startX;
+    if (dy > -44 || Math.abs(dy) <= Math.abs(dx)) return;
+    s.fired = true;
+    // The click this release produces must not also run the
+    // orb's tap behavior.
+    orbSwipeFiredRef.current = true;
+    // The flip is display-only in both directions: orb →
+    // tool, tool → orb. No list opens either way.
+    flipOrbForm();
+  };
+  const onOrbPointerEnd = () => {
+    orbSwipeRef.current = null;
+  };
 
   // When the machine shows, and how much of it: the full machine
   // when it is open (the side chip, the menu, a command, a
@@ -4804,6 +4963,19 @@ export function App() {
   const dockPeek = !dockOpen && windowDragging && dockHasWindow;
   const dockResting = !dockOpen && !dockHasWindow && !dockChipHidden;
   const dockShown = introDone && (dockOpen || dockPeek || dockResting);
+
+  // The linked window's filing: which of the dock's two lists
+  // its row lives in, and whether that is the list currently
+  // showing. The icon card's words depend on it — a window
+  // already saved in the list on screen is "put away" by a
+  // drop; a window saved in the OTHER list is MOVED here by
+  // one (the put-away update re-files its row).
+  const linkedEntry = linkedDock
+    ? allDockEntries.find((e) => e.id === linkedDock.id)
+    : undefined;
+  const linkedHere =
+    !!linkedEntry &&
+    (linkedEntry.list === "library") === (dockMode === "library");
 
   // The pinch-to-shrink trigger: the view scale crossing below
   // 60% with a window on the canvas turns the window into its
@@ -4902,6 +5074,11 @@ export function App() {
       // update-by-id path shape as the thumbnail update — while
       // an unlinked one is inserted as a new saved window.
       id: number | null;
+      // Which of the dock's two lists the window is filed
+      // into: where it was dropped — the orb ("windows") or
+      // the tool ("library"). A linked window dropped on the
+      // other form MOVES lists with its update.
+      list: "windows" | "library";
     }) => {
       const payload = {
         name: vars.name,
@@ -4911,8 +5088,12 @@ export function App() {
         thumbAnim: vars.thumb.anim,
       };
       return vars.id != null
-        ? api.updateDockWindow({ id: vars.id, ...payload })
-        : api.saveDockWindow(payload);
+        ? api.updateDockWindow({
+            id: vars.id,
+            list: vars.list,
+            ...payload,
+          })
+        : api.saveDockWindow({ list: vars.list, ...payload });
     },
     onSuccess: (_data, vars) => {
       dockSaveBusyRef.current = false;
@@ -4929,22 +5110,32 @@ export function App() {
       setSlots(EMPTY_SLOTS);
       persistSlots(
         EMPTY_SLOTS,
-        `Put “${vars.name}” away in the orb dock.`,
+        vars.list === "library"
+          ? `Put “${vars.name}” away in the tool library.`
+          : `Put “${vars.name}” away in the orb dock.`,
       );
       setMiniDrag(null);
       miniDragRef.current = null;
       setNotice({
         kind: "ok",
         text:
-          vars.id != null
-            ? `Updated “${vars.name}” in the orb dock — same window, no new copy. Tap the orb to scroll your saved windows and bring it back any time.`
-            : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`,
+          vars.list === "library"
+            ? vars.id != null
+              ? `Updated “${vars.name}” in the tool library — same window, no new copy. Swipe up on the orb for the tool and find it in the library any time.`
+              : `Saved “${vars.name}” in the tool library. Swipe up on the orb for the tool and find it in the library any time.`
+            : vars.id != null
+              ? `Updated “${vars.name}” in the orb dock — same window, no new copy. Tap the orb to scroll your saved windows and bring it back any time.`
+              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`,
       });
       if (voiceOnRef.current) {
         speakVoice(
-          vars.id != null
-            ? `Updated ${vars.name} in the orb dock.`
-            : `Saved ${vars.name} in the orb dock.`,
+          vars.list === "library"
+            ? vars.id != null
+              ? `Updated ${vars.name} in the tool library.`
+              : `Saved ${vars.name} in the tool library.`
+            : vars.id != null
+              ? `Updated ${vars.name} in the orb dock.`
+              : `Saved ${vars.name} in the orb dock.`,
         );
       }
     },
@@ -4962,32 +5153,40 @@ export function App() {
   const saveDockMutateRef = useRef(saveDockMutation.mutate);
   saveDockMutateRef.current = saveDockMutation.mutate;
 
-  /** Save the window currently on the canvas into the dock. */
-  const saveWindowToDock = useCallback(() => {
-    const cur = slotsRef.current;
-    if (!cur.html && !cur.css && !cur.js) {
-      setNotice({
-        kind: "err",
-        text: "The canvas is empty — there's no window to put away yet. Ask me to build something first.",
+  /** Save the window currently on the canvas into the dock —
+   *  into the list it was dropped on: "windows" for the orb,
+   *  "library" for the tool. The drag drop passes the dock's
+   *  current mode; a chat/voice "save the window" order files
+   *  it with the windows, as it always has. */
+  const saveWindowToDock = useCallback(
+    (list: "windows" | "library") => {
+      const cur = slotsRef.current;
+      if (!cur.html && !cur.css && !cur.js) {
+        setNotice({
+          kind: "err",
+          text: "The canvas is empty — there's no window to put away yet. Ask me to build something first.",
+        });
+        return;
+      }
+      if (dockSaveBusyRef.current) return;
+      dockSaveBusyRef.current = true;
+      saveDockMutateRef.current({
+        name: dockWindowName(),
+        slots: cur,
+        // The thumbnail pre-generated when this window was
+        // created — saving just stores the copy that has been
+        // ready since the window first existed.
+        thumb: windowThumbRef.current ?? deriveDockThumb(cur),
+        // A window restored from the dock is linked to its row:
+        // putting it away updates that row instead of saving a
+        // second copy. A window that was never saved has no link
+        // and saves as new.
+        id: linkedDockRef.current?.id ?? null,
+        list,
       });
-      return;
-    }
-    if (dockSaveBusyRef.current) return;
-    dockSaveBusyRef.current = true;
-    saveDockMutateRef.current({
-      name: dockWindowName(),
-      slots: cur,
-      // The thumbnail pre-generated when this window was
-      // created — saving just stores the copy that has been
-      // ready since the window first existed.
-      thumb: windowThumbRef.current ?? deriveDockThumb(cur),
-      // A window restored from the dock is linked to its row:
-      // putting it away updates that row instead of saving a
-      // second copy. A window that was never saved has no link
-      // and saves as new.
-      id: linkedDockRef.current?.id ?? null,
-    });
-  }, [dockWindowName]);
+    },
+    [dockWindowName],
+  );
 
   /** Restore a saved window from its JSON onto the canvas. The
    *  one exception: the window that is already open — restoring
@@ -5445,7 +5644,10 @@ export function App() {
       cy >= orb.top - 12 &&
       cy <= orb.bottom + 12
     ) {
-      saveWindowToDock();
+      // Dropped on the orb — or on the tool, when the dock is
+      // in library mode: the window files into the list whose
+      // form it was dropped on.
+      saveWindowToDock(dockMode);
       return;
     }
     setMiniDrag(null);
@@ -8932,7 +9134,11 @@ export function App() {
     // opens the phone's native file picker, the same one the
     // Media button in the camera chip's menu opens; the picked
     // file becomes the feed. Switching back is the plain live
-    // camera start, conversation kept.
+    // camera start, conversation kept. ("Open Media" is NOT
+    // this command anymore: since the library's player was
+    // renamed to Media, that phrase opens the Media app — the
+    // library route below — and the feed picker is reached by
+    // "use a photo" / "pick a video" and its chip button.)
     if (
       /\blive camera\b|\bback to (the )?(live |real )?camera\b|\breal camera\b|\buse the (live |real )?camera\b/.test(
         t,
@@ -8947,7 +9153,7 @@ export function App() {
       return;
     }
     if (
-      /\bsimulated (feed|video|mode)\b|\bsample (video|feed)\b|\btest (video|feed|mode)\b|\buse a video as (the )?(feed|camera)\b|\bplay a video as (the )?(feed|camera)\b|\buse (a |my )?(photo|picture|media)\b|\bpick (a )?(photo|video|media)\b|\bopen (the )?media\b/.test(
+      /\bsimulated (feed|video|mode)\b|\bsample (video|feed)\b|\btest (video|feed|mode)\b|\buse a video as (the )?(feed|camera)\b|\bplay a video as (the )?(feed|camera)\b|\buse (a |my )?(photo|picture|media)\b|\bpick (a )?(photo|video|media)\b/.test(
         t,
       )
     ) {
@@ -9132,11 +9338,11 @@ export function App() {
     }
 
     // The general-purpose library — the dock's second list,
-    // behind the permanent tool card: "open the library" (or
-    // "toolbox" / "general purpose") raises the dock straight
-    // into it, the orb turned into a tool; "back to my
-    // windows" / "close the library" while it is up returns
-    // the saved-windows list. Neither needs the camera.
+    // reached by swiping up on the displayed orb: "open the
+    // library" (or "toolbox" / "general purpose") raises the
+    // dock straight into it, the orb turned into a tool; "back
+    // to my windows" / "close the library" while it is up
+    // returns the saved-windows list. Neither needs the camera.
     if (
       dockMode === "library" &&
       /\b(back|return|close|hide|leave|exit)\b/.test(t) &&
@@ -9158,14 +9364,14 @@ export function App() {
       openLibrary();
       setNotice({
         kind: "ok",
-        text: "The general-purpose library is up — the orb is a tool now: Calculator, Notes, Timer, Weather, and the Video player. Tap one to bring it out, or tap the tool to go back to your saved windows.",
+        text: "The general-purpose library is up — the orb is a tool now: Calculator, Notes, Timer, Weather, and Media. Tap one to bring it out, or tap the tool to put the library away.",
       });
       return;
     }
 
     // Open a library app by name: "open the calculator",
-    // "launch the timer", "show my notes", "open the video
-    // player". A pure open lands right here, the same tap path
+    // "launch the timer", "show my notes", "open Media" (or
+    // its old name, "open the video player"). A pure open lands right here, the same tap path
     // as the app's card. Asks that DO something with an app
     // ("set a timer for 5 minutes", "calculate 12 × 8", "take
     // a note: …") carry no open verb, so they fall through to
@@ -9181,8 +9387,12 @@ export function App() {
       !/\bfor\s+\d/.test(t)
     ) {
       const appHit = LIBRARY_APPS.find((a) => {
-        if (a.id === "video") {
-          return /\bvideo player\b/.test(t) || /\bplayer\b/.test(t);
+        if (a.id === "media") {
+          return (
+            /\bmedia\b/.test(t) ||
+            /\bvideo player\b/.test(t) ||
+            /\bplayer\b/.test(t)
+          );
         }
         if (a.id === "notes") return /\bnotes?\b/.test(t) || /\bnotepad\b/.test(t);
         if (a.id === "timer") return /\btimer\b/.test(t) || /\bstopwatch\b/.test(t);
@@ -9205,9 +9415,14 @@ export function App() {
       openDock();
       setNotice({
         kind: "ok",
-        text: dockHasWindow
-          ? "The orb dock is up — drag the window's icon into the orb to save it, or tap the orb to scroll your saved windows."
-          : "The orb dock is up — tap the orb to scroll your saved windows.",
+        text:
+          dockMode === "library"
+            ? dockHasWindow
+              ? "The dock is up as the tool — drag the window's icon into the tool to save it to the library, or tap the tool to open the library."
+              : "The dock is up as the tool — tap the tool to open the library, right where you left it."
+            : dockHasWindow
+              ? "The orb dock is up — drag the window's icon into the orb to save it, or tap the orb to scroll your saved windows."
+              : "The orb dock is up — tap the orb to scroll your saved windows.",
       });
       return;
     }
@@ -9222,7 +9437,7 @@ export function App() {
       ) ||
       /\bput (this |the )?window away\b/.test(t)
     ) {
-      saveWindowToDock();
+      saveWindowToDock("windows");
       return;
     }
 
@@ -9243,18 +9458,18 @@ export function App() {
     // one — in full, or word for word — that window restores
     // from its saved JSON, the same restore as tapping its card.
     if (
-      dockWindows.length > 0 &&
+      allDockEntries.length > 0 &&
       /\b(open|restore|bring back|bring up|load|launch)\b/.test(t)
     ) {
       const wordsOf = (s: string) =>
         s.split(/[^a-z0-9]+/).filter((x) => x.length > 0);
       const tWords = wordsOf(t);
       const hit =
-        dockWindows.find((w) => {
+        allDockEntries.find((w) => {
           const title = cleanWindowName(w.name).toLowerCase();
           return title.length >= 3 && t.includes(title);
         }) ??
-        dockWindows.find((w) => {
+        allDockEntries.find((w) => {
           const words = wordsOf(
             cleanWindowName(w.name).toLowerCase(),
           ).filter((x) => x.length >= 4);
@@ -10306,11 +10521,16 @@ export function App() {
             dismisses it back to just the chip — no orb is left
             sitting on the stage. The dock carries a SECOND list
             in the same design: the general-purpose library,
-            reached through the permanent tool card at the head
-            of the saved-windows feed (part of the dock, never
-            erasable) — while it is up, the orb wears its tool
-            form, and tapping the tool returns the orb and the
-            saved windows. The peek never dims the stage,
+            reached by swiping up on the orb while it is
+            displayed but not selected (a tiny "swipe" hint
+            rides underneath it then) — the swipe only displays
+            the tool form; the library itself opens on the
+            tool's tap, tapping the tool again puts it away
+            back to the tool displayed, and a swipe up on the
+            tool flips it back into the orb. The
+            mode is saved: the dock reopens in the form it was
+            left in, chip icon included. The peek never dims
+            the stage,
             and the container lets
             touches fall through except on its own controls, so
             the stage underneath stays live. And while the
@@ -10335,13 +10555,15 @@ export function App() {
               <div className="absolute inset-x-0 top-2 flex justify-center px-12">
                 <p className="rounded-full bg-[rgba(6,10,7,0.88)] px-3 py-1.5 text-center text-xs leading-snug text-[var(--text)]">
                   {dockMode === "library"
-                    ? "The general-purpose library — tap the tool to go back to your saved windows."
+                    ? dockHasWindow
+                      ? "The general-purpose library — drag the window's icon into the tool to save it here. Tap an app to bring it out, or tap the tool to put the library away."
+                      : "The general-purpose library — tap an app to bring it out, or tap the tool to put the library away."
                     : dockIconsHidden
-                      ? "Icons hidden — tap the orb to bring them back."
+                      ? "Icons hidden — tap the orb to bring them back, or swipe up on the orb for the tool library."
                       : dockActive
                         ? dockWindows.length > 0
-                          ? "Scroll the saved windows — tap one to bring it back. The tool card opens the library. Tap the orb to hide the icons."
-                          : "No saved windows yet — tap the tool card to open the general-purpose library, or drag a window's icon into the orb to save the first one."
+                          ? "Scroll the saved windows — tap one to bring it back. Tap the orb to hide the icons."
+                          : "No saved windows yet — drag a window's icon into the orb to save the first one."
                         : dockHasWindow
                         ? windowIsIcon
                           ? linkedDock
@@ -10350,7 +10572,7 @@ export function App() {
                           : linkedDock
                             ? `This window is saved in the dock as “${linkedDock.name}” — edits update it by themselves. Drag it into the orb to put it away, or tap the orb to scroll your saved windows.`
                             : "Drag the window into the orb to save it — or tap the orb to scroll your saved windows."
-                        : "Tap the orb to scroll your saved windows."}
+                        : "Tap the orb to scroll your saved windows — or swipe up on it for the tool library."}
                 </p>
               </div>
             )}
@@ -10368,12 +10590,17 @@ export function App() {
             {/* The window as its icon: a draggable card standing
                 in for the window on the canvas, wearing the
                 icon + animation pre-generated when the window
-                was created. Drag it into the orb to save it;
-                let go anywhere else and it springs back to its
-                perch. A window LINKED to its dock row wears
-                different words: it is already saved and its
-                edits update the row by themselves, so its card
-                says so, and dragging it in just puts it away.
+                was created. Drag it into the orb to save it to
+                the saved-windows list — or, while the dock wears
+                the tool, into the tool to save it into the
+                library; the card's words follow the form on
+                screen. Let go anywhere else and it springs back
+                to its perch. A window LINKED to its dock row
+                wears different words: it is already saved and
+                its edits update the row by themselves, so its
+                card says so, and dragging it in just puts it
+                away (or moves it, when its row lives in the
+                other list).
                 When the window was pinched small into
                 this icon, the card also wears a little × in its
                 corner — the same erase concept as the × on a
@@ -10381,16 +10608,23 @@ export function App() {
                 window is erased right there, discarded without
                 ever being saved, no asking needed. */}
             {dockOpen &&
-              dockMode === "windows" &&
               dockHasWindow &&
               !dockIconsHidden && (
               <div
                 data-touch
                 role="button"
                 aria-label={
-                  linkedDock
-                    ? `Window on the canvas: ${dockWindowName()}. It is saved in the dock as ${linkedDock.name}, and edits update it automatically. Drag its icon into the orb to put it away.`
-                    : `Window on the canvas: ${dockWindowName()}. Drag its icon into the orb to save it.`
+                  dockMode === "library"
+                    ? linkedDock
+                      ? linkedHere
+                        ? `Window on the canvas: ${dockWindowName()}. It is saved in the tool library as ${linkedDock.name}, and edits update it automatically. Drag its icon into the tool to put it away.`
+                        : `Window on the canvas: ${dockWindowName()}. It is saved in the orb dock as ${linkedDock.name}. Drag its icon into the tool to move it into the library.`
+                      : `Window on the canvas: ${dockWindowName()}. Drag its icon into the tool to save it to the library.`
+                    : linkedDock
+                      ? linkedHere
+                        ? `Window on the canvas: ${dockWindowName()}. It is saved in the dock as ${linkedDock.name}, and edits update it automatically. Drag its icon into the orb to put it away.`
+                        : `Window on the canvas: ${dockWindowName()}. It is saved in the tool library as ${linkedDock.name}. Drag its icon into the orb to move it to your saved windows.`
+                      : `Window on the canvas: ${dockWindowName()}. Drag its icon into the orb to save it.`
                 }
                 onPointerDown={onMiniPointerDown}
                 onPointerMove={onMiniPointerMove}
@@ -10437,13 +10671,29 @@ export function App() {
                   {dockWindowName()}
                 </p>
                 <p className="mt-1 text-center font-mono text-[10px] uppercase tracking-wide text-[var(--dim)]">
-                  {windowIsIcon
-                    ? linkedDock
-                      ? "Your window, as its icon — saved in the dock, edits update it; drag into the orb to put away, or tap × to erase"
-                      : "Your window, as its icon — drag into the orb to save, or tap × to erase"
-                    : linkedDock
-                      ? "Saved in the dock — edits update it by themselves"
-                      : "Drag into the orb to save"}
+                  {dockMode === "library"
+                    ? windowIsIcon
+                      ? linkedDock
+                        ? linkedHere
+                          ? "Your window, as its icon — saved in the library, edits update it; drag into the tool to put away, or tap × to erase"
+                          : "Your window, as its icon — drag into the tool to move it into the library, or tap × to erase"
+                        : "Your window, as its icon — drag into the tool to save it to the library, or tap × to erase"
+                      : linkedDock
+                        ? linkedHere
+                          ? "Saved in the library — edits update it by themselves"
+                          : "Saved in the orb dock — drag into the tool to move it here"
+                        : "Drag into the tool to save it to the library"
+                    : windowIsIcon
+                      ? linkedDock
+                        ? linkedHere
+                          ? "Your window, as its icon — saved in the dock, edits update it; drag into the orb to put away, or tap × to erase"
+                          : "Your window, as its icon — drag into the orb to move it to your windows, or tap × to erase"
+                        : "Your window, as its icon — drag into the orb to save, or tap × to erase"
+                      : linkedDock
+                        ? linkedHere
+                          ? "Saved in the dock — edits update it by themselves"
+                          : "Saved in the library — drag into the orb to move it here"
+                        : "Drag into the orb to save"}
                 </p>
               </div>
             )}
@@ -10455,56 +10705,36 @@ export function App() {
                 windows like a social feed; each card's animated
                 thumbnail is the one pre-generated when that
                 window was created. Tapping a card restores that
-                window. The FIRST card is always the tool card:
-                it is part of the dock itself, not a saved
-                window, so it carries no delete × and can never
-                be erased — tapping it opens the library.
+                window.
                 LIBRARY: the same feed swapped to the
                 general-purpose apps — Calculator, Notes,
-                Timer, Weather, Video player — each a real
-                working app that opens onto the canvas. */}
+                Timer, Weather, Media — each a real
+                working app that opens onto the canvas, followed
+                by the windows the user saved INTO the library by
+                dragging them onto the tool. The way between the
+                forms is the orb itself: swipe up on the
+                displayed, unselected orb to turn it into the
+                tool — displayed only — and swipe up on the
+                tool to turn it back; tapping either form opens
+                its list. */}
             {dockActive && !dockIconsHidden && dockMode === "windows" && (
               <div
                 className="pointer-events-auto absolute inset-x-0 bottom-32"
                 aria-label="Saved windows"
               >
                 <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
-                  {/* The tool card: permanent, first in the list,
-                      never erasable — no delete ×, ever. Tapping
-                      it turns the orb into a tool and swaps this
-                      feed to the general-purpose library. */}
-                  <div className="w-36 shrink-0 snap-center rounded-xl border border-[var(--accent-dim)] bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg">
-                    <button
-                      type="button"
-                      aria-label="Open the general-purpose library — the tool card is part of the dock and can't be erased"
-                      onClick={() => {
-                        setDockMode("library");
-                        setNotice({
-                          kind: "ok",
-                          text:
-                            LIBRARY_APPS.length > 0
-                              ? "The general-purpose library — tap an app to bring it out, or tap the tool to go back to your saved windows."
-                              : "The general-purpose library — the shelf is empty for now; the apps will live here. Tap the tool to go back to your saved windows.",
-                        });
-                      }}
-                      className="block w-full text-left"
-                    >
-                      <span className="flex items-center justify-center py-1.5">
-                        <span
-                          aria-hidden
-                          className="ov-pulse text-4xl leading-none"
-                        >
-                          🔧
-                        </span>
-                      </span>
-                      <span className="line-clamp-2 block min-h-8 text-xs font-bold leading-snug text-[var(--text)]">
-                        Tool library
-                      </span>
-                      <span className="mt-0.5 block font-mono text-[10px] text-[var(--dim)]">
-                        Built in · tap to open
-                      </span>
-                    </button>
-                  </div>
+                  {dockWindows.length === 0 && (
+                    <div className="w-64 shrink-0 snap-center rounded-xl border border-dashed border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-3 shadow-lg">
+                      <p className="text-center text-xs font-bold leading-snug text-[var(--text)]">
+                        No saved windows yet
+                      </p>
+                      <p className="mt-1 text-center text-xs leading-snug text-[var(--dim)]">
+                        Drag a window's icon into the orb to save
+                        the first one here. Swipe up on the
+                        unselected orb for the tool library.
+                      </p>
+                    </div>
+                  )}
                   {dockWindows.map((w) => (
                     <div
                       key={w.id}
@@ -10561,17 +10791,21 @@ export function App() {
 
             {/* The library feed: the windows feed's own design,
                 swapped to the general-purpose apps while the orb
-                wears the tool. Each card is a real working app
-                (LIBRARY_APPS in library.ts) — tapping it puts
-                the app on the canvas, ready for the user to use
-                and for the agent to operate. */}
+                wears the tool. The built-in cards are real
+                working apps (LIBRARY_APPS in library.ts) —
+                tapping one puts the app on the canvas, ready for
+                the user to use and for the agent to operate.
+                After them ride the windows the user saved into
+                the library by dragging them onto the tool —
+                restored and erased exactly like saved windows. */}
             {dockActive && !dockIconsHidden && dockMode === "library" && (
               <div
                 className="pointer-events-auto absolute inset-x-0 bottom-32"
                 aria-label="General-purpose library"
               >
                 <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
-                  {LIBRARY_APPS.length === 0 ? (
+                  {LIBRARY_APPS.length === 0 &&
+                  libraryWindows.length === 0 ? (
                     <div className="w-64 shrink-0 snap-center rounded-xl border border-dashed border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-3 shadow-lg">
                       <span className="flex items-center justify-center py-1">
                         <span aria-hidden className="text-4xl leading-none">
@@ -10597,7 +10831,8 @@ export function App() {
                       </button>
                     </div>
                   ) : (
-                    LIBRARY_APPS.map((app) => (
+                    <>
+                    {LIBRARY_APPS.map((app) => (
                       <div
                         key={app.id}
                         className="w-36 shrink-0 snap-center rounded-xl border border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg"
@@ -10625,7 +10860,64 @@ export function App() {
                           </span>
                         </button>
                       </div>
-                    ))
+                    ))}
+                    {/* The windows the user saved INTO the
+                        library — dragged onto the tool. Same
+                        card design as the saved windows: the
+                        pre-generated thumbnail, tap to restore
+                        it onto the canvas, × to erase it from
+                        the library. */}
+                    {libraryWindows.map((w) => (
+                      <div
+                        key={w.id}
+                        className={`w-36 shrink-0 snap-center rounded-xl border bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg ${
+                          linkedDock?.id === w.id
+                            ? "border-[var(--accent)]"
+                            : "border-[var(--border)]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Restore ${cleanWindowName(w.name)} from the library`}
+                          onClick={() => restoreDockWindow(w)}
+                          className="block w-full text-left"
+                        >
+                          <span className="flex items-center justify-center py-1.5">
+                            <span
+                              aria-hidden
+                              className={`text-4xl leading-none ${w.thumbAnim !== "none" ? `ov-${w.thumbAnim}` : ""}`}
+                              style={{ color: w.thumbColor }}
+                            >
+                              {w.thumbGlyph}
+                            </span>
+                          </span>
+                          <span className="line-clamp-2 block min-h-8 text-xs font-bold leading-snug text-[var(--text)]">
+                            {cleanWindowName(w.name)}
+                          </span>
+                          <span className="mt-0.5 block font-mono text-[10px] text-[var(--dim)]">
+                            {new Date(w.createdAt).toLocaleDateString(
+                              undefined,
+                              { month: "short", day: "numeric" },
+                            )}{" "}
+                            · saved by you · tap to open
+                          </span>
+                          {linkedDock?.id === w.id && (
+                            <span className="mt-0.5 block font-mono text-[10px] uppercase tracking-wide text-[var(--accent)]">
+                              Open now · edits save here
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${cleanWindowName(w.name)} from the library`}
+                          onClick={() => deleteDockMutation.mutate(w.id)}
+                          className="mt-1 flex h-7 w-7 items-center justify-center rounded text-sm text-[var(--dim)]"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                    </>
                   )}
                 </div>
               </div>
@@ -10635,12 +10927,19 @@ export function App() {
                 activate it and scroll the saved windows; tap it
                 again and the dock's icons hide, tap once more
                 and they come back — the orb is the toggle and
-                stays visible while the machine is up. In
-                LIBRARY mode the orb wears its other form: a
-                wrench on an amber glow — the orb turned into a
-                tool — and tapping it there turns it back into
-                the orb and returns the saved-windows list.
-                While a
+                stays visible while the machine is up. While the
+                orb is displayed but NOT selected (no list up),
+                swiping up on it only flips its FORM: the orb
+                becomes the tool, displayed, no list opened — a
+                tiny "swipe" hint rides underneath it in that
+                state. In LIBRARY mode the orb wears its other
+                form: a wrench on an amber glow — the orb turned
+                into a tool. Tapping the tool opens the library;
+                tapping it again puts the library away, back to
+                the tool displayed; and a swipe up on the tool
+                flips it back into the orb. The mode itself
+                is saved, so the dock reopens wearing whichever
+                form it was left in. While a
                 window is being dragged it only peeks — it takes
                 no touches, the drag owns the finger. The orb is
                 never dragged — the windows are what move. (The
@@ -10654,18 +10953,31 @@ export function App() {
                 aria-label={
                   dockOpen
                     ? dockMode === "library"
-                      ? "Back to your saved windows — the tool turns back into the orb"
+                      ? dockActive && !dockIconsHidden
+                        ? "Put the library away — back to the tool, still displayed"
+                        : "Open the library — or swipe up to turn the tool back into the orb"
                       : dockIconsHidden
-                        ? "Show the dock's icons"
+                        ? "Show the dock's icons — or swipe up for the tool library"
                         : dockActive
                           ? "Hide the dock's icons"
-                          : "Activate the slot machine to scroll your saved windows"
+                          : "Activate the slot machine to scroll your saved windows — or swipe up to turn the orb into the tool"
                     : dockResting
                       ? "Open the orb dock — the slot machine with your saved windows"
                       : "Orb dock — drag the window's icon here to save it"
                 }
                 aria-pressed={dockOpen ? !dockIconsHidden : undefined}
+                onPointerDown={onOrbPointerDown}
+                onPointerMove={onOrbPointerMove}
+                onPointerUp={onOrbPointerEnd}
+                onPointerCancel={onOrbPointerEnd}
                 onClick={() => {
+                  // A swipe up just flipped the orb's form:
+                  // the click trailing the swipe's release is
+                  // not a tap.
+                  if (orbSwipeFiredRef.current) {
+                    orbSwipeFiredRef.current = false;
+                    return;
+                  }
                   if (!dockOpen) {
                     // At rest on an empty canvas: the tap opens
                     // the machine.
@@ -10673,16 +10985,31 @@ export function App() {
                     return;
                   }
                   if (dockMode === "library") {
-                    // The tool's tap: it turns back into the
-                    // orb and the original list — the saved
-                    // windows — returns.
-                    backToDockWindows();
+                    if (!orbFeedShowing) {
+                      // The tool displayed but unselected (the
+                      // dock reopened in its saved library mode,
+                      // or a swipe just flipped the orb into
+                      // it): the tap opens the library's list,
+                      // like the orb's tap brings the windows up.
+                      setDockActive(true);
+                      setDockIconsHidden(false);
+                      setNotice({
+                        kind: "ok",
+                        text: "The library is up — tap an app to bring it out, or tap the tool to put the library away.",
+                      });
+                      return;
+                    }
+                    // The tool's tap while its list is up: the
+                    // library is put away and the dock returns
+                    // to the tool, displayed and unselected —
+                    // so the swipe is armed again and a swipe
+                    // up flips it back into the orb. (The way
+                    // back to the windows LIST from here is
+                    // that swipe, then a tap on the orb.)
+                    setDockActive(false);
                     setNotice({
                       kind: "ok",
-                      text:
-                        dockWindows.length > 0
-                          ? "Back to your saved windows — scroll them and tap one to bring it back."
-                          : "Back to your saved windows — none saved yet; drag a window's icon into the orb to save the first one.",
+                      text: "The library is put away — the tool stays. Swipe up on it to turn it back into the orb, or tap it to open the library again.",
                     });
                     return;
                   }
@@ -10718,7 +11045,7 @@ export function App() {
                         : "The machine is live — no saved windows yet. Drag the window's icon into the orb to save the first one.",
                   });
                 }}
-                className={`relative flex items-center justify-center rounded-full ${
+                className={`relative flex touch-none items-center justify-center rounded-full ${
                   dockOpen
                     ? "pointer-events-auto h-24 w-24"
                     : dockPeek
@@ -10757,17 +11084,35 @@ export function App() {
                   </span>
                 )}
               </button>
+              {/* The discoverability hint for the way in: while
+                  the orb (or the tool) sits displayed but
+                  unselected, the swipe up is armed, and this
+                  tiny line underneath says so. It goes away the
+                  moment a list is up — the swipe is not armed
+                  while the machine is displaying its windows. */}
+              {orbSwipeArmed && (
+                <p
+                  aria-hidden
+                  className="rounded-full bg-[rgba(6,10,7,0.7)] px-2 py-0.5 font-mono text-[9px] uppercase tracking-widest text-[var(--dim)]"
+                >
+                  ↑ swipe
+                </p>
+              )}
               <p className="rounded-full bg-[rgba(6,10,7,0.85)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-[var(--dim)]">
                 {dockOpen
                   ? dockMode === "library"
-                    ? "Library — tap the tool to go back"
+                    ? orbFeedShowing
+                      ? "Library — tap the tool to put it away"
+                      : "Library — tap the tool to open it"
                     : dockIconsHidden
                       ? "Icons hidden — tap the orb"
                       : dockActive
                         ? `${dockWindows.length} saved ${dockWindows.length === 1 ? "window" : "windows"}`
                         : "Tap the orb to scroll"
                   : dockPeek
-                    ? "Orb dock — drop the icon in to save"
+                    ? dockMode === "library"
+                      ? "Tool library — drop the icon in to save"
+                      : "Orb dock — drop the icon in to save"
                     : dockWindows.length > 0
                       ? `${dockWindows.length} saved ${dockWindows.length === 1 ? "window" : "windows"} — tap the orb`
                       : "Orb dock"}
@@ -11097,7 +11442,9 @@ export function App() {
           aria-label={
             dockOpen
               ? "Hide the orb dock"
-              : "Open the orb dock — saved windows"
+              : dockMode === "library"
+                ? "Open the orb dock — the tool library (the dock was left as the tool)"
+                : "Open the orb dock — saved windows"
           }
           aria-expanded={dockOpen}
           onPointerDown={chipPointerDown("dock")}
@@ -11126,21 +11473,44 @@ export function App() {
               : undefined
           }
         >
-          <span
-            aria-hidden
-            className="block h-5 w-5 rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle at 35% 32%, #b8ffd0 0%, #3dff73 38%, #1d5c33 72%, #0a2013 100%)",
-              boxShadow: "0 0 10px rgba(61,255,115,0.55)",
-            }}
-          />
-          {dockWindows.length > 0 && (
+          {dockMode === "library" ? (
+            // The chip wears the SAVED mode: while the dock is
+            // in its tool state, the chip is the tool — an amber
+            // disc with the wrench — so the state shows even
+            // with the dock away. Its badge counts what the
+            // user saved into the library.
+            <span
+              aria-hidden
+              className="flex h-5 w-5 items-center justify-center rounded-full text-[11px] leading-none"
+              style={{
+                background:
+                  "radial-gradient(circle at 35% 32%, #ffeec2 0%, #ffb02e 42%, #8a5a10 78%, #241a03 100%)",
+                boxShadow: "0 0 10px rgba(255,176,46,0.55)",
+              }}
+            >
+              🔧
+            </span>
+          ) : (
+            <span
+              aria-hidden
+              className="block h-5 w-5 rounded-full"
+              style={{
+                background:
+                  "radial-gradient(circle at 35% 32%, #b8ffd0 0%, #3dff73 38%, #1d5c33 72%, #0a2013 100%)",
+                boxShadow: "0 0 10px rgba(61,255,115,0.55)",
+              }}
+            />
+          )}
+          {(dockMode === "library"
+            ? libraryWindows.length
+            : dockWindows.length) > 0 && (
             <span
               aria-hidden
               className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-0.5 font-mono text-[9px] font-bold text-black"
             >
-              {dockWindows.length}
+              {dockMode === "library"
+                ? libraryWindows.length
+                : dockWindows.length}
             </span>
           )}
         </button>
@@ -12289,7 +12659,7 @@ export function App() {
               </button>
               <button
                 type="button"
-                aria-label="Open the orb dock (saved windows)"
+                aria-label="Open the orb dock"
                 onClick={() => {
                   setMenuOpen(false);
                   openDock();

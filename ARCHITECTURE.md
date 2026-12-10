@@ -67,7 +67,11 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   to save; pinching a window small turns it into its icon. Restored windows
   are linked to their dock row — agent or code-panel edits auto-update that
   row. The × on the canvas clears the window from screen but never touches
-  the dock copy.
+  the dock copy. The dock's second list is the tool library (Calculator,
+  Notes, Timer, Weather, Media): swipe up on the displayed orb flips it
+  into the tool — displayed only, tap the tool to open the library — and
+  the mode is a saved state (the chip wears the matching icon). Dragging
+  a window onto the tool files it into the library (`dock_windows.list`).
 - **Avatar** — state machines defined as JSON (states: face, body motion,
   optional bubble line; triggers: tap, timer, reply mood, speech end,
   pinch, drag, shake, tap-frenzy). The idle robot glides to center and
@@ -117,9 +121,10 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0007` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0008` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
-dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`).
+dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
+0008 adds `dock_windows.list`, default `"windows"`).
 
 | Table | Purpose |
 |---|---|
@@ -128,7 +133,7 @@ dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`).
 | `saved_interfaces` | 3D grid-desktop interfaces: name, `elements_json` |
 | `canvas_state` | Single row (id=1): html/css/js slots + `dock_window_id` link |
 | `canvas_creations` | Build log: one row per thing created/changed (last 30 ride along in passes) |
-| `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim |
+| `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim, `list` (`"windows"` \| `"library"`) |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
 Conversation memory is per-session only, held by the client and sent per
@@ -141,7 +146,7 @@ harness-agnostic:
 
 - **Slots** — `{html, css, js}` with per-slot `keep` / `replace` / `patch`
   edits. The overlay is the instruction set; the client renders it.
-- **Dock windows** — `{name, slotsJson, thumbGlyph, thumbColor, thumbAnim}`.
+- **Dock windows** — `{name, slotsJson, thumbGlyph, thumbColor, thumbAnim, list}`.
   A window is a JSON snapshot; restoring re-applies its slots.
 - **Targeting config** — `{active, targets: [{key, title, detail, color,
   trackId}]}` (max 3 targets). The agent activates and aims the tracker

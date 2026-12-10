@@ -10,7 +10,7 @@
 // `root.__lib = { id, exec(action) }` — and the app answers
 // actions through it: the calculator computes an expression,
 // the timer sets and starts a countdown, notes takes text, the
-// weather refreshes, the video player loads a video. The agent
+// weather refreshes, Media loads a video link or opens a file. The agent
 // inside the app works the apps through the library channel on
 // its passes (libraryOpenId / libraryAction — see actions.ts):
 // the client opens the app if it isn't open, then hands the
@@ -40,7 +40,7 @@ export interface LibraryAppDef {
 /** An action the agent (or the client) hands to a library app's
  *  exec surface. Fields are per-app: the calculator reads
  *  `expression`, notes reads `text`, the timer reads `seconds`,
- *  the video player reads `url`. */
+ *  Media reads `url`. */
 export interface LibraryAction {
   appId: string;
   op: string;
@@ -492,51 +492,62 @@ root.__lib = {
 load();
 `.trim();
 
-const VIDEO_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="video">
-<div class="lib-head"><span class="lib-glyph">🎬</span><span class="lib-title">Video player</span><span class="lib-sub">Library</span></div>
-<div id="vp-stage">
-<div id="vp-empty">Paste a YouTube or Vimeo link below and tap Load — or tap Demo clip for a little code-made scene.</div>
-<iframe id="vp-frame" title="Video player" style="display:none" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
-<div id="vp-demo" style="display:none">
-<span class="vp-actor vp-a1 ov-drift">🛸</span>
-<span class="vp-actor vp-a2 ov-bounce">🤖</span>
-<span class="vp-actor vp-a3">🌕</span>
-<p class="vp-demo-cap">Demo clip — a scene made entirely of code, like the clips the robot builds.</p>
+const VIDEO_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="media">
+<div class="lib-head"><span class="lib-glyph">▶️</span><span class="lib-title">Media</span><span class="lib-sub">Library</span></div>
+<div id="md-stage">
+<div id="md-empty">Tap Open file to show a photo or video from this device, or to play an audio file. Or paste a YouTube or Vimeo link below and tap Load.</div>
+<iframe id="md-frame" title="Media" style="display:none" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
+<img id="md-img" alt="Photo you opened in Media" style="display:none" />
+<video id="md-video" style="display:none" controls playsinline></video>
+<div id="md-audio-wrap" style="display:none">
+<span class="md-audio-glyph">🎵</span>
+<p id="md-audio-name">Audio file</p>
+<audio id="md-audio" controls></audio>
 </div>
+</div>
+<input id="md-file" type="file" accept="image/*,video/*,audio/*" style="display:none" aria-label="Choose an image, video, or audio file" />
+<div class="tm-row">
+<input id="md-url" type="url" placeholder="YouTube or Vimeo link" aria-label="Video link" />
 </div>
 <div class="tm-row">
-<input id="vp-url" type="url" placeholder="YouTube or Vimeo link" aria-label="Video link" />
+<button type="button" class="lib-btn lib-btn-acc" id="md-open">Open file</button>
+<button type="button" class="lib-btn" id="md-load">Load</button>
+<button type="button" class="lib-btn" id="md-stop">Stop</button>
 </div>
-<div class="tm-row">
-<button type="button" class="lib-btn lib-btn-acc" id="vp-load">Load</button>
-<button type="button" class="lib-btn" id="vp-demo-btn">Demo clip</button>
-<button type="button" class="lib-btn" id="vp-stop">Stop</button>
-</div>
-<p class="lib-status" id="vp-status">The player recycles the robot's own video pieces — the embed player and the code-made clip. Or ask me: “play this video: …” with a link.</p>
+<p class="lib-status" id="md-status">Open file shows your own photos and videos and plays your audio files, right here. Or ask me: “open Media” or “play this video: …” with a link.</p>
 </div></div>`;
 
 const VIDEO_CSS =
   LIB_CSS +
   "\n" +
   [
-    "#ov-root #vp-stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border:1px solid #1e2b20;border-radius:12px;overflow:hidden}",
-    "#ov-root #vp-frame{width:100%;height:100%;border:0;display:block}",
-    "#ov-root #vp-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:14px;font-size:13px;line-height:1.5;color:#8fa896;box-sizing:border-box}",
-    "#ov-root #vp-demo{position:absolute;inset:0;background:radial-gradient(circle at 78% 22%, #2b3a55 0%, #0a1020 55%, #05070d 100%)}",
-    "#ov-root .vp-actor{position:absolute;font-size:34px;line-height:1}",
-    "#ov-root .vp-a1{top:16%}",
-    "#ov-root .vp-a2{bottom:14%;left:44%;font-size:40px}",
-    "#ov-root .vp-a3{top:8%;right:8%}",
-    "#ov-root .vp-demo-cap{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;color:#cfe6d4;margin:0;padding:0 10px}",
-    "#ov-root #vp-url{flex:1;min-width:0;width:100%;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:14px;padding:10px;box-sizing:border-box}",
+    "#ov-root #md-stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border:1px solid #1e2b20;border-radius:12px;overflow:hidden}",
+    "#ov-root #md-frame{width:100%;height:100%;border:0;display:block}",
+    "#ov-root #md-img{width:100%;height:100%;object-fit:contain;display:block;background:#000}",
+    "#ov-root #md-video{width:100%;height:100%;object-fit:contain;display:block;background:#000}",
+    "#ov-root #md-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:14px;font-size:13px;line-height:1.5;color:#8fa896;box-sizing:border-box}",
+    "#ov-root #md-audio-wrap{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:14px;box-sizing:border-box;background:#0a120c;text-align:center}",
+    "#ov-root .md-audio-glyph{font-size:40px;line-height:1}",
+    "#ov-root #md-audio-name{margin:0;font-size:13px;line-height:1.4;color:#e8f5e9;word-break:break-word;max-width:100%}",
+    "#ov-root #md-audio{width:100%;max-width:320px}",
+    "#ov-root #md-url{flex:1;min-width:0;width:100%;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:14px;padding:10px;box-sizing:border-box}",
   ].join("\n");
 
 const VIDEO_JS = `
-var frame = root.querySelector('#vp-frame');
-var emptyEl = root.querySelector('#vp-empty');
-var demoEl = root.querySelector('#vp-demo');
-var urlEl = root.querySelector('#vp-url');
-var status = root.querySelector('#vp-status');
+var frame = root.querySelector('#md-frame');
+var emptyEl = root.querySelector('#md-empty');
+var imgEl = root.querySelector('#md-img');
+var videoEl = root.querySelector('#md-video');
+var audioWrap = root.querySelector('#md-audio-wrap');
+var audioEl = root.querySelector('#md-audio');
+var audioName = root.querySelector('#md-audio-name');
+var fileEl = root.querySelector('#md-file');
+var urlEl = root.querySelector('#md-url');
+var status = root.querySelector('#md-status');
+var objectUrl = null;
+function revokeObjectUrl() {
+  if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch (e) {} objectUrl = null; }
+}
 function embedFor(raw) {
   if (!raw) return null;
   var u = String(raw).trim();
@@ -554,38 +565,94 @@ function embedFor(raw) {
 function showOnly(which) {
   emptyEl.style.display = which === 'empty' ? 'flex' : 'none';
   frame.style.display = which === 'frame' ? 'block' : 'none';
-  demoEl.style.display = which === 'demo' ? 'block' : 'none';
+  imgEl.style.display = which === 'image' ? 'block' : 'none';
+  videoEl.style.display = which === 'video' ? 'block' : 'none';
+  audioWrap.style.display = which === 'audio' ? 'flex' : 'none';
+}
+function pausePlayers() {
+  try { videoEl.pause(); } catch (e) {}
+  try { audioEl.pause(); } catch (e) {}
+}
+function kindFor(file) {
+  var t = (file && file.type) || '';
+  if (t.indexOf('image/') === 0) return 'image';
+  if (t.indexOf('video/') === 0) return 'video';
+  if (t.indexOf('audio/') === 0) return 'audio';
+  var n = ((file && file.name) || '').toLowerCase();
+  if (/\\.(png|jpe?g|gif|webp|bmp|svg)$/.test(n)) return 'image';
+  if (/\\.(mp4|webm|mov|m4v|ogv)$/.test(n)) return 'video';
+  if (/\\.(mp3|m4a|wav|ogg|oga|opus|flac|aac)$/.test(n)) return 'audio';
+  return null;
+}
+function openFile(file) {
+  if (!file) return;
+  var kind = kindFor(file);
+  if (!kind) { status.textContent = 'That file is not an image, video, or audio file Media can open — pick one of those.'; return; }
+  pausePlayers();
+  frame.src = '';
+  revokeObjectUrl();
+  objectUrl = URL.createObjectURL(file);
+  if (kind === 'image') {
+    imgEl.src = objectUrl;
+    showOnly('image');
+    status.textContent = 'Showing ' + file.name + ' — tap Open file for another, or Stop to clear.';
+  } else if (kind === 'video') {
+    videoEl.src = objectUrl;
+    showOnly('video');
+    status.textContent = 'Playing ' + file.name + ' — use the controls to pause, or tap Stop to clear.';
+    var pv = videoEl.play(); if (pv && pv.catch) pv.catch(function () {});
+  } else {
+    audioName.textContent = file.name;
+    audioEl.src = objectUrl;
+    showOnly('audio');
+    status.textContent = 'Playing ' + file.name + ' — use the controls to pause, or tap Stop to clear.';
+    var pa = audioEl.play(); if (pa && pa.catch) pa.catch(function () {});
+  }
 }
 function load(url) {
   var e = embedFor(url);
-  if (!e) { status.textContent = 'That link is not a YouTube or Vimeo video I can play — paste one of those links.'; return 'That link is not a YouTube or Vimeo video I can play.'; }
+  if (!e) { status.textContent = 'That link is not a YouTube or Vimeo video I can play — paste one of those links, or tap Open file for your own files.'; return 'That link is not a YouTube or Vimeo video I can play.'; }
+  pausePlayers();
+  revokeObjectUrl();
+  imgEl.removeAttribute('src');
+  videoEl.removeAttribute('src');
+  audioEl.removeAttribute('src');
   frame.src = e;
   showOnly('frame');
-  status.textContent = 'Playing — tap Stop to clear the player.';
-  return 'Playing that video in the player.';
+  status.textContent = 'Playing — tap Stop to clear Media.';
+  return 'Playing that video in Media.';
 }
-function demo() {
-  frame.src = '';
-  showOnly('demo');
-  status.textContent = 'Demo clip — a scene made entirely of code.';
-  return 'Playing the demo clip — a scene made entirely of code.';
+function openPicker() {
+  fileEl.click();
+  return 'Opening your files — pick an image, a video, or an audio file.';
 }
 function stop() {
+  pausePlayers();
   frame.src = '';
+  imgEl.removeAttribute('src');
+  videoEl.removeAttribute('src'); try { videoEl.load(); } catch (e) {}
+  audioEl.removeAttribute('src'); try { audioEl.load(); } catch (e) {}
+  revokeObjectUrl();
+  fileEl.value = '';
   showOnly('empty');
-  status.textContent = 'Player cleared.';
-  return 'Player stopped and cleared.';
+  status.textContent = 'Media cleared.';
+  return 'Media stopped and cleared.';
 }
-root.querySelector('#vp-load').addEventListener('click', function () { load(urlEl.value); });
-root.querySelector('#vp-demo-btn').addEventListener('click', demo);
-root.querySelector('#vp-stop').addEventListener('click', stop);
+fileEl.addEventListener('change', function () {
+  var f = fileEl.files && fileEl.files[0];
+  if (f) openFile(f);
+});
+root.querySelector('#md-open').addEventListener('click', function () { openPicker(); });
+root.querySelector('#md-load').addEventListener('click', function () { load(urlEl.value); });
+root.querySelector('#md-stop').addEventListener('click', stop);
+if (api && api.onCleanup) api.onCleanup(function () { pausePlayers(); revokeObjectUrl(); });
 root.__lib = {
-  id: 'video',
+  id: 'media',
   exec: function (a) {
     if (a.op === 'load' && a.url) { urlEl.value = a.url; return load(a.url); }
-    if (a.op === 'demo') return demo();
+    if (a.op === 'open') return openPicker();
     if (a.op === 'stop') return stop();
-    return 'The video player is open.';
+    return 'Media is open — tap Open file to show a photo or video, or play an audio file.';
   }
 };
 `.trim();
@@ -636,14 +703,14 @@ export const LIBRARY_APPS: LibraryAppDef[] = [
     slots: { html: WEATHER_HTML, css: WEATHER_CSS, js: WEATHER_JS },
   },
   {
-    id: "video",
-    glyph: "🎬",
+    id: "media",
+    glyph: "▶️",
     color: "#f472b6",
     anim: "bob",
-    name: "Video player",
+    name: "Media",
     blurb: "Built in · tap to open",
     agentOps:
-      "load (url: a YouTube or Vimeo link — the player converts it to an embed and plays it; only ever a link the user gave or an embed URL the app itself handed you in a video follow-up, never one you invent), demo (play the built-in code-made clip), stop (clear the player)",
+      "load (url: a YouTube or Vimeo link — Media converts it to an embed and plays it; only ever a link the user gave or an embed URL the app itself handed you in a video follow-up, never one you invent), open (open the file picker so the user can pick an image, video, or audio file from their device to display or play), stop (clear Media)",
     slots: { html: VIDEO_HTML, css: VIDEO_CSS, js: VIDEO_JS },
   },
 ];

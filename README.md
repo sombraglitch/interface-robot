@@ -20,7 +20,13 @@ drive this app.
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
 > The smoke test passes 32/32 checks against the stub agent (see
-> [Verify it works](#verify-it-works)). What still needs you: API keys in
+> [Verify it works](#verify-it-works)). The dock's tool library now
+> opens by swipe: swipe up on the displayed orb flips it into the tool
+> (displayed only — tap the tool to open the library), the mode is a
+> saved state, and windows can be dragged into the library (migration
+> 0008). The library's Video player is now Media: the demo clip is
+> gone, an Open file button shows the user's own photos/videos and
+> plays their audio. What still needs you: API keys in
 > `.env` for live agent replies (`LLM_API_KEY`), web lookups
 > (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
 > AI actions fail honestly with a message naming the missing key — nothing
@@ -40,11 +46,15 @@ drive this app.
 - **Orb dock** — save a built window, scroll saved windows like a feed,
   tap to restore. Restored windows stay linked: edits update the dock copy.
 - **Tool library** — the dock's second list: five built-in general-purpose
-  apps (Calculator, Notes, Timer, Weather, Video player) as overlay
-  windows. Tap the permanent 🔧 "Tool library" card and the orb turns
-  into a tool; tap it again and you're back to your saved windows. The
-  agent can *operate* every app — calculate, set the timer, write a
-  note, check the weather, load a video — through the library channel
+  apps (Calculator, Notes, Timer, Weather, Media) as overlay
+  windows. Swipe up on the displayed orb and it flips into the tool
+  (displayed only — tap the tool to open the library, tap again to put
+  it away); a tiny "↑ swipe" hint rides under the orb while the swipe
+  is armed. The mode is a saved state, and the dock chip wears the
+  matching icon. Windows can be dragged onto the tool to file them
+  into the library. The agent can *operate* every app — calculate, set
+  the timer, write a note, check the weather, load media or open the
+  file picker — through the library channel
   (see [API.md](API.md#library-channel)). Each app carries its own
   instruction set, shown only while that app is displayed or when you
   ask about it; the main instruction set carries just a one-line pointer
@@ -127,7 +137,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0007 + meta/_journal.json
+├── drizzle/             # migrations 0001–0008 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from

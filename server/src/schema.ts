@@ -87,6 +87,11 @@ export const canvasCreations = sqliteTable("canvas_creations", {
 // from the moment the window existed — which the slot machine
 // shows while the user scrolls the saved windows. Restoring a
 // window re-applies its slots to the canvas from this JSON.
+// `list` says which of the dock's two lists the window was filed
+// into: "windows" — the saved-windows list, dropped on the orb —
+// or "library" — the general-purpose library, dropped on the
+// tool (the orb's tool form); library-filed windows ride the
+// library feed beside the built-in apps.
 export const dockWindows = sqliteTable("dock_windows", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
@@ -94,6 +99,9 @@ export const dockWindows = sqliteTable("dock_windows", {
   thumbGlyph: text("thumb_glyph").notNull(),
   thumbColor: text("thumb_color").notNull(),
   thumbAnim: text("thumb_anim").notNull(),
+  list: text("list", { enum: ["windows", "library"] })
+    .notNull()
+    .default("windows"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
