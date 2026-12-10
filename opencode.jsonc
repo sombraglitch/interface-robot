@@ -1,0 +1,51 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+
+  // Default model for this project. Change it to whatever you use;
+  // auth is yours, not the repo's — connect with `/connect` in the
+  // TUI or `opencode auth login`, or set ANTHROPIC_API_KEY /
+  // OPENCODE_API_KEY in your own environment. No keys live here.
+  "model": "anthropic/claude-sonnet-5-5",
+
+  // Project instructions beyond AGENTS.md: the harness seam contract.
+  "instructions": ["HARNESS.md"],
+
+  // Least-privilege shell: ask by default, allow only the project's
+  // commands. Last matching rule wins; no match asks.
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+    { "action": "shell", "resource": "bun install *", "effect": "allow" },
+    { "action": "shell", "resource": "bun run build *", "effect": "allow" },
+    { "action": "shell", "resource": "bun run dev *", "effect": "allow" },
+    { "action": "shell", "resource": "bun run start *", "effect": "allow" },
+    { "action": "shell", "resource": "bun test *", "effect": "allow" },
+    { "action": "shell", "resource": "curl *localhost* ", "effect": "allow" },
+    { "action": "shell", "resource": "curl *127.0.0.1* ", "effect": "allow" },
+    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "rm *", "effect": "deny" },
+    { "action": "shell", "resource": "sudo *", "effect": "deny" }
+  ],
+
+  // Agent that knows how to work on Interface Robot and drive the
+  // running app through its POST /actions harness seam. Mode "all" so
+  // it works as a primary agent or as an @-mentioned subagent.
+  "agents": {
+    "robot-driver": {
+      "description": "Works on Interface Robot and drives the running app through its POST /actions harness seam",
+      "mode": "all",
+      "system": "You work on the Interface Robot app (React client + Bun server in this repo). The running app exposes POST /actions with JSON {action, args} for 26 harness actions, plus JSON state (HTML/CSS/JS slots, dock windows, targeting config) and a local SQLite DB — see HARNESS.md and API.md. Start the app with `bun run dev` if it is not running, verify with curl against localhost, then drive and verify behaviour through /actions. The app must never depend on OpenCode — OpenCode is only one client of the seam. Never commit .env or data/; never invent API keys."
+    }
+  }
+
+  // Later: replace the curl path with a typed MCP wrapper. Local stdio
+  // server shipped in-repo; no app change needed. (A remote variant
+  // needs the app to serve MCP Streamable HTTP — not built yet.)
+  // "mcp": {
+  //   "servers": {
+  //     "interface-robot": {
+  //       "type": "local",
+  //       "command": ["bun", "run", "mcp-server.ts"]
+  //     }
+  //   }
+  // }
+}

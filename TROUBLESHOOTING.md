@@ -1,34 +1,49 @@
 # Troubleshooting
 
-Known gaps and failure modes in this repo, as of the 2026-12-10 export.
-If a Phase 5 step needed a workaround, it goes here the same day — the docs
-are part of "done", not an afterthought.
+Known gaps and failure modes in this repo, as of the 2026-12-10
+standalone-server build (Phases 2–4). If a Phase 5 step needed a
+workaround, it goes here the same day — the docs are part of "done",
+not an afterthought.
 
-## The app doesn't run yet — that's expected
+## The standalone server works; live agent behavior needs keys
 
-This repo is Phase 0 + Phase 1 of the migration (export + standalone
-layout). The standalone server (Phases 2–4: database, harness, voice/search
-replacements) does not exist yet. `bun install` will fail on the
-`@hatch/space-sdk` dependency — it is a `file:` path to a tarball on the
-Muse host, not an npm package, and it cannot be cloned from GitHub. That is
-the first thing the standalone server replaces; see
-[HARNESS.md](HARNESS.md).
-
-## `bun install` fails on `@hatch/space-sdk`
-
-Expected. The SDK is Muse-only. Remove the dependency and replace
-`client/build.mjs`'s `buildClient()` delegate with a plain Vite/Bun client
-build, and replace the server's `defineAction` / `createActionClient` RPC
-with a small HTTP server exposing the same 26 actions (see
-[ARCHITECTURE.md](ARCHITECTURE.md#what-the-spaces-version-did-that-the-standalone-server-replaces)).
+Phases 2–4 are done: local SQLite via Drizzle + libsql, filesystem
+blob store, Bun HTTP server on `POST /actions`, plain Bun client
+build. `bun install` has no `file:` dependency. The AI actions need
+keys in `.env` (`LLM_API_KEY`, `SEARCH_API_KEY`, `TTS_API_KEY`) —
+without them they fail honestly naming the missing key. For UI smoke
+tests without keys, run the server with `IR_STUB_AGENT=1`; the stub
+returns deterministic "[stub]"-marked replies (never a live reply).
+There is no stub audio — `speakReply` fails honestly without
+`TTS_API_KEY`.
 
 ## The agent's answers are only as good as the model behind the seam
 
-`ctx.inference.complete` is the hardest replacement. The prompts and zod
+`inference.complete` is the hardest replacement. The prompts and zod
 schemas port as text, but the model, the image attachments, and the
-structured-output enforcement need a real LLM/vision API. If a pass returns
-malformed JSON, the action throws and the client reports it honestly — check
-the model first, then the schema.
+structured-output enforcement need a real LLM/vision API. If a pass
+returns malformed JSON, the action throws and the client reports it
+honestly — check the model first, then the schema.
+
+## The `chatReply` prompt still says "Space"
+
+The system prompt in `server/src/actions.ts` still describes the app
+as running inside a Muse Space ("in the Space", the chat's `spaceId`).
+The prompt, schemas, and logic were ported byte-identical from the
+Space version by design (one-to-one rule); a wording pass to make the
+prompt standalone-aware is still open. It does not change behavior,
+but the model may mention the Space in replies.
+
+## No server-side query invalidation broadcast
+
+In the Space, `ctx.invalidateQueries` pushed invalidations to the
+client. Standalone it is a no-op — the client invalidates its own
+queries explicitly after every mutation (`client/src/App.tsx`). If a
+view looks stale after a mutation, the fix is a client-side
+invalidation call, not a server change. There is also no failure
+notice for mutations yet: a failed mutation returns an HTTP error to
+the caller but the UI does not yet show a global notice — check the
+server log / network response.
 
 ## MediaPipe models load from public CDNs at runtime
 
@@ -64,17 +79,17 @@ slot CSS must never set `position`, `inset`, `width`, or `height` on
 
 ## Voice replies don't play
 
-`speakReply` needs the TTS adapter (Phase 4). Until then there is no voice
-output — the client falls back to nothing, not to the device voice (the
-owner asked for Muse's voice instead of the device's). Voice *input* is
-browser-native and works without any adapter.
+`speakReply` needs `TTS_API_KEY` (see `.env.example`). Without it the
+action fails honestly — the client falls back to nothing, not to the
+device voice (the owner asked for Muse's voice instead of the device's).
+Voice *input* is browser-native and works without any adapter.
 
 ## Web answers come back empty
 
-`webSearch` / `identifyItem` need the search adapter (Phase 4). An empty
-search yields an honest "came up empty" card, never invented facts. If a
-card shows no sources, the search returned nothing — check the search API
-key first.
+`webSearch` / `identifyItem` need `SEARCH_API_KEY` (Brave Search by
+default, `SEARCH_PROVIDER=brave`). An empty search yields an honest
+"came up empty" card, never invented facts. If a card shows no sources,
+the search returned nothing — check the search API key first.
 
 ## Live data isn't in the repo
 
@@ -99,3 +114,9 @@ on-disk source set is 33 files (31 code/config + `AGENTS.md` +
 (`server/.generated/privileged.contract.ts`, `.tsbuildinfo` files) and the
 `.xmds-icon` marker — correctly excluded, not source. `App.tsx` is 12,522
 lines in the export (the plan's 12,444 was the inspection snapshot count).
+
+## Port already in use
+
+The server defaults to port 3000. If something else is listening there,
+set `PORT` in `.env` (e.g. `PORT=3100`) — the smoke test takes the base
+URL as an argument: `bun ./scripts/smoke-test.ts http://localhost:3100`.

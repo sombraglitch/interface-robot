@@ -1,0 +1,115 @@
+// Standalone server entry: serves the built client, the 26 actions at
+// `POST /actions`, and blob files at `GET /blobs/*`.
+//
+// Run from the repo root: `bun run start` (after `bun run build`).
+// Migrations replay automatically on start (idempotent).
+
+import { Actions } from "./actions";
+import { getBlobStore } from "./blobs";
+import { createCtx } from "./ctx";
+import { migrateDb } from "./db";
+
+const PORT = Number(process.env.PORT ?? 3000);
+const CLIENT_DIR = "./client/dist";
+
+await migrateDb();
+
+type ActionBody = { action?: unknown; args?: unknown };
+
+async function handleAction(req: Request): Promise<Response> {
+  let body: ActionBody;
+  try {
+    body = (await req.json()) as ActionBody;
+  } catch {
+    return Response.json({ error: "Request body must be JSON." }, { status: 400 });
+  }
+  const name = typeof body.action === "string" ? body.action : "";
+  const definition = (Actions as Record<string, unknown>)[name] as
+    | {
+        request: { safeParse: (v: unknown) => unknown };
+        response: { safeParse: (v: unknown) => unknown };
+        handler: (
+          ctx: ReturnType<typeof createCtx>,
+          args: never,
+        ) => Promise<unknown>;
+      }
+    | undefined;
+  if (!definition) {
+    return Response.json(
+      { error: `Unknown action "${name}".` },
+      { status: 404 },
+    );
+  }
+  const parsedArgs = (
+    definition.request.safeParse as (
+      v: unknown,
+    ) => { success: boolean; data?: unknown; error?: { issues: unknown[] } }
+  )(body.args ?? {});
+  if (!parsedArgs.success) {
+    return Response.json(
+      {
+        error: `Invalid arguments for action "${name}".`,
+        issues: parsedArgs.error?.issues ?? [],
+      },
+      { status: 400 },
+    );
+  }
+  let result: unknown;
+  try {
+    result = await definition.handler(createCtx(), parsedArgs.data as never);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Action failed.";
+    return Response.json({ error: message }, { status: 500 });
+  }
+  const parsedResponse = (
+    definition.response.safeParse as (
+      v: unknown,
+    ) => { success: boolean; data?: unknown }
+  )(result);
+  if (!parsedResponse.success) {
+    return Response.json(
+      { error: `Action "${name}" returned an invalid response.` },
+      { status: 500 },
+    );
+  }
+  return Response.json(parsedResponse.data);
+}
+
+async function handleBlob(pathname: string): Promise<Response> {
+  const key = decodeURIComponent(pathname.slice("/blobs/".length));
+  if (!key || key.includes("..")) {
+    return new Response("Not found.", { status: 404 });
+  }
+  const found = await getBlobStore().read(key);
+  if (!found) return new Response("Not found.", { status: 404 });
+  return new Response(new Uint8Array(found.bytes), {
+    headers: { "content-type": found.contentType },
+  });
+}
+
+const server = Bun.serve({
+  port: PORT,
+  async fetch(req) {
+    const url = new URL(req.url);
+    if (url.pathname === "/actions" && req.method === "POST") {
+      return handleAction(req);
+    }
+    if (url.pathname === "/health") {
+      return Response.json({ ok: true });
+    }
+    if (url.pathname.startsWith("/blobs/")) {
+      return handleBlob(url.pathname);
+    }
+    // Static client: exact file when it exists, else the app shell.
+    const rel = url.pathname === "/" ? "/index.html" : url.pathname;
+    const file = Bun.file(`${CLIENT_DIR}${rel}`);
+    if (await file.exists()) return new Response(file);
+    return new Response(Bun.file(`${CLIENT_DIR}/index.html`));
+  },
+});
+
+console.log(
+  `Interface Robot listening on http://localhost:${server.port} ` +
+    `(client: ${CLIENT_DIR}, actions: POST /actions, blobs: GET /blobs/*)`,
+);

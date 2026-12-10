@@ -12,18 +12,18 @@ dock and restored later; every save is plain JSON, and JSON is the app's
 instruction set — any agent harness that can read and write that JSON can
 drive this app.
 
-> **Status: migration in progress — not yet clone-and-run.**
+> **Status: standalone server works — live agent behavior needs API keys.**
 >
-> This repository holds the complete source of the app as it ran inside Muse
-> (exported 2026-12-10). The client, the tracker, the database migrations,
-> and the action contracts are all here and portable. But the server still
-> calls Muse platform services — the agent's inference, the database, blob
-> storage, text-to-speech, and web search — and those calls have no
-> standalone replacements yet. Until the Phase 5 checklist below passes on a
-> fresh clone outside Muse, do **not** expect `bun install && bun run start`
-> to produce a working app. See [HARNESS.md](HARNESS.md) for what each
-> replacement needs, and [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for the
-> known gaps.
+> Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
+> standalone Bun server serving all 26 actions, and provider-configurable
+> adapters for the LLM/vision brain, web search, and text-to-speech. The
+> smoke test passes 32/32 checks against the stub agent (see
+> [Verify it works](#verify-it-works)). What still needs you: API keys in
+> `.env` for live agent replies (`LLM_API_KEY`), web lookups
+> (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
+> AI actions fail honestly with a message naming the missing key — nothing
+> is faked. A real-browser camera test (tracking gate, target lock) still
+> needs a device with a camera; the server-side checks below all pass.
 
 ## What it does
 
@@ -46,49 +46,60 @@ drive this app.
 
 ## Prerequisites
 
-- [Bun](https://bun.sh) 1.3.10 (or Node with an equivalent runner — see
-  HARNESS.md; the Spaces build used Bun)
+- [Bun](https://bun.sh) 1.3.10+
 - A modern browser with camera and microphone access
-- API keys for the four adapters the standalone server needs (see
-  `.env.example`): an LLM/vision API, a web-search API, a text-to-speech
-  API, and a database URL. None of these exist in this repo — you bring
-  your own. The voice and search providers are your choice; the app only
-  needs the contracts in [HARNESS.md](HARNESS.md).
+- API keys for live agent behavior (see `.env.example`): an LLM/vision API
+  (`LLM_API_KEY`), a web-search API (`SEARCH_API_KEY`), a text-to-speech
+  API (`TTS_API_KEY`). None of these live in this repo — you bring your own.
+  The providers are your choice; the app only needs the contracts in
+  [HARNESS.md](HARNESS.md). The database is a local SQLite file — no key
+  needed.
 
-## Quickstart (target — not yet working)
+## Quickstart
 
 ```sh
 git clone https://github.com/sombraglitch/interface-robot.git
 cd interface-robot
 bun install
-cp .env.example .env   # fill in the four keys
-bun run migrate        # replays drizzle/0001–0007 on an empty database
-bun run build          # builds the client bundle
-bun run start          # serves the client + the 26 server actions
+cp .env.example .env   # fill in keys for live agent behavior (optional for smoke tests)
+bun run build          # builds the client bundle -> client/dist/
+bun run start          # serves the client + the 26 server actions on :3000
 ```
 
-Then open the app in a browser, allow the camera, and ask it to look at
-something. The smoke test for a working setup is in
-[Phase 5 of the migration plan](#verify-it-works).
+Then open http://localhost:3000 in a browser, allow the camera, and ask it
+to look at something. Without keys, the canvas, dock, and history work
+fully; the AI actions answer with a clear missing-key error (or with
+clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 
 ## Verify it works
 
+```sh
+# Stub mode: all 26 actions over HTTP, no keys needed.
+IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
+```
+
 On a fresh clone with no Muse access:
 
-- [ ] `bun install` completes from `bun.lock` / `package.json` with no
+- [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [ ] `cp .env.example .env` + fill in the four keys (LLM, search, TTS,
-      database URL).
-- [ ] Migrations replay on an empty database; all 6 tables exist.
-- [ ] `bun run build` produces the client bundle; `bun run start` serves
+- [x] Migrations replay on an empty database; all 6 tables exist
+      (`bun run migrate`).
+- [x] `bun run build` produces the client bundle; `bun run start` serves
       the client + the 26 actions.
+- [x] Smoke test: 32/32 checks pass against the stub agent — dock
+      save/update/list/delete round-trips, canvas memory round-trip with
+      dock link, interface save/list/delete, all 9 AI actions return
+      schema-valid stub responses, history/capture round-trips, script
+      repair, honest missing-key errors, 404 for unknown actions, 400
+      for invalid args.
+- [ ] Live agent behavior with real keys (LLM, search, TTS) — needs your
+      keys in `.env`; not yet run end-to-end.
 - [ ] Smoke test in a browser: camera starts, tracking gate activates, the
-      agent locks a target, dock save/restore round-trips, a spoken reply
-      plays, a web-grounded answer renders with sources.
-- [ ] Any step above that needed a workaround is written down in
-      `TROUBLESHOOTING.md`.
+      agent locks a target, a spoken reply plays, a web-grounded answer
+      renders with sources — needs a device with a camera.
 
-**Do not claim "clone and run" until this checklist passes.**
+"Clone and run" for the full app means the last two boxes too. The
+server-side boxes are checked; the live boxes are yours.
 
 ## Repo layout
 
@@ -98,10 +109,12 @@ On a fresh clone with no Muse access:
 ├── HARNESS.md           # the harness seam contract + wiring a harness
 ├── API.md               # the 26-action reference (from the zod schemas)
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
-├── AGENTS.md            # workspace conventions (from the Space)
+├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
+├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
 ├── DATA-PLAN.md         # the functional/data spec (from the Space)
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
-├── server/              # actions + schema + privileged TTS contract
+├── server/              # actions + schema + seam + adapters + HTTP server
+├── scripts/             # field-props generator + smoke test
 ├── drizzle/             # migrations 0001–0007 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
@@ -122,8 +135,8 @@ On a fresh clone with no Muse access:
   the GitHub web UI if you want it in the repo.
 - **`node_modules/`, `dist/`, `.space-build*/`, `.harness/`, `audits/`** —
   build artifacts and history, not source. Rebuilt from `bun.lock`.
-- **`server/.generated/`** — build-generated by the Muse SDK; the
-  standalone build regenerates or drops it.
+- **`data/`** — the local SQLite file and blob store, created on first run.
+  Private local state, never committed.
 
 ## Docs for developers
 

@@ -5,21 +5,46 @@ Robot. The app does not care which harness drives it — it cares that the
 harness implements five functions with the contracts below. The app owns the
 prompts and the zod schemas; the harness owns the model call.
 
+## One codebase, two harnesses
+
+The Spaces version (running in Muse) and this standalone version share
+one codebase: the same client, the same 26 actions, the same prompts and
+schemas. The harness adapter is the **single point of difference**.
+
+- Standalone (this repo): `server/src/seam.ts` + the adapters in
+  `server/src/adapters/` — an OpenAI-compatible LLM adapter, a Brave
+  search adapter, an OpenAI-compatible TTS adapter, a local SQLite DB,
+  and a filesystem blob store.
+- Spaces: the same seam, with a Muse adapter — `ctx.inference.complete`,
+  `ctx.tool.web_search`, `ctx.db`, `ctx.blobs`, and the host `tts` CLI
+  behind the same five functions. See
+  `server/src/adapters/muse-reference.ts`, which documents exactly what
+  that adapter would delegate to (it cannot run outside Muse).
+
+That is what makes testing apples-to-apples: a behavior difference
+between the two versions is a harness difference, not an app difference.
+Verified in this repo by diffing the ported files against the Space
+tree — `server/src/actions.ts` differs in exactly two import lines,
+`client/src/App.tsx` in exactly the SDK-touching spots (see
+TROUBLESHOOTING.md).
+
 ## The seam: five functions
 
-The server code in `server/src/actions.ts` currently calls these through the
-Muse `ctx` object. The standalone server replaces `ctx` with a seam object
-providing the same five functions. Only the `ctx.*` call sites change; the
-prompts, schemas, and handler logic stay.
+The server code in `server/src/actions.ts` calls these through `ctx`
+(the same `Ctx` shape the Space actions were written against).
+Standalone, `server/src/ctx.ts` builds that `ctx` from the seam. Only
+the `ctx.*` call sites' backing changes; the prompts, schemas, and
+handler logic stay.
 
 ### 1. `inference.complete` — the agent's brain
 
 ```ts
 complete(
-  messages: string[],            // prompt lines, joined with "\n"
+  prompt: string,                // prompt lines, joined with "\n"
   opts: {
     schema: z.ZodType,           // structured-output schema (zod)
     images?: { dataBase64, mimeType, filename, caption }[],
+    system?: string,
     timeout_secs?: number,       // 60 for most passes
   },
 ): Promise<z.infer<typeof schema>>
@@ -27,7 +52,9 @@ complete(
 
 - **What it is:** an LLM/vision call that returns JSON matching the given
   zod schema, with optional image attachments (base64 JPEG/PNG, up to
-  4,000,000 chars each).
+  4,000,000 chars each). Structured output is requested as a JSON
+  object and enforced locally by the Zod parse, so the adapter works
+  with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
   `chatReply` — 9 of the 26 actions. This is the hardest replacement: the
@@ -37,13 +64,23 @@ complete(
 - **What the harness provides:** any image-capable model with structured
   output (JSON schema) support. The model must be able to take a base64
   image and return JSON that validates against the passed zod schema.
-- **Env:** `LLM_API_KEY`, `LLM_MODEL` (see `.env.example`).
+- **Standalone adapter:** `server/src/adapters/llm.ts`
+  (OpenAI-compatible chat completions; `LLM_BASE_URL` points it at any
+  compatible endpoint).
+- **Without a key:** the adapter throws a clear error naming
+  `LLM_API_KEY`. With `IR_STUB_AGENT=1` it returns deterministic,
+  "[stub]"-marked responses so the UI can be smoke-tested without keys
+  (`server/src/adapters/stub.ts`) — a shape test, never a live reply.
+- **Env:** `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (see `.env.example`).
 
 ### 2. `web_search` — real web search
 
 ```ts
 web_search(query: string, opts?: { timeout_secs?: number })
-  : Promise<{ content: { results: { title, url?, source?, snippet? }[] } }>
+  : Promise<{ content: { summary: string, vertical: string,
+      results: { title, url?, source?, snippet?, published_at?,
+                 last_updated_raw?, favicon_url?, rank, is_index_page }[],
+      sources: { title, url }[] } }>
 ```
 
 - **What it is:** query in, results with verbatim URLs out. The app copies
@@ -51,10 +88,13 @@ web_search(query: string, opts?: { timeout_secs?: number })
   result *indices*; URLs are attached server-side from the actual results.
 - **Used by:** `identifyItem`, `webSearch`, and the lookup second-pass in
   the ask/draw/place actions (when the frame can't hold the fact, the
-  action searches and re-runs the pass with the results).
+  action searches and re-runs the pass with the results). A failed search
+  degrades to an empty list — callers compose honestly from that.
 - **What the harness provides:** any search API. The app's contract is
   "query in, results with verbatim URLs out".
-- **Env:** `SEARCH_API_KEY`.
+- **Standalone adapter:** `server/src/adapters/search.ts` (Brave Search
+  API; `SEARCH_API_URL` can point it elsewhere).
+- **Env:** `SEARCH_API_KEY`, `SEARCH_PROVIDER`, `SEARCH_API_URL`.
 
 ### 3. `db` — Drizzle ORM
 
@@ -65,26 +105,31 @@ db: Drizzle instance over the 6 tables in server/src/schema.ts
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0007` replay as-is.
-- **Closest to today:** a local SQLite file via Drizzle + libsql (already a
-  dependency). Postgres also works — same tables, same migrations.
-- **Env:** `DATABASE_URL` (e.g. a file path for SQLite).
+  database. Migrations `drizzle/0001–0007` replay as-is
+  (`bun run migrate`, or automatically on server start).
+- **Standalone:** a local SQLite file via Drizzle + libsql
+  (`server/src/db.ts`). Postgres also works — same tables, same
+  migrations.
+- **Env:** `DATABASE_URL` (e.g. `file:./data/app.db`).
 
 ### 4. `blobs` — image storage
 
 ```ts
-blobs.put(key: string, bytes: Buffer, opts: { contentType: string }): Promise<void>
-blobs.get(key: string): Promise<Buffer>   // (or an equivalent read path)
+blobs.put(key: string, data: Buffer|string, opts?: { contentType }): Promise<void>
+blobs.getUrl(key: string): Promise<string>   // "./blobs/<key>", served by the server
+blobs.delete(key: string): Promise<void>
+blobs.head(key: string): Promise<BlobMetadata | null>
+blobs.list(prefix?: string): Promise<BlobMetadata[]>
 ```
 
 - **What it is:** keyed storage for crops, scene frames, and capture
   images. Only the key (`image_blob_key`) is stored in SQL.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `saveCapture`.
-- **What the harness provides:** a local filesystem directory (e.g.
-  `./data/blobs/<key>`) or S3-compatible storage, behind the same
-  put/get-by-key interface. Seed optionally from the Space's `blobs/`
-  export if the owner wants stored images carried over.
-- **Env:** `BLOB_DIR` (filesystem) or the S3 credentials.
+- **Standalone:** a local filesystem directory
+  (`server/src/blobs.ts`, `./data/blobs/<key>`), served at
+  `GET /blobs/*`. S3-compatible storage can replace it behind the same
+  put/get-by-key interface.
+- **Env:** `BLOB_DIR`.
 
 ### 5. `speak` — text to speech
 
@@ -98,36 +143,59 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
   (browser Web Speech API).
 - **What the harness provides:** any TTS API in a chosen voice. The voice
   choice is the owner's later call; any provider works as long as it
-  returns audio the client can play.
-- **Env:** `TTS_API_KEY`, `TTS_VOICE`.
+  returns audio the client can play. There is no stub audio — a spoken
+  reply either plays real audio or fails honestly.
+- **Standalone adapter:** `server/src/adapters/tts.ts`
+  (OpenAI-compatible `/audio/speech`).
+- **Env:** `TTS_API_KEY`, `TTS_BASE_URL`, `TTS_MODEL`, `TTS_VOICE`.
 
 ## The RPC layer (the other half of the seam)
 
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** (Express, Bun, or any small server) exposing the 26
-  actions at the same paths/shapes as `POST ./actions` — same action names,
-  same request/response zod schemas. The client is typed against them and
-  must not change. See [API.md](API.md).
-- **Static client build** — replace `client/build.mjs`'s SDK delegate
-  (`buildClient()` from `@hatch/space-sdk/build`) with a plain Vite/Bun
-  client build producing `client/dist/index.html` and its assets.
-- **Cache invalidation** — `ctx.invalidateQueries` becomes ordinary
-  client-side React Query invalidation after the RPC layer is replaced.
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 26 actions
+  at `POST /actions` with the same names and zod request/response
+  schemas, serves the built client at `/`, and blob files at
+  `GET /blobs/*`. See [API.md](API.md) for the action reference.
+- **Static client build** — `client/build.mjs` runs a plain Bun build
+  over `client/index.html` into `client/dist/` (plus the field-props
+  generator, `scripts/generate-field-props.ts`, which replaces the SDK's
+  `actionFields` macro — same output, no SDK).
+- **Cache invalidation** — `ctx.invalidateQueries` is a server-side no-op
+  standalone; the client invalidates its own queries explicitly after
+  every mutation (see `client/src/App.tsx`).
 
 ## Wiring a harness (OpenCode first)
 
-1. Implement the five functions above against your harness's own model and
-   services. OpenCode owns the model call; the app owns the prompts and the
-   JSON schemas.
-2. Serve the 26 actions over HTTP with the same names and schemas.
-3. Build the client with the plain build and serve `client/dist/`.
-4. Run the smoke test in [README.md](README.md#verify-it-works).
+OpenCode is the first plug into the seam — the app does not depend on
+it. Any harness speaking the seam works. To connect OpenCode:
 
-Reference adapter (not yet written): a **Muse adapter** that keeps today's
-behavior, for side-by-side comparison while the standalone adapter is built.
-The standalone adapter is what OpenCode plugs into.
+1. Clone the repo and start the app (`bun install && bun run build &&
+   bun run start`) — OpenCode works on the local checkout.
+2. `opencode.jsonc` at the repo root gives OpenCode the project setup:
+   a default model, least-privilege shell permissions (ask by default,
+   allow only the project's `bun`/`curl` commands, deny `git push`,
+   `rm`, `sudo`), and a `robot-driver` agent that knows how to drive
+   the running app. No keys live in the repo config — each developer
+   connects their own provider (`/connect` or `OPENCODE_API_KEY` /
+   `ANTHROPIC_API_KEY`).
+3. `AGENTS.md` at the repo root is picked up automatically and tells the
+   agent how to build, run, test, and drive the app.
+4. Drive the running app over HTTP: `POST /actions` with JSON
+   `{action, args}` (see [API.md](API.md)), e.g.
+   `curl -s localhost:3000/actions -H 'content-type: application/json' \
+     -d '{"action":"listDockWindows","args":{"limit":60}}'`.
+   Slots, dock windows, and targeting config are JSON the harness reads
+   and writes through those actions (or directly in the SQLite DB).
+5. Verify with the smoke test: `IR_STUB_AGENT=1 bun
+   ./scripts/smoke-test.ts http://localhost:3000` (see
+   [README.md](README.md#verify-it-works)).
+
+A typed MCP wrapper around `POST /actions` is a later step, not built
+yet — the `mcp.servers` block in `opencode.jsonc` is commented out
+until `mcp-server.ts` exists. The curl path works today with no app
+change.
 
 ## What a harness must NOT change
 

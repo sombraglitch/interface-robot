@@ -125,9 +125,9 @@
 //    silently; ask first before turning the camera on from off,
 //    and before building anything unasked.
 
-import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
+import { defineAction, z, type ActionsModule, type Ctx } from "./sdk-shim";
 import { desc, eq, lt } from "drizzle-orm";
-import { privileged } from "@space/privileged";
+import { privileged } from "./privileged";
 import { parse as acornParse } from "acorn";
 import * as schema from "./schema";
 

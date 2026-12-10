@@ -1,0 +1,1466 @@
+// GENERATED — do not edit by hand. Run `bun run build:client`
+// (or `bun ./scripts/generate-field-props.ts`) to regenerate.
+// Input attributes for each action's request fields, read from the
+// same Zod schemas the server enforces.
+
+export const FIELDS = {
+  "speakReply": {
+    "text": {
+      "name": "text",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 1500
+    }
+  },
+  "chatReply": {
+    "message": {
+      "name": "message",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 1000
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    }
+  },
+  "askAboutRegion": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "question": {
+      "name": "question",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 500
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    },
+    "facing": {
+      "name": "facing"
+    }
+  },
+  "askAboutScene": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "question": {
+      "name": "question",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 500
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    },
+    "facing": {
+      "name": "facing"
+    }
+  },
+  "analyzeFrame": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "facing": {
+      "name": "facing"
+    },
+    "tracks": {
+      "id": {
+        "name": "id",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "num": {
+        "name": "num",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      }
+    },
+    "worldObjects": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "kind": {
+        "name": "kind"
+      },
+      "color": {
+        "name": "color"
+      },
+      "gx": {
+        "name": "gx",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gy": {
+        "name": "gy",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gz": {
+        "name": "gz",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1.5
+      },
+      "label": {
+        "name": "label",
+        "maxLength": 40
+      }
+    },
+    "gridState": {
+      "name": "gridState"
+    },
+    "cameraState": {
+      "feed": {
+        "name": "feed"
+      },
+      "feedHidden": {
+        "name": "feedHidden"
+      },
+      "torchOn": {
+        "name": "torchOn"
+      },
+      "torchSupported": {
+        "name": "torchSupported"
+      }
+    },
+    "targeting": {
+      "active": {
+        "name": "active"
+      },
+      "targets": {
+        "key": {
+          "name": "key",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "title": {
+          "name": "title",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "detail": {
+          "name": "detail",
+          "maxLength": 160
+        },
+        "color": {
+          "name": "color"
+        },
+        "trackId": {
+          "name": "trackId",
+          "type": "number",
+          "step": 1
+        }
+      }
+    },
+    "trackingOn": {
+      "name": "trackingOn"
+    }
+  },
+  "identifyItem": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    }
+  },
+  "drawFrame": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "tracks": {
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "id": {
+        "name": "id",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "num": {
+        "name": "num",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "annotations": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "shape": {
+        "name": "shape"
+      },
+      "color": {
+        "name": "color"
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "note": {
+        "name": "note",
+        "maxLength": 200
+      },
+      "anchorTrackIds": {
+        "name": "anchorTrackIds",
+        "type": "number",
+        "step": 1
+      },
+      "bodyPart": {
+        "name": "bodyPart"
+      },
+      "bodyIndex": {
+        "name": "bodyIndex",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 3
+      },
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      }
+    },
+    "slots": {
+      "html": {
+        "name": "html",
+        "maxLength": 24000
+      },
+      "css": {
+        "name": "css",
+        "maxLength": 16000
+      },
+      "js": {
+        "name": "js",
+        "maxLength": 24000
+      }
+    },
+    "focusTrackId": {
+      "name": "focusTrackId",
+      "type": "number",
+      "step": 1
+    },
+    "instruction": {
+      "name": "instruction",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "bodyParts": {
+      "face": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        }
+      },
+      "hands": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "fingertips": {
+          "x": {
+            "name": "x",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          },
+          "y": {
+            "name": "y",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "pinching": {
+          "name": "pinching"
+        }
+      }
+    },
+    "facing": {
+      "name": "facing"
+    },
+    "memory": {
+      "name": "memory",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "worldObjects": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "kind": {
+        "name": "kind"
+      },
+      "color": {
+        "name": "color"
+      },
+      "gx": {
+        "name": "gx",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gy": {
+        "name": "gy",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gz": {
+        "name": "gz",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1.5
+      },
+      "label": {
+        "name": "label",
+        "maxLength": 40
+      }
+    },
+    "gridState": {
+      "name": "gridState"
+    },
+    "cameraState": {
+      "feed": {
+        "name": "feed"
+      },
+      "feedHidden": {
+        "name": "feedHidden"
+      },
+      "torchOn": {
+        "name": "torchOn"
+      },
+      "torchSupported": {
+        "name": "torchSupported"
+      }
+    },
+    "targeting": {
+      "active": {
+        "name": "active"
+      },
+      "targets": {
+        "key": {
+          "name": "key",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "title": {
+          "name": "title",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "detail": {
+          "name": "detail",
+          "maxLength": 160
+        },
+        "color": {
+          "name": "color"
+        },
+        "trackId": {
+          "name": "trackId",
+          "type": "number",
+          "step": 1
+        }
+      }
+    },
+    "trackingOn": {
+      "name": "trackingOn"
+    },
+    "stage": {
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      }
+    }
+  },
+  "placeOverlay": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "tracks": {
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "id": {
+        "name": "id",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "num": {
+        "name": "num",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "annotations": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "shape": {
+        "name": "shape"
+      },
+      "color": {
+        "name": "color"
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "note": {
+        "name": "note",
+        "maxLength": 200
+      },
+      "anchorTrackIds": {
+        "name": "anchorTrackIds",
+        "type": "number",
+        "step": 1
+      },
+      "bodyPart": {
+        "name": "bodyPart"
+      },
+      "bodyIndex": {
+        "name": "bodyIndex",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 3
+      },
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      }
+    },
+    "slots": {
+      "html": {
+        "name": "html",
+        "maxLength": 24000
+      },
+      "css": {
+        "name": "css",
+        "maxLength": 16000
+      },
+      "js": {
+        "name": "js",
+        "maxLength": 24000
+      }
+    },
+    "focusTrackId": {
+      "name": "focusTrackId",
+      "type": "number",
+      "step": 1
+    },
+    "bodyParts": {
+      "face": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        }
+      },
+      "hands": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "fingertips": {
+          "x": {
+            "name": "x",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          },
+          "y": {
+            "name": "y",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "pinching": {
+          "name": "pinching"
+        }
+      }
+    },
+    "facing": {
+      "name": "facing"
+    },
+    "memory": {
+      "name": "memory",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "worldObjects": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "kind": {
+        "name": "kind"
+      },
+      "color": {
+        "name": "color"
+      },
+      "gx": {
+        "name": "gx",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gy": {
+        "name": "gy",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gz": {
+        "name": "gz",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1.5
+      },
+      "label": {
+        "name": "label",
+        "maxLength": 40
+      }
+    },
+    "gridState": {
+      "name": "gridState"
+    },
+    "cameraState": {
+      "feed": {
+        "name": "feed"
+      },
+      "feedHidden": {
+        "name": "feedHidden"
+      },
+      "torchOn": {
+        "name": "torchOn"
+      },
+      "torchSupported": {
+        "name": "torchSupported"
+      }
+    },
+    "targeting": {
+      "active": {
+        "name": "active"
+      },
+      "targets": {
+        "key": {
+          "name": "key",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "title": {
+          "name": "title",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "detail": {
+          "name": "detail",
+          "maxLength": 160
+        },
+        "color": {
+          "name": "color"
+        },
+        "trackId": {
+          "name": "trackId",
+          "type": "number",
+          "step": 1
+        }
+      }
+    },
+    "trackingOn": {
+      "name": "trackingOn"
+    },
+    "stage": {
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      }
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    },
+    "instruction": {
+      "name": "instruction",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 300
+    },
+    "followUp": {
+      "name": "followUp"
+    },
+    "chainStep": {
+      "name": "chainStep",
+      "type": "number",
+      "step": 1,
+      "min": 2,
+      "max": 8
+    },
+    "chainTotal": {
+      "name": "chainTotal",
+      "type": "number",
+      "step": 1,
+      "min": 2,
+      "max": 8
+    },
+    "chainOriginal": {
+      "name": "chainOriginal",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "webSearch": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "tracks": {
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "id": {
+        "name": "id",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "num": {
+        "name": "num",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 40
+      }
+    },
+    "annotations": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "shape": {
+        "name": "shape"
+      },
+      "color": {
+        "name": "color"
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 60
+      },
+      "note": {
+        "name": "note",
+        "maxLength": 200
+      },
+      "anchorTrackIds": {
+        "name": "anchorTrackIds",
+        "type": "number",
+        "step": 1
+      },
+      "bodyPart": {
+        "name": "bodyPart"
+      },
+      "bodyIndex": {
+        "name": "bodyIndex",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 3
+      },
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": -600,
+        "max": 1600
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": -1600,
+        "max": 1600
+      }
+    },
+    "slots": {
+      "html": {
+        "name": "html",
+        "maxLength": 24000
+      },
+      "css": {
+        "name": "css",
+        "maxLength": 16000
+      },
+      "js": {
+        "name": "js",
+        "maxLength": 24000
+      }
+    },
+    "focusTrackId": {
+      "name": "focusTrackId",
+      "type": "number",
+      "step": 1
+    },
+    "bodyParts": {
+      "face": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        }
+      },
+      "hands": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "fingertips": {
+          "x": {
+            "name": "x",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          },
+          "y": {
+            "name": "y",
+            "type": "number",
+            "step": "any",
+            "min": 0,
+            "max": 1000
+          }
+        },
+        "pinching": {
+          "name": "pinching"
+        }
+      }
+    },
+    "facing": {
+      "name": "facing"
+    },
+    "worldObjects": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "kind": {
+        "name": "kind"
+      },
+      "color": {
+        "name": "color"
+      },
+      "gx": {
+        "name": "gx",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gy": {
+        "name": "gy",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gz": {
+        "name": "gz",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1.5
+      },
+      "label": {
+        "name": "label",
+        "maxLength": 40
+      }
+    },
+    "gridState": {
+      "name": "gridState"
+    },
+    "stage": {
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 10000
+      }
+    },
+    "query": {
+      "name": "query",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 300
+    }
+  },
+  "listHistory": {
+    "limit": {
+      "name": "limit",
+      "type": "number",
+      "step": 1,
+      "min": 1,
+      "max": 100
+    }
+  },
+  "deleteHistoryEntry": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    }
+  },
+  "saveCapture": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    }
+  },
+  "listCaptures": {
+    "limit": {
+      "name": "limit",
+      "type": "number",
+      "step": 1,
+      "min": 1,
+      "max": 100
+    }
+  },
+  "deleteCapture": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    }
+  },
+  "saveInterface": {
+    "name": {
+      "name": "name",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 60
+    },
+    "elementsJson": {
+      "name": "elementsJson",
+      "minLength": 2,
+      "required": true,
+      "maxLength": 200000
+    }
+  },
+  "listInterfaces": {
+    "limit": {
+      "name": "limit",
+      "type": "number",
+      "step": 1,
+      "min": 1,
+      "max": 100
+    }
+  },
+  "deleteInterface": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    }
+  },
+  "getCanvasMemory": {},
+  "saveCanvasMemory": {
+    "slots": {
+      "html": {
+        "name": "html",
+        "maxLength": 24000
+      },
+      "css": {
+        "name": "css",
+        "maxLength": 16000
+      },
+      "js": {
+        "name": "js",
+        "maxLength": 24000
+      }
+    },
+    "summary": {
+      "name": "summary",
+      "minLength": 1,
+      "maxLength": 400
+    },
+    "dockWindowId": {
+      "name": "dockWindowId",
+      "type": "number",
+      "step": 1,
+      "min": 1
+    }
+  },
+  "clearCanvasMemory": {},
+  "repairSavedScripts": {},
+  "saveDockWindow": {
+    "name": {
+      "name": "name",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "slotsJson": {
+      "name": "slotsJson",
+      "minLength": 2,
+      "required": true,
+      "maxLength": 80000
+    },
+    "thumbGlyph": {
+      "name": "thumbGlyph",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 8
+    },
+    "thumbColor": {
+      "name": "thumbColor"
+    },
+    "thumbAnim": {
+      "name": "thumbAnim"
+    }
+  },
+  "listDockWindows": {
+    "limit": {
+      "name": "limit",
+      "type": "number",
+      "step": 1,
+      "min": 1,
+      "max": 100
+    }
+  },
+  "deleteDockWindow": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    }
+  },
+  "updateDockWindowThumb": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    },
+    "thumbGlyph": {
+      "name": "thumbGlyph",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 8
+    },
+    "thumbColor": {
+      "name": "thumbColor"
+    },
+    "thumbAnim": {
+      "name": "thumbAnim"
+    }
+  },
+  "updateDockWindow": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    },
+    "name": {
+      "name": "name",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "slotsJson": {
+      "name": "slotsJson",
+      "minLength": 2,
+      "required": true,
+      "maxLength": 80000
+    },
+    "thumbGlyph": {
+      "name": "thumbGlyph",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 8
+    },
+    "thumbColor": {
+      "name": "thumbColor"
+    },
+    "thumbAnim": {
+      "name": "thumbAnim"
+    }
+  }
+};
