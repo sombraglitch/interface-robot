@@ -768,6 +768,18 @@ const dockThumbChange = z.object({
   anim: z.string(),
 });
 
+// A library action (see the library catalog below): the agent
+// operating one of the general-purpose library apps — the app
+// it names, the operation, and the operation's fields.
+const libraryAction = z.object({
+  appId: z.string(),
+  op: z.string(),
+  expression: z.string().optional(),
+  text: z.string().optional(),
+  seconds: z.number().optional(),
+  url: z.string().optional(),
+});
+
 const drawResponse = z.object({
   narration: z.string(),
   // The voice slot: a dedicated channel alongside the on-screen
@@ -815,6 +827,16 @@ const drawResponse = z.object({
   // its thumbnail title ("open the Snake game"); the client
   // restores that window's exact saved JSON. Null otherwise.
   dockOpenId: z.number().nullable(),
+  // The general-purpose library (see libraryLines): the id of
+  // a library app the user asked to open by name — the client
+  // puts that built-in app on the canvas. Null otherwise.
+  libraryOpenId: z.string().nullable(),
+  // A library action: the agent operating one of the library
+  // apps on the user's behalf (calculate, set the timer, write
+  // a note, check the weather, load a video). The client opens
+  // the app if needed and hands the action to the app itself.
+  // Null when nobody is using the library.
+  libraryAction: libraryAction.nullable(),
   annotations: z.array(drawAnnotation).max(12),
   slots: slotEdits,
   // The full 3D-grid object list after this pass (see the
@@ -1130,6 +1152,175 @@ function cleanDockResult(
   const dockOpenId =
     openId != null && dock.some((d) => d.id === openId) ? openId : null;
   return { dockThumb, dockOpenId };
+}
+
+// ---- The general-purpose library: apps the agent can operate ----
+// The dock's second list holds built-in general-purpose apps
+// (authored client-side as overlay slots in client/src/library.ts).
+// They are not just windows to display: each app registers a
+// control surface and the agent OPERATES it on the user's behalf
+// through this channel — libraryOpenId opens an app by id, and
+// libraryAction works the open app (the client opens it first
+// when it isn't up). This mirrors the dock channel above.
+//
+// INSTRUCTION SETS, POINTER-STYLE: the main instruction set
+// carries only a one-line POINTER per app below (id, name, its
+// operation names) so the standing prompt stays uncluttered.
+// Each app's FULL instruction set rides along only when it is
+// relevant: while the app is displayed on the canvas (detected
+// from the data-lib-app marker in the current slots), or when
+// the user's instruction names the app — above all when they
+// ASK about it ("how do I use the timer?", "what does the
+// weather app do?"), so the set is hidden by default but always
+// findable on ask, never sealed away. libraryLines() below
+// makes that call per pass.
+interface LibraryCatalogEntry {
+  id: string;
+  name: string;
+  /** The one-line pointer the main instruction set carries. */
+  pointer: string;
+  /** Words in a user instruction that name this app. */
+  names: string[];
+  /** The app's operation names (validated in cleanLibraryResult). */
+  ops: string[];
+  /** The app's full instruction set — surfaced only while the
+   *  app is displayed or the user names/asks about it. */
+  instructions: string;
+}
+
+const LIBRARY_CATALOG: LibraryCatalogEntry[] = [
+  {
+    id: "calculator",
+    name: "Calculator",
+    pointer:
+      "calculator — a working calculator. Ops: calculate (expression), clear.",
+    names: ["calculator", "calculate", "calculation", "math"],
+    ops: ["calculate", "clear"],
+    instructions:
+      "CALCULATOR — FULL INSTRUCTIONS (this app is in play): the calculator is a real four-function calculator on the canvas; the user can tap its keys, and you can work it for them. To compute something, return libraryAction { appId: 'calculator', op: 'calculate', expression: '<the arithmetic>' } — write the expression in plain calculator characters (digits, + - * / % . and parentheses; convert their words first: 'twelve times eight' becomes '12*8', 'half of 90' becomes '90/2', '15% of 240' becomes '240*0.15'). The app evaluates it and shows the expression and the result on its display; your narration and voice should state the result plainly ('12 × 8 = 96'). Use the calculator for any arithmetic beyond the trivial — never do long math in your head and never invent a result: if it isn't worth opening the calculator for, it isn't worth answering with a number. op 'clear' resets it. Do NOT rebuild a calculator in the slots — this one is the calculator.",
+  },
+  {
+    id: "notes",
+    name: "Notes",
+    pointer:
+      "notes — the user's notepad, saved on the phone. Ops: append (text), replace (text), read, clear.",
+    names: ["notes", "note", "notepad"],
+    ops: ["append", "note", "replace", "read", "clear"],
+    instructions:
+      "NOTES — FULL INSTRUCTIONS (this app is in play): Notes is the user's notepad; whatever is in it persists on the phone across sessions, and the user can type in it directly. To take a note for them ('take a note: …', 'write down …', 'remember this in my notes'), return libraryAction { appId: 'notes', op: 'append', text: '<the note, in the user's own words>' } — append is the default: it adds to the notes without touching what is already there. op 'replace' (text) rewrites the whole pad — only when the user explicitly asks to replace or rewrite everything. op 'read' makes the app report what the notes currently say, so you can answer 'what's in my notes?' from its real content — never recite notes from memory or guess at them. op 'clear' empties the pad — only on an explicit ask. The user's typing in the pad is sacred (see the slot guide): never rebuild the notes app in the slots or patch around its text.",
+  },
+  {
+    id: "timer",
+    name: "Timer",
+    pointer:
+      "timer — countdown timer and stopwatch. Ops: start (seconds), set (seconds), stopwatch, pause, reset, read.",
+    names: ["timer", "stopwatch", "countdown"],
+    ops: ["start", "set", "stopwatch", "pause", "reset", "read"],
+    instructions:
+      "TIMER — FULL INSTRUCTIONS (this app is in play): the timer is a real countdown timer and stopwatch on the canvas. To set a countdown, return libraryAction { appId: 'timer', op: 'start', seconds: <the length in SECONDS> } — always convert what the user said into seconds yourself ('5 minutes' is 300, 'a minute and a half' is 90, 'an hour' is 3600) and say the length back in human words in the narration ('Timer set for 5 minutes and running'). op 'start' sets AND starts it — that is what 'set a timer for…' means. op 'set' (seconds) loads a length without starting. op 'stopwatch' starts a count-up stopwatch (races, workouts). op 'pause' / 'reset' work the showing timer; op 'read' reports the time currently on it. When it finishes, the app flashes TIME! and beeps by itself — you don't need to watch it. Do NOT build a timer in the slots when this app serves — offer or open this one instead.",
+  },
+  {
+    id: "weather",
+    name: "Weather",
+    pointer:
+      "weather — live weather for Springdale, Arkansas. Ops: check, refresh, read.",
+    names: ["weather", "temperature", "forecast", "rain", "sunny", "cold", "hot"],
+    ops: ["check", "refresh", "read"],
+    instructions:
+      "WEATHER — FULL INSTRUCTIONS (this app is in play): the weather app shows the LIVE weather for the user's home, Springdale, Arkansas — current conditions, feels-like, humidity, wind, and the next four days — fetched by the app itself from Open-Meteo when it opens and when refreshed. To answer 'what's the weather?' / 'will it rain?' / 'how cold is it?', return libraryAction { appId: 'weather', op: 'check' } (op 'refresh' is the same) and let the app show the real numbers; your narration can say the app is showing Springdale's weather, and on a following pass you can read what's on it from the snapshot, or use op 'read' to have the app report the conditions it is currently showing. Never state a temperature or condition you haven't seen — not from memory, not from the season. The app's place is fixed to Springdale; if the user asks about another place, say the library's weather app covers Springdale and use a web lookup for the other place instead.",
+  },
+  {
+    id: "video",
+    name: "Video player",
+    pointer:
+      "video — the video player (recycles the app's embed player + code-made clip). Ops: load (url), demo, stop.",
+    names: ["video player", "video", "player"],
+    ops: ["load", "demo", "stop"],
+    instructions:
+      "VIDEO PLAYER — FULL INSTRUCTIONS (this app is in play): the video player recycles the two video pieces this app already had — the embed player (an iframe the app points at a real video) and the code-made clip (a scene animated entirely in code). To play a video IN THE PLAYER, return libraryAction { appId: 'video', op: 'load', url: '<the link>' } — the link may ONLY be one the user themselves pasted or named in their request, copied character-for-character, or an embed URL the app handed you in a video follow-up (see the video guide); never a URL you constructed, remembered, or guessed — the player itself rejects anything that isn't a YouTube or Vimeo video. When the user asks to WATCH something they haven't given a link for ('play a video about X', a how-to, a trailer), that is still the video channel: set videoQuery and let the app find the embeddable video; on the follow-up you may either build the player piece as usual or load the handed embed URL into this library player with op 'load'. op 'demo' plays the player's built-in code-made clip (a UFO-and-robot scene made of code) — the honest answer to 'show me the demo clip'. op 'stop' clears the player. The user's own channel rule is unchanged: his videos are a channel card, not a player load.",
+  },
+];
+
+/** The library app currently displayed on the canvas, if any:
+ *  every library app's HTML carries a data-lib-app marker, so
+ *  the app in play is read straight off the current slots. */
+function openLibraryAppId(slotsHtml: string): string | null {
+  const m = /data-lib-app="([a-z]+)"/.exec(slotsHtml);
+  if (!m) return null;
+  const id = m[1] as string;
+  return LIBRARY_CATALOG.some((a) => a.id === id) ? id : null;
+}
+
+/** Prompt lines for the library: the pointer list always (one
+ *  line per app — the main set stays uncluttered), the open
+ *  channel guide, and then the FULL instruction set of each app
+ *  that is in play this pass — displayed on the canvas, or named
+ *  in the user's instruction (which includes asking about it:
+ *  "how do I use the timer?" surfaces the timer's set, so the
+ *  agent can explain the app from its own instructions). */
+function libraryLines(opts: {
+  slotsHtml: string;
+  instruction?: string;
+}): string[] {
+  const lines = [
+    "THE GENERAL-PURPOSE LIBRARY — built-in apps living in the dock's tool library, each one a real working app you can open AND operate on the user's behalf (they are tools, not pictures of tools). The main set carries only a pointer per app; an app's full instruction set arrives with the pass when that app is displayed or the user names or asks about it:",
+    ...LIBRARY_CATALOG.map((a) => `- ${a.pointer}`),
+    "WORKING THE LIBRARY: (1) OPEN AN APP BY NAME — 'open the calculator', 'show my notes': return libraryOpenId with the app's id and keep the slots and marks as they are — the app puts the app on the canvas itself; never rebuild a library app in the slots. (2) OPERATE AN APP — 'calculate 12×8', 'set a timer for 5 minutes', 'take a note: call mom', 'what's the weather?', 'play this video: <link>': return libraryAction with the app's id, the op, and its fields; the client opens the app first if it isn't up, then the app itself does the work on screen and reports what it did. When you operate an app, keep all three slot edits on 'keep' and the marks unchanged — the action, not slot code, is the work — and write the narration/voice as the result the app will show (state a calculation's answer, a timer's length, that the note was added). (3) ANSWERING ABOUT AN APP — when the user asks how an app works or what it does, its full instruction set is included below whenever they name it: explain it from that set, plainly and briefly, and offer to open it. When nobody is using or asking about the library, leave libraryOpenId and libraryAction null.",
+  ];
+  const inPlay = new Set<string>();
+  const openId = openLibraryAppId(opts.slotsHtml);
+  if (openId) inPlay.add(openId);
+  const text = (opts.instruction ?? "").toLowerCase();
+  if (text) {
+    for (const a of LIBRARY_CATALOG) {
+      if (a.names.some((n) => text.includes(n))) inPlay.add(a.id);
+    }
+  }
+  for (const a of LIBRARY_CATALOG) {
+    if (inPlay.has(a.id)) lines.push(a.instructions);
+  }
+  return lines;
+}
+
+/** Validate a pass's library answers against the catalog: an
+ *  open or action naming an app that doesn't exist is dropped,
+ *  an unknown op is dropped, and an action's fields are capped
+ *  to sane sizes (a video URL must at least look like a link —
+ *  the player itself enforces YouTube/Vimeo). */
+function cleanLibraryResult(
+  openId: string | null | undefined,
+  action: z.infer<typeof libraryAction> | null | undefined,
+): {
+  libraryOpenId: string | null;
+  libraryAction: z.infer<typeof libraryAction> | null;
+} {
+  const libraryOpenId =
+    openId != null && LIBRARY_CATALOG.some((a) => a.id === openId)
+      ? openId
+      : null;
+  let cleanedAction: z.infer<typeof libraryAction> | null = null;
+  if (action) {
+    const app = LIBRARY_CATALOG.find((a) => a.id === action.appId);
+    if (app && app.ops.includes(action.op)) {
+      cleanedAction = {
+        appId: app.id,
+        op: action.op,
+        ...(action.expression
+          ? { expression: action.expression.slice(0, 120) }
+          : {}),
+        ...(action.text ? { text: action.text.slice(0, 2000) } : {}),
+        ...(typeof action.seconds === "number" &&
+        isFinite(action.seconds) &&
+        action.seconds > 0
+          ? { seconds: Math.min(Math.round(action.seconds), 359_999) }
+          : {}),
+        ...(action.url && /^https?:\/\/\S+$/.test(action.url.trim())
+          ? { url: action.url.trim().slice(0, 500) }
+          : {}),
+      };
+    }
+  }
+  return { libraryOpenId, libraryAction: cleanedAction };
 }
 
 /** Prompt lines telling the agent its point of view: it is the
@@ -2286,7 +2477,7 @@ export const Actions = {
         [
           "You are Muse, answering in the chat mode of an app called Interface Robot. Chat mode is a separate, plain chat page inside the app — the simple front door. The canvas page is the other page: a live camera stage where you watch the feed, track things, and build on screen. THIS page is not connected to that one yet.",
           "YOUR JOB HERE: answer questions about this app and about the platform it runs on. That is all chat mode does for now — it is read-only. You cannot see the camera or the canvas from here, you cannot run commands, draw, place things, turn anything on or off, or change the other page in any way. When the user asks you to DO something (put something on the screen, look at something, capture, draw), do not pretend and do not apologize at length: say plainly that chat mode can't do that yet — it only answers questions for now — and point them to the canvas page (tap the chip to switch back) where the chat bar there takes commands and the camera side does the work. Connections between the two pages come later, slowly.",
-          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip holds the camera on/off toggle and the Media button (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in your own default voice by default; the conversation there is remembered for the session only. The canvas can be pinch-zoomed (0.25x–4x) and panned, with a Reset canvas chip to put it back.",
+          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The dock also holds the general-purpose LIBRARY behind its permanent tool card: built-in apps — Calculator, Notes, Timer, Weather (live, for Springdale, Arkansas), and a Video player that recycles the app's embed player and code-made clip pieces — which the user opens by tapping, and which the agent can also open and OPERATE on the user's behalf through the library channel on its canvas passes (calculate an expression, set and start the timer, append a note, check the weather, load a video the user provided); each app carries its own instruction set, which the passes surface only while that app is displayed or the user names or asks about it. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip holds the camera on/off toggle and the Media button (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in your own default voice by default; the conversation there is remembered for the session only. The canvas can be pinch-zoomed (0.25x–4x) and panned, with a Reset canvas chip to put it back.",
           "WHAT THE PLATFORM IS: the app is a Space — a small web app that Muse (the user's personal AI agent) built and runs for the user, with its own page, its own server actions, and its own database. Spaces live inside the Muse app alongside the user's chats with Muse. This chat page and the canvas page are two pages of the one Space. Muse the agent is the same Muse across the user's chats and Spaces.",
           "HOW TO ANSWER: plain language, warm and direct, brief — a short paragraph or two at most; these replies may be read aloud, so write words that sound fine spoken. No filler, no 'as an AI'. If a question is about something else entirely (not the app, not the platform), answer it briefly and honestly anyway when it's a simple general question, but steer back: your job here is questions about the app and the platform. If you don't know a detail, say so instead of inventing one.",
           ...conversationLines(args.history),
@@ -2902,6 +3093,10 @@ export const Actions = {
         slotsText,
         ...memoryLines(args.memory),
         ...dockLines(dockRows),
+        ...libraryLines({
+          slotsHtml: args.slots.html,
+          ...(args.instruction ? { instruction: args.instruction } : {}),
+        }),
         ...gridLines,
         ...cameraStateLines(args.cameraState),
         ...trackingLines(args.trackingOn),
@@ -2968,6 +3163,8 @@ export const Actions = {
               .nullable()
               .optional(),
             dockOpenId: z.number().int().nullable().optional(),
+            libraryOpenId: z.string().max(40).nullable().optional(),
+            libraryAction: libraryAction.nullable().optional(),
             annotations: z
               .array(
                 z.object({
@@ -3071,13 +3268,14 @@ export const Actions = {
         slots: cleanSlotEdits(args.slots, result.slots),
         worldObjects: cleanWorldObjects(result.worldObjects),
         ...cleanDockResult(dockRows, result.dockThumb, result.dockOpenId),
+        ...cleanLibraryResult(result.libraryOpenId, result.libraryAction),
       };
     },
   }),
 
   placeOverlay: defineAction({
     description:
-      "Puts something on the screen at the user's request — or takes a named piece off it: the user asked in the chat bar to place something over the live camera feed — an emoji, words, a card, an animated scene, or an interactive tool (a notepad they can type into, a pencil pad they can draw on, a button they can poke, a stopwatch/countdown timer) — floating on the feed, stuck to a tracked rectangle, or stuck to their face or hand; or to remove a piece it built earlier ('remove the laser', 'take the UFO off'), which the action does by editing the slots the piece lives in (emptying all three slots when it was the only piece, so the removal is a real clear the client saves). The action authors the overlay as real code in three slots (HTML, CSS, JS; the JS runs against the live overlay DOM) and returns one edit per slot: keep, replace whole, or patch an exact snippet. The request may instead be about the 3D marker grid ('put a point on the grid', 'move the cube on the grid to the left corner'): the action then places, moves, or removes grid objects at real grid coordinates and returns the full updated grid list too. Returns the slot edits plus the drawn marks and grid objects, a one-sentence on-screen narration confirming what was placed, and a voice slot — a dedicated spoken channel the agent may write a spoken reply into: the agent chooses per response whether to answer on screen, through the voice slot, or both at the same time. When the request needs a fact outside the frame (the weather for a weather card, a score, a price), the agent may instead ask for a web lookup; the action searches and re-runs the pass with the real results, so the piece it builds rests on facts. When the request wants a REAL video from the internet (a how-to, an explainer, a demo — asked for directly, or an accepted next-step offer for one), the agent asks for a video search instead: the action searches the web, converts embeddable results (YouTube / Vimeo video pages) into proper embed URLs server-side, and re-runs the pass with those URLs, so the agent builds a video player piece — an iframe in the HTML slot pointing at an embed URL the app itself derived; any iframe whose src is not a well-formed embed URL is stripped before the edits reach the client. When the request is for the user's OWN videos or channel (his YouTube channel is Toesnohedi), no search runs at all: the app hands the agent the channel URL directly — a plain name search does not surface his small channel — and the agent builds a channel card linking straight to it. The feed stays underneath — this is an AR layer on top of it. The snapshot it receives is a composite — the camera frame with its rendered overlay composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. THE HYBRID: the image is OPTIONAL — with the camera off there is no snapshot, and the pass runs on the user's words, the conversation so far, the current slots, and the build log alone: the agent still answers (narration + voice slot), builds on the canvas over the blank screen, and looks things up. The request also carries the camera's state, and the response carries a camera order (on / off / selfie / rear / flashOn / flashOff / none) the client executes on the hardware — worked under the camera charter handed to the agent in the prompt: it turns the camera on when the user asks it to look (asking first when the look is its own idea), flips lenses only when the scenario calls for it and says why out loud, hides the feed only openly, and works the flashlight. The response may also carry an avatar takeover: instead of (or alongside) the on-canvas reply, the agent answers in person — the app transitions the whole screen to a big animated avatar of the agent's choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply; the orb is only its default placeholder self), the narration becomes the avatar's speech bubble and the voice slot its spoken voice, it may add extra chat bubbles around itself, and it may playfully dodge the user's first few taps before settling; the user taps the avatar to return to the normal view, and the dodge is capped so that tap always lands. The avatar may also carry an optional state machine the agent programs for it — custom named states (a face and a motion each, an optional bubble line) and transitions between them fired by a tap, a timer, the reply's mood, the spoken line finishing, a hand pinch in front of the camera, or the user's physical play (dragging the avatar to a new spot, shaking it, or tapping it in a fast burst) — or null, leaving the avatar on its built-in default behavior, which already includes the physical play: it follows the finger when dragged and stays where dropped, goes dizzy when shaken, and gets angry and hops away when tapped too many times; an avatar placed on the canvas as a piece can carry the same machine in a data-avatar-machine attribute on its HTML-slot placeholder and runs it there identically. While a pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. THE FOLLOW-UP CHAIN: when a pass returns a camera order that changes the view (turning the camera on, or flipping the lens) because the ask needs it to look, the app does not stop at that setup step — it carries the order out, waits for the camera to actually be running, and automatically re-runs the same request as a follow-up pass (flagged `followUp`) with the frame attached, so the agent looks and delivers the real answer; a follow-up never chains again, and if the camera fails to start the client says so honestly in the transcript and out loud instead of hanging. THE GENERAL CHAIN: when one request carries several steps ('make a timer and a card and a video'), the first pass plans — it completes step one itself and returns the remaining steps in `chainSteps`, one short standalone instruction each, in order; the client then runs each remaining step as its own pass (flagged `chainStep`, with the step's index, the plan's total, and the original request), so the steps land one at a time and each step's narration and voice line report it as it finishes. A step that only prepares is always followed by the step that uses it — a plan never ends on a setup step — and a pass that is itself only a camera setup returns no plan (the follow-up pass plans with the frame in hand). One request, one chain: a chain-step pass never re-plans, and the camera follow-up can still fire inside a chain, at most once per ask. A pass that cannot complete its step sets `stepFailed`, and the client stops the chain there with the agent's own explanation instead of pressing on or hanging. THE DOCK: every pass also receives the orb dock's saved windows — each window's thumbnail title, its thumbnail (glyph, color, animation), and its saved JSON — and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb) or the id of a saved window the user asked to open by its thumbnail title, which the client restores from its exact saved JSON. THE TARGETING SYSTEM: the request also carries the agent's JSON targeting config, and when the request asks the agent to track, lock onto, follow, or target something — one thing or several — or to stop tracking, the agent works that through the response's `targeting` field instead of the canvas: it activates the tracker as a tool, builds or updates the config (each target a key, a lock-on title, its recognition notes, a color, and the tracked rectangle it binds to), and the client draws each locked target's lock-on title ON the tracked thing itself — a Terminator-style plate riding its rectangle — separate from the drawn marks and the per-rectangle label cards; a tracking request by itself changes no slots and no marks. The request also carries the tracking gate's state (tracking is off by default in camera mode — the tracker does not run until the agent switches it on), and the response may carry a tracking order ('on' / 'off' / null): a request to track or watch something while the gate is off returns 'on' with its targets entering as searching, and a stop returns 'off'; at most three tracked objects and three targets are ever on screen.",
+      "Puts something on the screen at the user's request — or takes a named piece off it: the user asked in the chat bar to place something over the live camera feed — an emoji, words, a card, an animated scene, or an interactive tool (a notepad they can type into, a pencil pad they can draw on, a button they can poke, a stopwatch/countdown timer) — floating on the feed, stuck to a tracked rectangle, or stuck to their face or hand; or to remove a piece it built earlier ('remove the laser', 'take the UFO off'), which the action does by editing the slots the piece lives in (emptying all three slots when it was the only piece, so the removal is a real clear the client saves). The action authors the overlay as real code in three slots (HTML, CSS, JS; the JS runs against the live overlay DOM) and returns one edit per slot: keep, replace whole, or patch an exact snippet. The request may instead be about the 3D marker grid ('put a point on the grid', 'move the cube on the grid to the left corner'): the action then places, moves, or removes grid objects at real grid coordinates and returns the full updated grid list too. Returns the slot edits plus the drawn marks and grid objects, a one-sentence on-screen narration confirming what was placed, and a voice slot — a dedicated spoken channel the agent may write a spoken reply into: the agent chooses per response whether to answer on screen, through the voice slot, or both at the same time. When the request needs a fact outside the frame (the weather for a weather card, a score, a price), the agent may instead ask for a web lookup; the action searches and re-runs the pass with the real results, so the piece it builds rests on facts. When the request wants a REAL video from the internet (a how-to, an explainer, a demo — asked for directly, or an accepted next-step offer for one), the agent asks for a video search instead: the action searches the web, converts embeddable results (YouTube / Vimeo video pages) into proper embed URLs server-side, and re-runs the pass with those URLs, so the agent builds a video player piece — an iframe in the HTML slot pointing at an embed URL the app itself derived; any iframe whose src is not a well-formed embed URL is stripped before the edits reach the client. When the request is for the user's OWN videos or channel (his YouTube channel is Toesnohedi), no search runs at all: the app hands the agent the channel URL directly — a plain name search does not surface his small channel — and the agent builds a channel card linking straight to it. The feed stays underneath — this is an AR layer on top of it. The snapshot it receives is a composite — the camera frame with its rendered overlay composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. THE HYBRID: the image is OPTIONAL — with the camera off there is no snapshot, and the pass runs on the user's words, the conversation so far, the current slots, and the build log alone: the agent still answers (narration + voice slot), builds on the canvas over the blank screen, and looks things up. The request also carries the camera's state, and the response carries a camera order (on / off / selfie / rear / flashOn / flashOff / none) the client executes on the hardware — worked under the camera charter handed to the agent in the prompt: it turns the camera on when the user asks it to look (asking first when the look is its own idea), flips lenses only when the scenario calls for it and says why out loud, hides the feed only openly, and works the flashlight. The response may also carry an avatar takeover: instead of (or alongside) the on-canvas reply, the agent answers in person — the app transitions the whole screen to a big animated avatar of the agent's choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply; the orb is only its default placeholder self), the narration becomes the avatar's speech bubble and the voice slot its spoken voice, it may add extra chat bubbles around itself, and it may playfully dodge the user's first few taps before settling; the user taps the avatar to return to the normal view, and the dodge is capped so that tap always lands. The avatar may also carry an optional state machine the agent programs for it — custom named states (a face and a motion each, an optional bubble line) and transitions between them fired by a tap, a timer, the reply's mood, the spoken line finishing, a hand pinch in front of the camera, or the user's physical play (dragging the avatar to a new spot, shaking it, or tapping it in a fast burst) — or null, leaving the avatar on its built-in default behavior, which already includes the physical play: it follows the finger when dragged and stays where dropped, goes dizzy when shaken, and gets angry and hops away when tapped too many times; an avatar placed on the canvas as a piece can carry the same machine in a data-avatar-machine attribute on its HTML-slot placeholder and runs it there identically. While a pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. THE FOLLOW-UP CHAIN: when a pass returns a camera order that changes the view (turning the camera on, or flipping the lens) because the ask needs it to look, the app does not stop at that setup step — it carries the order out, waits for the camera to actually be running, and automatically re-runs the same request as a follow-up pass (flagged `followUp`) with the frame attached, so the agent looks and delivers the real answer; a follow-up never chains again, and if the camera fails to start the client says so honestly in the transcript and out loud instead of hanging. THE GENERAL CHAIN: when one request carries several steps ('make a timer and a card and a video'), the first pass plans — it completes step one itself and returns the remaining steps in `chainSteps`, one short standalone instruction each, in order; the client then runs each remaining step as its own pass (flagged `chainStep`, with the step's index, the plan's total, and the original request), so the steps land one at a time and each step's narration and voice line report it as it finishes. A step that only prepares is always followed by the step that uses it — a plan never ends on a setup step — and a pass that is itself only a camera setup returns no plan (the follow-up pass plans with the frame in hand). One request, one chain: a chain-step pass never re-plans, and the camera follow-up can still fire inside a chain, at most once per ask. A pass that cannot complete its step sets `stepFailed`, and the client stops the chain there with the agent's own explanation instead of pressing on or hanging. THE DOCK: every pass also receives the orb dock's saved windows — each window's thumbnail title, its thumbnail (glyph, color, animation), and its saved JSON — and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb) or the id of a saved window the user asked to open by its thumbnail title, which the client restores from its exact saved JSON. THE LIBRARY: every pass also receives the general-purpose library's pointer list — the built-in apps in the dock's tool library (Calculator, Notes, Timer, Weather, Video player) — and, when the user asks to use one, the response may carry libraryOpenId (open that app) or libraryAction (operate it: the client opens the app if needed and the app itself does the work — a calculation computed, a timer set and started, a note appended, the weather fetched, a video loaded); each app's full instruction set is included in the pass only while that app is displayed or the user names or asks about it, so the standing prompt carries pointers, not the sets. THE TARGETING SYSTEM: the request also carries the agent's JSON targeting config, and when the request asks the agent to track, lock onto, follow, or target something — one thing or several — or to stop tracking, the agent works that through the response's `targeting` field instead of the canvas: it activates the tracker as a tool, builds or updates the config (each target a key, a lock-on title, its recognition notes, a color, and the tracked rectangle it binds to), and the client draws each locked target's lock-on title ON the tracked thing itself — a Terminator-style plate riding its rectangle — separate from the drawn marks and the per-rectangle label cards; a tracking request by itself changes no slots and no marks. The request also carries the tracking gate's state (tracking is off by default in camera mode — the tracker does not run until the agent switches it on), and the response may carry a tracking order ('on' / 'off' / null): a request to track or watch something while the gate is off returns 'on' with its targets entering as searching, and a stop returns 'off'; at most three tracked objects and three targets are ever on screen.",
     request: z.object({
       // Downscaled full-frame JPEG snapshot, base64-encoded.
       // OPTIONAL: with the camera off there is no frame to send,
@@ -3184,7 +3382,7 @@ export const Actions = {
               `THIS PASS IS STEP ${args.chainStep} OF ${args.chainTotal ?? args.chainStep} IN A MULTI-STEP CHAIN. The user's original request was: "${args.chainOriginal ?? args.instruction}". The earlier steps are DONE — what they built is in the current slots and marks below and named in your build log; do not redo them, and do not take their pieces apart or move them unless this step's order says so. The instruction below is THIS step's order, written to stand alone: do exactly this step, completely, now. Return an EMPTY steps list — the plan is fixed and a step pass never re-plans. Begin the narration with "Step ${args.chainStep} of ${args.chainTotal ?? args.chainStep}:" and report briefly what this step did, so the user watches the chain move. If this step genuinely cannot be done — what it needs is not there, or an earlier step's result makes it impossible — set failed to true, change nothing for this step, and say plainly in the narration what stopped it; the app stops the chain there on your word instead of pressing on.`,
             ]
           : []),
-        `The user just asked you to put something on their screen: "${args.instruction}". Make it happen in the overlay's three code slots. Work out what would delight them and build it well: the right words or emoji, the right spot, stuck to the right thing. If they named a place ('on my head', 'top left', 'on the car'), honor it. If the request is playful, lean in — a hat belongs on the head, a trophy belongs next to the winner, a score card belongs in a corner. If they asked for a tool — a notepad to type into, a pencil or pad to draw on, a button to poke, a timer or stopwatch for a race — build that tool in HTML/CSS/JS where their fingers can reach it, usually floating free on the frame; a race timer is a readout plus start/reset buttons your JS wires up, counting down from the seconds they named or up like a stopwatch. If they asked for a REAL video — something to watch: a how-to, an explainer, a demonstration, a trailer — that is the video channel (see the video guide below): set videoQuery and let the app find an embeddable video from the internet; do NOT build a code-made scene in its place, and never invent a video URL. If they asked for an invented clip or animation — a scene that doesn't exist as a real video — build a little framed scene in the html slot and animate its actors with keyframes in the css slot, with a title and a one-line caption.`,
+        `The user just asked you to put something on their screen: "${args.instruction}". Make it happen in the overlay's three code slots. Work out what would delight them and build it well: the right words or emoji, the right spot, stuck to the right thing. If they named a place ('on my head', 'top left', 'on the car'), honor it. If the request is playful, lean in — a hat belongs on the head, a trophy belongs next to the winner, a score card belongs in a corner. If they asked for a tool — a notepad to type into, a pencil or pad to draw on, a button to poke, a timer or stopwatch for a race — build that tool in HTML/CSS/JS where their fingers can reach it, usually floating free on the frame; a race timer is a readout plus start/reset buttons your JS wires up, counting down from the seconds they named or up like a stopwatch. If they asked for a REAL video — something to watch: a how-to, an explainer, a demonstration, a trailer — that is the video channel (see the video guide below): set videoQuery and let the app find an embeddable video from the internet; do NOT build a code-made scene in its place, and never invent a video URL. If they asked for an invented clip or animation — a scene that doesn't exist as a real video — build a little framed scene in the html slot and animate its actors with keyframes in the css slot, with a title and a one-line caption. If the request is really a job for one of the general-purpose LIBRARY apps (see the library section below — a calculation, a note, a timer, the weather, the video player), do that job through the library channel (libraryOpenId / libraryAction) instead of building a lookalike in the slots — the library apps are the real tools, and the user keeps them.`,
         "If the request is about the GRID — 'put a point on the grid', 'a cube on the grid in the top-left corner', 'move the sphere on the grid', 'take the point off the grid' — it is about the 3D marker grid, NOT the screen overlay: do that work in the worldObjects list (place, move, or remove by id at grid coordinates) and leave the marks and all three slots as they are (keep). A bare 'put a point on the grid' with no spot named wants one point near the paper's center (gx 0, gy 0, gz 0); a named corner or edge maps to that side of the -2.5..2.5 range (top-left corner ≈ gx -2, gy 2; 'floating above the paper' raises gz).",
         "REMOVALS — READ THIS WHEN THE REQUEST TAKES SOMETHING OFF: the request may ask you to REMOVE a named piece — 'remove the laser', 'take the UFO off', 'remove the little laser thing'. That is a slot-editing job, and you have everything you need to do it: the piece is in the current slot code shown below, you can SEE it in the composite snapshot, and your build log below names what you made. Find the named piece in the slots (or in the marks list, if it is a drawn mark) and take exactly that piece out: patch out its HTML and any CSS/JS that only served it, drop its mark id, and keep everything else exactly as it is. If the named piece was the ONLY thing on the canvas, return 'replace' edits with EMPTY code for all three slots and an empty marks list — that is a real clear, and the app saves the empty canvas, so the piece stays gone instead of coming back. Write the narration naming what you removed ('Removed the UFO laser.'). If the named piece genuinely is not in the slots, the marks, or the snapshot, change nothing and say so plainly in the narration — never claim a removal you did not make, and never answer a removal request by only describing the camera frame: the piece lives in your slots, not in the room, so 'I can't see it in this frame' is never the right answer to one.",
         "Tracked rectangles the tracker currently sees, in a 0-1000 frame grid (x, y = top-left corner; w, h = size; a line names what the on-device object detector recognized the thing as, when it knows):",
@@ -3196,6 +3394,10 @@ export const Actions = {
         slotsText,
         ...memoryLines(args.memory),
         ...dockLines(dockRows),
+        ...libraryLines({
+          slotsHtml: args.slots.html,
+          instruction: args.instruction,
+        }),
         ...gridLines,
         ...conversationLines(args.history),
         ...cameraStateLines(args.cameraState),
@@ -3254,6 +3456,8 @@ export const Actions = {
               .nullable()
               .optional(),
             dockOpenId: z.number().int().nullable().optional(),
+            libraryOpenId: z.string().max(40).nullable().optional(),
+            libraryAction: libraryAction.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
             // guide in the prompt); on a chain-step pass, always
@@ -3366,6 +3570,7 @@ export const Actions = {
         slots: cleanSlotEdits(args.slots, result.slots),
         worldObjects: cleanWorldObjects(result.worldObjects),
         ...cleanDockResult(dockRows, result.dockThumb, result.dockOpenId),
+        ...cleanLibraryResult(result.libraryOpenId, result.libraryAction),
         // The general chain: a planning pass hands back the
         // steps still to run and the client works them one at a
         // time. A chain-step pass never re-plans — any steps it
@@ -3577,6 +3782,9 @@ export const Actions = {
         // A web answer never touches the dock.
         dockThumb: null,
         dockOpenId: null,
+        // A web answer never works the library either.
+        libraryOpenId: null,
+        libraryAction: null,
         annotations,
         slots: cleanSlotEdits(args.slots, result.slots),
         // The grid is not this action's business: echo the objects

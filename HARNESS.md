@@ -197,6 +197,52 @@ yet — the `mcp.servers` block in `opencode.jsonc` is commented out
 until `mcp-server.ts` exists. The curl path works today with no app
 change.
 
+## The tool library (the dock's second list)
+
+The orb dock holds a second list beside the saved windows: five built-in
+general-purpose apps, authored as overlay slots in `client/src/library.ts`
+(Calculator, Notes, Timer, Weather, Video player). They are not just
+windows to display — the agent **operates** them on the user's behalf
+through the library channel, and the harness drives that channel through
+the same two response fields on `drawFrame` / `placeOverlay`:
+
+- `libraryOpenId: string | null` — the id of a library app the user asked
+  to open by name ("open the calculator"). The client puts the built-in
+  app on the canvas itself; the harness never rebuilds a library app in
+  the slots.
+- `libraryAction: { appId, op, expression?, text?, seconds?, url? } | null`
+  — operate the open app. The client opens the app first if it isn't up,
+  then hands the action to the app's own control surface
+  (`root.__lib.exec`), which does the work and reports what it did.
+  Validated server-side by `cleanLibraryResult` (unknown app/op dropped,
+  fields capped; a video URL must be an http(s) link — the player itself
+  enforces YouTube/Vimeo).
+
+| App | Ops the harness can call |
+| --- | --- |
+| `calculator` | `calculate` (expression), `clear` |
+| `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
+| `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
+| `weather` | `check`, `refresh`, `read` |
+| `video` | `load` (url), `demo`, `stop` |
+
+Per-app instruction sets, pointer-style: the main instruction set carries
+only a one-line pointer per app (`LIBRARY_CATALOG` in
+`server/src/actions.ts`), so the standing prompt stays uncluttered. An
+app's full instruction set rides along only when it is in play — displayed
+on the canvas (detected from the `data-lib-app` marker in the current
+slots) or named in the user's instruction, including when they ask about
+it ("how do I use the timer?"). Hidden by default, findable on ask, never
+sealed away.
+
+Notes on the apps themselves: Notes persists in the browser's localStorage
+on the phone; Weather fetches live Springdale, Arkansas conditions from
+Open-Meteo (no key, CORS-open) and covers Springdale only — other places
+go through a web lookup; the video player recycles the existing YouTube /
+Vimeo embed player plus a built-in code-made demo clip; re-opening the app
+that is already live is a no-op, so a half-typed note or a running timer is
+never wiped.
+
 ## What a harness must NOT change
 
 - The 26 action names or their zod request/response schemas.

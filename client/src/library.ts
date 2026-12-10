@@ -1,0 +1,649 @@
+// ---- The general-purpose library: the apps on the shelf ----
+// The dock's second list. Each entry is a REAL working app,
+// authored as overlay slots (HTML/CSS/JS) in exactly the shape
+// the agent's own windows use — tapping its card puts those
+// slots on the canvas and the app runs there, over the feed or
+// the blank stage alike.
+//
+// AGENT-OPERABLE, not just tappable: every app's JS slot
+// registers a small control surface on the overlay root —
+// `root.__lib = { id, exec(action) }` — and the app answers
+// actions through it: the calculator computes an expression,
+// the timer sets and starts a countdown, notes takes text, the
+// weather refreshes, the video player loads a video. The agent
+// inside the app works the apps through the library channel on
+// its passes (libraryOpenId / libraryAction — see actions.ts):
+// the client opens the app if it isn't open, then hands the
+// action to the app's exec, which does the work on screen and
+// returns the line the user hears. The user tapping the same
+// controls and the agent driving them land in the same code.
+
+export interface LibrarySlots {
+  html: string;
+  css: string;
+  js: string;
+}
+
+export interface LibraryAppDef {
+  id: string;
+  glyph: string;
+  color: string;
+  anim: string;
+  name: string;
+  blurb: string;
+  /** What the agent can do with this app, in the agent's own
+   *  prompt words (mirrored in the server catalog). */
+  agentOps: string;
+  slots: LibrarySlots;
+}
+
+/** An action the agent (or the client) hands to a library app's
+ *  exec surface. Fields are per-app: the calculator reads
+ *  `expression`, notes reads `text`, the timer reads `seconds`,
+ *  the video player reads `url`. */
+export interface LibraryAction {
+  appId: string;
+  op: string;
+  expression?: string;
+  text?: string;
+  seconds?: number;
+  url?: string;
+}
+
+// Shared shell styling every app repeats in its own CSS slot
+// (only one app is on screen at a time, so the shared class
+// names never collide in practice): a centered card over the
+// stage, sized to fit it, scrollable if it must be.
+const LIB_CSS = [
+  "#ov-root .lib-wrap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box}",
+  "#ov-root .lib-card{width:100%;max-width:380px;max-height:94%;overflow-y:auto;background:rgba(9,15,10,0.96);border:1px solid #1e2b20;border-radius:18px;padding:16px;box-sizing:border-box;color:#e8f5e9;box-shadow:0 12px 40px rgba(0,0,0,0.55)}",
+  "#ov-root .lib-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}",
+  "#ov-root .lib-glyph{font-size:26px;line-height:1}",
+  "#ov-root .lib-title{font-size:17px;font-weight:800;letter-spacing:0.01em}",
+  "#ov-root .lib-sub{margin-left:auto;font-family:monospace;font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:#8fa896}",
+  "#ov-root .lib-status{margin-top:10px;font-size:12px;line-height:1.45;color:#8fa896;min-height:16px}",
+  "#ov-root .lib-btn{border:1px solid #1e2b20;background:#131c14;color:#e8f5e9;border-radius:12px;padding:10px 12px;font-size:15px;font-weight:700;cursor:pointer;min-height:44px}",
+  "#ov-root .lib-btn:active{transform:scale(0.97)}",
+  "#ov-root .lib-btn-acc{background:#3dff73;color:#04140a;border-color:#3dff73}",
+].join("\n");
+
+const CALC_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="calculator">
+<div class="lib-head"><span class="lib-glyph">🧮</span><span class="lib-title">Calculator</span><span class="lib-sub">Library</span></div>
+<div id="calc-expr">&nbsp;</div>
+<div id="calc-disp">0</div>
+<div class="calc-grid">
+<button type="button" class="lib-btn calc-fn" data-k="C" aria-label="Clear">C</button>
+<button type="button" class="lib-btn calc-fn" data-k="back" aria-label="Backspace">⌫</button>
+<button type="button" class="lib-btn calc-fn" data-k="%" aria-label="Remainder">%</button>
+<button type="button" class="lib-btn calc-op" data-k="/" aria-label="Divide">÷</button>
+<button type="button" class="lib-btn" data-k="7" aria-label="7">7</button>
+<button type="button" class="lib-btn" data-k="8" aria-label="8">8</button>
+<button type="button" class="lib-btn" data-k="9" aria-label="9">9</button>
+<button type="button" class="lib-btn calc-op" data-k="*" aria-label="Multiply">×</button>
+<button type="button" class="lib-btn" data-k="4" aria-label="4">4</button>
+<button type="button" class="lib-btn" data-k="5" aria-label="5">5</button>
+<button type="button" class="lib-btn" data-k="6" aria-label="6">6</button>
+<button type="button" class="lib-btn calc-op" data-k="-" aria-label="Subtract">−</button>
+<button type="button" class="lib-btn" data-k="1" aria-label="1">1</button>
+<button type="button" class="lib-btn" data-k="2" aria-label="2">2</button>
+<button type="button" class="lib-btn" data-k="3" aria-label="3">3</button>
+<button type="button" class="lib-btn calc-op" data-k="+" aria-label="Add">+</button>
+<button type="button" class="lib-btn" data-k="neg" aria-label="Plus or minus">±</button>
+<button type="button" class="lib-btn" data-k="0" aria-label="0">0</button>
+<button type="button" class="lib-btn" data-k="." aria-label="Decimal point">.</button>
+<button type="button" class="lib-btn calc-eq" data-k="=" aria-label="Equals">=</button>
+</div>
+<p class="lib-status">Tap the keys — or just ask me: “calculate 12 × 8”.</p>
+</div></div>`;
+
+const CALC_CSS =
+  LIB_CSS +
+  "\n" +
+  [
+    "#ov-root #calc-expr{text-align:right;font-family:monospace;font-size:13px;color:#8fa896;min-height:18px;padding:0 4px}",
+    "#ov-root #calc-disp{text-align:right;font-size:42px;font-weight:800;line-height:1.15;padding:2px 4px 10px;word-break:break-all}",
+    "#ov-root .calc-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}",
+    "#ov-root .calc-grid .lib-btn{font-size:19px;padding:12px 0}",
+    "#ov-root .calc-op{color:#3dff73}",
+    "#ov-root .calc-fn{color:#ffb02e}",
+    "#ov-root .calc-eq{background:#3dff73;color:#04140a;border-color:#3dff73}",
+  ].join("\n");
+
+const CALC_JS = `
+var disp = root.querySelector('#calc-disp');
+var exprEl = root.querySelector('#calc-expr');
+var cur = '0';
+var prev = null;
+var op = null;
+var fresh = true;
+function show() {
+  disp.textContent = cur;
+  exprEl.textContent = prev !== null && op ? prev + ' ' + op : '\\u00a0';
+}
+function compute() {
+  var a = parseFloat(prev);
+  var b = parseFloat(cur);
+  if (isNaN(a) || isNaN(b)) return cur;
+  var r;
+  if (op === '+') r = a + b;
+  else if (op === '-') r = a - b;
+  else if (op === '*') r = a * b;
+  else if (op === '/') r = b === 0 ? NaN : a / b;
+  else if (op === '%') r = a % b;
+  else return cur;
+  if (typeof r !== 'number' || isNaN(r) || !isFinite(r)) return 'Error';
+  return String(Math.round(r * 1e10) / 1e10);
+}
+function press(k) {
+  if (k === 'C') { cur = '0'; prev = null; op = null; fresh = true; show(); return; }
+  if (k === 'back') { cur = cur.length > 1 ? cur.slice(0, -1) : '0'; show(); return; }
+  if (k === 'neg') { if (cur !== '0' && cur !== 'Error') cur = cur.charAt(0) === '-' ? cur.slice(1) : '-' + cur; show(); return; }
+  if (k === '=') {
+    if (prev !== null && op) { var r = compute(); exprEl.textContent = prev + ' ' + op + ' ' + cur + ' ='; cur = r; prev = null; op = null; fresh = true; disp.textContent = cur; }
+    return;
+  }
+  if (k === '+' || k === '-' || k === '*' || k === '/' || k === '%') {
+    if (prev !== null && op && !fresh) { cur = compute(); }
+    prev = cur; op = k; fresh = true; show(); return;
+  }
+  if (k === '.') { if (fresh) { cur = '0.'; fresh = false; } else if (cur.indexOf('.') < 0) cur += '.'; show(); return; }
+  if (/^[0-9]$/.test(k)) { if (fresh || cur === '0' || cur === 'Error') { cur = k; fresh = false; } else if (cur.replace(/[^0-9]/g, '').length < 12) cur += k; show(); }
+}
+root.querySelectorAll('[data-k]').forEach(function (btn) {
+  btn.addEventListener('click', function () { press(btn.getAttribute('data-k')); });
+});
+function calcExpr(expr) {
+  var clean = String(expr)
+    .replace(/[\\u00d7xX]/g, '*')
+    .replace(/\\u00f7/g, '/')
+    .replace(/\\u2212/g, '-')
+    .replace(/[^0-9+\\-*/.()% ]/g, '')
+    .trim();
+  if (!clean || !/[0-9]/.test(clean)) return null;
+  try {
+    var v = Function('"use strict"; return (' + clean + ')')();
+    if (typeof v !== 'number' || isNaN(v) || !isFinite(v)) return null;
+    return String(Math.round(v * 1e10) / 1e10);
+  } catch (e) { return null; }
+}
+root.__lib = {
+  id: 'calculator',
+  exec: function (a) {
+    if (a.op === 'calculate' && a.expression) {
+      var r = calcExpr(a.expression);
+      if (r === null) return 'That expression did not compute — the calculator is open; try it on the keys.';
+      cur = r; prev = null; op = null; fresh = true;
+      exprEl.textContent = a.expression + ' =';
+      disp.textContent = r;
+      return a.expression + ' = ' + r;
+    }
+    if (a.op === 'clear') { cur = '0'; prev = null; op = null; fresh = true; show(); return 'Calculator cleared.'; }
+    return 'The calculator is open.';
+  }
+};
+show();
+`.trim();
+
+const NOTES_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="notes">
+<div class="lib-head"><span class="lib-glyph">📝</span><span class="lib-title">Notes</span><span class="lib-sub">Library</span></div>
+<textarea id="notes-ta" rows="9" placeholder="Type a note — it saves on this phone as you write. Or ask me: “take a note: …”"></textarea>
+<div class="notes-row">
+<button type="button" class="lib-btn" id="notes-new">New note</button>
+<button type="button" class="lib-btn" id="notes-clear">Clear</button>
+</div>
+<p class="lib-status" id="notes-status">Saved on this phone</p>
+</div></div>`;
+
+const NOTES_CSS =
+  LIB_CSS +
+  "\n" +
+  [
+    "#ov-root #notes-ta{width:100%;box-sizing:border-box;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:15px;line-height:1.5;padding:10px;resize:vertical;min-height:150px}",
+    "#ov-root .notes-row{display:flex;gap:8px;margin-top:10px}",
+    "#ov-root .notes-row .lib-btn{flex:1}",
+  ].join("\n");
+
+const NOTES_JS = `
+var ta = root.querySelector('#notes-ta');
+var status = root.querySelector('#notes-status');
+var KEY = 'ir-library-notes-v1';
+try { ta.value = localStorage.getItem(KEY) || ''; } catch (e) {}
+function save() {
+  try { localStorage.setItem(KEY, ta.value); status.textContent = 'Saved on this phone'; }
+  catch (e) { status.textContent = 'Could not save on this phone'; }
+}
+var pending = null;
+ta.addEventListener('input', function () {
+  status.textContent = 'Writing…';
+  if (pending) clearTimeout(pending);
+  pending = setTimeout(save, 400);
+});
+root.querySelector('#notes-new').addEventListener('click', function () {
+  var stamp = new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  ta.value = (ta.value ? ta.value.replace(/\\s+$/, '') + '\\n\\n' : '') + '— ' + stamp + ' —\\n';
+  save(); ta.focus();
+});
+root.querySelector('#notes-clear').addEventListener('click', function () {
+  ta.value = ''; save(); status.textContent = 'Cleared — saved on this phone';
+});
+root.__lib = {
+  id: 'notes',
+  exec: function (a) {
+    if ((a.op === 'append' || a.op === 'note') && a.text) {
+      ta.value = (ta.value ? ta.value.replace(/\\s+$/, '') + '\\n' : '') + a.text + '\\n';
+      save();
+      return 'Added to your notes: ' + a.text;
+    }
+    if (a.op === 'replace' && a.text != null) { ta.value = a.text; save(); return 'Your notes now say: ' + a.text; }
+    if (a.op === 'clear') { ta.value = ''; save(); return 'Notes cleared.'; }
+    if (a.op === 'read') { return ta.value.trim() ? 'Your notes say: ' + ta.value.trim().slice(0, 300) : 'Your notes are empty.'; }
+    return 'Notes is open.';
+  }
+};
+`.trim();
+
+const TIMER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="timer">
+<div class="lib-head"><span class="lib-glyph">⏱️</span><span class="lib-title">Timer</span><span class="lib-sub">Library</span></div>
+<div class="tm-tabs">
+<button type="button" class="lib-btn tm-tab tm-on" data-mode="down">Countdown</button>
+<button type="button" class="lib-btn tm-tab" data-mode="up">Stopwatch</button>
+</div>
+<div id="tm-disp">05:00</div>
+<div class="tm-barwrap"><div id="tm-bar"></div></div>
+<div class="tm-chips" id="tm-chips">
+<button type="button" class="lib-btn tm-chip" data-min="1">1m</button>
+<button type="button" class="lib-btn tm-chip" data-min="5">5m</button>
+<button type="button" class="lib-btn tm-chip" data-min="10">10m</button>
+<button type="button" class="lib-btn tm-chip" data-min="15">15m</button>
+<button type="button" class="lib-btn tm-chip" data-min="20">20m</button>
+<button type="button" class="lib-btn tm-chip" data-min="30">30m</button>
+</div>
+<div class="tm-row">
+<input id="tm-min" type="number" min="1" max="999" placeholder="Minutes" aria-label="Custom minutes" />
+<button type="button" class="lib-btn" id="tm-set">Set</button>
+</div>
+<div class="tm-row">
+<button type="button" class="lib-btn lib-btn-acc" id="tm-start">Start</button>
+<button type="button" class="lib-btn" id="tm-pause">Pause</button>
+<button type="button" class="lib-btn" id="tm-reset">Reset</button>
+</div>
+<p class="lib-status" id="tm-state">Ready — or ask me: “set a timer for 5 minutes”.</p>
+</div></div>`;
+
+const TIMER_CSS =
+  LIB_CSS +
+  "\n" +
+  [
+    "#ov-root .tm-tabs{display:flex;gap:8px}",
+    "#ov-root .tm-tab{flex:1;font-size:13px;min-height:38px;padding:6px}",
+    "#ov-root .tm-on{border-color:#3dff73;color:#3dff73}",
+    "#ov-root #tm-disp{text-align:center;font-size:56px;font-weight:800;line-height:1.2;padding:8px 0 2px;font-variant-numeric:tabular-nums}",
+    "#ov-root #tm-disp.lib-done{color:#ffb02e;animation:overlay-blink 0.8s steps(1,end) infinite}",
+    "#ov-root .tm-barwrap{height:8px;border-radius:99px;background:#131c14;overflow:hidden;margin:4px 0 10px}",
+    "#ov-root #tm-bar{height:100%;width:100%;background:#3dff73;border-radius:99px;transition:width 0.25s linear}",
+    "#ov-root .tm-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}",
+    "#ov-root .tm-chip{flex:1;font-size:13px;min-height:38px;padding:6px 4px}",
+    "#ov-root .tm-row{display:flex;gap:8px;margin-top:8px}",
+    "#ov-root .tm-row .lib-btn{flex:1}",
+    "#ov-root #tm-min{flex:1;min-width:0;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:15px;padding:10px}",
+  ].join("\n");
+
+const TIMER_JS = `
+var disp = root.querySelector('#tm-disp');
+var bar = root.querySelector('#tm-bar');
+var stateEl = root.querySelector('#tm-state');
+var mode = 'down';
+var total = 300;
+var remain = 300;
+var elapsed = 0;
+var running = false;
+var endAt = 0;
+var startStamp = 0;
+function fmt(s) {
+  s = Math.max(0, Math.ceil(s));
+  var m = Math.floor(s / 60);
+  var ss = s % 60;
+  return (m < 10 ? '0' : '') + m + ':' + (ss < 10 ? '0' : '') + ss;
+}
+function render() {
+  disp.textContent = fmt(mode === 'down' ? remain : elapsed);
+  bar.style.width = mode === 'down' ? (total > 0 ? Math.max(0, (remain / total) * 100) : 0) + '%' : '100%';
+}
+function beep() {
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    var ac = new AC();
+    var o = ac.createOscillator();
+    var g = ac.createGain();
+    o.connect(g); g.connect(ac.destination);
+    o.frequency.value = 880; g.gain.value = 0.07;
+    o.start(); o.stop(ac.currentTime + 0.7);
+  } catch (e) {}
+}
+function finish() {
+  running = false;
+  disp.classList.add('lib-done');
+  stateEl.textContent = 'TIME! Tap Reset to go again.';
+  beep();
+}
+function start() {
+  disp.classList.remove('lib-done');
+  if (mode === 'down') { if (remain <= 0) remain = total; endAt = Date.now() + remain * 1000; }
+  else { startStamp = Date.now() - elapsed * 1000; }
+  running = true;
+  stateEl.textContent = mode === 'down' ? 'Counting down…' : 'Stopwatch running…';
+  render();
+}
+function pause() { running = false; stateEl.textContent = 'Paused.'; render(); }
+function reset() {
+  running = false;
+  disp.classList.remove('lib-done');
+  if (mode === 'down') remain = total; else elapsed = 0;
+  stateEl.textContent = 'Ready.';
+  render();
+}
+function setSeconds(s) {
+  mode = 'down';
+  total = Math.max(1, Math.round(s));
+  remain = total;
+  running = false;
+  disp.classList.remove('lib-done');
+  root.querySelectorAll('.tm-tab').forEach(function (t) { t.classList.toggle('tm-on', t.getAttribute('data-mode') === 'down'); });
+  root.querySelector('#tm-chips').style.display = '';
+  render();
+}
+api.every(200, function () {
+  if (!running) return;
+  var now = Date.now();
+  if (mode === 'down') { remain = (endAt - now) / 1000; if (remain <= 0) { remain = 0; render(); finish(); return; } }
+  else { elapsed = (now - startStamp) / 1000; }
+  render();
+});
+root.querySelectorAll('.tm-tab').forEach(function (t) {
+  t.addEventListener('click', function () {
+    mode = t.getAttribute('data-mode');
+    running = false;
+    disp.classList.remove('lib-done');
+    root.querySelectorAll('.tm-tab').forEach(function (x) { x.classList.toggle('tm-on', x === t); });
+    root.querySelector('#tm-chips').style.display = mode === 'down' ? '' : 'none';
+    stateEl.textContent = mode === 'down' ? 'Countdown ready.' : 'Stopwatch ready.';
+    render();
+  });
+});
+root.querySelectorAll('.tm-chip').forEach(function (c) {
+  c.addEventListener('click', function () { setSeconds(parseInt(c.getAttribute('data-min'), 10) * 60); stateEl.textContent = 'Set for ' + c.getAttribute('data-min') + ' minutes.'; });
+});
+root.querySelector('#tm-set').addEventListener('click', function () {
+  var v = parseFloat(root.querySelector('#tm-min').value);
+  if (v > 0) { setSeconds(v * 60); stateEl.textContent = 'Set for ' + v + ' minutes.'; }
+});
+root.querySelector('#tm-start').addEventListener('click', start);
+root.querySelector('#tm-pause').addEventListener('click', pause);
+root.querySelector('#tm-reset').addEventListener('click', reset);
+root.__lib = {
+  id: 'timer',
+  exec: function (a) {
+    if ((a.op === 'start' || a.op === 'set') && a.seconds && a.seconds > 0) {
+      setSeconds(a.seconds);
+      if (a.op === 'start') { start(); return 'Timer set for ' + fmt(total) + ' and running.'; }
+      stateEl.textContent = 'Set for ' + fmt(total) + '.';
+      return 'Timer set for ' + fmt(total) + '.';
+    }
+    if (a.op === 'start') { start(); return 'Timer started.'; }
+    if (a.op === 'stopwatch') {
+      mode = 'up'; elapsed = 0;
+      root.querySelectorAll('.tm-tab').forEach(function (t) { t.classList.toggle('tm-on', t.getAttribute('data-mode') === 'up'); });
+      root.querySelector('#tm-chips').style.display = 'none';
+      start();
+      return 'Stopwatch started.';
+    }
+    if (a.op === 'pause') { pause(); return 'Timer paused at ' + fmt(mode === 'down' ? remain : elapsed) + '.'; }
+    if (a.op === 'reset') { reset(); return 'Timer reset.'; }
+    if (a.op === 'read') { return 'The timer shows ' + fmt(mode === 'down' ? remain : elapsed) + (running ? ' and is running.' : '.'); }
+    return 'The timer is open.';
+  }
+};
+render();
+`.trim();
+
+const WEATHER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="weather">
+<div class="lib-head"><span class="lib-glyph">🌦️</span><span class="lib-title">Weather</span><span class="lib-sub">Library</span></div>
+<p class="wx-place">Springdale, Arkansas</p>
+<div class="wx-main"><span id="wx-glyph">🌡️</span><span id="wx-temp">…</span></div>
+<p id="wx-cond">Loading the live weather…</p>
+<div class="wx-grid">
+<div><span class="wx-k">Feels like</span><span class="wx-v" id="wx-feels">—</span></div>
+<div><span class="wx-k">Humidity</span><span class="wx-v" id="wx-hum">—</span></div>
+<div><span class="wx-k">Wind</span><span class="wx-v" id="wx-wind">—</span></div>
+</div>
+<div id="wx-days"></div>
+<div class="tm-row"><button type="button" class="lib-btn" id="wx-refresh">Refresh</button></div>
+<p class="lib-status" id="wx-updated">Live data from Open-Meteo — or ask me: “what's the weather?”</p>
+</div></div>`;
+
+const WEATHER_CSS =
+  LIB_CSS +
+  "\n" +
+  [
+    "#ov-root .wx-place{font-size:13px;color:#8fa896;margin:0}",
+    "#ov-root .wx-main{display:flex;align-items:center;gap:10px}",
+    "#ov-root #wx-glyph{font-size:44px;line-height:1}",
+    "#ov-root #wx-temp{font-size:52px;font-weight:800;line-height:1.1}",
+    "#ov-root #wx-cond{font-size:15px;margin:2px 0 10px}",
+    "#ov-root .wx-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}",
+    "#ov-root .wx-grid>div{background:#131c14;border:1px solid #1e2b20;border-radius:12px;padding:8px}",
+    "#ov-root .wx-k{display:block;font-family:monospace;font-size:9px;text-transform:uppercase;letter-spacing:0.08em;color:#8fa896}",
+    "#ov-root .wx-v{display:block;font-size:16px;font-weight:700;margin-top:2px}",
+    "#ov-root .wx-day{display:flex;align-items:center;gap:8px;padding:7px 2px;border-top:1px solid #1e2b20;font-size:14px}",
+    "#ov-root .wx-day .wx-dname{width:44px;font-weight:700}",
+    "#ov-root .wx-day .wx-dcond{flex:1;color:#8fa896;font-size:12px}",
+    "#ov-root .wx-day .wx-dtemps{font-weight:700;font-variant-numeric:tabular-nums}",
+  ].join("\n");
+
+const WEATHER_JS = `
+var glyphEl = root.querySelector('#wx-glyph');
+var tempEl = root.querySelector('#wx-temp');
+var condEl = root.querySelector('#wx-cond');
+var feelsEl = root.querySelector('#wx-feels');
+var humEl = root.querySelector('#wx-hum');
+var windEl = root.querySelector('#wx-wind');
+var daysEl = root.querySelector('#wx-days');
+var updEl = root.querySelector('#wx-updated');
+var CODES = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤️'], 2: ['Partly cloudy', '⛅'], 3: ['Overcast', '☁️'], 45: ['Fog', '🌫️'], 48: ['Fog', '🌫️'], 51: ['Light drizzle', '🌦️'], 53: ['Drizzle', '🌦️'], 55: ['Drizzle', '🌦️'], 61: ['Light rain', '🌧️'], 63: ['Rain', '🌧️'], 65: ['Heavy rain', '🌧️'], 66: ['Freezing rain', '🌧️'], 67: ['Freezing rain', '🌧️'], 71: ['Light snow', '🌨️'], 73: ['Snow', '🌨️'], 75: ['Heavy snow', '❄️'], 77: ['Snow grains', '🌨️'], 80: ['Light showers', '🌦️'], 81: ['Showers', '🌧️'], 82: ['Heavy showers', '🌧️'], 85: ['Snow showers', '🌨️'], 86: ['Snow showers', '🌨️'], 95: ['Thunderstorm', '⛈️'], 96: ['Thunderstorm', '⛈️'], 99: ['Thunderstorm', '⛈️'] };
+function codeInfo(c) { return CODES[c] || ['—', '🌡️']; }
+function load() {
+  condEl.textContent = 'Loading the live weather…';
+  fetch('https://api.open-meteo.com/v1/forecast?latitude=36.1867&longitude=-94.1288&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FChicago&forecast_days=4')
+    .then(function (r) { if (!r.ok) throw new Error('bad response'); return r.json(); })
+    .then(function (d) {
+      var c = d.current;
+      var info = codeInfo(c.weather_code);
+      glyphEl.textContent = info[1];
+      tempEl.textContent = Math.round(c.temperature_2m) + '°F';
+      condEl.textContent = info[0];
+      feelsEl.textContent = Math.round(c.apparent_temperature) + '°F';
+      humEl.textContent = Math.round(c.relative_humidity_2m) + '%';
+      windEl.textContent = Math.round(c.wind_speed_10m) + ' mph';
+      var html = '';
+      var days = d.daily;
+      for (var i = 0; i < days.time.length; i++) {
+        var di = codeInfo(days.weather_code[i]);
+        var name = new Date(days.time[i] + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' });
+        html += '<div class="wx-day"><span class="wx-dname">' + (i === 0 ? 'Today' : name) + '</span><span>' + di[1] + '</span><span class="wx-dcond">' + di[0] + '</span><span class="wx-dtemps">' + Math.round(days.temperature_2m_max[i]) + '° / ' + Math.round(days.temperature_2m_min[i]) + '°</span></div>';
+      }
+      daysEl.innerHTML = html;
+      updEl.textContent = 'Updated ' + new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + ' · Live data from Open-Meteo';
+    })
+    .catch(function () {
+      condEl.textContent = 'The live weather did not load — check the connection and tap Refresh.';
+      updEl.textContent = 'Live data from Open-Meteo';
+    });
+}
+root.querySelector('#wx-refresh').addEventListener('click', load);
+root.__lib = {
+  id: 'weather',
+  exec: function (a) {
+    if (a.op === 'refresh' || a.op === 'check') { load(); return 'Refreshing the live weather for Springdale.'; }
+    if (a.op === 'read') { return tempEl.textContent !== '…' ? 'Springdale right now: ' + tempEl.textContent + ', ' + condEl.textContent + ', feels like ' + feelsEl.textContent + '.' : 'The weather is still loading.'; }
+    return 'The weather for Springdale is open.';
+  }
+};
+load();
+`.trim();
+
+const VIDEO_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="video">
+<div class="lib-head"><span class="lib-glyph">🎬</span><span class="lib-title">Video player</span><span class="lib-sub">Library</span></div>
+<div id="vp-stage">
+<div id="vp-empty">Paste a YouTube or Vimeo link below and tap Load — or tap Demo clip for a little code-made scene.</div>
+<iframe id="vp-frame" title="Video player" style="display:none" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="no-referrer"></iframe>
+<div id="vp-demo" style="display:none">
+<span class="vp-actor vp-a1 ov-drift">🛸</span>
+<span class="vp-actor vp-a2 ov-bounce">🤖</span>
+<span class="vp-actor vp-a3">🌕</span>
+<p class="vp-demo-cap">Demo clip — a scene made entirely of code, like the clips the robot builds.</p>
+</div>
+</div>
+<div class="tm-row">
+<input id="vp-url" type="url" placeholder="YouTube or Vimeo link" aria-label="Video link" />
+</div>
+<div class="tm-row">
+<button type="button" class="lib-btn lib-btn-acc" id="vp-load">Load</button>
+<button type="button" class="lib-btn" id="vp-demo-btn">Demo clip</button>
+<button type="button" class="lib-btn" id="vp-stop">Stop</button>
+</div>
+<p class="lib-status" id="vp-status">The player recycles the robot's own video pieces — the embed player and the code-made clip. Or ask me: “play this video: …” with a link.</p>
+</div></div>`;
+
+const VIDEO_CSS =
+  LIB_CSS +
+  "\n" +
+  [
+    "#ov-root #vp-stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border:1px solid #1e2b20;border-radius:12px;overflow:hidden}",
+    "#ov-root #vp-frame{width:100%;height:100%;border:0;display:block}",
+    "#ov-root #vp-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:14px;font-size:13px;line-height:1.5;color:#8fa896;box-sizing:border-box}",
+    "#ov-root #vp-demo{position:absolute;inset:0;background:radial-gradient(circle at 78% 22%, #2b3a55 0%, #0a1020 55%, #05070d 100%)}",
+    "#ov-root .vp-actor{position:absolute;font-size:34px;line-height:1}",
+    "#ov-root .vp-a1{top:16%}",
+    "#ov-root .vp-a2{bottom:14%;left:44%;font-size:40px}",
+    "#ov-root .vp-a3{top:8%;right:8%}",
+    "#ov-root .vp-demo-cap{position:absolute;left:0;right:0;bottom:6px;text-align:center;font-size:11px;color:#cfe6d4;margin:0;padding:0 10px}",
+    "#ov-root #vp-url{flex:1;min-width:0;width:100%;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:14px;padding:10px;box-sizing:border-box}",
+  ].join("\n");
+
+const VIDEO_JS = `
+var frame = root.querySelector('#vp-frame');
+var emptyEl = root.querySelector('#vp-empty');
+var demoEl = root.querySelector('#vp-demo');
+var urlEl = root.querySelector('#vp-url');
+var status = root.querySelector('#vp-status');
+function embedFor(raw) {
+  if (!raw) return null;
+  var u = String(raw).trim();
+  var m = u.match(/youtube\\.com\\/watch\\?[^\\s]*v=([A-Za-z0-9_-]{6,20})/);
+  if (m) return 'https://www.youtube.com/embed/' + m[1];
+  m = u.match(/youtu\\.be\\/([A-Za-z0-9_-]{6,20})/);
+  if (m) return 'https://www.youtube.com/embed/' + m[1];
+  m = u.match(/youtube\\.com\\/(?:shorts|embed|live)\\/([A-Za-z0-9_-]{6,20})/);
+  if (m) return 'https://www.youtube.com/embed/' + m[1];
+  m = u.match(/vimeo\\.com\\/(\\d{6,12})/);
+  if (m) return 'https://player.vimeo.com/video/' + m[1];
+  if (/^[A-Za-z0-9_-]{6,20}$/.test(u)) return 'https://www.youtube.com/embed/' + u;
+  return null;
+}
+function showOnly(which) {
+  emptyEl.style.display = which === 'empty' ? 'flex' : 'none';
+  frame.style.display = which === 'frame' ? 'block' : 'none';
+  demoEl.style.display = which === 'demo' ? 'block' : 'none';
+}
+function load(url) {
+  var e = embedFor(url);
+  if (!e) { status.textContent = 'That link is not a YouTube or Vimeo video I can play — paste one of those links.'; return 'That link is not a YouTube or Vimeo video I can play.'; }
+  frame.src = e;
+  showOnly('frame');
+  status.textContent = 'Playing — tap Stop to clear the player.';
+  return 'Playing that video in the player.';
+}
+function demo() {
+  frame.src = '';
+  showOnly('demo');
+  status.textContent = 'Demo clip — a scene made entirely of code.';
+  return 'Playing the demo clip — a scene made entirely of code.';
+}
+function stop() {
+  frame.src = '';
+  showOnly('empty');
+  status.textContent = 'Player cleared.';
+  return 'Player stopped and cleared.';
+}
+root.querySelector('#vp-load').addEventListener('click', function () { load(urlEl.value); });
+root.querySelector('#vp-demo-btn').addEventListener('click', demo);
+root.querySelector('#vp-stop').addEventListener('click', stop);
+root.__lib = {
+  id: 'video',
+  exec: function (a) {
+    if (a.op === 'load' && a.url) { urlEl.value = a.url; return load(a.url); }
+    if (a.op === 'demo') return demo();
+    if (a.op === 'stop') return stop();
+    return 'The video player is open.';
+  }
+};
+`.trim();
+
+export const LIBRARY_APPS: LibraryAppDef[] = [
+  {
+    id: "calculator",
+    glyph: "🧮",
+    color: "#3dff73",
+    anim: "pulse",
+    name: "Calculator",
+    blurb: "Built in · tap to open",
+    agentOps:
+      "calculate (expression: an arithmetic expression like '12*8+5' or '(3+4)/2' — the calculator works it and shows the expression and the result), clear",
+    slots: { html: CALC_HTML, css: CALC_CSS, js: CALC_JS },
+  },
+  {
+    id: "notes",
+    glyph: "📝",
+    color: "#7dd3fc",
+    anim: "bob",
+    name: "Notes",
+    blurb: "Built in · tap to open",
+    agentOps:
+      "append / note (text: the note to add — it lands in the user's notes, which persist on the phone), replace (text: the notes' whole new content), read (hear what the notes currently say), clear",
+    slots: { html: NOTES_HTML, css: NOTES_CSS, js: NOTES_JS },
+  },
+  {
+    id: "timer",
+    glyph: "⏱️",
+    color: "#ffb02e",
+    anim: "pulse",
+    name: "Timer",
+    blurb: "Built in · tap to open",
+    agentOps:
+      "start (seconds: countdown length — sets it and starts it running), set (seconds: set without starting), stopwatch (start a count-up stopwatch), pause, reset, read (hear the time showing)",
+    slots: { html: TIMER_HTML, css: TIMER_CSS, js: TIMER_JS },
+  },
+  {
+    id: "weather",
+    glyph: "🌦️",
+    color: "#38bdf8",
+    anim: "sway",
+    name: "Weather",
+    blurb: "Springdale, AR · tap to open",
+    agentOps:
+      "check / refresh (the app fetches the live Springdale, Arkansas weather itself and shows it — current conditions and the next days), read (hear the conditions it is currently showing)",
+    slots: { html: WEATHER_HTML, css: WEATHER_CSS, js: WEATHER_JS },
+  },
+  {
+    id: "video",
+    glyph: "🎬",
+    color: "#f472b6",
+    anim: "bob",
+    name: "Video player",
+    blurb: "Built in · tap to open",
+    agentOps:
+      "load (url: a YouTube or Vimeo link — the player converts it to an embed and plays it; only ever a link the user gave or an embed URL the app itself handed you in a video follow-up, never one you invent), demo (play the built-in code-made clip), stop (clear the player)",
+    slots: { html: VIDEO_HTML, css: VIDEO_CSS, js: VIDEO_JS },
+  },
+];

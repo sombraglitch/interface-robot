@@ -69,6 +69,17 @@ in the SQLite DB at `data/app.db`). OpenCode wiring lives in
 `opencode.jsonc` (default model, least-privilege shell permissions,
 the `robot-driver` agent).
 
+## The tool library
+
+The dock's second list (`client/src/library.ts`): Calculator, Notes,
+Timer, Weather, Video player. The agent opens and operates them through
+the library channel (`libraryOpenId` / `libraryAction` on `drawFrame` /
+`placeOverlay` — see API.md). Each app has its own instruction set,
+surfaced only while displayed or asked about; the main set carries a
+one-line pointer per app. Never rebuild a library app in the slots — open
+or operate the built-in one. Notes persists in localStorage; Weather is
+Springdale-only via Open-Meteo (no key).
+
 ## Don't break
 
 - The 26 action names and their zod request/response schemas.

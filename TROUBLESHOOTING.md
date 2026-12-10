@@ -5,6 +5,22 @@ standalone-server build (Phases 2–4). If a Phase 5 step needed a
 workaround, it goes here the same day — the docs are part of "done",
 not an afterthought.
 
+## The tool library (added 2026-12-10)
+
+The dock's second list holds five built-in apps (`client/src/library.ts`):
+Calculator (full keypad, chained operations), Notes (persists in the
+browser's localStorage on the phone), Timer (countdown presets/custom +
+stopwatch, timestamp-based), Weather (live Springdale conditions from
+Open-Meteo — no key needed), Video player (recycles the existing
+YouTube/Vimeo embed player + a built-in code-made demo clip). The agent
+operates every app through the library channel (`libraryOpenId` /
+`libraryAction` on `drawFrame` / `placeOverlay` — see API.md); each app
+has its own instruction set, shown only while displayed or asked about.
+Things that look like bugs but aren't: re-opening the live app is a
+deliberate no-op (a running timer or half-typed note is never wiped);
+Weather covers Springdale only — other places go through a web lookup;
+the video player rejects anything that isn't a YouTube/Vimeo video.
+
 ## The standalone server works; live agent behavior needs keys
 
 Phases 2–4 are done: local SQLite via Drizzle + libsql, filesystem

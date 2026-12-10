@@ -14,6 +14,11 @@ import { toCanvas as domToCanvas } from "html-to-image";
 import { FIELDS } from "./generated-field-props";
 import { api, type ApiResponse } from "./api";
 import {
+  LIBRARY_APPS,
+  type LibraryAction,
+  type LibraryAppDef,
+} from "./library";
+import {
   primeVoice,
   setVoiceCaptionListener,
   setVoiceFailureListener,
@@ -42,6 +47,7 @@ import {
   type BodyTrackStatus,
   type Pt,
 } from "./pose";
+
 
 const PROC_WIDTH = 320;
 
@@ -302,6 +308,35 @@ const DOCK_ANIMS: DockAnim[] = [
   "wobble",
 ];
 
+// ---- The general-purpose library: the dock's second list ----
+// The dock carries TWO lists in the same sideways-feed design.
+// The first is the user's saved windows (above). The second is
+// the general-purpose library: a shelf of reusable general-
+// purpose apps the robot can pull out and work with — the
+// desktop's general tool set, living in the dock. It is reached
+// through the TOOL CARD, a permanent first card in the windows
+// feed: the card is part of the dock itself, not a saved
+// window, so it carries no delete × and can never be erased.
+// Tapping it turns the orb into a tool (the orb wears a wrench
+// on an amber glow) and swaps the feed to the library list;
+// tapping the tool — the orb — again turns it back into the
+// orb and returns the saved-windows list. Opening or closing
+// the dock always lands on the windows list.
+//
+// THE APPS: LIBRARY_APPS (client/src/library.ts) is the
+// library's catalog — Calculator, Notes, Timer, Weather, and
+// the Video player — each a real working app authored as
+// overlay slots, rendered as a card in the library feed in the
+// windows feed's exact design. Tapping a card puts the app on
+// the canvas. The apps are AGENT-OPERABLE too: each registers
+// a control surface (root.__lib.exec) the agent drives through
+// the library channel on its passes (libraryOpenId /
+// libraryAction — see openLibraryApp / applyLibraryResult and
+// the server's LIBRARY_GUIDE), so the agent can calculate, set
+// the timer, write a note, check the weather, or load a video
+// on the user's behalf, not just show the window.
+type LibraryApp = LibraryAppDef;
+
 /** A window's pre-generated dock thumbnail — its icon (glyph)
  *  and its slot-machine animation — made from the window's own
  *  content the moment the window is created (and remade whenever
@@ -360,7 +395,7 @@ function cleanWindowName(name: string): string {
  *  is never one of these — they say what HAPPENED to a window,
  *  not what the window IS. */
 function isDockStatusSummary(summary: string): boolean {
-  return /^(Restored|Put|Erased)\s+“/.test(summary.trim());
+  return /^(Restored|Put|Erased|Opened)\s+“/.test(summary.trim());
 }
 
 /** Apply one pass of slot edits to the current slot code. A
@@ -4485,6 +4520,18 @@ export function App() {
   // the dock's icons (the saved-window cards and the current
   // window's icon card) and tapping it again brings them back —
   // the orb itself always stays visible.
+  //
+  // The dock's SECOND list — the general-purpose library —
+  // rides the same machine: the windows feed's first card is
+  // the permanent TOOL CARD (part of the dock itself, no
+  // delete ×, never erasable), and tapping it switches the
+  // machine to library mode (dockMode): the orb turns into a
+  // tool (a wrench on an amber glow) and the feed swaps to
+  // the library's list, same design. Tapping the tool turns
+  // it back into the orb and returns the saved-windows list.
+  // The library's apps (LIBRARY_APPS in library.ts) are real
+  // working apps — tapping one puts it on the canvas, and the
+  // agent can operate each one through the library channel.
   type DockWindowEntry = ApiResponse<
     typeof api,
     "listDockWindows"
@@ -4492,6 +4539,16 @@ export function App() {
   const [dockOpen, setDockOpen] = useState(false);
   const [dockActive, setDockActive] = useState(false);
   const [dockIconsHidden, setDockIconsHidden] = useState(false);
+  // Which of the dock's two lists the machine is showing:
+  // "windows" — the saved windows, the dock's home list — or
+  // "library" — the general-purpose library, reached through
+  // the permanent tool card in the windows feed. In library
+  // mode the orb itself turns into a tool, and tapping the
+  // tool returns the windows list. Raising or closing the
+  // dock always lands back on the windows list.
+  const [dockMode, setDockMode] = useState<"windows" | "library">(
+    "windows",
+  );
   // The dock dismissed: the machine is shut and nothing of
   // the dock shows but its chip on the stage's left edge.
   // This is the dock's state from the moment the app loads —
@@ -4665,6 +4722,9 @@ export function App() {
     resetView();
     setDockActive(false);
     setDockIconsHidden(false);
+    // The dock always opens on its home list — the saved
+    // windows; the library is one tap of the tool card away.
+    setDockMode("windows");
     // However the machine is raised — the chip, the menu, a
     // command, a pinch — any chip dismissal is over.
     setDockChipHidden(false);
@@ -4677,6 +4737,9 @@ export function App() {
     setDockOpen(false);
     setDockActive(false);
     setDockIconsHidden(false);
+    // Away means away: the next raise starts on the saved
+    // windows again, the orb itself once more.
+    setDockMode("windows");
     setMiniDrag(null);
     miniDragRef.current = null;
     // Closing ALWAYS puts the dock fully away — dismissed,
@@ -4704,6 +4767,27 @@ export function App() {
     }
     openDock();
   }, [dockOpen, closeDock, openDock]);
+
+  /** The tool card's tap — and the menu / chat / voice route
+   *  to the same place: raise the dock straight into its
+   *  second list, the general-purpose library. The orb turns
+   *  into a tool and the feed swaps to the library's cards,
+   *  same design as the saved windows. */
+  const openLibrary = useCallback(() => {
+    openDock();
+    setDockMode("library");
+    setDockActive(true);
+    setDockIconsHidden(false);
+  }, [openDock]);
+
+  /** The tool's tap while the library is up: the orb turns
+   *  back into the orb and the dock's original list — the
+   *  saved windows — returns, the machine still live. */
+  const backToDockWindows = useCallback(() => {
+    setDockMode("windows");
+    setDockActive(true);
+    setDockIconsHidden(false);
+  }, []);
 
   // When the machine shows, and how much of it: the full machine
   // when it is open (the side chip, the menu, a command, a
@@ -5161,6 +5245,140 @@ export function App() {
       }
     },
     [restoreDockWindow],
+  );
+
+  /** Open a library app onto the canvas: its slots go up
+   *  exactly like a restored dock window, but a library app is
+   *  built in — it is never linked to a dock row, so any dock
+   *  link the previous window held is dropped first (its edits
+   *  must never sync into a saved window). If the app is
+   *  already the thing on the canvas (its control surface is
+   *  live), opening it again is a no-op that says so — reopening
+   *  would wipe what the user is doing in it (a note half-typed,
+   *  a timer mid-count). */
+  const openLibraryApp = useCallback(
+    (app: LibraryApp): boolean => {
+      const live = (
+        ovRootRef.current as unknown as {
+          __lib?: { id: string };
+        } | null
+      )?.__lib;
+      if (live && live.id === app.id) {
+        closeDock();
+        setNotice({
+          kind: "ok",
+          text: `“${app.name}” is already open on the canvas.`,
+        });
+        return true;
+      }
+      const cur = slotsRef.current;
+      if (
+        cur.html === app.slots.html &&
+        cur.css === app.slots.css &&
+        cur.js === app.slots.js
+      ) {
+        closeDock();
+        setNotice({
+          kind: "ok",
+          text: `“${app.name}” is already open on the canvas.`,
+        });
+        return true;
+      }
+      setDockLink(null);
+      dockSyncedRef.current = null;
+      setSlots(app.slots);
+      restoredNameRef.current = { name: app.name, slots: app.slots };
+      persistSlots(app.slots, `Opened “${app.name}” from the tool library.`);
+      closeDock();
+      setNotice({
+        kind: "ok",
+        text: `“${app.name}” is on the canvas — it's yours to use, and I can run it for you too.`,
+      });
+      if (voiceOnRef.current) {
+        speakVoice(`${app.name} is on the canvas.`);
+      }
+      return true;
+    },
+    [persistSlots, closeDock, setDockLink],
+  );
+  const openLibraryAppRef = useRef(openLibraryApp);
+  openLibraryAppRef.current = openLibraryApp;
+
+  /** Hand one library action to a library app's control
+   *  surface (root.__lib.exec — every library app registers
+   *  one). The app may have just been opened by the same pass,
+   *  so this retries briefly while its script runs; the exec's
+   *  own returned line becomes the notice (and is spoken when
+   *  the ask was spoken — the caller handles that through the
+   *  pass's voice slot; here the notice is the record). If no
+   *  matching app surface shows up, the failure is said plainly
+   *  instead of pretending the action landed. */
+  const execLibraryAction = useCallback((action: LibraryAction) => {
+    const attempt = (left: number) => {
+      const rootEl = ovRootRef.current as unknown as {
+        __lib?: {
+          id: string;
+          exec: (a: LibraryAction) => string;
+        };
+      } | null;
+      const lib = rootEl?.__lib;
+      if (lib && lib.id === action.appId) {
+        try {
+          const line = lib.exec(action);
+          if (line) setNotice({ kind: "ok", text: line });
+        } catch {
+          setNotice({
+            kind: "err",
+            text: "That app hit a snag carrying out the action — it's still open; try again.",
+          });
+        }
+        return;
+      }
+      if (left > 0) {
+        window.setTimeout(() => attempt(left - 1), 160);
+        return;
+      }
+      setNotice({
+        kind: "err",
+        text: "That library app didn't come up, so the action didn't land. Open it from the tool library and try again.",
+      });
+    };
+    attempt(12);
+  }, []);
+
+  /** Carry out a pass's library answers: opening a library app
+   *  the user asked for by name (libraryOpenId), and/or
+   *  operating a library app on the user's behalf
+   *  (libraryAction — calculate this, set the timer, write this
+   *  note, check the weather, play this video). An action opens
+   *  its app first when the app isn't the live one, then the
+   *  action is handed to the app's own control surface. */
+  const applyLibraryResult = useCallback(
+    (data: {
+      libraryOpenId?: string | null;
+      libraryAction?: LibraryAction | null;
+    }) => {
+      if (data.libraryAction) {
+        const action = data.libraryAction;
+        const app = LIBRARY_APPS.find((a) => a.id === action.appId);
+        if (!app) return;
+        const live = (
+          ovRootRef.current as unknown as {
+            __lib?: { id: string };
+          } | null
+        )?.__lib;
+        if (!live || live.id !== action.appId) {
+          openLibraryAppRef.current(app);
+        }
+        execLibraryAction(action);
+        return;
+      }
+      if (data.libraryOpenId) {
+        const app = LIBRARY_APPS.find((a) => a.id === data.libraryOpenId);
+        if (app) openLibraryAppRef.current(app);
+      }
+    },
+    [execLibraryAction],
   );
 
   /** Erase the window from its icon: the × on the pinched-small
@@ -7057,6 +7275,11 @@ export function App() {
       // window's thumbnail changed at the user's request, or a
       // saved window opened by its thumbnail title.
       applyDockResult(data);
+      // And on the library: an app opened by name, or an app
+      // operated on the user's behalf (a calculation, a timer
+      // set, a note written, the weather checked, a video
+      // loaded into the player).
+      applyLibraryResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -7391,6 +7614,11 @@ export function App() {
       // window opened by its thumbnail title — now that the
       // pass's own work has landed.
       applyDockResult(data);
+      // And on the library: an app opened by name, or an app
+      // operated on the user's behalf (a calculation, a timer
+      // set, a note written, the weather checked, a video
+      // loaded into the player).
+      applyLibraryResult(data);
       // Work the plan: end the chain, or run its next step.
       if (chain && !camChain) {
         if (chainDone) {
@@ -8903,6 +9131,69 @@ export function App() {
       return;
     }
 
+    // The general-purpose library — the dock's second list,
+    // behind the permanent tool card: "open the library" (or
+    // "toolbox" / "general purpose") raises the dock straight
+    // into it, the orb turned into a tool; "back to my
+    // windows" / "close the library" while it is up returns
+    // the saved-windows list. Neither needs the camera.
+    if (
+      dockMode === "library" &&
+      /\b(back|return|close|hide|leave|exit)\b/.test(t) &&
+      /\b(library|windows?|tool)\b/.test(t)
+    ) {
+      backToDockWindows();
+      setNotice({
+        kind: "ok",
+        text: "Back to your saved windows — tap one to bring it back.",
+      });
+      return;
+    }
+    if (
+      !/\b(close|hide|dismiss|back|leave|exit)\b/.test(t) &&
+      (/\blibrary\b/.test(t) ||
+        /\btoolbox\b/.test(t) ||
+        /\bgeneral[ -]purpose\b/.test(t))
+    ) {
+      openLibrary();
+      setNotice({
+        kind: "ok",
+        text: "The general-purpose library is up — the orb is a tool now: Calculator, Notes, Timer, Weather, and the Video player. Tap one to bring it out, or tap the tool to go back to your saved windows.",
+      });
+      return;
+    }
+
+    // Open a library app by name: "open the calculator",
+    // "launch the timer", "show my notes", "open the video
+    // player". A pure open lands right here, the same tap path
+    // as the app's card. Asks that DO something with an app
+    // ("set a timer for 5 minutes", "calculate 12 × 8", "take
+    // a note: …") carry no open verb, so they fall through to
+    // the agent pass, which operates the app through the
+    // library channel.
+    if (
+      /\b(open|launch|start|show|bring up|pull up)\b/.test(t) &&
+      !/\b(close|hide|dismiss)\b/.test(t) &&
+      // A duration makes it an operation, not an open: "start a
+      // timer for 5 minutes" belongs to the agent pass, which
+      // sets the timer through the library channel.
+      !/\d+\s*(min|sec|hour|hr)\b/.test(t) &&
+      !/\bfor\s+\d/.test(t)
+    ) {
+      const appHit = LIBRARY_APPS.find((a) => {
+        if (a.id === "video") {
+          return /\bvideo player\b/.test(t) || /\bplayer\b/.test(t);
+        }
+        if (a.id === "notes") return /\bnotes?\b/.test(t) || /\bnotepad\b/.test(t);
+        if (a.id === "timer") return /\btimer\b/.test(t) || /\bstopwatch\b/.test(t);
+        return new RegExp(`\\b${a.id}\\b`).test(t);
+      });
+      if (appHit) {
+        openLibraryApp(appHit);
+        return;
+      }
+    }
+
     // The orb dock (slot machine): open it, close it, or save
     // the window on the canvas straight into it. None of these
     // need the camera — the dock works on the blank stage too.
@@ -10013,7 +10304,13 @@ export function App() {
             the bottom, showing where the window can go, gone
             when the drag ends. Closing the machine by any route
             dismisses it back to just the chip — no orb is left
-            sitting on the stage. The peek never dims the stage,
+            sitting on the stage. The dock carries a SECOND list
+            in the same design: the general-purpose library,
+            reached through the permanent tool card at the head
+            of the saved-windows feed (part of the dock, never
+            erasable) — while it is up, the orb wears its tool
+            form, and tapping the tool returns the orb and the
+            saved windows. The peek never dims the stage,
             and the container lets
             touches fall through except on its own controls, so
             the stage underneath stays live. And while the
@@ -10025,7 +10322,11 @@ export function App() {
           <div
             className="pointer-events-none absolute inset-0 z-30"
             role={dockOpen ? "dialog" : undefined}
-            aria-label="Orb dock — saved windows"
+            aria-label={
+              dockMode === "library"
+                ? "Orb dock — general-purpose library"
+                : "Orb dock — saved windows"
+            }
           >
             {dockOpen && (
               <div className="absolute inset-0 bg-[rgba(3,6,4,0.45)]" />
@@ -10033,13 +10334,15 @@ export function App() {
             {dockOpen && (
               <div className="absolute inset-x-0 top-2 flex justify-center px-12">
                 <p className="rounded-full bg-[rgba(6,10,7,0.88)] px-3 py-1.5 text-center text-xs leading-snug text-[var(--text)]">
-                  {dockIconsHidden
-                    ? "Icons hidden — tap the orb to bring them back."
-                    : dockActive
-                      ? dockWindows.length > 0
-                        ? "Scroll the saved windows — tap one to bring it back. Tap the orb to hide the icons."
-                        : "No saved windows yet — drag the window's icon into the orb to save the first one."
-                      : dockHasWindow
+                  {dockMode === "library"
+                    ? "The general-purpose library — tap the tool to go back to your saved windows."
+                    : dockIconsHidden
+                      ? "Icons hidden — tap the orb to bring them back."
+                      : dockActive
+                        ? dockWindows.length > 0
+                          ? "Scroll the saved windows — tap one to bring it back. The tool card opens the library. Tap the orb to hide the icons."
+                          : "No saved windows yet — tap the tool card to open the general-purpose library, or drag a window's icon into the orb to save the first one."
+                        : dockHasWindow
                         ? windowIsIcon
                           ? linkedDock
                             ? `Your window is its icon now — it's saved in the dock as “${linkedDock.name}”, and edits update it by themselves. Drag the icon into the orb to put it away, tap the × on the icon to erase it, or close the dock and it turns back into your window.`
@@ -10077,7 +10380,10 @@ export function App() {
                 saved window inside the dock: tap it and the
                 window is erased right there, discarded without
                 ever being saved, no asking needed. */}
-            {dockOpen && dockHasWindow && !dockIconsHidden && (
+            {dockOpen &&
+              dockMode === "windows" &&
+              dockHasWindow &&
+              !dockIconsHidden && (
               <div
                 data-touch
                 role="button"
@@ -10142,19 +10448,63 @@ export function App() {
               </div>
             )}
 
-            {/* The saved-windows feed: appears when the machine
+            {/* The dock's two feeds — one design, two lists.
+                WINDOWS (the home list): appears when the machine
                 is activated. A plain sideways scroll — swipe on
                 the phone, scroll on desktop — through the saved
                 windows like a social feed; each card's animated
                 thumbnail is the one pre-generated when that
                 window was created. Tapping a card restores that
-                window. */}
-            {dockActive && !dockIconsHidden && dockWindows.length > 0 && (
+                window. The FIRST card is always the tool card:
+                it is part of the dock itself, not a saved
+                window, so it carries no delete × and can never
+                be erased — tapping it opens the library.
+                LIBRARY: the same feed swapped to the
+                general-purpose apps — Calculator, Notes,
+                Timer, Weather, Video player — each a real
+                working app that opens onto the canvas. */}
+            {dockActive && !dockIconsHidden && dockMode === "windows" && (
               <div
                 className="pointer-events-auto absolute inset-x-0 bottom-32"
                 aria-label="Saved windows"
               >
                 <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
+                  {/* The tool card: permanent, first in the list,
+                      never erasable — no delete ×, ever. Tapping
+                      it turns the orb into a tool and swaps this
+                      feed to the general-purpose library. */}
+                  <div className="w-36 shrink-0 snap-center rounded-xl border border-[var(--accent-dim)] bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg">
+                    <button
+                      type="button"
+                      aria-label="Open the general-purpose library — the tool card is part of the dock and can't be erased"
+                      onClick={() => {
+                        setDockMode("library");
+                        setNotice({
+                          kind: "ok",
+                          text:
+                            LIBRARY_APPS.length > 0
+                              ? "The general-purpose library — tap an app to bring it out, or tap the tool to go back to your saved windows."
+                              : "The general-purpose library — the shelf is empty for now; the apps will live here. Tap the tool to go back to your saved windows.",
+                        });
+                      }}
+                      className="block w-full text-left"
+                    >
+                      <span className="flex items-center justify-center py-1.5">
+                        <span
+                          aria-hidden
+                          className="ov-pulse text-4xl leading-none"
+                        >
+                          🔧
+                        </span>
+                      </span>
+                      <span className="line-clamp-2 block min-h-8 text-xs font-bold leading-snug text-[var(--text)]">
+                        Tool library
+                      </span>
+                      <span className="mt-0.5 block font-mono text-[10px] text-[var(--dim)]">
+                        Built in · tap to open
+                      </span>
+                    </button>
+                  </div>
                   {dockWindows.map((w) => (
                     <div
                       key={w.id}
@@ -10209,11 +10559,88 @@ export function App() {
               </div>
             )}
 
+            {/* The library feed: the windows feed's own design,
+                swapped to the general-purpose apps while the orb
+                wears the tool. Each card is a real working app
+                (LIBRARY_APPS in library.ts) — tapping it puts
+                the app on the canvas, ready for the user to use
+                and for the agent to operate. */}
+            {dockActive && !dockIconsHidden && dockMode === "library" && (
+              <div
+                className="pointer-events-auto absolute inset-x-0 bottom-32"
+                aria-label="General-purpose library"
+              >
+                <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
+                  {LIBRARY_APPS.length === 0 ? (
+                    <div className="w-64 shrink-0 snap-center rounded-xl border border-dashed border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-3 shadow-lg">
+                      <span className="flex items-center justify-center py-1">
+                        <span aria-hidden className="text-4xl leading-none">
+                          🔧
+                        </span>
+                      </span>
+                      <p className="text-center text-xs font-bold leading-snug text-[var(--text)]">
+                        The shelf is empty — for now
+                      </p>
+                      <p className="mt-1 text-center text-xs leading-snug text-[var(--dim)]">
+                        This is where the general-purpose apps will
+                        live — reusable tools the robot can pull
+                        out and work with. Name the first ones and
+                        they get built into this list.
+                      </p>
+                      <button
+                        type="button"
+                        aria-label="Back to your saved windows"
+                        onClick={backToDockWindows}
+                        className="mt-2.5 w-full rounded-full bg-[var(--accent)] px-3 py-2 text-sm font-bold text-[var(--on-accent)]"
+                      >
+                        Back to windows
+                      </button>
+                    </div>
+                  ) : (
+                    LIBRARY_APPS.map((app) => (
+                      <div
+                        key={app.id}
+                        className="w-36 shrink-0 snap-center rounded-xl border border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg"
+                      >
+                        <button
+                          type="button"
+                          aria-label={`Open ${app.name} from the library`}
+                          onClick={() => openLibraryApp(app)}
+                          className="block w-full text-left"
+                        >
+                          <span className="flex items-center justify-center py-1.5">
+                            <span
+                              aria-hidden
+                              className={`text-4xl leading-none ${app.anim !== "none" ? `ov-${app.anim}` : ""}`}
+                              style={{ color: app.color }}
+                            >
+                              {app.glyph}
+                            </span>
+                          </span>
+                          <span className="line-clamp-2 block min-h-8 text-xs font-bold leading-snug text-[var(--text)]">
+                            {app.name}
+                          </span>
+                          <span className="mt-0.5 block font-mono text-[10px] text-[var(--dim)]">
+                            {app.blurb}
+                          </span>
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* The orb itself. In the full machine, tap to
                 activate it and scroll the saved windows; tap it
                 again and the dock's icons hide, tap once more
                 and they come back — the orb is the toggle and
-                stays visible while the machine is up. While a
+                stays visible while the machine is up. In
+                LIBRARY mode the orb wears its other form: a
+                wrench on an amber glow — the orb turned into a
+                tool — and tapping it there turns it back into
+                the orb and returns the saved-windows list.
+                While a
                 window is being dragged it only peeks — it takes
                 no touches, the drag owns the finger. The orb is
                 never dragged — the windows are what move. (The
@@ -10226,11 +10653,13 @@ export function App() {
                 type="button"
                 aria-label={
                   dockOpen
-                    ? dockIconsHidden
-                      ? "Show the dock's icons"
-                      : dockActive
-                        ? "Hide the dock's icons"
-                        : "Activate the slot machine to scroll your saved windows"
+                    ? dockMode === "library"
+                      ? "Back to your saved windows — the tool turns back into the orb"
+                      : dockIconsHidden
+                        ? "Show the dock's icons"
+                        : dockActive
+                          ? "Hide the dock's icons"
+                          : "Activate the slot machine to scroll your saved windows"
                     : dockResting
                       ? "Open the orb dock — the slot machine with your saved windows"
                       : "Orb dock — drag the window's icon here to save it"
@@ -10241,6 +10670,20 @@ export function App() {
                     // At rest on an empty canvas: the tap opens
                     // the machine.
                     if (dockResting) openDock();
+                    return;
+                  }
+                  if (dockMode === "library") {
+                    // The tool's tap: it turns back into the
+                    // orb and the original list — the saved
+                    // windows — returns.
+                    backToDockWindows();
+                    setNotice({
+                      kind: "ok",
+                      text:
+                        dockWindows.length > 0
+                          ? "Back to your saved windows — scroll them and tap one to bring it back."
+                          : "Back to your saved windows — none saved yet; drag a window's icon into the orb to save the first one.",
+                    });
                     return;
                   }
                   if (dockIconsHidden) {
@@ -10284,30 +10727,45 @@ export function App() {
                 }`}
                 style={{
                   background:
-                    "radial-gradient(circle at 35% 32%, #b8ffd0 0%, #3dff73 34%, #1d5c33 68%, #0a2013 100%)",
-                  boxShadow: dockActive
-                    ? "0 0 44px rgba(61,255,115,0.75), inset 0 0 22px rgba(0,0,0,0.45)"
-                    : "0 0 26px rgba(61,255,115,0.45), inset 0 0 22px rgba(0,0,0,0.45)",
+                    dockMode === "library"
+                      ? "radial-gradient(circle at 35% 32%, #ffeec2 0%, #ffb02e 34%, #8a5a10 68%, #241a03 100%)"
+                      : "radial-gradient(circle at 35% 32%, #b8ffd0 0%, #3dff73 34%, #1d5c33 68%, #0a2013 100%)",
+                  boxShadow:
+                    dockMode === "library"
+                      ? dockActive
+                        ? "0 0 44px rgba(255,176,46,0.75), inset 0 0 22px rgba(0,0,0,0.45)"
+                        : "0 0 26px rgba(255,176,46,0.45), inset 0 0 22px rgba(0,0,0,0.45)"
+                      : dockActive
+                        ? "0 0 44px rgba(61,255,115,0.75), inset 0 0 22px rgba(0,0,0,0.45)"
+                        : "0 0 26px rgba(61,255,115,0.45), inset 0 0 22px rgba(0,0,0,0.45)",
                   animation:
                     dockActive || dockPeek
                       ? "track-pulse 1.2s ease-in-out infinite"
                       : undefined,
                 }}
               >
-                <span
-                  aria-hidden
-                  className="flex h-10 w-10 items-center justify-center rounded-full bg-[rgba(4,12,6,0.55)] font-mono text-[10px] font-bold uppercase tracking-widest text-[#d9ffe4]"
-                >
-                  Dock
-                </span>
+                {dockMode === "library" ? (
+                  <span aria-hidden className="text-5xl leading-none">
+                    🔧
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden
+                    className="flex h-10 w-10 items-center justify-center rounded-full bg-[rgba(4,12,6,0.55)] font-mono text-[10px] font-bold uppercase tracking-widest text-[#d9ffe4]"
+                  >
+                    Dock
+                  </span>
+                )}
               </button>
               <p className="rounded-full bg-[rgba(6,10,7,0.85)] px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest text-[var(--dim)]">
                 {dockOpen
-                  ? dockIconsHidden
-                    ? "Icons hidden — tap the orb"
-                    : dockActive
-                      ? `${dockWindows.length} saved ${dockWindows.length === 1 ? "window" : "windows"}`
-                      : "Tap the orb to scroll"
+                  ? dockMode === "library"
+                    ? "Library — tap the tool to go back"
+                    : dockIconsHidden
+                      ? "Icons hidden — tap the orb"
+                      : dockActive
+                        ? `${dockWindows.length} saved ${dockWindows.length === 1 ? "window" : "windows"}`
+                        : "Tap the orb to scroll"
                   : dockPeek
                     ? "Orb dock — drop the icon in to save"
                     : dockWindows.length > 0
@@ -11842,6 +12300,17 @@ export function App() {
                 {dockWindows.length > 0
                   ? ` (${dockWindows.length})`
                   : ""}
+              </button>
+              <button
+                type="button"
+                aria-label="Open the general-purpose library in the dock"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openLibrary();
+                }}
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
+              >
+                Tool library
               </button>
               <button
                 type="button"
