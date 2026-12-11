@@ -94,7 +94,9 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   pinch, drag, shake, tap-frenzy). The idle robot glides to center and
   becomes a takeover avatar, then glides back. Thinking state lives in the
   avatar machine (eyes up, fist under chin, "…" bubble); the green Thinking
-  chip is fallback only.
+  chip is fallback only. Build replies open as a little show by default:
+  an intro line plus an avatar movement plan plays first while the build
+  is held underneath, landing as the intro ends (tap to skip).
 - **Pinch zoom** — overlay-only, 0.25×–4×, pan at scale ≠ 1, decoupled from
   feed/tracking/hand layers. Browser page pinch is suppressed.
 - **Voice** — replies synthesized (server-side, `speakReply`) in Muse's

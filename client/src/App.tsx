@@ -2021,6 +2021,29 @@ const AVATAR_MAX_HOPS = 4;
 // a machine that loops on taps can never trap the user.
 const AVATAR_MAX_TAP_MOVES = 8;
 
+// The intro entrance beat: an intro avatar never snaps or
+// pops into its big stage form. The perch robot's merge glide
+// stretches to this beat and the takeover figure crossfades in
+// over its last stretch (starting at INTRO_ENTER_FADE_AT), so
+// the robot the user was already looking at travels — growing
+// the whole way, easing from wherever it sits — and the stage
+// figure takes over from it at matched size and spot. The eye
+// can follow it the whole way. The beat is deliberately SLOW
+// (Marco: the trip to the middle should linger, not jump):
+// the glide out, the crossfade, and the glide back home all
+// take their time.
+// HOW FAR an intro travels is the intro's mode (see the
+// server's SHOW_GUIDE): "stage" is this full trip; "drift"
+// inches the perch robot a little way from its spot on the
+// linger beat below and performs there; "stay" performs right
+// where the robot sits, no travel at all.
+const INTRO_ENTER_MS = 1750;
+const INTRO_ENTER_FADE_AT = 1250;
+// The linger beat: a drift performance's glide out to its
+// linger spot and back home, slow enough to read as inching
+// over and hanging around rather than hopping.
+const INTRO_LINGER_MS = 1500;
+
 type AvatarMachine = NonNullable<AvatarSpec["machine"]>;
 type AvatarStateDef = AvatarMachine["states"][number];
 type AvatarTrigger = AvatarMachine["transitions"][number]["on"];
@@ -2770,6 +2793,18 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
   },
 };
 
+/** An in-place intro performance (see IntroIdleBot): a show
+ *  response's intro that the perch robot performs from its
+ *  own spot instead of taking the stage — its avatar spec
+ *  (the movement plan rides its machine), the intro line, and
+ *  whether it drifts to a linger spot while it performs. */
+type IntroPerformance = {
+  spec: AvatarSpec;
+  line: string;
+  drift: boolean;
+  onDone: () => void;
+};
+
 // ---- The perch robot merges into a takeover ----
 // When the agent takes the stage in person (AvatarTakeover),
 // there is only ever ONE robot on screen: the perch robot
@@ -2788,6 +2823,17 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
 // so the trip reads over the dimmed stage instead of ghosting
 // through the backdrop the way the parked perch used to.
 //
+// THE INTRO'S SLOWER MERGE: when the takeover is a show
+// response's intro that takes the stage (mode "stage"), the
+// merge stretches to the intro entrance beat (INTRO_ENTER_MS
+// instead of 480ms) and the fade-out is timed to the takeover
+// figure's crossfade-in — no snap, no flash jump: the robot
+// grows and glides over a long, lingering beat, easing from
+// wherever it already is, and the stage figure takes over at
+// matched size and spot as it arrives. The glide back home
+// when the intro ends rides the same slow beat (see
+// slowReturn below).
+//
 // THE USER'S SPOT: the robot can be dragged off its perch.
 // `spot` is where the user last dropped it (or where an angry
 // hop landed it), as a stage-percent center point; null means
@@ -2799,15 +2845,46 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
 // so the robot tracks the finger exactly instead of gliding
 // after it; the angry hop, which changes the spot in one step,
 // rides the glide transition like the merge does.
+//
+// IN-PLACE PERFORMANCES: not every show response's intro
+// takes the stage. An intro whose mode is "stay" or "drift"
+// is performed by THIS robot, right where it sits — no merge,
+// no dim, no trip to the middle. The App hands the performance
+// in through the `perform` prop: the figure remounts on the
+// performance's own spec and movement plan (see
+// IntroIdleBotFigure), says the intro line in its bubble, and
+// ends itself the way a stage intro does, which lands the
+// reply's held work. A "drift" performance also moves the
+// wrapper: a short way from wherever the robot currently sits
+// toward the middle of the stage, growing only a touch, on
+// the slow linger beat (INTRO_LINGER_MS) — and when the
+// performance ends the spot clears, so the robot lingers its
+// way back home too. A "stay" performance never moves the
+// wrapper at all.
 function IntroIdleBot({
   pinching,
   merged,
+  slowMerge = false,
+  perform = null,
   thinking,
 }: {
   pinching: boolean;
   /** True while an avatar takeover is up: the perch robot has
    *  merged into it and stays off screen until it ends. */
   merged: boolean;
+  /** True when the takeover being merged into is a show
+   *  response's INTRO: the merge glide stretches to the intro
+   *  entrance beat (INTRO_ENTER_MS) and the fade-out lands
+   *  with the takeover figure's crossfade-in, so the robot
+   *  grows and glides over a short, followable beat instead
+   *  of the regular merge's quicker trip. */
+  slowMerge?: boolean;
+  /** An in-place intro performance for the perch robot to
+   *  run (a show response whose mode is "stay" or "drift"),
+   *  or null. `drift` asks the wrapper to inch to a linger
+   *  spot while it performs; `onDone` ends the performance —
+   *  the App clears it and lands the reply's held work. */
+  perform?: IntroPerformance | null;
   /** True while the app works on the user's ask: the robot
    *  wears its thinking state (see useAvatarMachine). */
   thinking: boolean;
@@ -2899,7 +2976,81 @@ function IntroIdleBot({
     setSpot(clampSpot(next));
   }, []);
 
+  // ---- In-place performances: the drift spot and the linger ----
+  // When a performance starts, the figure remounts fresh on
+  // the performance's own machine (the gen bump, like a
+  // merge's); a DRIFT performance also picks its linger spot —
+  // about a third of the way from wherever the robot currently
+  // sits toward the middle of the stage — and when the
+  // performance ends the spot clears and the figure remounts
+  // back on the idle machine, so the robot glides home and is
+  // itself again.
+  const [driftSpot, setDriftSpot] = useState<{ x: number; y: number } | null>(
+    null,
+  );
+  const wasPerformingRef = useRef(false);
+  useEffect(() => {
+    if (perform && !wasPerformingRef.current) {
+      wasPerformingRef.current = true;
+      setGen((g) => g + 1);
+      if (perform.drift) {
+        const from = spotRef.current ?? currentCenterPct() ?? { x: 10, y: 88 };
+        setDriftSpot(
+          clampSpot({
+            x: from.x + (50 - from.x) * 0.35,
+            y: from.y + (45 - from.y) * 0.35,
+          }),
+        );
+      }
+    } else if (!perform && wasPerformingRef.current) {
+      wasPerformingRef.current = false;
+      setGen((g) => g + 1);
+      setDriftSpot(null);
+    }
+  }, [perform, currentCenterPct]);
+  // The linger: while a performance runs — and for the glide
+  // home after it ends — the wrapper's transitions stretch to
+  // the linger beat, so the inch out and the trip back both
+  // take their time instead of snapping.
+  const [linger, setLinger] = useState(false);
+  useEffect(() => {
+    if (perform) {
+      setLinger(true);
+      return;
+    }
+    if (!linger) return;
+    const t = window.setTimeout(() => setLinger(false), INTRO_LINGER_MS);
+    return () => window.clearTimeout(t);
+  }, [perform, linger]);
+  // The slow way home from a stage intro: the merge back to
+  // the perch after an intro takeover rides the same slow
+  // entrance beat as the trip out, instead of the regular
+  // merge's quicker return.
+  const [slowReturn, setSlowReturn] = useState(false);
+  useEffect(() => {
+    if (slowMerge) setSlowReturn(true);
+  }, [slowMerge]);
+  useEffect(() => {
+    if (merged || !slowReturn) return;
+    const t = window.setTimeout(() => setSlowReturn(false), INTRO_ENTER_MS);
+    return () => window.clearTimeout(t);
+  }, [merged, slowReturn]);
+
   const glide = "cubic-bezier(0.22, 1.2, 0.36, 1)";
+  // Where the wrapper sits when it is not merged: a drift
+  // performance's linger spot outranks the user's spot, which
+  // outranks the home perch.
+  const at = driftSpot ?? spot;
+  // How long an un-merged move takes: a performance's moves
+  // (and the glide home after one) ride the linger beat; the
+  // way back from a stage intro rides the entrance beat;
+  // everything else keeps the regular glide.
+  const travelMs =
+    perform || linger
+      ? INTRO_LINGER_MS
+      : slowReturn
+        ? INTRO_ENTER_MS
+        : 480;
   return (
     <div
       ref={wrapRef}
@@ -2912,12 +3063,12 @@ function IntroIdleBot({
         // A user spot replaces the perch wholesale: left/top
         // name the robot's CENTER there, carried by the
         // translate(-50%, -50%) below.
-        left: merged ? "50%" : spot ? `${spot.x}%` : "0.75rem",
-        top: merged ? "42%" : spot ? `${spot.y}%` : "calc(100% - 3.5rem)",
+        left: merged ? "50%" : at ? `${at.x}%` : "0.75rem",
+        top: merged ? "42%" : at ? `${at.y}%` : "calc(100% - 3.5rem)",
         transform: merged
           ? "translate(-50%, -50%) scale(2.17)"
-          : spot
-            ? "translate(-50%, -50%)"
+          : at
+            ? `translate(-50%, -50%) scale(${driftSpot ? 1.3 : 1})`
             : "translateY(-100%)",
         opacity: merged ? 0 : 1,
         zIndex: merged ? 31 : dragging ? 26 : 24,
@@ -2925,8 +3076,10 @@ function IntroIdleBot({
         transition: dragging
           ? "none"
           : merged
-            ? `left 480ms ${glide}, top 480ms ${glide}, transform 480ms ${glide}, opacity 220ms ease-in 260ms`
-            : `left 480ms ${glide}, top 480ms ${glide}, transform 480ms ${glide}, opacity 220ms ease-out 60ms`,
+            ? slowMerge
+              ? `left ${INTRO_ENTER_MS}ms ${glide}, top ${INTRO_ENTER_MS}ms ${glide}, transform ${INTRO_ENTER_MS}ms ${glide}, opacity 240ms ease-in ${INTRO_ENTER_FADE_AT}ms`
+              : `left 480ms ${glide}, top 480ms ${glide}, transform 480ms ${glide}, opacity 220ms ease-in 260ms`
+            : `left ${travelMs}ms ${glide}, top ${travelMs}ms ${glide}, transform ${travelMs}ms ${glide}, opacity 220ms ease-out 60ms`,
       }}
     >
       <div className="avatar-in">
@@ -2934,7 +3087,8 @@ function IntroIdleBot({
           key={gen}
           pinching={pinching && !merged}
           thinking={thinking}
-          bubbleAlign={spot && spot.x > 55 ? "right" : "left"}
+          perform={perform}
+          bubbleAlign={at && at.x > 55 ? "right" : "left"}
           onDragStart={handleDragStart}
           onDragMove={handleDragMove}
           onDragEnd={handleDragEnd}
@@ -2948,6 +3102,7 @@ function IntroIdleBot({
 function IntroIdleBotFigure({
   pinching,
   thinking,
+  perform = null,
   bubbleAlign,
   onDragStart,
   onDragMove,
@@ -2958,6 +3113,13 @@ function IntroIdleBotFigure({
   /** True while the app works on the user's ask: the robot
    *  wears its machine's thinking state. */
   thinking: boolean;
+  /** An in-place intro performance to run instead of idling
+   *  (see IntroIdleBot): while set, the figure wears the
+   *  performance's spec and runs ITS movement plan, says the
+   *  intro line in its bubble, and ends the performance
+   *  itself — the plan reaching its final state, a tap (the
+   *  skip), or the hard cap — through `perform.onDone`. */
+  perform?: IntroPerformance | null;
   /** Which edge the state's bubble line anchors to: the left
    *  at the home perch, the right once the robot sits on the
    *  stage's right half, so the bubble never spills off the
@@ -2972,26 +3134,58 @@ function IntroIdleBotFigure({
   /** Called as the angry state lands: the robot hops away. */
   onHop: () => void;
 }) {
-  const { stateName, disp, dispName, fireTrigger } = useAvatarMachine(
-    INTRO_IDLE_SPEC,
-    pinching,
-    thinking,
-  );
-  const color = DRAW_COLORS[INTRO_IDLE_SPEC.color];
+  // While a performance runs, the figure wears the
+  // performance's spec and runs its machine; the rest of the
+  // time it wears the idle spec and idles, exactly as before.
+  const baseSpec = perform ? perform.spec : INTRO_IDLE_SPEC;
+  const { machine, stateName, disp, dispName, fireTrigger } =
+    useAvatarMachine(baseSpec, pinching, thinking);
+  const color = DRAW_COLORS[baseSpec.color];
   const figureSpec: AvatarSpec = disp
-    ? { ...INTRO_IDLE_SPEC, mood: disp.face }
-    : INTRO_IDLE_SPEC;
+    ? { ...baseSpec, mood: disp.face }
+    : baseSpec;
   const motionClass = disp ? AVATAR_MOTION_CLASS[disp.motion] : "ov-bob";
-  const line = disp?.line ?? null;
+  const line = disp?.line ?? (perform ? perform.line : null);
   const noteTap = useTapBurst();
   const onHopRef = useRef(onHop);
   onHopRef.current = onHop;
+  const performRef = useRef(perform);
+  performRef.current = perform;
   // The angry state moves the robot: the moment it lands,
   // the wrapper hops it to a new spot. (Only on entry — the
-  // effect keys on the state name, not on every render.)
+  // effect keys on the state name, not on every render.) A
+  // performance never hops: its states are the agent's plan,
+  // not the idle machine's temper.
   useEffect(() => {
-    if (stateName === "angry") onHopRef.current();
+    if (stateName === "angry" && !performRef.current) onHopRef.current();
   }, [stateName]);
+  // ---- A performance ends itself ----
+  // The same contract as a stage intro (see AvatarTakeover):
+  // the plan is done when the machine reaches a state with no
+  // outgoing transitions (or there is no machine at all — a
+  // bare hello); after a short dwell the performance ends and
+  // the reply's held work lands, and a hard cap ends even a
+  // looping plan. While the app thinks under the performance
+  // the dwell pauses, like the stage intro's does. A tap on
+  // the robot skips straight to the end (see the click
+  // handler below).
+  const performing = perform != null;
+  const planDone =
+    performing &&
+    (!machine ||
+      stateName == null ||
+      !machine.transitions.some((t) => t.from === stateName));
+  useEffect(() => {
+    if (!performing) return;
+    const cap = window.setTimeout(() => performRef.current?.onDone(), 20_000);
+    return () => window.clearTimeout(cap);
+  }, [performing]);
+  useEffect(() => {
+    if (!performing || thinking || !planDone) return;
+    const dwell = machine ? 2200 : 5000;
+    const t = window.setTimeout(() => performRef.current?.onDone(), dwell);
+    return () => window.clearTimeout(t);
+  }, [performing, thinking, planDone, machine]);
   const drag = useAvatarDrag({
     onDragStart,
     onDragMove,
@@ -3032,14 +3226,23 @@ function IntroIdleBotFigure({
         <button
           type="button"
           aria-label={
-            dispName
-              ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
-              : "Interface robot — tap it to say hi, drag it to move it"
+            perform
+              ? "Interface robot performing an intro — tap it to skip to the result"
+              : dispName
+                ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
+                : "Interface robot — tap it to say hi, drag it to move it"
           }
           {...drag.dragHandlers}
           onClick={() => {
             // The tail of a drag is not a tap.
             if (drag.consumeClickSwallow()) return;
+            // While a performance runs, a tap is the skip:
+            // end the intro and let the reply's held work
+            // land, the same tap a stage intro takes.
+            if (performRef.current) {
+              performRef.current.onDone();
+              return;
+            }
             // A completed tap burst outranks the single tap:
             // the robot has been poked too many times.
             if (noteTap()) {
@@ -3069,12 +3272,22 @@ function IntroIdleBotFigure({
 function AvatarTakeover({
   spec,
   line,
+  intro = false,
   pinching,
   thinking,
   onDone,
 }: {
   spec: AvatarSpec;
   line: string;
+  /** True when this takeover is a show response's INTRO: the
+   *  avatar is performing a short movement plan as the reply's
+   *  opening act, with the reply's real work held underneath.
+   *  An intro never dodges, and it ends ITSELF: when the plan
+   *  reaches its final state (one with no outgoing
+   *  transitions) the avatar steps aside a beat later, and a
+   *  hard cap ends even a looping plan — the user can always
+   *  tap to skip straight to the result. */
+  intro?: boolean;
   /** True while the hand tracker sees a thumb-to-finger
    *  pinch — the state machine's "pinch" trigger input. */
   pinching: boolean;
@@ -3086,7 +3299,7 @@ function AvatarTakeover({
   const color = DRAW_COLORS[spec.color];
   const [pos, setPos] = useState({ x: 50, y: 42 });
   const [hops, setHops] = useState(0);
-  const dodging = spec.dodge && hops < AVATAR_MAX_HOPS;
+  const dodging = !intro && spec.dodge && hops < AVATAR_MAX_HOPS;
 
   // ---- The state machine's runtime ----
   // The shared hook above (useAvatarMachine) — the same one
@@ -3095,6 +3308,52 @@ function AvatarTakeover({
   // the default behavior below.
   const { machine, stateName, disp, fireTrigger, hasTapMove, tryTapMove } =
     useAvatarMachine(spec, pinching, thinking);
+
+  // ---- An intro ends itself ----
+  // The movement plan is done when the machine arrives at a
+  // state with no outgoing transitions (or there is no machine
+  // at all — a bare hello): the avatar then steps aside on its
+  // own after a short dwell, and the held work lands. The hard
+  // cap runs regardless, so even a plan that loops forever
+  // gives the stage back. While the app is thinking under the
+  // intro (a further ask in flight), the dwell pauses — the
+  // machine's own timers pause the same way.
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const planDone =
+    intro &&
+    (!machine ||
+      stateName == null ||
+      !machine.transitions.some((t) => t.from === stateName));
+  useEffect(() => {
+    if (!intro) return;
+    const cap = window.setTimeout(() => onDoneRef.current(), 20_000);
+    return () => window.clearTimeout(cap);
+  }, [intro]);
+  useEffect(() => {
+    if (!intro || thinking || !planDone) return;
+    const dwell = machine ? 2200 : 5000;
+    const t = window.setTimeout(() => onDoneRef.current(), dwell);
+    return () => window.clearTimeout(t);
+  }, [intro, thinking, planDone, machine]);
+
+  // ---- The intro entrance: no snap ----
+  // An intro never pops into its big stage form. The stage
+  // dims in gradually and this figure crossfades in AT FULL
+  // SIZE at the center spot, timed to the perch robot's own
+  // stretched merge glide (see IntroIdleBot's slow merge):
+  // the robot the user was already looking at travels from
+  // wherever it sits — perch or a spot they dragged it to —
+  // growing the whole way, and this figure takes over from it
+  // at matched size and spot as it arrives, so the eye can
+  // follow the motion the whole way. `entered` flips a frame
+  // after mount so the transitions actually run.
+  const [entered, setEntered] = useState(!intro);
+  useEffect(() => {
+    if (!intro) return;
+    const r = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(r);
+  }, [intro]);
 
   // ---- The built-in physical reactions ----
   // When a shake or a tap burst is NOT claimed by the machine,
@@ -3230,7 +3489,23 @@ function AvatarTakeover({
   return (
     <div
       ref={rootRef}
-      className="absolute inset-0 z-[30] overflow-hidden bg-[rgba(4,8,5,0.92)]"
+      className={
+        intro
+          ? "absolute inset-0 z-[30] overflow-hidden"
+          : "absolute inset-0 z-[30] overflow-hidden bg-[rgba(4,8,5,0.92)]"
+      }
+      style={
+        intro
+          ? {
+              // The dim fades in over the entrance beat instead
+              // of snapping on with the takeover.
+              backgroundColor: entered
+                ? "rgba(4,8,5,0.92)"
+                : "rgba(4,8,5,0)",
+              transition: "background-color 1500ms ease-out",
+            }
+          : undefined
+      }
     >
       {/* A soft wash of the avatar's own color behind it,
           gliding along when it hops. */}
@@ -3241,7 +3516,10 @@ function AvatarTakeover({
           left: `${pos.x}%`,
           top: `${pos.y}%`,
           background: color,
-          transition: glide,
+          transition: intro
+            ? `${glide}, opacity 260ms ease-out ${INTRO_ENTER_FADE_AT}ms`
+            : glide,
+          ...(intro ? { opacity: entered ? 0.25 : 0 } : {}),
         }}
       />
       <div
@@ -3253,7 +3531,25 @@ function AvatarTakeover({
           transition: glide,
         }}
       >
-        <div className="avatar-in relative flex flex-col items-center">
+        <div
+          className={
+            intro
+              ? "relative flex flex-col items-center"
+              : "avatar-in relative flex flex-col items-center"
+          }
+          style={
+            intro
+              ? {
+                  // No avatar-in pop on an intro: the figure
+                  // crossfades in at full size as the perch
+                  // robot arrives at the same spot (see the
+                  // entrance note above).
+                  opacity: entered ? 1 : 0,
+                  transition: `opacity 260ms ease-out ${INTRO_ENTER_FADE_AT}ms`,
+                }
+              : undefined
+          }
+        >
           {/* The speech bubble: the reply line first, then the
               teases while it dodges, then its surrender. Keyed
               by the line so each new one pops in. */}
@@ -3299,7 +3595,17 @@ function AvatarTakeover({
           ))}
         </div>
       </div>
-      <p className="absolute inset-x-0 bottom-3 text-center font-mono text-xs text-[var(--dim)]">
+      <p
+        className="absolute inset-x-0 bottom-3 text-center font-mono text-xs text-[var(--dim)]"
+        style={
+          intro
+            ? {
+                opacity: entered ? 1 : 0,
+                transition: `opacity 300ms ease-out ${INTRO_ENTER_FADE_AT + 150}ms`,
+              }
+            : undefined
+        }
+      >
         {drag.dragging
           ? "Drop it anywhere — it stays there"
           : thinking
@@ -3308,8 +3614,12 @@ function AvatarTakeover({
               ? "dizzy · give it a second"
               : reaction === "angry"
                 ? "angry · it moved away — tap it to go back"
-                : dodging
-                  ? "Catch the avatar to go back"
+                : intro
+                  ? planDone
+                    ? "intro · here comes the real thing…"
+                    : "intro · tap to skip to the result"
+                  : dodging
+                    ? "Catch the avatar to go back"
                   : machine && stateName
                     ? hasTapMove
                       ? `${stateName} · tap the avatar`
@@ -4390,11 +4700,54 @@ export function App() {
   // When a reply lands with an avatar spec, the agent takes
   // the stage: the takeover shows the avatar it chose with the
   // reply's narration as its line, until the user taps it away.
-  // Session-only UI state, like the offers.
+  // Session-only UI state, like the offers. `intro` marks the
+  // show response's opening act (see the held reveal below):
+  // the avatar is performing the reply's intro — a short line
+  // plus a movement plan — while the reply's real work waits
+  // underneath to land as the intro ends. An intro's `mode`
+  // says how far the performance travels: "stage" takes the
+  // full trip to the middle of the screen (the takeover
+  // below), while "stay" and "drift" are performed in place by
+  // the perch robot (see IntroIdleBot's `perform` prop) — no
+  // stage, no dim, at most a slow inch to a linger spot.
   const [avatarShow, setAvatarShow] = useState<{
     spec: AvatarSpec;
     line: string;
+    intro?: boolean;
+    mode?: "stay" | "drift" | "stage";
   } | null>(null);
+  // ---- The show response's held reveal ----
+  // When a placement reply carries an intro, the intro plays
+  // FIRST — the avatar performs its movement plan and says the
+  // short line, and the chat bubble gets that line at once —
+  // while the pass's real work (its slot edits, marks, dock /
+  // library results, and the chain's next step) is held here
+  // as a closure. The reveal runs when the intro ends: the
+  // user taps the avatar away, the plan reaches its final
+  // state and the takeover steps aside on its own, or the
+  // fallback timer below fires — the work is never hostage to
+  // the show. A newer reply landing flushes a held reveal
+  // first, so held work always lands before newer work.
+  const heldRevealRef = useRef<(() => void) | null>(null);
+  const heldRevealTimerRef = useRef<number | null>(null);
+  const flushHeldReveal = () => {
+    if (heldRevealTimerRef.current != null) {
+      window.clearTimeout(heldRevealTimerRef.current);
+      heldRevealTimerRef.current = null;
+    }
+    const reveal = heldRevealRef.current;
+    heldRevealRef.current = null;
+    reveal?.();
+  };
+  const armHeldRevealFallback = () => {
+    if (heldRevealTimerRef.current != null) {
+      window.clearTimeout(heldRevealTimerRef.current);
+    }
+    heldRevealTimerRef.current = window.setTimeout(() => {
+      heldRevealTimerRef.current = null;
+      flushHeldReveal();
+    }, 25_000);
+  };
   const [liveError, setLiveError] = useState<string | null>(null);
   const liveBusyRef = useRef(false);
   const liveFailRef = useRef(0);
@@ -8545,6 +8898,9 @@ export function App() {
     onSuccess: (data) => {
       drawFailRef.current = 0;
       lastLiveOkRef.current = Date.now();
+      // A held intro reveal lands before this reply's work —
+      // held work always precedes newer work.
+      flushHeldReveal();
       setNarration(data.narration);
       // Same next-step job on drawing passes: an uninstructed
       // pass (Redraw now) may offer a scenario's tool instead of
@@ -8734,6 +9090,10 @@ export function App() {
     onSuccess: (data, vars) => {
       drawFailRef.current = 0;
       lastLiveOkRef.current = Date.now();
+      // A held intro reveal from an earlier reply lands before
+      // this reply is processed — held work always precedes
+      // newer work.
+      flushHeldReveal();
       setNarration(data.narration);
       // The tracking gate: the pass may have ordered tracking
       // switched on (a look / track ask while the gate was off)
@@ -8803,33 +9163,64 @@ export function App() {
       // A placement landing settles any showing offer — most
       // often it IS the accepted offer's tool arriving.
       applyOffer(null);
-      // The agent may deliver this reply in person: an avatar
-      // takeover — the stage becomes the avatar it chose for
-      // the moment, speaking this reply, until the user taps
-      // it away. (A stale chain step's work lands, but it does
-      // not take the stage — its chain already ended.)
-      if (data.avatar && !staleChainStep) {
+      // ---- The show response: an intro, then the work ----
+      // This reply may carry an intro (see SHOW_GUIDE): the
+      // avatar performs it FIRST — a short line plus a movement
+      // plan — and the pass's build is held (completeLanding
+      // below) until the intro ends. An intro is honored only
+      // on the pass that opens an ask: never on a chain step,
+      // never on a stale step, never when the camera follow-up
+      // is firing (that pass is only a setup — the follow-up
+      // delivers the real answer and may intro there), and
+      // never on a failed step. The server already drops
+      // intros for chain steps and failures; this is the
+      // client's own guard on top.
+      const intro =
+        data.intro &&
+        !vars.chainStep &&
+        !staleChainStep &&
+        !camChain &&
+        !data.stepFailed
+          ? data.intro
+          : null;
+      if (intro) {
+        setAvatarShow({
+          spec: intro.avatar,
+          line: intro.line,
+          intro: true,
+          mode: intro.mode,
+        });
+      } else if (data.avatar && !staleChainStep) {
+        // The agent may deliver this reply in person: an avatar
+        // takeover — the stage becomes the avatar it chose for
+        // the moment, speaking this reply, until the user taps
+        // it away. (A stale chain step's work lands, but it does
+        // not take the stage — its chain already ended.)
         setAvatarShow({ spec: data.avatar, line: data.narration });
       }
       // A placement is a creation: persist the resulting slots to
       // the agent's canvas memory with the narration as its
       // build-log entry whenever the pass changed the canvas —
       // slots rewritten or patched, or marks added/moved/dropped.
-      const prevSlots = slotsRef.current;
-      const nextSlots = applySlotEdits(prevSlots, data.slots);
-      const marksChanged =
-        JSON.stringify(data.annotations) !==
-        JSON.stringify(drawingsRef.current);
-      setDrawings(data.annotations);
-      setSlots(nextSlots);
-      if (
-        marksChanged ||
-        nextSlots.html !== prevSlots.html ||
-        nextSlots.css !== prevSlots.css ||
-        nextSlots.js !== prevSlots.js
-      ) {
-        persistSlots(nextSlots, data.narration);
-      }
+      // On an intro pass this is the held work: it runs inside
+      // completeLanding, when the intro ends.
+      const applyBuild = () => {
+        const prevSlots = slotsRef.current;
+        const nextSlots = applySlotEdits(prevSlots, data.slots);
+        const marksChanged =
+          JSON.stringify(data.annotations) !==
+          JSON.stringify(drawingsRef.current);
+        setDrawings(data.annotations);
+        setSlots(nextSlots);
+        if (
+          marksChanged ||
+          nextSlots.html !== prevSlots.html ||
+          nextSlots.css !== prevSlots.css ||
+          nextSlots.js !== prevSlots.js
+        ) {
+          persistSlots(nextSlots, data.narration);
+        }
+      };
       if (speakResultRef.current) {
         speakResultRef.current = false;
         // The agent chose this reply's channels: the response is
@@ -8840,7 +9231,12 @@ export function App() {
         // the avatar is the speaker. A stale chain step stays
         // silent: the chain's failure word already spoke for it.
         if (!staleChainStep) {
-          if (data.voice) speakVoice(data.voice);
+          // On an intro pass the spoken line is the intro line
+          // (the voice slot is meant to be empty then; if the
+          // agent wrote one anyway, it wins — it is the line it
+          // chose to say out loud).
+          if (intro) speakVoice(data.voice || intro.line);
+          else if (data.voice) speakVoice(data.voice);
           else if (data.avatar) speakVoice(data.narration);
         }
       }
@@ -8891,24 +9287,54 @@ export function App() {
         !camChain &&
         (data.stepFailed || chain.remaining.length === 0);
       const continues = camChain || (chain != null && !chainDone);
-      // A feed-less chat message gets its reply in the transcript
-      // too — the narration is the answer, and the exchange joins
-      // the session's conversation memory for follow-ups. When
-      // a chain is continuing, the entry stays pending: this
-      // pass's narration was only one step of it, and the pass
-      // that ends the chain settles the entry with every step's
-      // report, in order.
-      if (vars.entryId != null && !continues && !staleChainStep) {
-        settleChatEntry(vars.entryId, {
-          status: "answered",
-          label: "Agent",
-          answer:
-            chainDone && chain
-              ? chain.reports.join("\n")
-              : data.narration,
-          error: undefined,
-        });
-      }
+      // ---- Completing the landing ----
+      // Everything that makes this reply's work VISIBLE and
+      // moves its chain on: the build itself, the transcript's
+      // final settle, the dock and library results, and the
+      // chain's next step. With no intro it runs right now, as
+      // it always has. On an intro pass it is HELD instead (see
+      // the held reveal by the avatar state): the intro plays
+      // first, and this runs the moment the intro ends.
+      const completeLanding = () => {
+        applyBuild();
+        // A feed-less chat message gets its reply in the transcript
+        // too — the narration is the answer, and the exchange joins
+        // the session's conversation memory for follow-ups. When
+        // a chain is continuing, the entry stays pending: this
+        // pass's narration was only one step of it, and the pass
+        // that ends the chain settles the entry with every step's
+        // report, in order.
+        if (vars.entryId != null && !continues && !staleChainStep) {
+          settleChatEntry(vars.entryId, {
+            status: "answered",
+            label: "Agent",
+            answer:
+              chainDone && chain
+                ? chain.reports.join("\n")
+                : data.narration,
+            error: undefined,
+          });
+        }
+        // The pass may have acted on the dock — a saved window's
+        // thumbnail changed at the user's request, a saved
+        // window opened by its thumbnail title, or the current
+        // window saved into the dock list the user named — now
+        // that the pass's own work has landed.
+        applyDockResult(data);
+        // And on the library: an app opened by name, or an app
+        // operated on the user's behalf (a calculation, a timer
+        // set, a note written, the weather checked, a video
+        // loaded into the player).
+        applyLibraryResult(data);
+        // Work the plan: end the chain, or run its next step.
+        if (chain && !camChain) {
+          if (chainDone) {
+            endChain();
+          } else {
+            runChainStepRef.current?.();
+          }
+        }
+      };
       // The agent may have ordered the camera worked with this
       // reply — most importantly turning it on when it needs to
       // see. Carry the order out on the hardware. When the order
@@ -8917,7 +9343,10 @@ export function App() {
       // runs the follow-up pass — the ask completes instead of
       // stopping at "let me look". Inside a general chain the
       // follow-up carries the step's context, so its landing
-      // completes the step and the chain moves on.
+      // completes the step and the chain moves on. (An intro
+      // never rides a pass whose camera order changes the view
+      // — camChain excluded it above — so this never waits on
+      // the show.)
       if (data.camera !== "none") {
         if (camChain) {
           if (chain) chain.followUpUsed = true;
@@ -8932,24 +9361,27 @@ export function App() {
           void applyCameraAction(data.camera);
         }
       }
-      // The pass may have acted on the dock — a saved window's
-      // thumbnail changed at the user's request, a saved
-      // window opened by its thumbnail title, or the current
-      // window saved into the dock list the user named — now
-      // that the pass's own work has landed.
-      applyDockResult(data);
-      // And on the library: an app opened by name, or an app
-      // operated on the user's behalf (a calculation, a timer
-      // set, a note written, the weather checked, a video
-      // loaded into the player).
-      applyLibraryResult(data);
-      // Work the plan: end the chain, or run its next step.
-      if (chain && !camChain) {
-        if (chainDone) {
-          endChain();
-        } else {
-          runChainStepRef.current?.();
+      if (intro) {
+        // The show opens: the bubble gets the SHORT response
+        // right away — the intro line is the chat answer while
+        // the performance plays (the blueprint's split: the
+        // bubble carries the short answer, the card carries
+        // the experience). The reveal settles the entry again
+        // with the completion report when the work lands —
+        // or, when a chain continues, the chain's own end
+        // settles it with every step's report, as usual.
+        heldRevealRef.current = completeLanding;
+        armHeldRevealFallback();
+        if (vars.entryId != null && !staleChainStep) {
+          settleChatEntry(vars.entryId, {
+            status: "answered",
+            label: "Agent",
+            answer: intro.line,
+            error: undefined,
+          });
         }
+      } else {
+        completeLanding();
       }
     },
     onError: (e, vars) => {
@@ -13618,14 +14050,44 @@ export function App() {
             there is only one robot:
             the perch robot merges into it (glides to center,
             grows, fades) and glides back to its perch, idle,
-            when the takeover ends. See IntroIdleBot above. */}
+            when the takeover ends. See IntroIdleBot above.
+            A show response's intro in stay or drift mode never
+            merges at all: the robot performs it in place (the
+            perform prop below) and the reply's held work lands
+            as the performance ends. */}
         {!introDone && (
           <RobotIntro onDone={dismissIntro} voiceOn={voiceOn} />
         )}
         {introDone && (
           <IntroIdleBot
             pinching={bodyParts.hands.some((h) => h.pinching)}
-            merged={avatarShow != null}
+            merged={
+              avatarShow != null &&
+              !(
+                avatarShow.intro === true &&
+                (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+              )
+            }
+            slowMerge={
+              avatarShow?.intro === true && avatarShow.mode === "stage"
+            }
+            perform={
+              avatarShow?.intro === true &&
+              (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+                ? {
+                    spec: avatarShow.spec,
+                    line: avatarShow.line,
+                    drift: avatarShow.mode === "drift",
+                    onDone: () => {
+                      setAvatarShow(null);
+                      // An in-place intro's end is the reveal,
+                      // same as a stage intro's: the reply's
+                      // held work lands now.
+                      flushHeldReveal();
+                    },
+                  }
+                : null
+            }
             thinking={thinkingLabel != null}
           />
         )}
@@ -13635,16 +14097,28 @@ export function App() {
             delivers the reply, and tapping it (after any
             playful dodging) returns to the view as it was.
             Above the intro: a takeover is a reply, and replies
-            outrank chrome. See AvatarTakeover above. */}
-        {avatarShow && (
-          <AvatarTakeover
-            spec={avatarShow.spec}
-            line={avatarShow.line}
-            pinching={bodyParts.hands.some((h) => h.pinching)}
-            thinking={thinkingLabel != null}
-            onDone={() => setAvatarShow(null)}
-          />
-        )}
+            outrank chrome. See AvatarTakeover above. An intro
+            in stay or drift mode renders NO takeover — the
+            perch robot performs it in place instead. */}
+        {avatarShow &&
+          !(
+            avatarShow.intro === true &&
+            (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+          ) && (
+            <AvatarTakeover
+              spec={avatarShow.spec}
+              line={avatarShow.line}
+              intro={avatarShow.intro === true}
+              pinching={bodyParts.hands.some((h) => h.pinching)}
+              thinking={thinkingLabel != null}
+              onDone={() => {
+                setAvatarShow(null);
+                // When the stage act was an intro, its end is the
+                // reveal: the reply's held work lands now.
+                flushHeldReveal();
+              }}
+            />
+          )}
       </div>
 
       {/* Tab strip: the open windows, one tab each, in a row

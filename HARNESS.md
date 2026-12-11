@@ -286,6 +286,20 @@ manual drag uses; the list name is validated server-side by
 and operate, while "save to the tools" files the window — never a
 `libraryAction`.
 
+Show response — the intro (`intro`, 2026-12-10): `placeOverlay`
+responses may carry `intro: { line: string (1–240), mode: "stay" |
+"drift" | "stage" (default "stage"), avatar: avatarSpec } | null`
+— the show-response opening. The harness returns it like any field;
+`mode` says how far the performance travels: "stay" performs in place,
+"drift" inches to a linger spot, "stage" takes the full trip to the
+middle. The client performs the intro first (the avatar runs its
+movement plan and says the line — spoken aloud, settling in the chat
+bubble at once) and holds the pass's build (slots, marks, dock/library
+results, the chain's next step) until the intro ends — tap to skip, the
+plan reaching its final state, or a 25s fallback. Chain steps and
+failed steps never carry one (dropped server-side); the plan is
+choreographed fresh per ask, freeform, never a fixed script.
+
 ### Tab strip — `getCanvasTabs` / `saveCanvasTabs` (foundation layer)
 
 Open windows live as tabs in a strip under the stage. Opening another
