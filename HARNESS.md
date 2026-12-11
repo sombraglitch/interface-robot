@@ -337,15 +337,19 @@ The loop's analysis comes in two modes, switched by a toggle in the
 camera chip's menu: single frames (`analyzeFrame`, the original) or
 sections. In sections mode the client records a stretch of the feed —
 10 seconds by default, 15 at most, 3 at minimum, set by a clock timer
-in the app menu beside the chat box — samples five stills in order
-across it, measures the
+in the app menu beside the chat box — samples four stills in order
+across it, captures one final still at the section's very end (the
+LAST FRAME, named outright with the second it was taken at), snapshots
+the tracked rectangles in that same moment so their positions are
+positions in the last frame, measures the
 section's sound on the device, and fires `analyzeSection` at the
 section's end. The action returns what HAPPENED across the section
 (what moved, entered, left, or changed) as the narration, plus the
 same per-rectangle labels, focus, next-step offer, tracking-gate
 order, and targeting maintenance as a frame pass, and the client
-applies it through the exact same path (`applyLivePassResult`). The
-response IS `analyzeResponse`. Sections run on the camera and on
+applies it through the exact same path (`applyLivePassResult`). Overlays,
+focus picks, and labels anchor to the last frame's layout — earlier stills
+are history. The response IS `analyzeResponse`. Sections run on the camera and on
 picked videos; a photo has no sections and keeps the frame loop, and
 the frame loop stands down while sections drive so the two never
 stack. If the previous section's pass is still in flight, the new
