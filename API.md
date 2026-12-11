@@ -133,7 +133,7 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 ### `analyzeSection` → `analyzeResponse` · ephemeral
 
 One recorded section of the live feed (the Live AI loop's sections
-mode, toggled in the camera chip's menu): stills sampled in order
+mode, toggled by the clock chip in the camera chip's drop-down): stills sampled in order
 across the section plus the section's sound as device measurements.
 Returns what HAPPENED across the section as the narration, with the
 same labels, focus, offer, tracking order, and targeting maintenance
