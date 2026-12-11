@@ -36,6 +36,7 @@ export function createCtx(): Ctx {
     db: () => getDb(),
     blobs: getBlobStore(),
     inference: seam.inference,
+    runtime: seam.runtime,
     tool: {
       web_search: (query, options) =>
         seam.search.web_search(query, options),

@@ -3833,7 +3833,7 @@ export function App() {
   const pageChatScrollRef = useRef<HTMLDivElement | null>(null);
   // Automatic audio responses for the chat page: its own
   // toggle, separate from the canvas Voice toggle. On, every
-  // reply is spoken aloud in Muse's default voice (the same
+  // reply is spoken aloud in the configured text-to-speech voice (the same
   // speakReply voice slot the canvas uses) as it lands, along
   // with the text; off, replies are text only. Off by default —
   // the toggle sits in the chat page's header. Session-only.
@@ -3882,8 +3882,8 @@ export function App() {
         answer: data.reply,
         error: undefined,
       });
-      // The automatic audio response: spoken in Muse's
-      // default voice along with the text, when the chat
+      // The automatic audio response: spoken in the configured
+      // text-to-speech voice along with the text, when the chat
       // page's toggle is on.
       if (chatAudioOnRef.current) speakVoice(data.reply);
     },

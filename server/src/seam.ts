@@ -12,6 +12,7 @@
 
 import type {
   InferenceClient,
+  RuntimeDescription,
   SpaceToolClient,
 } from "./sdk-shim";
 import { createLlmAdapter } from "./adapters/llm";
@@ -22,6 +23,14 @@ export interface Seam {
   readonly inference: InferenceClient;
   readonly search: SpaceToolClient;
   readonly speak: SpeakClient;
+  /**
+   * Harness-provided wording about the runtime the app runs on.
+   * The shared prompt code in `server/src/actions.ts` composes the
+   * "WHAT THE PLATFORM IS" paragraph and the voice description from
+   * this; the Muse adapter (`adapters/muse-reference.ts`) supplies
+   * the Space wording, so the prompt stays one-to-one.
+   */
+  readonly runtime: RuntimeDescription;
 }
 
 export type SeamEnv = Record<string, string | undefined>;
@@ -31,6 +40,11 @@ export function createSeam(env: SeamEnv): Seam {
     inference: createLlmAdapter(env),
     search: createSearchAdapter(env),
     speak: createTtsAdapter(env),
+    runtime: {
+      platformParagraph:
+        "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here is Muse, the same Muse as in the user's chats.",
+      voice: "the configured text-to-speech voice",
+    },
   };
 }
 
