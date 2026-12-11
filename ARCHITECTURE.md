@@ -54,7 +54,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   functions still work while the gate is off.
 - **Live AI loop** — while tracking is on, the loop watches the feed and
   narrates, labels, and offers the next step. Two analysis modes,
-  switched by a toggle in the camera chip's menu: single frames
+  switched by the clock chip in the camera chip's drop-down: single frames
   (`analyzeFrame`, the original) or recorded sections (`analyzeSection`)
   — 10 seconds by default, 15 at most, clock timer in the app menu
   beside the chat box; the
@@ -73,7 +73,9 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   Every agent-written script is parse-checked before shipping; a provably
   missing brace is repaired, otherwise the previous working script is kept.
 - **Chips** — dock, camera, chat. Draggable anywhere on stage; positions
-  persist. Camera chip holds the on/off toggle and the Media button (native
+  persist. Camera chip's drop-down is a row of little icon chips: camera on/off
+  (crossed out while off), the sections clock chip with the set length
+  inside it, the selfie face chip, and the Media button (native
   picker for a photo or video, treated as the feed). Chat chip opens chat
   mode, a separate read-only page.
 - **Orb dock** — tap the side chip to open the slot machine; scroll saved

@@ -11879,12 +11879,15 @@ export function App() {
             and turning the camera off returns here. */}
         {/* Camera chip: the one camera control on the stage, in
             every state — the same chip, the same drop-down menu.
-            With the camera off, the menu holds the start options;
-            with the camera on, the chip stays right where it was
-            and the menu's top entry is the camera on/off toggle:
-            tapping it off stops the feed and returns the stage
-            to the plain canvas, tapping it on starts the camera
-            again. Nothing else sits on top of the canvas or the
+            The drop-down is a row of little chips, each an image
+            with a tiny caption: the camera chip (crossed out
+            while the camera is off — tapping it starts the
+            camera and the cross is gone; tapping it on stops
+            the feed and returns the stage to the plain canvas),
+            the sections clock chip with the set length as the
+            number inside it, the selfie face chip, and the
+            media chip while the camera is off. Nothing else
+            sits on top of the canvas or the
             agent's pieces. The chat below never went anywhere.
             Like the dock chip, the camera chip is the user's to
             place: drag it anywhere on the stage and it stays
@@ -11909,65 +11912,101 @@ export function App() {
               </p>
             )}
             {startMenuOpen ? (
-              <div className="pin-card flex flex-col items-stretch gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-2 shadow-lg">
-                {/* The camera on/off toggle — the one switch for
-                    the camera, at the top of the chip's own menu
-                    in both states. On → off stops the feed and
+              <div className="pin-card flex flex-col items-end gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-2 shadow-lg">
+                {/* The drop-down is a row of little chips, not
+                    text rows (the user's design, 2026-12-10):
+                    each control is a small round chip carrying
+                    an image, with a tiny caption under it. */}
+                <div className="flex items-start gap-2">
+                {/* The camera on/off chip — a little round chip
+                    with the camera image on it. Off wears the
+                    circle-cross (prohibition) mark over the
+                    camera; tap it, the camera turns on and the
+                    cross is gone. On → off stops the feed and
                     returns the stage to the original canvas (the
                     chat, canvas, and voice stay live); off → on
                     starts the camera, conversation kept. */}
-                <button
-                  type="button"
-                  aria-pressed={source !== "none"}
-                  aria-label={
-                    source !== "none"
-                      ? "Camera is on — turn the camera off"
-                      : "Camera is off — turn the camera on"
-                  }
-                  onClick={() => {
-                    setStartMenuOpen(false);
-                    if (source !== "none") {
-                      stopCamera();
-                      setNotice({
-                        kind: "ok",
-                        text: "Camera off — back to the plain canvas. The chat stays live, and the camera chip is still here when you want eyes again.",
-                      });
-                    } else {
-                      void startCamera({ keepChat: true });
+                <div className="flex flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={source !== "none"}
+                    aria-label={
+                      source !== "none"
+                        ? "Camera is on — turn the camera off"
+                        : "Camera is off — turn the camera on"
                     }
-                  }}
-                  className={
-                    source !== "none"
-                      ? "rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-semibold text-black"
-                      : "rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-4 py-2.5 text-sm font-semibold"
-                  }
-                >
-                  {source !== "none"
-                    ? "Camera on — tap to turn off"
-                    : "Camera off — tap to turn on"}
-                </button>
-                {/* Analysis mode: single frames or recorded
-                    sections — the toggle the user asked for,
-                    in this menu. Sections switch the Live AI
-                    loop from one frame per pass to one recorded
-                    SECTION per pass: the feed is captured for
-                    the section's length, stills are sampled
-                    across it, its sound is measured on the
-                    device, and the agent reads what HAPPENED
-                    across the whole stretch. The chip stays
-                    minimal — just this toggle: the length
-                    timer (10 seconds by default, 15 at most)
-                    lives in the app menu beside the chat box,
-                    where the settings belong. Both settings
-                    persist on the device. */}
-                <div className="flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2.5">
+                    onClick={() => {
+                      setStartMenuOpen(false);
+                      if (source !== "none") {
+                        stopCamera();
+                        setNotice({
+                          kind: "ok",
+                          text: "Camera off — back to the plain canvas. The chat stays live, and the camera chip is still here when you want eyes again.",
+                        });
+                      } else {
+                        void startCamera({ keepChat: true });
+                      }
+                    }}
+                    className={
+                      source !== "none"
+                        ? "relative flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] text-black shadow"
+                        : "relative flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--dim)] shadow"
+                    }
+                  >
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 24 24"
+                      className="h-5 w-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                      <circle cx="12" cy="13" r="4" />
+                    </svg>
+                    {source === "none" && (
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 24 24"
+                        className="absolute inset-0 h-full w-full text-[var(--danger)]"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                      >
+                        <circle cx="12" cy="12" r="9.2" />
+                        <line x1="5.4" y1="5.4" x2="18.6" y2="18.6" />
+                      </svg>
+                    )}
+                  </button>
+                  <span className="text-[10px] font-medium leading-none text-[var(--dim)]">
+                    Camera
+                  </span>
+                </div>
+                {/* Analysis mode chip: single frames or recorded
+                    sections. The chip is a little clock image
+                    with the set length as the number inside it —
+                    the number changes with the setting (the
+                    length timer in the app menu beside the chat
+                    box, 10 seconds by default, 15 at most, sets
+                    it). Lit green while sections are on. Tapping
+                    switches the Live AI loop from one frame per
+                    pass to one recorded SECTION per pass: the
+                    feed is captured for the section's length,
+                    stills are sampled across it, its sound is
+                    measured on the device, and the agent reads
+                    what HAPPENED across the whole stretch. Both
+                    settings persist on the device. */}
+                <div className="flex flex-col items-center gap-1">
                   <button
                     type="button"
                     aria-pressed={analysisMode === "sections"}
                     aria-label={
                       analysisMode === "sections"
-                        ? "Section analysis is on — switch back to single-frame analysis"
-                        : "Turn on section analysis — the agent reads the feed in recorded sections instead of single frames"
+                        ? `Section analysis is on, ${sectionSecs}-second sections — switch back to single-frame analysis`
+                        : `Turn on section analysis — the agent reads the feed in ${sectionSecs}-second recorded sections instead of single frames`
                     }
                     onClick={() => {
                       const next =
@@ -11983,47 +12022,86 @@ export function App() {
                     }}
                     className={
                       analysisMode === "sections"
-                        ? "rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-black"
-                        : "rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold"
+                        ? "flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] text-black shadow"
+                        : "flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] text-[var(--dim)] shadow"
                     }
                   >
-                    {analysisMode === "sections"
-                      ? "Sections · on"
-                      : "Sections · off"}
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 48 48"
+                      className="h-9 w-9"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                    >
+                      <circle cx="24" cy="24" r="19" strokeWidth="2.6" />
+                      <line x1="24" y1="8.5" x2="24" y2="12" strokeWidth="2.2" />
+                      <line x1="39.5" y1="24" x2="36" y2="24" strokeWidth="2.2" />
+                      <line x1="24" y1="39.5" x2="24" y2="36" strokeWidth="2.2" />
+                      <line x1="8.5" y1="24" x2="12" y2="24" strokeWidth="2.2" />
+                      <text
+                        x="24"
+                        y="30"
+                        textAnchor="middle"
+                        fontSize="16"
+                        fontWeight="700"
+                        fill="currentColor"
+                        stroke="none"
+                        fontFamily="ui-monospace, monospace"
+                      >
+                        {sectionSecs}
+                      </text>
+                    </svg>
                   </button>
-                  <p className="text-[11px] leading-snug text-[var(--dim)]">
-                    {analysisMode === "sections"
-                      ? `Reads the feed in ${sectionSecs}-second sections, sound included — not single frames. Set the length on the timer in the menu beside the chat box.`
-                      : "Reads one frame at a time. Sections read chunks of the feed instead."}
-                  </p>
+                  <span className="text-[10px] font-medium leading-none text-[var(--dim)]">
+                    Sections
+                  </span>
                 </div>
-                {source === "camera" && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStartMenuOpen(false);
-                      setFacingAndRestart(
-                        facing === "user" ? "environment" : "user",
-                        true,
-                      );
-                    }}
-                    className="rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-4 py-2.5 text-sm font-semibold"
-                  >
-                    {facing === "user" ? "Rear camera" : "Selfie camera"}
-                  </button>
-                )}
-                {source === "none" && (
-                  <>
+                {/* The selfie chip — a face. With the camera
+                    running it flips between the selfie (front)
+                    and rear cameras (lit green while the selfie
+                    camera is the live one); with the camera off
+                    it starts the selfie camera. */}
+                {(source === "camera" || source === "none") && (
+                  <div className="flex flex-col items-center gap-1">
                     <button
                       type="button"
+                      aria-pressed={source !== "none" && facing === "user"}
+                      aria-label={
+                        source === "camera"
+                          ? facing === "user"
+                            ? "Selfie camera is on — switch to the rear camera"
+                            : "Switch to the selfie (front) camera"
+                          : "Start the selfie (front) camera"
+                      }
                       onClick={() => {
                         setStartMenuOpen(false);
-                        setFacingAndRestart("user", true);
+                        if (source === "camera") {
+                          setFacingAndRestart(
+                            facing === "user" ? "environment" : "user",
+                            true,
+                          );
+                        } else {
+                          setFacingAndRestart("user", true);
+                        }
                       }}
-                      className="rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-4 py-2.5 text-sm font-semibold"
+                      className={
+                        source !== "none" && facing === "user"
+                          ? "flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] shadow"
+                          : "flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] shadow"
+                      }
                     >
-                      Selfie camera
+                      <span aria-hidden className="text-[22px] leading-none">
+                        😀
+                      </span>
                     </button>
+                    <span className="text-[10px] font-medium leading-none text-[var(--dim)]">
+                      Selfie
+                    </span>
+                  </div>
+                )}
+                {source === "none" && (
+                  <div className="flex flex-col items-center gap-1">
                     <button
                       type="button"
                       onClick={() => {
@@ -12031,12 +12109,29 @@ export function App() {
                         mediaInputRef.current?.click();
                       }}
                       aria-label="Open the file picker to choose a photo or a video to analyze as the feed"
-                      className="rounded-xl border border-[var(--pin)] bg-[var(--surface-raised)] px-4 py-2.5 text-sm font-semibold text-[var(--pin)]"
+                      className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--pin)] bg-[var(--surface-raised)] text-[var(--pin)] shadow"
                     >
-                      Media
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 24 24"
+                        className="h-5 w-5"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <rect x="3" y="3" width="18" height="18" rx="2" />
+                        <circle cx="8.5" cy="8.5" r="1.5" />
+                        <path d="M21 15l-5-5L5 21" />
+                      </svg>
                     </button>
-                  </>
+                    <span className="text-[10px] font-medium leading-none text-[var(--dim)]">
+                      Media
+                    </span>
+                  </div>
                 )}
+                </div>
                 <button
                   type="button"
                   aria-label="Hide camera options"

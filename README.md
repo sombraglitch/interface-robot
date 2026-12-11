@@ -46,7 +46,7 @@ drive this app.
 - **Live tracking** — camera feed fills the stage; the tracker boxes things
   (detector-first, edges as fallback). Tracking is off by default; the agent
   switches it on when it needs to look. The Live AI loop has two modes,
-  switched by a toggle in the camera chip's menu: single frames (the
+  switched by the clock chip in the camera chip's drop-down: single frames (the
   original), or sections — recorded stretches of the feed (10 seconds by
   default, 15 at most, set by a clock timer in the app menu beside the
   chat box) that the agent reads as
