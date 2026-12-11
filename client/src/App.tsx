@@ -5393,8 +5393,11 @@ export function App() {
   /** Save the window currently on the canvas into the dock —
    *  into the list it was dropped on: "windows" for the orb,
    *  "library" for the tool. The drag drop passes the dock's
-   *  current mode; a chat/voice "save the window" order files
-   *  it with the windows, as it always has. */
+   *  current mode; a chat/voice order passes the list the user
+   *  named — the local "save the window" command files it with
+   *  the windows, and an agent pass's dockSave files it with
+   *  whichever list the ask named ("save this to the dock" →
+   *  windows, "save this to the tools" → library). */
   const saveWindowToDock = useCallback(
     (list: "windows" | "library") => {
       const cur = slotsRef.current;
@@ -5678,9 +5681,14 @@ export function App() {
   }, [slots, setDockLink]);
 
   /** Carry out a pass's dock answers: a thumbnail change for a
-   *  saved window the user asked for, and/or opening a saved
-   *  window the user asked for by its thumbnail title — the
-   *  restore reuses the exact tap path, saved JSON and all. */
+   *  saved window the user asked for, opening a saved window
+   *  the user asked for by its thumbnail title — the restore
+   *  reuses the exact tap path, saved JSON and all — and/or
+   *  saving the CURRENT canvas window into the dock list the
+   *  user named ("save this to the dock" → the saved-windows
+   *  list; "save this to the tools" / "save this to the tool
+   *  library" → the library), which goes through the exact
+   *  same save as the manual drag into the orb or the tool. */
   const applyDockResult = useCallback(
     (data: {
       dockThumb: {
@@ -5690,6 +5698,7 @@ export function App() {
         anim: string;
       } | null;
       dockOpenId: number | null;
+      dockSave: { list: "windows" | "library" } | null;
     }) => {
       if (data.dockThumb) {
         updateThumbRef.current(data.dockThumb);
@@ -5700,8 +5709,11 @@ export function App() {
         );
         if (entry) restoreDockWindow(entry);
       }
+      if (data.dockSave) {
+        saveWindowToDock(data.dockSave.list);
+      }
     },
-    [restoreDockWindow],
+    [restoreDockWindow, saveWindowToDock],
   );
 
   /** Open a library app onto the canvas: its slots go up
@@ -8279,8 +8291,9 @@ export function App() {
       // pass (off, flipped, flash) — carry it out.
       if (data.camera !== "none") void applyCameraAction(data.camera);
       // The pass may also have acted on the dock: a saved
-      // window's thumbnail changed at the user's request, or a
-      // saved window opened by its thumbnail title.
+      // window's thumbnail changed at the user's request, a
+      // saved window opened by its thumbnail title, or the
+      // current window saved into the dock list the user named.
       applyDockResult(data);
       // And on the library: an app opened by name, or an app
       // operated on the user's behalf (a calculation, a timer
@@ -8617,9 +8630,10 @@ export function App() {
         }
       }
       // The pass may have acted on the dock — a saved window's
-      // thumbnail changed at the user's request, or a saved
-      // window opened by its thumbnail title — now that the
-      // pass's own work has landed.
+      // thumbnail changed at the user's request, a saved
+      // window opened by its thumbnail title, or the current
+      // window saved into the dock list the user named — now
+      // that the pass's own work has landed.
       applyDockResult(data);
       // And on the library: an app opened by name, or an app
       // operated on the user's behalf (a calculation, a timer
