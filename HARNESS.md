@@ -24,11 +24,22 @@ schemas. The harness adapter is the **single point of difference**.
 That is what makes testing apples-to-apples: a behavior difference
 between the two versions is a harness difference, not an app difference.
 Verified in this repo by diffing the ported files against the Space
-tree — `server/src/actions.ts` differs in exactly two import lines,
+tree — `server/src/actions.ts` differs in exactly two import lines
+plus the harness-aware prompt composition (below),
 `client/src/App.tsx` in exactly the SDK-touching spots (see
 TROUBLESHOOTING.md).
 
-## The seam: five functions
+The seam also carries one piece of data, not a function: `runtime` —
+the harness-provided wording for the platform paragraph and the voice
+(`platformParagraph` + `voice`). Standalone supplies the
+standalone-server wording; the Muse adapter
+(`server/src/adapters/muse-reference.ts`) supplies the Space wording.
+The shared prompt code in `server/src/actions.ts` composes the
+`chatReply` prompt from `ctx.runtime` and falls back to the Space
+wording when it is absent, so the Space keeps its wording even before
+it adopts the seam — the next Space sync ports the composition as-is.
+
+## The seam: five functions (plus the runtime description)
 
 The server code in `server/src/actions.ts` calls these through `ctx`
 (the same `Ctx` shape the Space actions were written against).

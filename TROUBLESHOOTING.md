@@ -93,14 +93,20 @@ structured-output enforcement need a real LLM/vision API. If a pass
 returns malformed JSON, the action throws and the client reports it
 honestly — check the model first, then the schema.
 
-## The `chatReply` prompt still says "Space"
+## The `chatReply` prompt is harness-aware
 
-The system prompt in `server/src/actions.ts` still describes the app
-as running inside a Muse Space ("in the Space", the chat's `spaceId`).
-The prompt, schemas, and logic were ported byte-identical from the
-Space version by design (one-to-one rule); a wording pass to make the
-prompt standalone-aware is still open. It does not change behavior,
-but the model may mention the Space in replies.
+The system prompt in `server/src/actions.ts` used to describe the app
+as running inside a Muse Space. It is now composed from the harness:
+the seam (`server/src/seam.ts`) supplies a runtime description
+(`platformParagraph` + `voice`) — the standalone server wording here,
+the Space wording in `server/src/adapters/muse-reference.ts` — and
+`chatReply` falls back to the Space wording when no runtime
+description is present, so the prompt stays one-to-one across
+harnesses. The dock (swipe up on the displayed orb to flip it into
+the tool, tap to open the library — no permanent tool card) and the
+camera chip's drop-down (a row of icon chips) are described as they
+currently are. `speakReply`'s description says "the app's configured
+text-to-speech voice" instead of "Muse's default voice".
 
 ## No server-side query invalidation broadcast
 

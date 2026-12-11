@@ -282,6 +282,22 @@ export function definePrivilegedHandlers<
  * the Space actions were written against; the standalone server
  * (see `./ctx.ts`) builds one per request.
  */
+/**
+ * Harness-provided wording about the runtime the app runs on.
+ *
+ * The standalone ctx (`server/src/ctx.ts`) sets it from the seam
+ * (`server/src/seam.ts`); the Muse Space ctx does not provide it, so
+ * shared code falls back to the Space wording when it is absent.
+ * That fallback is what keeps the prompt one-to-one: the Space keeps
+ * its existing wording, the standalone server gets its own.
+ */
+export interface RuntimeDescription {
+  /** The "WHAT THE PLATFORM IS" paragraph for this harness. */
+  readonly platformParagraph: string;
+  /** How spoken replies are voiced, e.g. "the configured text-to-speech voice". */
+  readonly voice: string;
+}
+
 export interface Ctx extends PrivilegedExecutor {
   readonly slug: string;
   readonly invocationId: string;
@@ -292,6 +308,12 @@ export interface Ctx extends PrivilegedExecutor {
   readonly tool: SpaceToolClient;
   /** Emit a streaming frame. No-op on non-streaming actions. */
   emit(data: JsonValue): void;
+  /**
+   * Harness-provided runtime description (see `RuntimeDescription`).
+   * Standalone only: set from the seam by `server/src/ctx.ts`.
+   * Absent in a Muse Space — shared code falls back to Space wording.
+   */
+  readonly runtime?: RuntimeDescription;
   /**
    * Signal clients to refetch query data after a mutation. In the
    * standalone app this is a no-op: the client invalidates its own

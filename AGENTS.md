@@ -14,7 +14,10 @@ same 30 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
-exactly two import lines; keep it that way.
+exactly two import lines plus the harness-aware prompt composition
+(`ctx.runtime` — the seam supplies the platform paragraph and voice
+wording; absent a runtime description the prompt falls back to the
+Space wording, so the Space keeps its wording).
 
 ## Build, run, test
 
@@ -37,8 +40,9 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ## The harness seam
 
 `server/src/seam.ts` is the interface the app calls instead of Muse's
-`ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak`.
-Adapters live in `server/src/adapters/`. The app owns the prompts and
+`ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak` —
+plus `runtime`, the harness-provided wording for the platform paragraph
+and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
 for the contracts and `API.md` for the 30 actions.
 

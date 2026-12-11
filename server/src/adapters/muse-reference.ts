@@ -7,12 +7,14 @@
 // method throws a clear error naming what it would call inside a Space.
 //
 // Why it exists: the one-to-one rule. The Spaces version and the
-// standalone version share one codebase (same client, same 26 actions,
+// standalone version share one codebase (same client, same 30 actions,
 // same prompts and schemas); the harness adapter is the single point
 // of difference. If the Spaces version ever adopts the seam, it plugs
 // this adapter in and nothing else changes — which is what makes
 // testing apples-to-apples. See HARNESS.md ("One codebase, two
-// harnesses").
+// harnesses"). The `runtime` member is the Muse wording for the
+// platform paragraph and the voice — the standalone seam
+// (`../seam.ts`) supplies the standalone wording for the same slots.
 
 import type { Seam } from "../seam";
 
@@ -42,6 +44,11 @@ export function createMuseReferenceSeam(): Seam {
         //   privileged.synthesizeSpeech, { text })
         throw new Error(`Muse adapter: speak — ${NOT_IN_MUSE}`);
       },
+    },
+    runtime: {
+      platformParagraph:
+        "WHAT THE PLATFORM IS: the app is a Space — a small web app that Muse (the user's personal AI agent) built and runs for the user, with its own page, its own server actions, and its own database. Spaces live inside the Muse app alongside the user's chats with Muse. This chat page and the canvas page are two pages of the one Space. Muse the agent is the same Muse across the user's chats and Spaces.",
+      voice: "your own default voice",
     },
   };
 }
