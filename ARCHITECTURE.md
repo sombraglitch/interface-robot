@@ -22,7 +22,7 @@ must provide.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  26 actions, zod request/response schemas, prompts    │
+│ server/src/actions.ts  28 actions, zod request/response schemas, prompts    │
 │ server/src/schema.ts   Drizzle tables (6)                                    │
 │ server/src/privileged.ts  TTS contract (host `tts` CLI — Muse-only)         │
 │ drizzle/0001–0007      migrations (SQLite dialect)                           │
@@ -33,7 +33,7 @@ must provide.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 26 actions, their
+shape change to an action breaks the client build.** The 28 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -52,6 +52,19 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   detector / live loop do not run until the agent activates tracking; the
   gate resets off for every fresh feed. Hand tracking, snapshots, and other
   functions still work while the gate is off.
+- **Live AI loop** — while tracking is on, the loop watches the feed and
+  narrates, labels, and offers the next step. Two analysis modes,
+  switched by a toggle in the camera chip's menu: single frames
+  (`analyzeFrame`, the original) or recorded sections (`analyzeSection`)
+  — 10 seconds by default, 15 at most, slider in the same menu; the
+  section's sound is folded in as measured loudness and pitch-band
+  shares, never heard or transcribed. Sections run on the camera and
+  picked videos; a photo keeps the frame loop.
+- **Media analysis** — Media (the library's media app) analyzes an
+  opened file only when asked: `analyzeMedia` reads a photo or samples
+  frames across a video, with follow-up questions answered from session
+  history held client-side. Embeds can't be analyzed; audio is played,
+  not listened to (no speech-to-text in this app).
 - **Slots** — three code slots (HTML ≤ 24,000 chars, CSS ≤ 16,000, JS ≤
   24,000). Each pass the agent returns one edit per slot: `keep`, `replace`,
   or `patch` (one exact snippet). JS runs against the live overlay DOM with
@@ -85,7 +98,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 26 actions
+## Server: the 28 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -162,7 +175,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 26 actions at the same paths/shapes,
+  a small HTTP server exposing the same 28 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 31, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

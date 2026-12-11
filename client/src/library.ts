@@ -514,7 +514,20 @@ const VIDEO_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="me
 <button type="button" class="lib-btn" id="md-load">Load</button>
 <button type="button" class="lib-btn" id="md-stop">Stop</button>
 </div>
-<p class="lib-status" id="md-status">Open file shows your own photos and videos and plays your audio files, right here. Or ask me: “open Media” or “play this video: …” with a link.</p>
+<div class="tm-row">
+<button type="button" class="lib-btn" id="md-analyze" disabled>🔍 Analyze</button>
+</div>
+<div id="md-panel" style="display:none">
+<p id="md-an-label"></p>
+<p id="md-an-q" style="display:none"></p>
+<p id="md-an-body"></p>
+<div id="md-an-sources"></div>
+<div class="tm-row">
+<input id="md-ask" type="text" placeholder="Ask about this file…" aria-label="Ask about this file" />
+<button type="button" class="lib-btn" id="md-ask-btn">Ask</button>
+</div>
+</div>
+<p class="lib-status" id="md-status">Open file shows your own photos and videos and plays your audio files, right here. Once a file is open, tap Analyze — or just ask me — and I will tell you what is in it. Or ask me: “open Media” or “play this video: …” with a link.</p>
 </div></div>`;
 
 const VIDEO_CSS =
@@ -531,6 +544,14 @@ const VIDEO_CSS =
     "#ov-root #md-audio-name{margin:0;font-size:13px;line-height:1.4;color:#e8f5e9;word-break:break-word;max-width:100%}",
     "#ov-root #md-audio{width:100%;max-width:320px}",
     "#ov-root #md-url{flex:1;min-width:0;width:100%;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:14px;padding:10px;box-sizing:border-box}",
+    "#ov-root #md-analyze[disabled]{opacity:0.45;cursor:default}",
+    "#ov-root #md-panel{margin-top:10px;border:1px solid #1e2b20;border-radius:12px;padding:10px 12px;background:#0a120c}",
+    "#ov-root #md-an-label{margin:0 0 4px;font-size:14px;font-weight:800;color:#3dff73}",
+    "#ov-root #md-an-q{margin:0 0 4px;font-size:12px;font-style:italic;color:#8fa896}",
+    "#ov-root #md-an-body{margin:0;font-size:13px;line-height:1.55;color:#e8f5e9;white-space:pre-wrap}",
+    "#ov-root #md-an-sources{margin-top:6px;display:flex;flex-direction:column;gap:2px}",
+    "#ov-root #md-an-sources a{font-size:12px;color:#7dd3fc;text-decoration:underline;word-break:break-word}",
+    "#ov-root #md-ask{flex:1;min-width:0;width:100%;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:14px;padding:10px;box-sizing:border-box}",
   ].join("\n");
 
 const VIDEO_JS = `
@@ -544,7 +565,42 @@ var audioName = root.querySelector('#md-audio-name');
 var fileEl = root.querySelector('#md-file');
 var urlEl = root.querySelector('#md-url');
 var status = root.querySelector('#md-status');
+var analyzeBtn = root.querySelector('#md-analyze');
+var panel = root.querySelector('#md-panel');
+var anLabel = root.querySelector('#md-an-label');
+var anQ = root.querySelector('#md-an-q');
+var anBody = root.querySelector('#md-an-body');
+var anSources = root.querySelector('#md-an-sources');
+var askEl = root.querySelector('#md-ask');
+var askBtn = root.querySelector('#md-ask-btn');
 var objectUrl = null;
+// Media analysis state — analysis runs ONLY when the user asks
+// (the Analyze button, the Ask box, or the agent's analyze/ask
+// ops); opening a file never starts one. "current" is the file
+// the user opened (never a link — an embed yields no stills);
+// framesCache holds the stills grabbed from it, so follow-up
+// questions reuse them instead of grabbing again.
+var current = null;
+var linkLoaded = false;
+var framesCache = null;
+var analysisHistory = [];
+var lastAnalysis = null;
+var analyzing = false;
+function setAnalyzing(on) {
+  analyzing = on;
+  analyzeBtn.disabled = on || !current;
+  analyzeBtn.textContent = on ? '🔍 Analyzing…' : '🔍 Analyze';
+  askBtn.disabled = on;
+}
+function clearAnalysis() {
+  framesCache = null;
+  analysisHistory = [];
+  lastAnalysis = null;
+  panel.style.display = 'none';
+  anSources.innerHTML = '';
+  askEl.value = '';
+  analyzeBtn.disabled = !current;
+}
 function revokeObjectUrl() {
   if (objectUrl) { try { URL.revokeObjectURL(objectUrl); } catch (e) {} objectUrl = null; }
 }
@@ -588,6 +644,9 @@ function openFile(file) {
   if (!file) return;
   var kind = kindFor(file);
   if (!kind) { status.textContent = 'That file is not an image, video, or audio file Media can open — pick one of those.'; return; }
+  current = { kind: kind, name: file.name, file: file };
+  linkLoaded = false;
+  clearAnalysis();
   pausePlayers();
   frame.src = '';
   revokeObjectUrl();
@@ -595,23 +654,26 @@ function openFile(file) {
   if (kind === 'image') {
     imgEl.src = objectUrl;
     showOnly('image');
-    status.textContent = 'Showing ' + file.name + ' — tap Open file for another, or Stop to clear.';
+    status.textContent = 'Showing ' + file.name + ' — tap Analyze and I will tell you what is in it, or Stop to clear.';
   } else if (kind === 'video') {
     videoEl.src = objectUrl;
     showOnly('video');
-    status.textContent = 'Playing ' + file.name + ' — use the controls to pause, or tap Stop to clear.';
+    status.textContent = 'Playing ' + file.name + ' — tap Analyze and I will tell you what is in it, or Stop to clear.';
     var pv = videoEl.play(); if (pv && pv.catch) pv.catch(function () {});
   } else {
     audioName.textContent = file.name;
     audioEl.src = objectUrl;
     showOnly('audio');
-    status.textContent = 'Playing ' + file.name + ' — use the controls to pause, or tap Stop to clear.';
+    status.textContent = 'Playing ' + file.name + ' — tap Analyze for what I can report about it, or Stop to clear.';
     var pa = audioEl.play(); if (pa && pa.catch) pa.catch(function () {});
   }
 }
 function load(url) {
   var e = embedFor(url);
   if (!e) { status.textContent = 'That link is not a YouTube or Vimeo video I can play — paste one of those links, or tap Open file for your own files.'; return 'That link is not a YouTube or Vimeo video I can play.'; }
+  current = null;
+  linkLoaded = true;
+  clearAnalysis();
   pausePlayers();
   revokeObjectUrl();
   imgEl.removeAttribute('src');
@@ -627,6 +689,9 @@ function openPicker() {
   return 'Opening your files — pick an image, a video, or an audio file.';
 }
 function stop() {
+  current = null;
+  linkLoaded = false;
+  clearAnalysis();
   pausePlayers();
   frame.src = '';
   imgEl.removeAttribute('src');
@@ -638,6 +703,144 @@ function stop() {
   status.textContent = 'Media cleared.';
   return 'Media stopped and cleared.';
 }
+function stillFrom(source, w, h, maxEdge) {
+  var scale = Math.min(1, maxEdge / Math.max(w, h));
+  var cw = Math.max(1, Math.round(w * scale));
+  var ch = Math.max(1, Math.round(h * scale));
+  var c = document.createElement('canvas');
+  c.width = cw;
+  c.height = ch;
+  var cx = c.getContext('2d');
+  if (!cx) return null;
+  cx.drawImage(source, 0, 0, cw, ch);
+  var url = c.toDataURL('image/jpeg', 0.85);
+  var comma = url.indexOf(',');
+  if (comma < 0) return null;
+  return { dataBase64: url.slice(comma + 1), mimeType: 'image/jpeg' };
+}
+function captureImageStills() {
+  return new Promise(function (resolve, reject) {
+    var fired = false;
+    function go() {
+      if (fired) return;
+      fired = true;
+      try {
+        if (!imgEl.naturalWidth) { reject(new Error("That photo has not finished loading yet — give it a second and tap Analyze again.")); return; }
+        var f = stillFrom(imgEl, imgEl.naturalWidth, imgEl.naturalHeight, 1024);
+        if (f) resolve([f]);
+        else reject(new Error('Could not read that photo.'));
+      } catch (e) { reject(e); }
+    }
+    if (imgEl.complete && imgEl.naturalWidth) go();
+    else { imgEl.addEventListener('load', go); setTimeout(go, 3000); }
+  });
+}
+function grabVideoStill() {
+  if (!videoEl.videoWidth) return null;
+  try { return stillFrom(videoEl, videoEl.videoWidth, videoEl.videoHeight, 896); } catch (e) { return null; }
+}
+function seekTo(t) {
+  return new Promise(function (resolve) {
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      videoEl.removeEventListener('seeked', finish);
+      resolve();
+    }
+    videoEl.addEventListener('seeked', finish);
+    try { videoEl.currentTime = t; } catch (e) { finish(); return; }
+    setTimeout(finish, 1500);
+  });
+}
+function captureVideoStills() {
+  var wasPlaying = !videoEl.paused && !videoEl.ended;
+  var resumeAt = videoEl.currentTime || 0;
+  try { videoEl.pause(); } catch (e) {}
+  var stills = [];
+  var d = videoEl.duration;
+  var chain = Promise.resolve();
+  if (isFinite(d) && d > 0.5) {
+    var fracs = [0.06, 0.28, 0.5, 0.72, 0.94];
+    fracs.forEach(function (fr) {
+      chain = chain.then(function () { return seekTo(Math.min(d - 0.05, Math.max(0, d * fr))); }).then(function () {
+        var s = grabVideoStill();
+        if (s) stills.push(s);
+      });
+    });
+  }
+  return chain.then(function () {
+    if (stills.length === 0) {
+      var cur = grabVideoStill();
+      if (cur) stills.push(cur);
+    }
+    return seekTo(resumeAt).then(function () {
+      if (wasPlaying) { var pv = videoEl.play(); if (pv && pv.catch) pv.catch(function () {}); }
+      if (stills.length === 0) throw new Error('Could not grab any frames from that video.');
+      return stills;
+    });
+  });
+}
+function renderAnalysis(res, question) {
+  panel.style.display = 'block';
+  anLabel.textContent = res.label;
+  if (question) {
+    anQ.style.display = 'block';
+    anQ.textContent = 'You asked: ' + question;
+  } else {
+    anQ.style.display = 'none';
+  }
+  anBody.textContent = res.answer;
+  anSources.innerHTML = '';
+  (res.sources || []).forEach(function (s) {
+    var a = document.createElement('a');
+    a.href = s.url;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.textContent = s.title || s.url;
+    anSources.appendChild(a);
+  });
+}
+function runAnalysis(question) {
+  if (!current || analyzing) return;
+  var mine = current;
+  setAnalyzing(true);
+  status.textContent = question ? 'Looking at ' + mine.name + ' to answer that…' : 'Analyzing ' + mine.name + '…';
+  var prep;
+  if (mine.kind === 'audio') prep = Promise.resolve([]);
+  else if (framesCache) prep = Promise.resolve(framesCache);
+  else if (mine.kind === 'image') prep = captureImageStills();
+  else prep = captureVideoStills();
+  prep.then(function (frames) {
+    if (current !== mine) return null;
+    if (mine.kind !== 'audio') framesCache = frames;
+    var payload = { kind: mine.kind, fileName: mine.name, frames: frames, history: analysisHistory.slice() };
+    if (question) payload.question = question;
+    if (mine.kind === 'audio') {
+      var facts = {};
+      if (isFinite(audioEl.duration) && audioEl.duration > 0) facts.durationSec = audioEl.duration;
+      if (mine.file && mine.file.type) facts.format = mine.file.type;
+      payload.audioFacts = facts;
+    }
+    return api.analyzeMedia(payload);
+  }).then(function (res) {
+    if (!res || current !== mine) return;
+    lastAnalysis = res;
+    analysisHistory.push({ question: question || "What's in this file?", answer: res.answer });
+    if (analysisHistory.length > 8) analysisHistory = analysisHistory.slice(analysisHistory.length - 8);
+    renderAnalysis(res, question);
+    status.textContent = 'Analysis is in for ' + mine.name + ' — ask a follow-up below, or tap Analyze to run it again.';
+  }).catch(function (e) {
+    if (current !== mine) return;
+    status.textContent = "Analysis did not go through" + (e && e.message ? ' — ' + e.message : '') + ' Tap Analyze to try again.';
+  }).then(function () { setAnalyzing(false); });
+}
+function askFromBox() {
+  var q = (askEl.value || '').trim();
+  if (!q) { status.textContent = 'Type a question about this file first, then tap Ask.'; return; }
+  askEl.value = '';
+  runAnalysis(q);
+}
 fileEl.addEventListener('change', function () {
   var f = fileEl.files && fileEl.files[0];
   if (f) openFile(f);
@@ -645,6 +848,9 @@ fileEl.addEventListener('change', function () {
 root.querySelector('#md-open').addEventListener('click', function () { openPicker(); });
 root.querySelector('#md-load').addEventListener('click', function () { load(urlEl.value); });
 root.querySelector('#md-stop').addEventListener('click', stop);
+analyzeBtn.addEventListener('click', function () { runAnalysis(null); });
+askBtn.addEventListener('click', askFromBox);
+askEl.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); askFromBox(); } });
 if (api && api.onCleanup) api.onCleanup(function () { pausePlayers(); revokeObjectUrl(); });
 root.__lib = {
   id: 'media',
@@ -652,7 +858,22 @@ root.__lib = {
     if (a.op === 'load' && a.url) { urlEl.value = a.url; return load(a.url); }
     if (a.op === 'open') return openPicker();
     if (a.op === 'stop') return stop();
-    return 'Media is open — tap Open file to show a photo or video, or play an audio file.';
+    if (a.op === 'analyze' || a.op === 'ask') {
+      var q = a.op === 'ask' ? (a.text || '').trim() : '';
+      if (a.op === 'ask' && !q) return 'Ask me a question about the file and I will look at it to answer.';
+      if (!current) {
+        if (linkLoaded) return "That one is a YouTube or Vimeo link playing in an embed — I cannot pull stills out of it to analyze. Open the actual file with Open file and I can analyze that.";
+        return 'Media has nothing open to analyze — tap Open file and pick an image, video, or audio file first, then ask me again.';
+      }
+      if (analyzing) return 'An analysis is already running — it lands in Media in a few seconds.';
+      runAnalysis(q || null);
+      return q ? 'Looking at ' + current.name + ' to answer that — the answer lands in the analysis panel in Media.' : 'Analyzing ' + current.name + ' now — the write-up lands in the analysis panel in Media.';
+    }
+    if (a.op === 'read') {
+      if (lastAnalysis) return lastAnalysis.label + ' — ' + lastAnalysis.answer;
+      return 'No analysis yet for this file — tap Analyze in Media, or ask me to analyze it, and I will tell you what is in it.';
+    }
+    return 'Media is open — tap Open file to show a photo or video, or play an audio file. Once a file is open, tap Analyze and I will tell you what is in it.';
   }
 };
 `.trim();
@@ -710,7 +931,7 @@ export const LIBRARY_APPS: LibraryAppDef[] = [
     name: "Media",
     blurb: "Built in · tap to open",
     agentOps:
-      "load (url: a YouTube or Vimeo link — Media converts it to an embed and plays it; only ever a link the user gave or an embed URL the app itself handed you in a video follow-up, never one you invent), open (open the file picker so the user can pick an image, video, or audio file from their device to display or play), stop (clear Media)",
+      "load (url: a YouTube or Vimeo link — Media converts it to an embed and plays it; only ever a link the user gave or an embed URL the app itself handed you in a video follow-up, never one you invent), open (open the file picker so the user can pick an image, video, or audio file from their device to display or play), stop (clear Media), analyze (analyze the file the user opened — ONLY when the user asks, never on open; the app grabs the stills itself and the write-up lands in Media's analysis panel), ask (text: the user's question about the opened file, in their own words — the app answers it in the panel), read (report the latest analysis text)",
     slots: { html: VIDEO_HTML, css: VIDEO_CSS, js: VIDEO_JS },
   },
 ];

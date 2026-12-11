@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 26 actions, the same prompts and
+one codebase: the same client, the same 28 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -57,7 +57,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `chatReply` — 9 of the 26 actions. This is the hardest replacement: the
+  `chatReply` — 9 of the 28 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -154,7 +154,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 26 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 28 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -224,7 +224,7 @@ the same two response fields on `drawFrame` / `placeOverlay`:
 | `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
 | `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
 | `weather` | `check`, `refresh`, `read` |
-| `media` | `load` (url), `open`, `stop` |
+| `media` | `load` (url), `open`, `stop`, `analyze`, `ask` (text), `read` |
 
 The old `video` id maps to `media` server-side; the `demo` op is gone
 with the demo clip. `open` pops the device file picker for the user —
@@ -264,9 +264,79 @@ form. The menu's "Tool library" button and the "open the library" voice
 command still raise the library open — they are explicit open commands,
 not the gesture.
 
+### Media analysis — `analyzeMedia` (on request only)
+
+Media can analyze the file the user has opened, but only when asked —
+opening a file never triggers it. The user asks with the Analyze button
+or the Ask box in Media's analysis panel, or in chat/voice ("analyze
+this", "what's in this photo?"); the harness drives it through the
+library channel (`libraryAction` op `analyze`, follow-ups op `ask` with
+`text`, op `read` to report the latest analysis text). The client grabs
+the stills itself (the photo itself; up to five frames sampled in order
+across a video) and calls `analyzeMedia` with `kind`, `fileName`,
+`frames`, an optional `question`, and the file's session `history`
+(held client-side, max 8 turns). The response is `{ label, answer,
+sources }` — a full read on the opening ask, or the answer to the
+specific question on follow-ups. When the answer needs facts the
+stills cannot hold, the action asks for a web lookup and a second pass
+composes the answer from stills plus results. Nothing is persisted:
+no rows, no blobs — the file stays the user's and the analysis lives
+only in the session's panel.
+
+Honest limits, built into the action: a YouTube/Vimeo link playing in
+the embed cannot be analyzed (no stills can be pulled out of an
+embed); audio files cannot be listened to — for `kind: "audio"` the
+action runs no inference and returns the plain statement plus the
+measured facts the client sent (`audioFacts`: duration, format).
+There is no speech-to-text anywhere in this app (the runtime's
+inference rejects audio input; no STT CLI or local model was found),
+so a harness must never wire a fake transcription path or claim an
+audio file was heard.
+
+### Section analysis — `analyzeSection` (the Live AI loop's second mode)
+
+The loop's analysis comes in two modes, switched by a toggle in the
+camera chip's menu: single frames (`analyzeFrame`, the original) or
+sections. In sections mode the client records a stretch of the feed —
+10 seconds by default, 15 at most, 3 at minimum, set by a slider in
+the same menu — samples five stills in order across it, measures the
+section's sound on the device, and fires `analyzeSection` at the
+section's end. The action returns what HAPPENED across the section
+(what moved, entered, left, or changed) as the narration, plus the
+same per-rectangle labels, focus, next-step offer, tracking-gate
+order, and targeting maintenance as a frame pass, and the client
+applies it through the exact same path (`applyLivePassResult`). The
+response IS `analyzeResponse`. Sections run on the camera and on
+picked videos; a photo has no sections and keeps the frame loop, and
+the frame loop stands down while sections drive so the two never
+stack. If the previous section's pass is still in flight, the new
+section is dropped, never stacked. Both settings (mode, length)
+persist on the device (localStorage
+`interface-robot.section-analysis.v1`). Chat/voice commands:
+"section analysis" / "sections on" / "frame mode" / "single frame"
+flip the toggle; "section length 12" sets the length (clamped) and
+switches sections on.
+
+The sound is measurements only, never hearing: while a section runs,
+an AnalyserNode meter reads per-second loudness (RMS) and the
+low/mid/high pitch-band energy split — from a mic-only stream on
+camera (analysis-only, never played back, never stored), or the
+picked video's own sound via `captureStream`. The `audio` field of
+the request carries `perSecond` (one RMS value per second, ≤15),
+`lowShare` / `midShare` / `highShare`. A section's sound counts as
+measured only if every second was sampled; any failure leaves the
+sound null and the section is read from its stills alone. The
+action's prompt carries a SOUND HONESTY rule: the agent may say when
+sound happened and how loud it was and line that up with what the
+stills show — it must never claim to know what a sound was, no speech
+content, no naming a sound's source unless a still plainly shows it.
+Nothing is persisted — sections, stills, and sound numbers are
+per-pass, like frame snapshots. No DB migration: mode, length, and
+readouts are device/session state like the other toggles.
+
 ## What a harness must NOT change
 
-- The 26 action names or their zod request/response schemas.
+- The 28 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

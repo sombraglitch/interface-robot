@@ -33,6 +33,29 @@ pointer swipe was not driven by the probe (no drag/swipe op) — the flip
 was verified through the menu route and the armed state, hint, and aria
 were inspected; the user's thumb is the real test.
 
+## Media analysis and section analysis (added 2026-12-10)
+
+- Media analysis runs only on request (Analyze button, Ask box, or the
+  `analyze` / `ask` library ops) — opening a file never triggers it.
+  A YouTube/Vimeo link playing in the embed cannot be analyzed: no
+  stills can be pulled out of an embed, and the app says so in the
+  panel. Audio files are played, not listened to: `analyzeMedia`
+  with `kind: "audio"` returns the plain statement plus the file's
+  measured length and format — there is no speech-to-text anywhere
+  in this app (inference rejects audio input; no STT CLI or local
+  model), so never wire a fake transcription path.
+- Section analysis is the Live AI loop's second mode (toggle + length
+  slider, 10s default / 15 max, in the camera chip's menu; settings
+  persist on the device). Sections run on the camera and picked
+  videos; a photo keeps the frame loop. The section's sound is
+  measurements only (per-second loudness, low/mid/high pitch shares)
+  — the agent may say when sound happened and how loud it was, and
+  must never claim to know what a sound was. Probe gap from the Space
+  build: the live section engine against a real camera feed and mic
+  could not be driven in the sandbox (no camera or mic there) — the
+  loop was verified by source and through the `analyzeSection` action
+  it feeds; the user's phone is the real check.
+
 ## The standalone server works; live agent behavior needs keys
 
 Phases 2–4 are done: local SQLite via Drizzle + libsql, filesystem

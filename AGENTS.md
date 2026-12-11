@@ -10,7 +10,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 26 actions, same prompts and schemas. The harness adapter is the
+same 28 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
@@ -40,7 +40,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 `ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak`.
 Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 26 actions.
+for the contracts and `API.md` for the 28 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -81,7 +81,15 @@ or operate the built-in one. Notes persists in localStorage; Weather is
 Springdale-only via Open-Meteo (no key). Media (renamed from Video
 player, 2026-12-10): the demo clip is gone; Open file shows the user's
 own photos/videos and plays their audio from the device picker — nothing
-uploaded. The library is reached by swiping up on the displayed orb,
+uploaded. Media analysis (2026-12-10, on request only): the Analyze
+button / Ask box / `analyze` / `ask` ops run `analyzeMedia` on the
+opened file — photo read, video frames sampled across the clip,
+follow-ups from session history; embeds can't be analyzed and audio
+is played, not listened to (no speech-to-text anywhere in this app).
+Section analysis (2026-12-10): the Live AI loop's second mode,
+`analyzeSection` — the camera chip's menu holds the toggle and the
+length slider (10s default, 15 max); sound arrives as measured
+loudness/pitch only, never heard or transcribed. The library is reached by swiping up on the displayed orb,
 which only flips the orb into the tool — tap the tool to open the
 library, tap again to put it away; the mode is a saved state and the
 dock chip wears the matching icon. Windows dragged onto the tool file
@@ -89,7 +97,7 @@ into the library (`dock_windows.list`, migration 0008).
 
 ## Don't break
 
-- The 26 action names and their zod request/response schemas.
+- The 28 action names and their zod request/response schemas.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that

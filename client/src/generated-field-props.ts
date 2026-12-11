@@ -96,6 +96,58 @@ export const FIELDS = {
       "name": "facing"
     }
   },
+  "analyzeMedia": {
+    "kind": {
+      "name": "kind"
+    },
+    "fileName": {
+      "name": "fileName",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 200
+    },
+    "frames": {
+      "dataBase64": {
+        "name": "dataBase64",
+        "minLength": 100,
+        "maxLength": 3000000
+      },
+      "mimeType": {
+        "name": "mimeType"
+      }
+    },
+    "question": {
+      "name": "question",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    },
+    "audioFacts": {
+      "durationSec": {
+        "name": "durationSec",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 86400
+      },
+      "format": {
+        "name": "format",
+        "minLength": 1,
+        "maxLength": 60
+      }
+    }
+  },
   "analyzeFrame": {
     "imageBase64": {
       "name": "imageBase64",
@@ -242,6 +294,200 @@ export const FIELDS = {
     },
     "trackingOn": {
       "name": "trackingOn"
+    }
+  },
+  "analyzeSection": {
+    "frames": {
+      "dataBase64": {
+        "name": "dataBase64",
+        "minLength": 100,
+        "maxLength": 4000000
+      },
+      "mimeType": {
+        "name": "mimeType"
+      },
+      "atSec": {
+        "name": "atSec",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 15
+      }
+    },
+    "sectionSecs": {
+      "name": "sectionSecs",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 3,
+      "max": 15
+    },
+    "facing": {
+      "name": "facing"
+    },
+    "tracks": {
+      "id": {
+        "name": "id",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "num": {
+        "name": "num",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "label": {
+        "name": "label",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "w": {
+        "name": "w",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      },
+      "h": {
+        "name": "h",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1000
+      }
+    },
+    "worldObjects": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 40
+      },
+      "kind": {
+        "name": "kind"
+      },
+      "color": {
+        "name": "color"
+      },
+      "gx": {
+        "name": "gx",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gy": {
+        "name": "gy",
+        "type": "number",
+        "step": "any",
+        "min": -2.5,
+        "max": 2.5
+      },
+      "gz": {
+        "name": "gz",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1.5
+      },
+      "label": {
+        "name": "label",
+        "maxLength": 40
+      }
+    },
+    "gridState": {
+      "name": "gridState"
+    },
+    "cameraState": {
+      "feed": {
+        "name": "feed"
+      },
+      "feedHidden": {
+        "name": "feedHidden"
+      },
+      "torchOn": {
+        "name": "torchOn"
+      },
+      "torchSupported": {
+        "name": "torchSupported"
+      }
+    },
+    "targeting": {
+      "active": {
+        "name": "active"
+      },
+      "targets": {
+        "key": {
+          "name": "key",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "title": {
+          "name": "title",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "detail": {
+          "name": "detail",
+          "maxLength": 160
+        },
+        "color": {
+          "name": "color"
+        },
+        "trackId": {
+          "name": "trackId",
+          "type": "number",
+          "step": 1
+        }
+      }
+    },
+    "trackingOn": {
+      "name": "trackingOn"
+    },
+    "audio": {
+      "perSecond": {
+        "name": "perSecond",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1
+      },
+      "lowShare": {
+        "name": "lowShare",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1
+      },
+      "midShare": {
+        "name": "midShare",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1
+      },
+      "highShare": {
+        "name": "highShare",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 1
+      }
     }
   },
   "identifyItem": {

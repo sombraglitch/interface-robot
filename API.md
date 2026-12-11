@@ -1,4 +1,4 @@
-# API — the 26 actions
+# API — the 28 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -130,6 +130,59 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             trackingOn?: boolean }
 ```
 
+### `analyzeSection` → `analyzeResponse` · ephemeral
+
+One recorded section of the live feed (the Live AI loop's sections
+mode, toggled in the camera chip's menu): stills sampled in order
+across the section plus the section's sound as device measurements.
+Returns what HAPPENED across the section as the narration, with the
+same labels, focus, offer, tracking order, and targeting maintenance
+as a frame pass — the client applies it through the same path.
+
+```ts
+request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
+                       atSec: number (0–15) }] (2–5, in order),
+            sectionSecs: int (3–15),   // slider: 10 default, 15 max
+            facing?: "user" | "environment",
+            tracks: [{ id: int+, num?: int+, label?: string (≤40),
+                       x, y, w, h: number (0–1000) }] (≤3),
+            worldObjects: worldObject[] (≤12, default []),
+            gridState?: "searching" | "attached" | "frozen",
+            cameraState?: cameraState, targeting?: targetingState,
+            trackingOn?: boolean,
+            audio?: { perSecond: number[] (0–1, ≤15),
+                      lowShare, midShare, highShare: number (0–1) } }
+            // audio is MEASUREMENTS only (per-second loudness + pitch-band
+            // shares); absent when no sound could be measured. The agent
+            // never hears the section and there is no transcript.
+```
+
+### `analyzeMedia` → `{ label, answer, sources }` · ephemeral
+
+Analyzes a file the user opened in the Media library app — only when
+asked (Analyze button, Ask box, or the `analyze` / `ask` library ops).
+The client sends stills it grabbed from the file: the photo itself
+for an image, up to five frames sampled in order across a video.
+Nothing is persisted — the analysis lives only in the session's panel.
+
+```ts
+request = { kind: "image" | "video" | "audio",
+            fileName: string (1–200),
+            frames: [{ dataBase64: string (100–3_000_000),
+                       mimeType: string }] (≤5, default []),
+            question?: string (1–500),   // absent = opening "what's in this?" read
+            history?: conversationTurn[] (≤8, default []),
+            audioFacts?: { durationSec?: number (>0, ≤86400),
+                           format?: string (1–60) } }
+response = { label: string, answer: string, sources: askSource[] }
+```
+
+Honest limits: a YouTube/Vimeo link playing in the embed cannot be
+analyzed (no stills can be pulled from an embed). For `kind:
+"audio"` the action runs no inference — it returns the plain
+statement that audio can't be listened to yet, plus the measured
+facts (`audioFacts`). There is no speech-to-text in this app.
+
 ## Authoring
 
 ### `drawFrame` → `drawResponse` · ephemeral (canvas saves are separate)
@@ -206,7 +259,7 @@ libraryAction: { appId: string, op: string,
 | `notes` | `append` (default), `note`, `replace`, `read`, `clear` |
 | `timer` | `start` (seconds — sets *and* starts), `set`, `stopwatch`, `pause`, `reset`, `read` |
 | `weather` | `check`, `refresh`, `read` |
-| `media` | `load` (url), `open`, `stop` |
+| `media` | `load` (url), `open`, `stop`, `analyze`, `ask` (text), `read` |
 
 The old `video` id still opens Media (mapped server-side, for saved
 windows and habits from before the rename); the `demo` op is gone with

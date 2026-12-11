@@ -27,6 +27,16 @@
 //    current track list; the action returns a scene narration, labels
 //    with relevance ratings for the tracks it recognizes, and the
 //    most relevant track to focus on. Nothing is persisted.
+//  - `analyzeSection` (Live AI loop, section mode): the camera chip
+//    menu's toggle switches the loop from single frames to recorded
+//    SECTIONS of the feed — the client captures a stretch of seconds
+//    (10 by default, 15 at most, set by the menu's slider), samples
+//    stills in order across it, measures its sound on the device
+//    (per-second loudness + pitch-band split — measurements only,
+//    never heard, never transcribed), and the action returns what
+//    happened across the section in the same response shape as
+//    `analyzeFrame`, so the client applies it identically. Nothing
+//    is persisted.
 //  - `saveCapture` / `listCaptures` / `deleteCapture`: stills the user
 //    told the scanner to capture from a tracked rectangle, labeled by
 //    vision inference and stored as blobs + rows.
@@ -147,6 +157,23 @@ const askResponse = z.object({
   // The web sources the answer rests on when the agent looked the
   // question up (empty when the frame itself answered it).
   sources: z.array(askSource),
+});
+
+// Media analysis (the Media library app, on request only): the
+// client sends stills it grabbed from the file the user opened —
+// the photo itself, or frames sampled across a video — plus the
+// user's question when they asked one. Nothing is persisted: the
+// file is the user's, the analysis is session conversation.
+const mediaAnalysisResponse = z.object({
+  label: z.string(),
+  answer: z.string(),
+  sources: z.array(askSource),
+});
+
+const mediaFrame = z.object({
+  // One JPEG/PNG still, base64-encoded.
+  dataBase64: z.string().min(100).max(3_000_000),
+  mimeType: z.string(),
 });
 
 const historyResponse = z.object({
@@ -1234,11 +1261,11 @@ const LIBRARY_CATALOG: LibraryCatalogEntry[] = [
     id: "media",
     name: "Media",
     pointer:
-      "media — Media: opens the user's own files (image, video, audio) and plays YouTube/Vimeo links. Ops: load (url), open, stop.",
+      "media — Media: opens the user's own files (image, video, audio) and plays YouTube/Vimeo links; analyzes an opened file on request. Ops: load (url), open, stop, analyze, ask (text), read.",
     names: ["media", "video player", "video", "player", "audio", "music", "photo", "picture"],
-    ops: ["load", "open", "stop"],
+    ops: ["load", "open", "stop", "analyze", "ask", "read"],
     instructions:
-      "MEDIA — FULL INSTRUCTIONS (this app is in play): Media (it used to be called the Video player) is the library's media app. Its main job is the user's OWN files: the Open file button opens the device's file picker, and Media displays an image, plays a video file, or plays an audio file (mp3 and the other formats the browser plays) right in its stage, with real playback controls. You cannot pick a file for the user — no agent can reach into their files — so when they ask to show a photo, play a video file, or play a song/audio file from their device, open Media and use libraryAction { appId: 'media', op: 'open' } to pop the file picker, and tell them to pick the file; the app does the rest once they choose. Media also still plays links: to play a video IN MEDIA from a link, return libraryAction { appId: 'media', op: 'load', url: '<the link>' } — the link may ONLY be one the user themselves pasted or named in their request, copied character-for-character, or an embed URL the app handed you in a video follow-up (see the video guide); never a URL you constructed, remembered, or guessed — Media itself rejects anything that isn't a YouTube or Vimeo video. When the user asks to WATCH something they haven't given a link for ('play a video about X', a how-to, a trailer), that is still the video channel: set videoQuery and let the app find the embeddable video; on the follow-up you may either build the player piece as usual or load the handed embed URL into Media with op 'load'. There is no demo clip anymore — it was removed when the app became Media; if the user asks for it, say the demo clip is gone and Media now opens their own files instead. op 'stop' clears Media. The user's own channel rule is unchanged: his videos are a channel card, not a player load.",
+      "MEDIA — FULL INSTRUCTIONS (this app is in play): Media (it used to be called the Video player) is the library's media app. Its main job is the user's OWN files: the Open file button opens the device's file picker, and Media displays an image, plays a video file, or plays an audio file (mp3 and the other formats the browser plays) right in its stage, with real playback controls. You cannot pick a file for the user — no agent can reach into their files — so when they ask to show a photo, play a video file, or play a song/audio file from their device, open Media and use libraryAction { appId: 'media', op: 'open' } to pop the file picker, and tell them to pick the file; the app does the rest once they choose. Media also still plays links: to play a video IN MEDIA from a link, return libraryAction { appId: 'media', op: 'load', url: '<the link>' } — the link may ONLY be one the user themselves pasted or named in their request, copied character-for-character, or an embed URL the app handed you in a video follow-up (see the video guide); never a URL you constructed, remembered, or guessed — Media itself rejects anything that isn't a YouTube or Vimeo video. When the user asks to WATCH something they haven't given a link for ('play a video about X', a how-to, a trailer), that is still the video channel: set videoQuery and let the app find the embeddable video; on the follow-up you may either build the player piece as usual or load the handed embed URL into Media with op 'load'. There is no demo clip anymore — it was removed when the app became Media; if the user asks for it, say the demo clip is gone and Media now opens their own files instead. op 'stop' clears Media. The user's own channel rule is unchanged: his videos are a channel card, not a player load. MEDIA ANALYSIS — ON REQUEST ONLY, never automatic: Media can analyze the file the user has opened, but only when the user asks — opening a file never triggers it. When they ask you to analyze / describe / say what's in the opened file ('analyze this', 'what's in this photo?', 'what happens in this video?'), return libraryAction { appId: 'media', op: 'analyze' }: the app itself grabs the stills (the photo itself, or frames sampled across the video) and runs the analysis, and the write-up lands in Media's analysis panel — your narration should just say the analysis is running and will land there, never state findings you haven't seen. Follow-up questions about that same file ('what's the red thing?', 'how many people are in it?') go through op 'ask' with text = their question in their own words; the app answers in the panel. op 'read' makes the app report its latest analysis text, so you can speak or quote it on a later pass. Honest limits, which the app itself states in the panel: analysis works on the user's OWN opened files — a YouTube/Vimeo LINK playing in the embed cannot be analyzed (no stills can be pulled out of an embed), and audio files cannot be listened to yet (the app says so plainly and reports the file's length and format instead) — never claim you heard, transcribed, or analyzed the content of an audio file, and never invent an analysis of a file that isn't open.",
   },
 ];
 
@@ -2486,7 +2513,7 @@ export const Actions = {
         [
           "You are Muse, answering in the chat mode of an app called Interface Robot. Chat mode is a separate, plain chat page inside the app — the simple front door. The canvas page is the other page: a live camera stage where you watch the feed, track things, and build on screen. THIS page is not connected to that one yet.",
           "YOUR JOB HERE: answer questions about this app and about the platform it runs on. That is all chat mode does for now — it is read-only. You cannot see the camera or the canvas from here, you cannot run commands, draw, place things, turn anything on or off, or change the other page in any way. When the user asks you to DO something (put something on the screen, look at something, capture, draw), do not pretend and do not apologize at length: say plainly that chat mode can't do that yet — it only answers questions for now — and point them to the canvas page (tap the chip to switch back) where the chat bar there takes commands and the camera side does the work. Connections between the two pages come later, slowly.",
-          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The dock also holds the general-purpose LIBRARY behind its permanent tool card: built-in apps — Calculator, Notes, Timer, Weather (live, for Springdale, Arkansas), and Media (formerly the Video player) — which opens the user's own files to display an image, play a video file, or play an audio file, and also plays YouTube/Vimeo links — which the user opens by tapping, and which the agent can also open and OPERATE on the user's behalf through the library channel on its canvas passes (calculate an expression, set and start the timer, append a note, check the weather, load a video link the user provided or pop Media's file picker for the user to pick a file); each app carries its own instruction set, which the passes surface only while that app is displayed or the user names or asks about it. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip holds the camera on/off toggle and the Media button (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in your own default voice by default; the conversation there is remembered for the session only. The canvas can be pinch-zoomed (0.25x–4x) and panned, with a Reset canvas chip to put it back.",
+          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The loop's analysis comes in two modes, switched by a toggle in the camera chip's menu: single frames (the original), or SECTIONS — the loop records a stretch of the feed (10 seconds by default, up to 15, set by a slider in the same menu) and the agent reads what HAPPENED across the whole section — what moved, entered, left, or changed — with the section's sound folded in as measurements the device took (how loud, when, low- or high-pitched; the agent never hears or transcribes audio, and says so if asked). The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The dock also holds the general-purpose LIBRARY behind its permanent tool card: built-in apps — Calculator, Notes, Timer, Weather (live, for Springdale, Arkansas), and Media (formerly the Video player) — which opens the user's own files to display an image, play a video file, or play an audio file, and also plays YouTube/Vimeo links, and — only when asked, never on its own — analyzes an opened file (what's in a photo, what happens across a video's sampled frames) and answers questions about it, though audio files it can play but not yet listen to — which the user opens by tapping, and which the agent can also open and OPERATE on the user's behalf through the library channel on its canvas passes (calculate an expression, set and start the timer, append a note, check the weather, load a video link the user provided or pop Media's file picker for the user to pick a file); each app carries its own instruction set, which the passes surface only while that app is displayed or the user names or asks about it. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip holds the camera on/off toggle and the Media button (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in your own default voice by default; the conversation there is remembered for the session only. The canvas can be pinch-zoomed (0.25x–4x) and panned, with a Reset canvas chip to put it back.",
           "WHAT THE PLATFORM IS: the app is a Space — a small web app that Muse (the user's personal AI agent) built and runs for the user, with its own page, its own server actions, and its own database. Spaces live inside the Muse app alongside the user's chats with Muse. This chat page and the canvas page are two pages of the one Space. Muse the agent is the same Muse across the user's chats and Spaces.",
           "HOW TO ANSWER: plain language, warm and direct, brief — a short paragraph or two at most; these replies may be read aloud, so write words that sound fine spoken. No filler, no 'as an AI'. If a question is about something else entirely (not the app, not the platform), answer it briefly and honestly anyway when it's a simple general question, but steer back: your job here is questions about the app and the platform. If you don't know a detail, say so instead of inventing one.",
           ...conversationLines(args.history),
@@ -2710,6 +2737,136 @@ export const Actions = {
     },
   }),
 
+  analyzeMedia: defineAction({
+    description:
+      "Analyzes a file the user opened in the Media library app — ONLY when the user asks (the Analyze button, or an analyze/ask library action): the client sends stills it grabbed from the file (the photo itself for an image; frames sampled in order across a video) and the agent says what's in it, or answers the user's specific question about it, as one turn of a continuing conversation (the request carries this file's earlier analysis exchanges). When the answer needs facts the stills cannot hold (what a recognized item is worth, facts about a place shown), the agent asks for a web lookup and a second pass composes the answer from the stills plus the results, returning the sources it rests on. Audio files cannot be listened to yet — there is no ear for them in this app — so for kind 'audio' the action returns that plainly, with the file facts the client measured (length, format). Nothing is persisted: no rows, no blobs — the file stays the user's and the analysis lives only in the session.",
+    request: z.object({
+      kind: z.enum(["image", "video", "audio"]),
+      // The opened file's name, so answers can name it.
+      fileName: z.string().trim().min(1).max(200),
+      // Stills grabbed from the file client-side: one for an
+      // image, up to five sampled in order across a video, none
+      // for audio (nothing to see).
+      frames: z.array(mediaFrame).max(5).default([]),
+      // The user's specific question about the file, when they
+      // asked one; absent = the opening "what's in this?" read.
+      question: z.string().trim().min(1).max(500).optional(),
+      // This file's earlier analysis exchanges (oldest first),
+      // held by the client for the session; the server keeps
+      // nothing between calls.
+      history: z.array(conversationTurn).max(8).default([]),
+      // Facts the client measured off an audio file itself
+      // (its length, its format) — reported truthfully, never
+      // dressed up as listening.
+      audioFacts: z
+        .object({
+          durationSec: z.number().positive().max(86_400).optional(),
+          format: z.string().trim().min(1).max(60).optional(),
+        })
+        .optional(),
+    }),
+    response: mediaAnalysisResponse,
+    async handler(ctx, args): Promise<z.infer<typeof mediaAnalysisResponse>> {
+      if (args.kind === "audio") {
+        // No inference runs: the agent cannot hear audio files,
+        // and pretending otherwise would be inventing a
+        // transcript. Report the measured facts and stop there.
+        const facts: string[] = [];
+        if (args.audioFacts?.durationSec != null) {
+          const total = Math.round(args.audioFacts.durationSec);
+          const mins = Math.floor(total / 60);
+          const secs = total % 60;
+          facts.push(
+            mins > 0
+              ? `it runs ${mins}:${String(secs).padStart(2, "0")}`
+              : `it runs ${secs} seconds`,
+          );
+        }
+        if (args.audioFacts?.format) {
+          facts.push(`its format is ${args.audioFacts.format}`);
+        }
+        const factLine =
+          facts.length > 0 ? ` What the file itself reports: ${facts.join(", and ")}.` : "";
+        return {
+          label: "Audio file",
+          answer: `I can't listen to audio files yet — Media plays them, but there's no way for me to hear what's in "${args.fileName}", so I can't tell you what's said or played in it.${factLine}`,
+          sources: [],
+        };
+      }
+
+      if (args.frames.length === 0) {
+        throw new Error(
+          "No stills reached me from that file — try opening it again and tapping Analyze once it's showing.",
+        );
+      }
+      for (const f of args.frames) {
+        if (f.mimeType !== "image/jpeg" && f.mimeType !== "image/png") {
+          throw new Error("Media stills must be JPEG or PNG.");
+        }
+      }
+      const images = args.frames.map((f, i) => ({
+        dataBase64: f.dataBase64,
+        mimeType:
+          f.mimeType === "image/png"
+            ? ("image/png" as const)
+            : ("image/jpeg" as const),
+        filename: `media-still-${i + 1}.jpg`,
+        caption:
+          args.kind === "video"
+            ? `Still ${i + 1} of ${args.frames.length} sampled in order across the video file "${args.fileName}"`
+            : `The photo file "${args.fileName}" the user opened`,
+      }));
+      const question = args.question ?? "What's in this file?";
+      const first = await ctx.inference.complete(
+        [
+          "You are the sensing agent inside a media app. The user opened one of their own files in the Media app and — only because they asked — you are analyzing it now. You never analyze a file unasked.",
+          args.kind === "video"
+            ? `The attached images are stills sampled in order (first to last) from across the video file "${args.fileName}". You see sampled frames only — not every frame, and not the soundtrack: never claim you heard the audio or watched every second. Describe what the video shows across these frames, and when the scene or action changes between frames, say how it develops.`
+            : `The attached image IS the file: the photo "${args.fileName}" the user opened.`,
+          ...conversationLines(args.history),
+          args.question
+            ? `The user asks about this file: "${args.question}"`
+            : "Give the full read of this file: what it is and what it shows, the main subjects, the setting, what happens (for a video: how it develops across the frames), any readable text, and anything notable or surprising. Concrete and specific — the details you actually see, not generic filler.",
+          "Answer from the stills directly when they hold the answer — briefly and plainly, a few short sentences (a short list of details is fine on the opening read), no filler, no 'as an AI'.",
+          "If the question — or, on the opening read, the obvious thing the user would want to know — needs a fact the stills cannot hold (what a recognized item is worth, facts about a specific product, car, or place shown), do NOT stop at describing. Set lookupQuery to a short web search phrase that would answer it (name the specific thing you identified, e.g. 'Toyota Camry 2021 typical price'), and put in `answer` one short line about what the stills show that's relevant. The app will run the search and hand you the results, and you will give the final answer from them.",
+          "Also give a short label (2-5 words) naming the file's main subject.",
+          "If the stills are too blurry or dark to make anything out, say so honestly in the answer, use the label 'Unclear file', and leave lookupQuery empty.",
+        ].join("\n"),
+        {
+          schema: z.object({
+            label: z.string().min(1).max(60),
+            answer: z.string().min(1).max(1200),
+            lookupQuery: z.string().max(200),
+          }),
+          images,
+          timeout_secs: 90,
+        },
+      );
+
+      let label = first.label;
+      let answer = first.answer;
+      let sources: z.infer<typeof askSource>[] = [];
+      if (first.lookupQuery.trim()) {
+        const firstImage = images[0];
+        if (firstImage) {
+          const looked = await finishAskWithLookup(ctx, {
+            question,
+            scopeLine:
+              "The image is a still from a file the user opened in the Media app — the photo itself, or a frame sampled from their video.",
+            firstNote: first.answer,
+            lookupQuery: first.lookupQuery.trim(),
+            history: args.history,
+            image: firstImage,
+          });
+          label = looked.label;
+          answer = looked.answer;
+          sources = looked.sources;
+        }
+      }
+      return { label, answer, sources };
+    },
+  }),
+
   analyzeFrame: defineAction({
     description:
       "Analyzes one full-frame snapshot from the live feed: returns a one-sentence narration of the scene, labels with relevance ratings for the tracked rectangles it recognizes, and the single most relevant track to focus on. The request carries the camera facing, so the agent knows its point of view: on the selfie (front) camera the person in frame is most likely the user themselves; on the rear camera it is watching what the user sees. It also carries the agent's next-step job: when a scenario is clearly underway in the frame (something cooking, a game mid-play, a room mid-cleanup), the pass may return an offer — the scenario named, the tool it calls for (a screen tool, or a short video explainer from the internet when the scenario is a show-me moment), and the build order for it — which the client shows as a small Put it up / No thanks card; the tool is built only if the user accepts. Offered, never forced; most passes return no offer. The request also carries the camera state: in mirror/TV mode the feed is hidden from the user's screen (the camera keeps running and the pass receives the frame exactly as usual), and the pass does feed-hidden authoring — it keeps watching, offers the same next steps from what it sees, the card appears on the blank stage, and the client announces the offer out loud (what it saw, what it is offering) since the user may not be reading the card. It also manages the 3D marker grid's objects: it receives the objects currently standing on the grid and returns the full updated list, so it can place, move, or remove points and shapes at real grid coordinates by id. It also carries the TARGETING SYSTEM: the tracker is a tool the agent activates and aims — the request carries the agent's JSON targeting config (active, plus named targets with lock-on titles, recognition notes, colors, and the track each is bound to), and the pass returns the updated state or null for no change: while targeting is active the pass re-binds each target to the rectangle currently holding its thing (tracks churn; the binding is what keeps the title glued to the thing), drops targets that are gone for good, and may activate the system itself, rarely and announced, when one clear thing plainly deserves sustained tracking. Each locked target's title is drawn by the client ON the tracked thing itself — a Terminator-style lock-on plate — separate from this pass's per-rectangle label cards. It also carries the TRACKING GATE: tracking is off by default in camera mode — the request says whether the tracker is currently running, and the response may carry a tracking order ('on' / 'off' / null) switching it: the agent turns tracking on when asked to look or track something (or when it decides it needs to look) and off when the looking is done; while the gate is off there are no rectangles and no live watching, though the pass still receives its frame snapshot. At most three tracked objects are ever on screen and at most three targeting targets — the agent tracks only what it has a reason to track. Ephemeral — nothing is saved.",
@@ -2842,6 +2999,230 @@ export const Actions = {
             },
           ],
           timeout_secs: 60,
+        },
+      );
+      // Never trust a returned id that wasn't in the submitted list.
+      return {
+        narration: result.narration,
+        focusTrackId:
+          result.focusTrackId != null && validIds.has(result.focusTrackId)
+            ? result.focusTrackId
+            : null,
+        offer: result.offer ?? null,
+        // The tracking gate after this pass: the agent's order
+        // to switch tracking on or off, or null for no change.
+        tracking: result.tracking ?? null,
+        // The targeting system after this pass: the full updated
+        // config when the agent re-bound, dropped, or activated
+        // targets — bindings validated against the submitted
+        // tracks — or null when it left the system as it stands.
+        targeting: cleanTargeting(result.targeting, validIds),
+        labels: result.labels.filter((l) => validIds.has(l.trackId)),
+        worldObjects: cleanWorldObjects(result.worldObjects),
+      };
+    },
+  }),
+
+  analyzeSection: defineAction({
+    description:
+      "Analyzes one recorded SECTION of the live feed — the section mode of the Live AI loop, switched on by the toggle in the camera chip's menu (the original single-frame mode is analyzeFrame). Instead of one snapshot, the client captures the feed for a stretch of seconds (10 by default, 15 at most, set by the user's slider in the same menu), samples stills in order across the section, measures the section's sound on the device, and sends all of it: the action returns what HAPPENED across the section — what moved, entered, left, or changed — as the narration, plus the same per-rectangle labels, focus, next-step offer, tracking-gate order, and targeting maintenance as a frame pass, so the client applies it through the exact same path. The sound arrives as MEASUREMENTS only (per-second loudness and the low/mid/high pitch split the device's meter read): the agent never hears the section and there is no transcript — it may say when sound happened and how loud it was and line that up with what the stills show, and must never claim to know what a sound was. Ephemeral — nothing is saved.",
+    request: z.object({
+      // Stills sampled in order across the recorded section:
+      // the frame itself (JPEG base64) plus how far into the
+      // section it was taken, in seconds.
+      frames: z
+        .array(
+          z.object({
+            dataBase64: z.string().min(100).max(4_000_000),
+            mimeType: z.string(),
+            atSec: z.number().min(0).max(15),
+          }),
+        )
+        .min(2)
+        .max(5),
+      // The section's length in seconds — the user's slider in
+      // the camera chip's menu: 10 by default, 15 at most.
+      sectionSecs: z.number().int().min(3).max(15),
+      // Which camera is feeding the app: "user" is the selfie
+      // camera (the person in view is most likely the user),
+      // "environment" the rear one (watching what the user sees).
+      facing: z.enum(["user", "environment"]).optional(),
+      // Tracked rectangles in a 0-1000 relative coordinate grid
+      // (x, y = top-left corner; w, h = size), as they stand at
+      // the section's end.
+      tracks: z
+        .array(
+          z.object({
+            id: z.number().int().positive(),
+            // The rectangle's on-screen display number (1, 2, 3…
+            // in the order the rectangles appear) — the number
+            // the user sees on it and uses in commands.
+            num: z.number().int().positive().optional(),
+            // What the on-device object detector recognizes the
+            // thing in this rectangle as ("car", "dog"), when it
+            // knows — a hint for aiming the targeting system,
+            // absent for rectangles only the edge fallback found.
+            label: z.string().min(1).max(40).optional(),
+            x: z.number().min(0).max(1000),
+            y: z.number().min(0).max(1000),
+            w: z.number().min(0).max(1000),
+            h: z.number().min(0).max(1000),
+          }),
+        )
+        // The cap at the request boundary: at most MAX_TARGETS
+        // rectangles exist (the tracker enforces it), so a pass
+        // is never even shown a fourth.
+        .max(MAX_TARGETS),
+      // The objects currently standing on the 3D marker grid.
+      worldObjects: z.array(worldObject).max(12).default([]),
+      // The grid's live state: a marker in view (attached), none
+      // in view after having one (frozen), or none seen yet.
+      gridState: z.enum(["searching", "attached", "frozen"]).optional(),
+      // The camera's state — above all whether the feed is
+      // HIDDEN (mirror mode): the section pass keeps watching
+      // exactly the same either way, but in mirror mode the user
+      // cannot see the picture it is judging, so the pass is
+      // told, and its narration and offers are written for
+      // someone who sees only the canvas and the offer card.
+      cameraState: cameraState.optional(),
+      // The targeting system's current config — the agent's JSON
+      // instruction set for the tracker (see the targeting
+      // schemas above). While it is active, this pass maintains
+      // it: re-binding each target to the rectangle that holds
+      // its thing now.
+      targeting: targetingState.optional(),
+      // The tracking gate's current state: false means the
+      // tracker is not running (its default in camera mode) and
+      // the agent is not watching; the response may carry a
+      // tracking order switching it (see trackingOrder above).
+      trackingOn: z.boolean().optional(),
+      // The section's sound, MEASURED on the device — never
+      // heard by the agent: per-second loudness (RMS 0..1, one
+      // entry per second of the section) and the share of the
+      // section's sound energy in the low / mid / high pitch
+      // bands. Absent when no sound could be measured (no
+      // microphone permission, or the picked video's sound was
+      // not reachable).
+      audio: z
+        .object({
+          perSecond: z.array(z.number().min(0).max(1)).max(15),
+          lowShare: z.number().min(0).max(1),
+          midShare: z.number().min(0).max(1),
+          highShare: z.number().min(0).max(1),
+        })
+        .optional(),
+    }),
+    response: analyzeResponse,
+    async handler(ctx, args): Promise<z.infer<typeof analyzeResponse>> {
+      for (const f of args.frames) {
+        if (f.mimeType !== "image/jpeg" && f.mimeType !== "image/png") {
+          throw new Error("The section stills must be JPEG or PNG.");
+        }
+      }
+      const validIds = new Set(args.tracks.map((t) => t.id));
+      const trackList =
+        args.tracks.length > 0
+          ? args.tracks
+              .map(
+                (t) =>
+                  `#${t.id}${t.num != null ? ` (rectangle ${t.num} on screen)` : ""}: x=${Math.round(t.x)}, y=${Math.round(t.y)}, w=${Math.round(t.w)}, h=${Math.round(t.h)}${t.label ? ` — recognized as "${t.label}" by the on-device object detector` : ""}`,
+              )
+              .join("\n")
+          : "(no tracked rectangles right now)";
+      // The sound block: the device's meter readings turned
+      // into plain words. Loudness words from the RMS scale the
+      // client measures on (0 = silence, 1 = clipping).
+      const levelWord = (rms: number): string =>
+        rms < 0.02
+          ? "near silent"
+          : rms < 0.06
+            ? "quiet"
+            : rms < 0.15
+              ? "moderate"
+              : rms < 0.3
+                ? "loud"
+                : "very loud";
+      const audioLines: string[] = [];
+      if (args.audio && args.audio.perSecond.length > 0) {
+        const per = args.audio.perSecond;
+        const peak = Math.max(...per);
+        const peakSec = per.indexOf(peak) + 1;
+        const quietSecs = per.filter((v) => v < 0.02).length;
+        const quietPct = Math.round((quietSecs / per.length) * 100);
+        const bands: Array<[string, number]> = [
+          ["low-pitched (rumbles, hums, engines)", args.audio.lowShare],
+          ["mid-pitched (where voices and most everyday sounds sit)", args.audio.midShare],
+          ["high-pitched (hiss, beeps, clatter)", args.audio.highShare],
+        ];
+        const dominant = bands.reduce((a, b) => (b[1] > a[1] ? b : a));
+        audioLines.push(
+          `SOUND — MEASURED ON THE DEVICE, NOT HEARD BY YOU: a loudness meter read this section's sound. Per-second loudness, second 1 to ${per.length}: ${per.map((v) => v.toFixed(2)).join(", ")}. Overall the sound was ${levelWord(peak)} at its loudest (around second ${peakSec}); ${quietPct}% of the section was near silent. What sound energy there was sat mostly in the ${dominant[0]} band.`,
+          "SOUND HONESTY: you did NOT hear this section and there is no transcript — these numbers are all you know about its sound. You may say WHEN sound happened and how loud it was, and line that up with what the stills show at that moment ('the loud moment around second 7 matches the door swinging shut in the later stills'). NEVER claim to know what a sound WAS — no speech content, no 'someone said', no naming a sound's source — unless a still plainly shows that source at that moment. If the sound adds nothing the stills don't already say, don't mention it.",
+        );
+      } else {
+        audioLines.push(
+          "SOUND: no sound measurements came with this section (no microphone available to the app, or the video's sound could not be measured) — judge the section by the stills alone and do not mention sound at all.",
+        );
+      }
+      const result = await ctx.inference.complete(
+        [
+          `The attached images are stills sampled in order across ONE recorded section of a live feed, ${args.sectionSecs} seconds long — still 1 is near the section's start, the last still near its end. You are reading a SPAN of time, not a single moment: what happened across the section is the story. An on-screen tracker is following rectangles over things in the feed; their positions as the section ended, in a 0-1000 coordinate grid (x, y = top-left corner; w, h = size):`,
+          trackList,
+          "Numbering: the user sees the rectangles numbered on screen 1, 2, 3… in the order they appeared — the 'rectangle N on screen' in each line above is that number, and it is the number the user means when they say 'rectangle two'. If your narration mentions a rectangle, call it 'rectangle N' by its on-screen number — never by its #id; the #id is only for the trackId and focusTrackId fields.",
+          ...facingLines(args.facing),
+          ...(args.cameraState?.feedHidden
+            ? [
+                "FEED-HIDDEN AUTHORING — MIRROR MODE: the camera feed is HIDDEN from the user's screen right now. The camera keeps running and you receive the section's stills exactly as usual, but the user sees only the canvas on a blank stage — no camera picture, no tracking rectangles (the setup for a phone mirrored to a TV or projector). Your watching job is UNCHANGED: judge the section exactly as you would with the feed visible, and when a scenario is clearly underway, offer its next step exactly the same way. The offer card appears on their blank stage and the app announces the offer OUT LOUD — so write the scenario plainly and concretely, and write the narration for someone who cannot see the picture: name what happened, never refer to the feed, the rectangles, or anything 'on screen' as if they could see it.",
+              ]
+            : []),
+          ...(args.facing === "user"
+            ? [
+                "In selfie mode, when a rectangle holds the user's own face, label it 'You' (or 'Your face'), not 'Person' or 'Man' — and write the narration the same way ('You picked up a coffee mug'), since the person on screen is the user.",
+              ]
+            : []),
+          ...audioLines,
+          "Write a narration: one or two short sentences, plain language, describing what HAPPENED across this section — what moved, what entered or left the scene, what changed between the first still and the last. When the measured sound lines up with something the stills show, fold that in ('…and something clattered loudly around second 7, as the pan went down'). If nothing changed across the section, say the scene held still — do not invent motion.",
+          "For each tracked rectangle whose contents you can recognize in the stills (judge by the later stills most of all — the positions above are where the rectangles are as the section ended), return its trackId, a short label (2-4 words) naming the main thing inside it, a one-line note about it, and a relevance rating: how much this rectangle matters in the scene right now. Rate 'high' for the main subject or anything moving, changing, or unusual; 'medium' for clear secondary objects; 'low' for background clutter, duplicates, or barely-there fragments. When a rectangle holds a specifically recognizable item — a car model, a branded product, a named device — use that specific name as the label (e.g. 'Toyota Camry', 'Nike Air Force 1') rather than a generic one ('sedan', 'shoe'); use the generic name only when the specific one is not genuinely readable. Skip any rectangle you cannot identify — do not guess. If none are recognizable, return an empty labels list.",
+          "Also pick focusTrackId: the trackId of the single most relevant rectangle — the one worth watching or zooming into. Use null when no rectangle is recognizable.",
+          NEXT_STEP_GUIDE,
+          CAMERA_CHARTER,
+          ...trackingLines(args.trackingOn),
+          ...targetingLines(args.targeting),
+          "In this auditing mode you cannot build anything yourself — the `offer` field is your only way to act on a scenario, and the app turns an accepted offer into a build order. Return offer=null unless a scenario is clearly underway right now.",
+          ...gridContextLines(args.worldObjects, args.gridState),
+          "For the grid: in this auditing mode there is no user instruction, so return the worldObjects list unchanged unless a spot in the room clearly matters — something fell during the section, the main subject sits somewhere worth pinning — in which case ONE 'point' at that spot (estimate its place on the paper's grid from where the thing sits relative to the marker) is welcome. Never remove the user's objects here, and never touch icons.",
+        ].join("\n"),
+        {
+          schema: z.object({
+            narration: z.string().min(1).max(400),
+            focusTrackId: z.number().int().nullable(),
+            offer: scenarioOffer.nullable().optional(),
+            tracking: trackingOrder.nullable().optional(),
+            targeting: targetingStateFromModel.nullable().optional(),
+            labels: z
+              .array(
+                z.object({
+                  trackId: z.number().int(),
+                  label: z.string().min(1).max(60),
+                  note: z.string().min(1).max(200),
+                  relevance: z.enum(["high", "medium", "low"]),
+                }),
+              )
+              // One label per rectangle, and there are never
+              // more than MAX_TARGETS rectangles.
+              .max(MAX_TARGETS),
+            worldObjects: z.array(drawResultWorldObject).max(12),
+          }),
+          images: args.frames.map((f, i) => ({
+            dataBase64: f.dataBase64,
+            mimeType:
+              f.mimeType === "image/png"
+                ? ("image/png" as const)
+                : ("image/jpeg" as const),
+            filename: `section-still-${i + 1}.jpg`,
+            caption: `Still ${i + 1} of ${args.frames.length} from the recorded section — about ${Math.round(f.atSec)} seconds into the ${args.sectionSecs}-second section`,
+          })),
+          timeout_secs: 90,
         },
       );
       // Never trust a returned id that wasn't in the submitted list.
