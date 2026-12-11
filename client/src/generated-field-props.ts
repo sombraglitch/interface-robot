@@ -294,6 +294,9 @@ export const FIELDS = {
     },
     "trackingOn": {
       "name": "trackingOn"
+    },
+    "activeTracker": {
+      "name": "activeTracker"
     }
   },
   "analyzeSection": {
@@ -321,6 +324,22 @@ export const FIELDS = {
       "required": true,
       "min": 3,
       "max": 15
+    },
+    "lastFrame": {
+      "atSec": {
+        "name": "atSec",
+        "type": "number",
+        "step": "any",
+        "min": 0,
+        "max": 15
+      },
+      "stillIndex": {
+        "name": "stillIndex",
+        "type": "number",
+        "step": 1,
+        "min": 0,
+        "max": 4
+      }
     },
     "facing": {
       "name": "facing"
@@ -458,6 +477,9 @@ export const FIELDS = {
     },
     "trackingOn": {
       "name": "trackingOn"
+    },
+    "activeTracker": {
+      "name": "activeTracker"
     },
     "audio": {
       "perSecond": {
@@ -726,6 +748,246 @@ export const FIELDS = {
         "pinching": {
           "name": "pinching"
         }
+      },
+      "pose": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "joints": {
+          "nose": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          }
+        }
       }
     },
     "facing": {
@@ -822,6 +1084,9 @@ export const FIELDS = {
     },
     "trackingOn": {
       "name": "trackingOn"
+    },
+    "activeTracker": {
+      "name": "activeTracker"
     },
     "stage": {
       "w": {
@@ -1059,6 +1324,246 @@ export const FIELDS = {
         "pinching": {
           "name": "pinching"
         }
+      },
+      "pose": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "joints": {
+          "nose": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          }
+        }
       }
     },
     "facing": {
@@ -1155,6 +1660,9 @@ export const FIELDS = {
     },
     "trackingOn": {
       "name": "trackingOn"
+    },
+    "activeTracker": {
+      "name": "activeTracker"
     },
     "stage": {
       "w": {
@@ -1432,6 +1940,246 @@ export const FIELDS = {
         },
         "pinching": {
           "name": "pinching"
+        }
+      },
+      "pose": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "w": {
+          "name": "w",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "h": {
+          "name": "h",
+          "type": "number",
+          "step": "any",
+          "min": 0,
+          "max": 1000
+        },
+        "joints": {
+          "nose": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightShoulder": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightElbow": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightWrist": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightHip": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightKnee": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "leftAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          },
+          "rightAnkle": {
+            "x": {
+              "name": "x",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            },
+            "y": {
+              "name": "y",
+              "type": "number",
+              "step": "any",
+              "min": 0,
+              "max": 1000
+            }
+          }
         }
       }
     },

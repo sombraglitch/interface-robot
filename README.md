@@ -49,9 +49,13 @@ drive this app.
 
 ## What it does
 
-- **Live tracking** — camera feed fills the stage; the tracker boxes things
-  (detector-first, edges as fallback). Tracking is off by default; the agent
-  switches it on when it needs to look. The Live AI loop has two modes,
+- **Live tracking** — camera feed fills the stage; three trackers run one at
+  a time — Objects (detector-first rectangles, edges as fallback), Hands
+  (hand + face landmarks), Body (full-body pose skeleton for form work).
+  A tracker toggle on the stage cycles Off → Objects → Hands → Body, and
+  the agent activates one at a time by chat or voice. Tracking is off by
+  default; the agent switches it on when it needs to look. The Live AI loop
+  has two modes,
   switched by the clock chip in the camera chip's drop-down: single frames (the
   original), or sections — recorded stretches of the feed (10 seconds by
   default, 15 at most, set by a clock timer in the app menu beside the

@@ -22,6 +22,10 @@ drawColor        = "green" | "amber" | "cyan" | "magenta" | "red" | "white"
 cameraAction     = "none" | "on" | "off" | "selfie" | "rear"
                  | "flashOn" | "flashOff" | "hideFeed" | "showFeed"
 trackingOrder    = "on" | "off"
+trackerId        = "off" | "objects" | "hands" | "body"
+gridPose         = gridBox & { joints?: { nose, leftShoulder, rightShoulder, leftElbow,
+                     rightElbow, leftWrist, rightWrist, leftHip, rightHip, leftKnee,
+                     rightKnee, leftAnkle, rightAnkle: { x, y } | null } }
 cameraState      = { feed: "camera" | "photo" | "none" | "video",
                      feedHidden: boolean, torchOn: boolean, torchSupported: boolean }
 stageSize        = { w, h: int (0–10000) }            // stage in CSS pixels
@@ -60,12 +64,13 @@ historyResponse    = { entries: [{ id, question, answer, label, imageUrl: string
 okResponse         = { ok: true }
 analyzeResponse    = { narration: string, focusTrackId: number | null,
                        offer: scenarioOffer | null, tracking: trackingOrder | null,
-                       targeting: targetingState | null,
+                       tracker: trackerId | null, targeting: targetingState | null,
                        labels: [{ trackId, label, note, relevance: "high" | "medium" | "low" }] (≤3),
                        worldObjects: worldObject[] (≤12) }
 drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        offer: scenarioOffer | null, tracking: trackingOrder | null,
-                       targeting: targetingState | null, avatar: avatarSpec | null,
+                       targeting: targetingState | null, tracker: trackerId | null,
+                       avatar: avatarSpec | null,
                        dockThumb: { id, glyph, color, anim } | null,
                        dockOpenId: number | null,
                        dockSave: { list: "windows" | "library" } | null,
@@ -120,8 +125,9 @@ request = { imageBase64: string (100–4_000_000), mimeType: string }
 ### `analyzeFrame` → `analyzeResponse` · ephemeral
 
 One full-frame snapshot: narration, per-rectangle labels with relevance,
-`focusTrackId`, an optional next-step offer, tracking order, targeting
-updates, and the 3D-grid object list. Nothing is saved.
+`focusTrackId`, an optional next-step offer, tracking order, tracker order
+(one tracker at a time), targeting updates, and the 3D-grid object list.
+Nothing is saved.
 
 ```ts
 request = { imageBase64: string (100–4_000_000), mimeType: string,
@@ -131,7 +137,7 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
-            trackingOn?: boolean }
+            trackingOn?: boolean, activeTracker?: trackerId }
 ```
 
 ### `analyzeSection` → `analyzeResponse` · ephemeral
@@ -141,8 +147,8 @@ mode, toggled by the clock chip in the camera chip's drop-down): stills sampled 
 across the section — the final still captured at the section's very end and named
 outright as the LAST FRAME — plus the section's sound as device measurements.
 Returns what HAPPENED across the section as the narration, with the
-same labels, focus, offer, tracking order, and targeting maintenance
-as a frame pass — the client applies it through the same path.
+same labels, focus, offer, tracking order, tracker order, and targeting
+maintenance as a frame pass — the client applies it through the same path.
 Overlays, focus picks, and labels anchor to the last frame's layout;
 earlier stills are history.
 
@@ -162,7 +168,7 @@ request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
-            trackingOn?: boolean,
+            trackingOn?: boolean, activeTracker?: trackerId,
             audio?: { perSecond: number[] (0–1, ≤15),
                       lowShare, midShare, highShare: number (0–1) } }
             // audio is MEASUREMENTS only (per-second loudness + pitch-band
@@ -202,7 +208,7 @@ facts (`audioFacts`). There is no speech-to-text in this app.
 
 Drawing pass over a composite snapshot (frame + rendered overlay). Returns
 marks, one slot edit per slot, grid objects, camera order, offer, tracking
-and targeting updates, and an optional avatar takeover. On an instructed
+and tracker orders, and targeting updates, and an optional avatar takeover. On an instructed
 pass it may ask for a web lookup or a video search; the action searches and
 re-runs the pass with the results.
 
@@ -212,21 +218,22 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             annotations: drawAnnotation[] (≤12), slots: overlaySlots,
             focusTrackId: number | null,
             instruction?: string (1–300),
-            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2),
+                          pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
-            trackingOn?: boolean, stage?: stageSize }
+            trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize }
 ```
 
 ### `placeOverlay` → `placeResponse` · ephemeral (canvas saves are separate)
 
 Puts something on screen at the user's request (or removes a named piece).
 Authors the overlay slots, returns marks, grid objects, narration, voice
-slot, camera order, avatar takeover, chain steps, and dock open/thumb/save
-fields. The image is **optional** — with the camera off the pass runs
+slot, camera order, avatar takeover, chain steps, tracker order, and dock
+open/thumb/save fields. The image is **optional** — with the camera off the pass runs
 feed-less. A camera-order pass auto-follows-up with the frame attached.
 
 Both `drawFrame` and `placeOverlay` responses also carry the library
@@ -238,13 +245,14 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
             tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
             annotations: drawAnnotation[] (≤12), slots: overlaySlots,
             focusTrackId: number | null,
-            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2),
+                          pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
-            trackingOn?: boolean, stage?: stageSize,
+            trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize,
             history: conversationTurn[] (≤8, default []),
             instruction: string (1–300),
             followUp?: boolean,
@@ -301,7 +309,8 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
             annotations: drawAnnotation[] (≤12), slots: overlaySlots,
             focusTrackId: number | null,
-            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2) },
+            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2),
+                          pose?: gridPose | null },
             facing?: "user" | "environment",
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
