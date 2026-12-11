@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 28 actions, the same prompts and
+one codebase: the same client, the same 30 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -57,7 +57,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `chatReply` — 9 of the 28 actions. This is the hardest replacement: the
+  `chatReply` — 9 of the 30 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -154,7 +154,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 28 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 30 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -264,6 +264,22 @@ form. The menu's "Tool library" button and the "open the library" voice
 command still raise the library open — they are explicit open commands,
 not the gesture.
 
+### Tab strip — `getCanvasTabs` / `saveCanvasTabs` (foundation layer)
+
+Open windows live as tabs in a strip under the stage. Opening another
+window — a saved window from the dock, a library app, or the strip's +
+for a fresh blank tab — adds a tab instead of replacing what's up; tabs
+stay open until closed on purpose (×, putting the window away in the
+dock, erasing it, or clearing the screen), and closing the active tab
+hands the canvas to the most recently used remaining tab. "new tab" /
+"close tab" / "next tab" work by voice or text. The strip persists
+server-side (`canvas_tabs` table, migration 0009, max 12 tabs), so open
+tabs come back when the app reopens. Honest foundation limit: one window
+is displayed at a time and a background tab's code isn't running —
+switching back re-runs it from its saved slots. The draggable edge,
+shrunk overlay tabs, and background running are next layers, not this
+build.
+
 ### Media analysis — `analyzeMedia` (on request only)
 
 Media can analyze the file the user has opened, but only when asked —
@@ -337,7 +353,7 @@ readouts are device/session state like the other toggles.
 
 ## What a harness must NOT change
 
-- The 28 action names or their zod request/response schemas.
+- The 30 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

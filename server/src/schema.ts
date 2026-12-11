@@ -65,6 +65,26 @@ export const canvasState = sqliteTable("canvas_state", {
     .$defaultFn(() => new Date()),
 });
 
+// canvas_tabs: the tab strip's memory — a single row (id = 1)
+// holding every OPEN window as a tab: each tab's id, name, three
+// overlay code slots (serialized as JSON, the same snapshot
+// shape the dock stores per window), its dock link (the
+// dock_windows row it was restored from, or null) and its
+// library app id (when the tab is a library app), plus which
+// tab is active. The strip restores from this on load, so the
+// windows the user left open — and which one they were looking
+// at — come back when the app reopens. The ACTIVE tab's slots
+// also live in canvas_state (the canvas memory above); this
+// table is what remembers the OTHER tabs.
+export const canvasTabs = sqliteTable("canvas_tabs", {
+  id: integer("id").primaryKey(),
+  tabsJson: text("tabs_json").notNull(),
+  activeTabId: text("active_tab_id"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // canvas_creations: the agent's build log — one row per thing it
 // created or changed on the canvas (a placement, a rebuild, a
 // patch), newest kept. The recent entries ride along in the

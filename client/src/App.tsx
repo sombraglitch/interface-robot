@@ -257,6 +257,41 @@ interface SlotEdit {
 
 const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 
+// ---- The tab strip: open windows as tabs ----
+// The canvas used to hold ONE window: opening another (a saved
+// window from the dock, an app from the library) replaced it,
+// and the only way to keep a window was to save it away first.
+// Now every open window is a TAB. The canvas displays the
+// active tab's window; the rest wait in the strip under the
+// stage, each holding its own three slots exactly as they were
+// left. Tabs accumulate — opening another never closes one —
+// and a tab closes only when its × is tapped, when its window
+// is put away into the dock or erased, or when the screen is
+// cleared; closing the active tab hands the canvas to the most
+// recently used remaining tab. The strip (tabs + which one is
+// active) persists server-side (getCanvasTabs /
+// saveCanvasTabs), so the open windows come back when the app
+// reopens. Foundation scope, deliberately: one window is
+// DISPLAYED at a time and a background tab's code is not
+// running — switching back re-runs its script from its slots,
+// so a window that keeps its state in its code (a note saved
+// as it is typed, a deadline stored as a timestamp) picks up
+// where it left off, while a purely in-script countdown
+// restarts. Background running and shrunk overlay tabs are
+// later layers on top of this strip.
+interface CanvasTab {
+  id: string;
+  name: string;
+  slots: OverlaySlots;
+  /** The orb dock row this tab's window was restored from —
+   *  while the tab is active, its edits update that row, the
+   *  same dock link the single window used to hold. */
+  dockWindowId: number | null;
+  /** The library app this tab is, when it was opened from the
+   *  general-purpose library. */
+  libraryId: string | null;
+}
+
 // ---- The orb dock: windows as JSON, the orb as the dock ----
 // Every window on the canvas is a JSON snapshot — its three
 // slots (HTML/CSS/JS) exactly as they are — that can be stored
@@ -4300,6 +4335,41 @@ export function App() {
   const [slots, setSlots] = useState<OverlaySlots>(EMPTY_SLOTS);
   const slotsRef = useRef<OverlaySlots>(slots);
   slotsRef.current = slots;
+  // ---- The tab strip's forward handle ----
+  // Open windows live in TABS (see the tab strip section far
+  // below, after the orb dock): the canvas shows the active
+  // tab's window, and the rest wait in the strip. The dock and
+  // library code above that section — restoring a saved window,
+  // opening a library app, putting a window away — opens and
+  // closes tabs through this ref, which the tab section fills
+  // in once it mounts (the same forward-ref pattern the chain
+  // runner below uses).
+  const tabsApiRef = useRef<{
+    /** Open a window as a tab: stash the current window in its
+     *  own tab, put this one on the canvas as the active tab.
+     *  A window already open in a tab (same dock row / same
+     *  library app) just switches to that tab instead. */
+    openWindow: (w: {
+      name: string;
+      slots: OverlaySlots;
+      dockWindowId: number | null;
+      libraryId: string | null;
+      /** Build-log line for the canvas memory save, when the
+       *  open should be logged like the single-window opens
+       *  were ("Restored … from the orb dock."). */
+      summary?: string;
+    }) => "active" | "switched" | "opened" | "full";
+    /** Close the ACTIVE tab (its window leaves the canvas):
+     *  the most recently used remaining tab takes its place,
+     *  or the canvas empties when none is left. Used when the
+     *  active window is put away into the dock, erased from
+     *  its icon, or cleared off the screen. Returns false when
+     *  no tab was tracking the canvas (the caller then does
+     *  its plain single-window clear). */
+    closeActiveTab: (opts?: { summary?: string }) => boolean;
+    /** Forget every tab (the canvas memory was wiped). */
+    clearAllTabs: () => void;
+  } | null>(null);
   // The collapsed camera chip starts shut every time the stage
   // gains content or a feed starts — it never reopens expanded
   // on its own.
@@ -4642,6 +4712,10 @@ export function App() {
       setCreations(data.creations);
       lastPersistedRef.current = EMPTY_SLOTS;
       setSlots(EMPTY_SLOTS);
+      // The tabs were windows on this canvas — a wiped memory
+      // forgets them too (the server forgets the strip with
+      // the memory; this clears the live strip to match).
+      tabsApiRef.current?.clearAllTabs();
       setNotice({
         kind: "ok",
         text: "Canvas memory forgotten — the overlay and the agent's build log are wiped.",
@@ -5257,17 +5331,26 @@ export function App() {
       setDockLink(null);
       dockSyncedRef.current = null;
       // Put away: the window leaves the screen into the dock.
-      // This is an explicit clear, so the empty canvas is what
-      // gets saved to canvas memory — the window now lives in
-      // the dock, and only there.
-      explicitEmptySaveRef.current = true;
-      setSlots(EMPTY_SLOTS);
-      persistSlots(
-        EMPTY_SLOTS,
+      // With tabs, that closes the window's tab — the most
+      // recently used other tab takes the canvas, or the canvas
+      // empties when it was the only tab (an explicit clear, so
+      // the empty canvas is what gets saved to canvas memory —
+      // the window now lives in the dock, and only there). The
+      // tab section does that swap; without a tab tracking the
+      // window, the plain clear below is the same put-away the
+      // single window always had.
+      const putAwaySummary =
         vars.list === "library"
           ? `Put “${vars.name}” away in the tool library.`
-          : `Put “${vars.name}” away in the orb dock.`,
-      );
+          : `Put “${vars.name}” away in the orb dock.`;
+      const viaTabs = tabsApiRef.current?.closeActiveTab({
+        summary: putAwaySummary,
+      });
+      if (!viaTabs) {
+        explicitEmptySaveRef.current = true;
+        setSlots(EMPTY_SLOTS);
+        persistSlots(EMPTY_SLOTS, putAwaySummary);
+      }
       setMiniDrag(null);
       miniDragRef.current = null;
       setNotice({
@@ -5377,17 +5460,28 @@ export function App() {
         });
         return;
       }
-      const cur = slotsRef.current;
-      if (
-        cur.html === parsed.html &&
-        cur.css === parsed.css &&
-        cur.js === parsed.js
-      ) {
+      // Tabs first: the window may already be open — on the
+      // canvas, or waiting in the strip — and opening it again
+      // never makes a second copy. openWindowAsTab links the
+      // window to the dock row it came from (from here it IS
+      // that saved window — edits update the row by themselves,
+      // and putting it away updates the row too), and the row
+      // already holds exactly these slots, so it starts out in
+      // sync.
+      const viaTabs = tabsApiRef.current?.openWindow({
+        name: displayName,
+        slots: parsed,
+        dockWindowId: entry.id,
+        libraryId: null,
+        summary: `Restored “${displayName}” from the orb dock.`,
+      });
+      if (viaTabs === "full") {
+        // The strip is full — the tab section already said so.
+        return;
+      }
+      if (viaTabs === "active") {
         // The window on the canvas IS this saved window, slot
-        // for slot — link it to its row, so edits from here
-        // update the row instead of one day saving as a copy.
-        setDockLink({ id: entry.id, name: displayName });
-        dockSyncedRef.current = parsed;
+        // for slot — the one exception, it never needed saving.
         closeDock();
         setNotice({
           kind: "ok",
@@ -5395,22 +5489,32 @@ export function App() {
         });
         return;
       }
-      setSlots(parsed);
-      restoredNameRef.current = {
-        name: displayName,
-        slots: parsed,
-      };
-      // Link the restored window to the dock row it came from:
-      // from here it IS that saved window — edits update the
-      // row by themselves, and putting it away updates the row
-      // too, never a second copy. The row already holds exactly
-      // these slots, so it starts out in sync.
-      setDockLink({ id: entry.id, name: displayName });
-      dockSyncedRef.current = parsed;
-      persistSlots(
-        parsed,
-        `Restored “${displayName}” from the orb dock.`,
-      );
+      if (viaTabs === "switched") {
+        closeDock();
+        setNotice({
+          kind: "ok",
+          text: `“${displayName}” was already open in a tab — switched to it.`,
+        });
+        if (voiceOnRef.current) {
+          speakVoice(`${displayName} is back on the canvas.`);
+        }
+        return;
+      }
+      if (viaTabs !== "opened") {
+        // The tab strip's handle isn't filled in yet — the
+        // plain single-window restore.
+        setSlots(parsed);
+        restoredNameRef.current = {
+          name: displayName,
+          slots: parsed,
+        };
+        setDockLink({ id: entry.id, name: displayName });
+        dockSyncedRef.current = parsed;
+        persistSlots(
+          parsed,
+          `Restored “${displayName}” from the orb dock.`,
+        );
+      }
       closeDock();
       setNotice({
         kind: "ok",
@@ -5624,12 +5728,23 @@ export function App() {
         });
         return true;
       }
-      const cur = slotsRef.current;
-      if (
-        cur.html === app.slots.html &&
-        cur.css === app.slots.css &&
-        cur.js === app.slots.js
-      ) {
+      // Tabs first: the app may already be open in a tab —
+      // switching to that tab keeps the window the user has
+      // been using instead of replacing the canvas with a
+      // fresh copy, and opening it fresh adds a tab rather
+      // than evicting whatever is on the canvas now.
+      const viaTabs = tabsApiRef.current?.openWindow({
+        name: app.name,
+        slots: app.slots,
+        dockWindowId: null,
+        libraryId: app.id,
+        summary: `Opened “${app.name}” from the tool library.`,
+      });
+      if (viaTabs === "full") {
+        // The strip is full — the tab section already said so.
+        return false;
+      }
+      if (viaTabs === "active") {
         closeDock();
         setNotice({
           kind: "ok",
@@ -5637,11 +5752,31 @@ export function App() {
         });
         return true;
       }
-      setDockLink(null);
-      dockSyncedRef.current = null;
-      setSlots(app.slots);
-      restoredNameRef.current = { name: app.name, slots: app.slots };
-      persistSlots(app.slots, `Opened “${app.name}” from the tool library.`);
+      if (viaTabs === "switched") {
+        closeDock();
+        setNotice({
+          kind: "ok",
+          text: `“${app.name}” was already open in a tab — switched to it.`,
+        });
+        if (voiceOnRef.current) {
+          speakVoice(`${app.name} is on the canvas.`);
+        }
+        return true;
+      }
+      if (viaTabs !== "opened") {
+        // The tab strip's handle isn't filled in yet — the
+        // plain single-window open: a library app is never
+        // linked to a dock row, so any link the previous
+        // window held is dropped first.
+        setDockLink(null);
+        dockSyncedRef.current = null;
+        setSlots(app.slots);
+        restoredNameRef.current = { name: app.name, slots: app.slots };
+        persistSlots(
+          app.slots,
+          `Opened “${app.name}” from the tool library.`,
+        );
+      }
       closeDock();
       setNotice({
         kind: "ok",
@@ -5743,9 +5878,19 @@ export function App() {
    *  gone — the user never has to ask for it to be removed. */
   const eraseIconWindow = useCallback(() => {
     const name = dockWindowName();
-    explicitEmptySaveRef.current = true;
-    setSlots(EMPTY_SLOTS);
-    persistSlots(EMPTY_SLOTS, `Erased “${name}” from its icon.`);
+    // Erasing closes the window's tab too: the most recently
+    // used other tab takes the canvas when there is one. The
+    // tab section does that swap; without a tab tracking the
+    // window, the plain explicit clear below is the same
+    // erase the single window always had.
+    const viaTabs = tabsApiRef.current?.closeActiveTab({
+      summary: `Erased “${name}” from its icon.`,
+    });
+    if (!viaTabs) {
+      explicitEmptySaveRef.current = true;
+      setSlots(EMPTY_SLOTS);
+      persistSlots(EMPTY_SLOTS, `Erased “${name}” from its icon.`);
+    }
     closeDock();
     setNotice({
       kind: "ok",
@@ -5755,6 +5900,449 @@ export function App() {
       speakVoice(`Erased ${name}.`);
     }
   }, [dockWindowName, persistSlots, closeDock]);
+
+  // ---- The tab strip ----
+  // The state and operations behind the strip under the stage
+  // (see CanvasTab above for the model). The live `slots` state
+  // IS the active tab's window — every existing system (agent
+  // passes, the slot runners, the dock link, the canvas memory)
+  // keeps working on it untouched — and each inactive tab holds
+  // its own snapshot, kept current by the sync effect below
+  // while its tab is active. Switching tabs is a swap: the new
+  // active tab's snapshot goes into the live slots (and its
+  // dock link becomes THE dock link), and the canvas memory
+  // persist carries it from there.
+  const [tabs, setTabs] = useState<CanvasTab[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string | null>(null);
+  const tabsRef = useRef<CanvasTab[]>(tabs);
+  tabsRef.current = tabs;
+  const activeTabIdRef = useRef<string | null>(activeTabId);
+  activeTabIdRef.current = activeTabId;
+  // Most-recently-used order of tab ids (last = most recent):
+  // closing the active tab hands the canvas to the tab the
+  // user was on just before it, not to a random neighbor.
+  const tabMruRef = useRef<string[]>([]);
+  const tabsRestoredRef = useRef(false);
+  const tabSeqRef = useRef(0);
+
+  const canvasTabsQuery = useQuery({
+    queryKey: ["canvasTabs"],
+    queryFn: () => api.getCanvasTabs({}),
+  });
+  const saveTabsMutation = useMutation({
+    mutationFn: async (vars: {
+      tabs: CanvasTab[];
+      activeTabId: string | null;
+    }) =>
+      api.saveCanvasTabs({
+        tabs: vars.tabs.map((t) => ({
+          id: t.id,
+          name: t.name,
+          slots: t.slots,
+          dockWindowId: t.dockWindowId,
+          libraryId: t.libraryId,
+        })),
+        activeTabId: vars.activeTabId,
+      }),
+    onError: () => {
+      // Tab persistence is best-effort: the live strip keeps
+      // working either way — the open tabs just may not all
+      // come back on the next open.
+    },
+  });
+  const saveTabsMutateRef = useRef(saveTabsMutation.mutate);
+  saveTabsMutateRef.current = saveTabsMutation.mutate;
+
+  const newTabId = useCallback(() => {
+    tabSeqRef.current += 1;
+    return `tab-${Date.now().toString(36)}-${tabSeqRef.current}`;
+  }, []);
+
+  const touchTabMru = useCallback((id: string) => {
+    tabMruRef.current = [
+      ...tabMruRef.current.filter((x) => x !== id),
+      id,
+    ];
+  }, []);
+
+  /** Put a tab's window on the canvas as the active window:
+   *  its snapshot becomes the live slots, its dock link
+   *  becomes the dock link, and the canvas memory takes it
+   *  from there — the exact state a single window used to be
+   *  restored into. */
+  const activateTab = useCallback(
+    (tab: CanvasTab, summary?: string) => {
+      activeTabIdRef.current = tab.id;
+      setActiveTabId(tab.id);
+      touchTabMru(tab.id);
+      setWindowIsIcon(false);
+      setMiniDrag(null);
+      miniDragRef.current = null;
+      setSlots(tab.slots);
+      if (tab.dockWindowId != null) {
+        setDockLink({ id: tab.dockWindowId, name: tab.name });
+        dockSyncedRef.current = tab.slots;
+      } else {
+        setDockLink(null);
+        dockSyncedRef.current = null;
+      }
+      restoredNameRef.current =
+        tab.dockWindowId != null || tab.libraryId != null
+          ? { name: tab.name, slots: tab.slots }
+          : null;
+      persistSlots(tab.slots, summary);
+    },
+    [persistSlots, setDockLink, touchTabMru],
+  );
+
+  /** Switch the canvas to another open tab. The outgoing tab
+   *  keeps the window exactly as it stands — its snapshot has
+   *  been kept current by the sync effect all along. */
+  const switchTab = useCallback(
+    (id: string) => {
+      if (id === activeTabIdRef.current) return;
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (!tab) return;
+      activateTab(tab);
+      setNotice({
+        kind: "ok",
+        text: `Switched to “${tab.name}” — the other tabs stay open in the strip.`,
+      });
+    },
+    [activateTab],
+  );
+
+  /** Open a window as a tab (the dock restore and library open
+   *  paths come through here): a window already on the canvas
+   *  is "active" (its tab just takes up the identity), a window
+   *  already open in another tab is "switched" to, anything
+   *  else opens as a new tab — the current window is NOT
+   *  closed or replaced, it stays in its own tab. */
+  const openWindowAsTab = useCallback(
+    (w: {
+      name: string;
+      slots: OverlaySlots;
+      dockWindowId: number | null;
+      libraryId: string | null;
+      summary?: string;
+    }): "active" | "switched" | "opened" | "full" => {
+      const cur = slotsRef.current;
+      if (
+        (cur.html || cur.css || cur.js) &&
+        cur.html === w.slots.html &&
+        cur.css === w.slots.css &&
+        cur.js === w.slots.js
+      ) {
+        // Already the window on the canvas: stamp the identity
+        // onto the tab tracking it (or start tracking it now),
+        // and take up the dock link for a dock window.
+        const activeId = activeTabIdRef.current;
+        if (activeId) {
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === activeId
+                ? {
+                    ...t,
+                    name: w.name,
+                    dockWindowId: w.dockWindowId,
+                    libraryId: w.libraryId,
+                  }
+                : t,
+            ),
+          );
+        } else {
+          const tab: CanvasTab = {
+            id: newTabId(),
+            name: w.name,
+            slots: w.slots,
+            dockWindowId: w.dockWindowId,
+            libraryId: w.libraryId,
+          };
+          setTabs((prev) => [...prev, tab]);
+          activeTabIdRef.current = tab.id;
+          setActiveTabId(tab.id);
+          touchTabMru(tab.id);
+        }
+        if (w.dockWindowId != null) {
+          setDockLink({ id: w.dockWindowId, name: w.name });
+          dockSyncedRef.current = w.slots;
+        }
+        return "active";
+      }
+      const existing = tabsRef.current.find(
+        (t) =>
+          (w.dockWindowId != null &&
+            t.dockWindowId === w.dockWindowId) ||
+          (w.libraryId != null && t.libraryId === w.libraryId),
+      );
+      if (existing) {
+        activateTab(existing, w.summary);
+        return "switched";
+      }
+      if (tabsRef.current.length >= 12) {
+        setNotice({
+          kind: "err",
+          text: "That's 12 tabs open already — close one in the strip first, then open this.",
+        });
+        return "full";
+      }
+      const tab: CanvasTab = {
+        id: newTabId(),
+        name: w.name,
+        slots: w.slots,
+        dockWindowId: w.dockWindowId,
+        libraryId: w.libraryId,
+      };
+      setTabs((prev) => [...prev, tab]);
+      activateTab(tab, w.summary);
+      return "opened";
+    },
+    [activateTab, newTabId, setDockLink, touchTabMru],
+  );
+
+  /** Close the ACTIVE tab: its window leaves the canvas, the
+   *  most recently used remaining tab takes its place, and
+   *  when none is left the canvas empties (an explicit clear,
+   *  so the empty canvas is what persists). */
+  const closeActiveTab = useCallback(
+    (opts?: { summary?: string }): boolean => {
+      const activeId = activeTabIdRef.current;
+      if (!activeId) return false;
+      const rest = tabsRef.current.filter((t) => t.id !== activeId);
+      tabMruRef.current = tabMruRef.current.filter(
+        (id) => id !== activeId,
+      );
+      setTabs(rest);
+      if (rest.length === 0) {
+        activeTabIdRef.current = null;
+        setActiveTabId(null);
+        setDockLink(null);
+        dockSyncedRef.current = null;
+        restoredNameRef.current = null;
+        setWindowIsIcon(false);
+        explicitEmptySaveRef.current = true;
+        setSlots(EMPTY_SLOTS);
+        persistSlots(EMPTY_SLOTS, opts?.summary);
+        return true;
+      }
+      const nextId = tabMruRef.current[tabMruRef.current.length - 1];
+      const next =
+        rest.find((t) => t.id === nextId) ?? rest[rest.length - 1];
+      if (!next) return true;
+      activateTab(next);
+      // The close still gets its build-log line (a put-away, an
+      // erase) even though another window now holds the canvas.
+      if (opts?.summary) persistSlots(next.slots, opts.summary);
+      return true;
+    },
+    [activateTab, persistSlots, setDockLink],
+  );
+
+  /** Close one tab from its × in the strip. Closing a
+   *  background tab just removes it — the canvas never
+   *  flickers; closing the active one hands the canvas over
+   *  like any other close. */
+  const closeTab = useCallback(
+    (id: string) => {
+      const tab = tabsRef.current.find((t) => t.id === id);
+      if (!tab) return;
+      if (id === activeTabIdRef.current) {
+        closeActiveTab();
+      } else {
+        tabMruRef.current = tabMruRef.current.filter((x) => x !== id);
+        setTabs((prev) => prev.filter((t) => t.id !== id));
+      }
+      setNotice({
+        kind: "ok",
+        text: `Closed “${tab.name}”.`,
+      });
+    },
+    [closeActiveTab],
+  );
+
+  /** The strip's + button: a fresh blank tab. The current
+   *  window stays open in its own tab — the blank canvas is
+   *  where the next thing gets built. */
+  const openNewTab = useCallback(() => {
+    if (tabsRef.current.length >= 12) {
+      setNotice({
+        kind: "err",
+        text: "That's 12 tabs open already — close one in the strip first.",
+      });
+      return;
+    }
+    const tab: CanvasTab = {
+      id: newTabId(),
+      name: "New window",
+      slots: EMPTY_SLOTS,
+      dockWindowId: null,
+      libraryId: null,
+    };
+    setTabs((prev) => [...prev, tab]);
+    activateTab(tab);
+    setNotice({
+      kind: "ok",
+      text: "New tab — a blank window. Ask me to build something in it; your other windows stay open in the strip.",
+    });
+  }, [activateTab, newTabId]);
+
+  /** Step to the next tab in the strip (voice: "next tab"). */
+  const cycleTab = useCallback(() => {
+    const list = tabsRef.current;
+    if (list.length < 2) return;
+    const idx = list.findIndex((t) => t.id === activeTabIdRef.current);
+    const next = list[(idx + 1) % list.length];
+    if (next) switchTab(next.id);
+  }, [switchTab]);
+
+  /** Forget every tab (the canvas memory was wiped). */
+  const clearAllTabs = useCallback(() => {
+    setTabs([]);
+    activeTabIdRef.current = null;
+    setActiveTabId(null);
+    tabMruRef.current = [];
+  }, []);
+
+  // Fill in the forward handle the dock / library code calls.
+  useEffect(() => {
+    tabsApiRef.current = {
+      openWindow: openWindowAsTab,
+      closeActiveTab,
+      clearAllTabs,
+    };
+  }, [openWindowAsTab, closeActiveTab, clearAllTabs]);
+
+  // The live window IS the active tab: while a tab is active,
+  // every change to the slots (an agent pass, the user's own
+  // code edits) lands in that tab's snapshot, so switching
+  // away and back finds the window exactly as it was left. An
+  // agent-built tab also takes the newest build's name as its
+  // window gets built up; dock and library tabs keep the name
+  // they were opened with.
+  useEffect(() => {
+    const id = activeTabIdRef.current;
+    if (!id) return;
+    setTabs((prev) => {
+      const t = prev.find((x) => x.id === id);
+      if (!t) return prev;
+      if (
+        t.slots.html === slots.html &&
+        t.slots.css === slots.css &&
+        t.slots.js === slots.js
+      ) {
+        return prev;
+      }
+      const name =
+        t.dockWindowId == null && t.libraryId == null
+          ? dockWindowName() || t.name
+          : t.name;
+      return prev.map((x) =>
+        x.id === id ? { ...x, slots, name } : x,
+      );
+    });
+  }, [slots, dockWindowName]);
+
+  // The active tab's dock identity follows THE dock link: the
+  // link is the one the single window used to hold, and the
+  // tab it belongs to is whichever tab is active while it
+  // lives (a restore stamps it, an erase drops it).
+  useEffect(() => {
+    const id = activeTabId;
+    if (!id) return;
+    const linkId = linkedDock?.id ?? null;
+    setTabs((prev) => {
+      const t = prev.find((x) => x.id === id);
+      if (!t || t.dockWindowId === linkId) return prev;
+      return prev.map((x) =>
+        x.id === id ? { ...x, dockWindowId: linkId } : x,
+      );
+    });
+  }, [linkedDock, activeTabId]);
+
+  // Restore the strip on load: the saved tabs come back, and
+  // the active tab's window goes on the canvas. The tabs are
+  // the authority on which window is up — they are saved
+  // together with the canvas memory, so the two normally
+  // agree, and this settles any disagreement in the tabs'
+  // favor (the canvas memory is then re-saved from the tab).
+  // The tab's dock link is taken up directly, so the canvas
+  // memory's own re-link pass leaves it alone.
+  useEffect(() => {
+    if (tabsRestoredRef.current) return;
+    const data = canvasTabsQuery.data;
+    if (!data) return;
+    tabsRestoredRef.current = true;
+    if (data.tabs.length === 0) return;
+    const stored: CanvasTab[] = data.tabs.map((t) => ({
+      id: t.id,
+      name: t.name,
+      slots: t.slots,
+      dockWindowId: t.dockWindowId,
+      libraryId: t.libraryId,
+    }));
+    setTabs(stored);
+    const active =
+      stored.find((t) => t.id === data.activeTabId) ??
+      stored[stored.length - 1];
+    if (!active) return;
+    tabMruRef.current = [
+      ...stored.filter((t) => t.id !== active.id).map((t) => t.id),
+      active.id,
+    ];
+    dockRelinkRef.current = true;
+    activeTabIdRef.current = active.id;
+    setActiveTabId(active.id);
+    setSlots(active.slots);
+    if (active.dockWindowId != null) {
+      setDockLink({ id: active.dockWindowId, name: active.name });
+      dockSyncedRef.current = active.slots;
+    } else {
+      setDockLink(null);
+      dockSyncedRef.current = null;
+    }
+    restoredNameRef.current =
+      active.dockWindowId != null || active.libraryId != null
+        ? { name: active.name, slots: active.slots }
+        : null;
+    lastPersistedRef.current = active.slots;
+    persistSlots(active.slots);
+  }, [canvasTabsQuery.data, persistSlots, setDockLink]);
+
+  // A window on the canvas with no tab tracking it — the
+  // canvas memory restored one on load, before the strip woke
+  // (or the strip was wiped while a window stood): give it a
+  // tab, named and linked the way the window itself stands.
+  useEffect(() => {
+    if (!tabsRestoredRef.current) return;
+    if (activeTabIdRef.current) return;
+    if (!slots.html && !slots.css && !slots.js) return;
+    const link = linkedDockRef.current;
+    const tab: CanvasTab = {
+      id: newTabId(),
+      name: link?.name ?? (dockWindowName() || "Canvas window"),
+      slots,
+      dockWindowId: link?.id ?? null,
+      libraryId: null,
+    };
+    setTabs((prev) => [...prev, tab]);
+    activeTabIdRef.current = tab.id;
+    setActiveTabId(tab.id);
+    touchTabMru(tab.id);
+  }, [slots, dockWindowName, newTabId, touchTabMru]);
+
+  // Persist the strip (debounced — the active window's code
+  // can change per keystroke in the code panel) so the open
+  // tabs come back on the next open.
+  useEffect(() => {
+    if (!tabsRestoredRef.current) return;
+    const t = window.setTimeout(() => {
+      saveTabsMutateRef.current({
+        tabs: tabsRef.current,
+        activeTabId: activeTabIdRef.current,
+      });
+    }, 900);
+    return () => window.clearTimeout(t);
+  }, [tabs, activeTabId]);
 
   // The shrunken window card's own drag: it rides the finger
   // (pointer capture on the card), and letting go over the orb
@@ -9862,6 +10450,46 @@ export function App() {
       return;
     }
 
+    // Tabs: open a fresh one, close the current one, or move
+    // to the next — the strip under the stage does the same on
+    // tap. Handled before the panel commands so "close tab" is
+    // never read as closing a panel.
+    if (
+      /\bnew tab\b/.test(t) ||
+      /\bopen\b[^.]*\banother tab\b/.test(t)
+    ) {
+      openNewTab();
+      return;
+    }
+    if (/\bclose\b[^.]*\btab\b/.test(t)) {
+      const tab = tabsRef.current.find(
+        (x) => x.id === activeTabIdRef.current,
+      );
+      if (closeActiveTab()) {
+        setNotice({
+          kind: "ok",
+          text: tab ? `Closed “${tab.name}”.` : "Tab closed.",
+        });
+      } else {
+        setNotice({
+          kind: "err",
+          text: "There's no tab open to close.",
+        });
+      }
+      return;
+    }
+    if (/\b(next|switch|change)\b[^.]*\btab\b/.test(t)) {
+      if (tabsRef.current.length > 1) {
+        cycleTab();
+      } else {
+        setNotice({
+          kind: "ok",
+          text: "Only one tab is open — nothing to switch to.",
+        });
+      }
+      return;
+    }
+
     // Panel deck: minimize for a fuller feed, or bring it back.
     if (
       /\b(hide|minimize|collapse|close)\b[^.]*\b(panels?|controls?|info|deck)\b/.test(
@@ -10192,13 +10820,26 @@ export function App() {
       /\b(clear|remove|erase)\b[^.]*\b(overlays?|elements?)\b/.test(t) ||
       /\bclear the screen\b/.test(t)
     ) {
-      // An explicit clear: the persist guard lets this empty
-      // canvas be saved over the agent's stored work.
-      explicitEmptySaveRef.current = true;
-      setSlots(EMPTY_SLOTS);
+      // Clearing the screen closes the current tab: with other
+      // tabs open, the most recent one takes the canvas. The
+      // tab section does that swap; without a tab tracking the
+      // window, the plain explicit clear below — the persist
+      // guard lets this empty canvas be saved over the agent's
+      // stored work.
+      const others = tabsRef.current.filter(
+        (x) => x.id !== activeTabIdRef.current,
+      ).length;
+      const viaTabs = closeActiveTab();
+      if (!viaTabs) {
+        explicitEmptySaveRef.current = true;
+        setSlots(EMPTY_SLOTS);
+      }
       setNotice({
         kind: "ok",
-        text: "Overlay cleared — the screen is the feed and the marks again.",
+        text:
+          viaTabs && others > 0
+            ? "Cleared — that tab is closed, and your most recent other window is on the canvas now."
+            : "Overlay cleared — the screen is the feed and the marks again.",
       });
       return;
     }
@@ -12450,6 +13091,83 @@ export function App() {
         )}
       </div>
 
+      {/* Tab strip: the open windows, one tab each, in a row
+          under the stage. The active tab's window is the one on
+          the canvas; tapping another tab switches to it (its
+          window exactly as it was left — the others stay open),
+          a tab's × closes just that tab, and + opens a fresh
+          blank tab without closing anything. Tabs stay until
+          they are closed: opening another window — from the
+          dock, the library, or a new build — adds a tab instead
+          of replacing the window that is up. The strip shows
+          whenever at least one window is open. */}
+      {page === "canvas" && introDone && tabs.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Open windows"
+          className="z-20 flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--surface)] px-2 py-1.5"
+        >
+          {tabs.map((tab) => {
+            const isActive = tab.id === activeTabId;
+            const thumb = deriveDockThumb(
+              isActive ? slots : tab.slots,
+            );
+            return (
+              <div
+                key={tab.id}
+                className={
+                  isActive
+                    ? "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--accent)] bg-[var(--surface-raised)]"
+                    : "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-raised)] opacity-75"
+                }
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`Switch to the “${tab.name}” tab`}
+                  onClick={() => switchTab(tab.id)}
+                  className="flex min-w-0 items-center gap-1.5 py-1.5 pl-3 pr-1"
+                >
+                  <span
+                    aria-hidden
+                    className="text-sm leading-none"
+                    style={{ color: thumb.color }}
+                  >
+                    {thumb.glyph}
+                  </span>
+                  <span
+                    className={
+                      isActive
+                        ? "max-w-[7.5rem] truncate text-xs font-bold text-[var(--accent)]"
+                        : "max-w-[7.5rem] truncate text-xs text-[var(--text)]"
+                    }
+                  >
+                    {tab.name}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Close the “${tab.name}” tab`}
+                  onClick={() => closeTab(tab.id)}
+                  className="px-2 py-1.5 text-sm leading-none text-[var(--dim)]"
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            aria-label="Open a new tab"
+            onClick={openNewTab}
+            className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm leading-none text-[var(--text)]"
+          >
+            +
+          </button>
+        </div>
+      )}
+
       {/* Control deck / zoom / selection sheet — behind the menu
           button now: the whole block renders only while the deck
           is open (from the menu, or by voice), or while a notice
@@ -13104,8 +13822,14 @@ export function App() {
                           <button
                             type="button"
                             onClick={() => {
-                              explicitEmptySaveRef.current = true;
-                              setSlots(EMPTY_SLOTS);
+                              // Clearing the overlay closes the
+                              // current tab — another open tab
+                              // takes the canvas when there is
+                              // one; otherwise the plain clear.
+                              if (!closeActiveTab()) {
+                                explicitEmptySaveRef.current = true;
+                                setSlots(EMPTY_SLOTS);
+                              }
                             }}
                             className="self-start rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
                           >
@@ -13264,7 +13988,7 @@ export function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Or close these panels from the menu — the button beside the chat box — and the screen goes back to just the canvas and the chat bar; the transcript hides the same way."}
+                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”."}
                 </p>
               </>
             ) : (

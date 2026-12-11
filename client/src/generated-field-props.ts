@@ -1610,6 +1610,51 @@ export const FIELDS = {
     }
   },
   "clearCanvasMemory": {},
+  "getCanvasTabs": {},
+  "saveCanvasTabs": {
+    "tabs": {
+      "id": {
+        "name": "id",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "name": {
+        "name": "name",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "slots": {
+        "html": {
+          "name": "html",
+          "maxLength": 24000
+        },
+        "css": {
+          "name": "css",
+          "maxLength": 16000
+        },
+        "js": {
+          "name": "js",
+          "maxLength": 24000
+        }
+      },
+      "dockWindowId": {
+        "name": "dockWindowId",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      },
+      "libraryId": {
+        "name": "libraryId",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "activeTabId": {
+      "name": "activeTabId",
+      "minLength": 1,
+      "maxLength": 64
+    }
+  },
   "repairSavedScripts": {},
   "saveDockWindow": {
     "name": {

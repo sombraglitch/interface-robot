@@ -57,6 +57,13 @@
       "when": 1796944035242,
       "tag": "0008_add_dock_window_list",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796953543580,
+      "tag": "0009_add_canvas_tabs_table",
+      "breakpoints": true
     }
   ]
 }

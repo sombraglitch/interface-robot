@@ -22,7 +22,7 @@ must provide.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  28 actions, zod request/response schemas, prompts    │
+│ server/src/actions.ts  30 actions, zod request/response schemas, prompts    │
 │ server/src/schema.ts   Drizzle tables (6)                                    │
 │ server/src/privileged.ts  TTS contract (host `tts` CLI — Muse-only)         │
 │ drizzle/0001–0007      migrations (SQLite dialect)                           │
@@ -33,7 +33,7 @@ must provide.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 28 actions, their
+shape change to an action breaks the client build.** The 30 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -101,7 +101,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 28 actions
+## Server: the 30 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -116,6 +116,7 @@ Grouped by what they touch. Full request/response schemas:
 | Captures | `saveCapture`, `listCaptures`, `deleteCapture` |
 | Grid interfaces | `saveInterface`, `listInterfaces`, `deleteInterface` |
 | Canvas memory | `getCanvasMemory`, `saveCanvasMemory`, `clearCanvasMemory`, `repairSavedScripts` |
+| Tab strip | `getCanvasTabs`, `saveCanvasTabs` |
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
 
 Nine actions have the agent's inference at their core (`askAboutRegion`,
@@ -137,10 +138,11 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0008` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0009` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
-0008 adds `dock_windows.list`, default `"windows"`).
+0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
+`canvas_tabs` table).
 
 | Table | Purpose |
 |---|---|
@@ -150,6 +152,7 @@ dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 | `canvas_state` | Single row (id=1): html/css/js slots + `dock_window_id` link |
 | `canvas_creations` | Build log: one row per thing created/changed (last 30 ride along in passes) |
 | `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim, `list` (`"windows"` \| `"library"`) |
+| `canvas_tabs` | Tab strip: single row (id=1): `tabs_json` (every open tab — id, name, slots, dock link, library app id), `active_tab_id` |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
 Conversation memory is per-session only, held by the client and sent per
@@ -178,7 +181,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 28 actions at the same paths/shapes,
+  a small HTTP server exposing the same 30 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 31, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

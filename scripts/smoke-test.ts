@@ -1,4 +1,4 @@
-// Smoke test: exercises all 28 actions over HTTP against a running
+// Smoke test: exercises all 30 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
@@ -182,6 +182,42 @@ async function main(): Promise<void> {
     );
   }
   await expectOk("getCanvasMemory", {});
+
+  // --- Tab strip round-trip ---
+  // The schema filler leaves `tabs` empty (a valid empty strip), so
+  // save one real tab explicitly.
+  const tabArgs = {
+    tabs: [
+      {
+        id: "tab-smoke",
+        name: "Smoke tab",
+        slots: { html: "<p>hi</p>", css: "", js: "" },
+        dockWindowId: null,
+        libraryId: null,
+      },
+    ],
+    activeTabId: "tab-smoke",
+  };
+  const savedTabs = await expectOk("saveCanvasTabs", tabArgs);
+  if (savedTabs) {
+    const tabs = savedTabs.tabs as unknown[] | undefined;
+    const activeTabId = savedTabs.activeTabId as string | null;
+    record(
+      "saveCanvasTabs",
+      Array.isArray(tabs) && tabs.length > 0 && typeof activeTabId === "string",
+      Array.isArray(tabs)
+        ? `${tabs.length} tab(s), active ${activeTabId}`
+        : "no tabs array",
+    );
+    const reloaded = await expectOk("getCanvasTabs", {});
+    const reloadedTabs = reloaded?.tabs as unknown[] | undefined;
+    record(
+      "getCanvasTabs",
+      Array.isArray(reloadedTabs) &&
+        reloadedTabs.length === (tabs?.length ?? -1),
+      "strip persists across reads",
+    );
+  }
 
   // --- Interfaces ---
   const iface = await expectOk("saveInterface", payloadFor("saveInterface"));
