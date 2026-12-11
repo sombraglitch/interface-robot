@@ -286,6 +286,21 @@ interface SlotEdit {
 
 const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 
+/** Does the window on the canvas carry a special card — a card
+ *  or window section the agent built to BE the answer (a
+ *  visual-answer window, a weather card, an info panel)? The
+ *  app's own marker for one is its listen button: every card
+ *  the agent builds carries a [data-say] speaker button holding
+ *  that card's own words, so the card can speak for itself.
+ *  While such a card is up, the old voice-caption overlay (the
+ *  big 3D-letter Jarvis line) stays off the stage — it would
+ *  only draw the same words again across the card's face. The
+ *  voice itself still plays; only the duplicate letters are
+ *  suppressed. */
+function slotsCarryCard(slots: OverlaySlots): boolean {
+  return slots.html.includes("data-say");
+}
+
 // ---- The tab strip: open windows as tabs ----
 // The canvas used to hold ONE window: opening another (a saved
 // window from the dock, an app from the library) replaced it,
@@ -11771,6 +11786,15 @@ export function App() {
   // it is actually removed.
   const overlayLive = !!(slots.html || slots.css || slots.js);
 
+  // A special card on the canvas (a visual-answer window or any
+  // card carrying its own listen button) suppresses the voice
+  // caption overlay: the card already carries the words — and
+  // can speak them itself — so the big 3D letters would only
+  // duplicate them across the card. A window pinched down to
+  // its dock icon is not on the stage, so it suppresses
+  // nothing.
+  const cardOnStage = overlayLive && !windowIsIcon && slotsCarryCard(slots);
+
   // The overlay's transform wrapper mounts and unmounts with
   // overlayLive; when it (re)mounts it must inherit the current
   // pinch view, which lives in viewRef and is otherwise only
@@ -12902,8 +12926,14 @@ export function App() {
             flipping in letter by letter in neon green, and clear
             when the voice finishes. Display only — taps pass
             through to the feed beneath. Long replies caption their
-            opening; the full text stays in the panels. */}
+            opening; the full text stays in the panels. NOT shown
+            while a special card is on the stage (cardOnStage): a
+            visual-answer window already carries these words on
+            its face — and speaks them itself from its own listen
+            button — so the letters would only overlap and
+            duplicate the card. The voice still plays either way. */}
         {voiceCaption &&
+          !cardOnStage &&
           (() => {
             const full = voiceCaption.text;
             const capText =
