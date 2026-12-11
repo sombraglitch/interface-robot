@@ -1719,6 +1719,9 @@ export const FIELDS = {
       "name": "chainOriginal",
       "minLength": 1,
       "maxLength": 300
+    },
+    "chainIntro": {
+      "name": "chainIntro"
     }
   },
   "webSearch": {

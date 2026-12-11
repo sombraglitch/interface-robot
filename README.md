@@ -65,10 +65,11 @@ drive this app.
 - **Ask about anything** — tap a rectangle and ask, or ask about the whole
   scene. Vision answers, and when the frame can't hold the fact, a web
   lookup grounds the answer with sources.
-- **Visual answers** — ask a question and describe the layout of its answer ("a big title at the top, the answer in a card in the middle, a fun fact at the bottom") and the agent answers by building the answer as a window in that shape, with the short answer spoken alongside. A question with no layout described is answered the plain way. Every card the agent builds carries its own listen button — tap it and that card reads itself aloud in the app's voice. While a card is on screen, the big 3D-letter voice caption stays off it, so the letters never overlap the card's own text. Build replies open as a
+- **Visual answers** — ask a question and describe the layout of its answer ("a big title at the top, the answer in a card in the middle, a fun fact at the bottom") and the agent answers by building the answer as a window in that shape, with the short answer spoken alongside. A question with no layout described is answered the plain way. Every card the agent builds carries its own listen button — tap it and that card reads itself aloud in the app's voice. Spoken replies are audio only — their words live in the chat bubble and the transcript, never drawn across the stage. Build replies open as a
 little show by default: a short line plus an avatar movement plan plays
-first — spoken aloud, landing in the chat bubble at once — and the build
-lands the moment the intro ends; the plan is choreographed fresh each
+first — spoken aloud, landing in the chat bubble at once — and the job
+runs afterwards as its own pass; when it lands, the avatar answers once
+more with a closing line ("here it is"). The plan is choreographed fresh each
 time, never a fixed script.
 - **Draw and build** — the agent marks the scene and authors overlay pieces
   in three code slots (HTML, CSS, JS) that run live against the overlay DOM.

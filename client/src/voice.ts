@@ -23,11 +23,12 @@
 // and the failure listener surfaces a visible notice — a reply
 // never fails silently.
 //
-// Captions: the component registers a caption listener; every reply
-// pushes its text there as playback starts and null when playback
-// ends or is stopped, and the component renders it as the animated
-// 3D-letter line on the canvas (with its own safety timer, so the
-// letters show even if the audio itself was blocked).
+// There is deliberately NO on-stage caption for the voice: the
+// reply's words live in the chat bubble and the transcript, and
+// the voice is audio only. (An earlier build drew the spoken
+// words across the stage as animated 3D letters; Marco removed
+// them as redundant once the agent's answers landed in the
+// bubble.)
 
 import { api } from "./api";
 
@@ -44,20 +45,12 @@ let replyUrl: string | null = null;
 // being synthesized or loaded for an older one.
 let seq = 0;
 
-let captionListener: ((text: string | null) => void) | null = null;
 let failureListener: ((message: string) => void) | null = null;
 let endedListener: (() => void) | null = null;
 // Every avatar running a state machine — the full-screen
 // takeover and any avatar placed on the canvas as a piece —
 // subscribes to the speech-end event; they all hear it.
 const endedSubscribers = new Set<() => void>();
-
-/** Register (or clear) the component callback for voice captions. */
-export function setVoiceCaptionListener(
-  listener: ((text: string | null) => void) | null,
-): void {
-  captionListener = listener;
-}
 
 /** Register (or clear) a callback fired when a spoken reply
  *  finishes playing — the avatar state machine's "speechEnd"
@@ -92,10 +85,6 @@ function getEl(): HTMLAudioElement {
     el.preload = "auto";
   }
   return el;
-}
-
-function setCaption(text: string | null): void {
-  captionListener?.(text);
 }
 
 /**
@@ -137,10 +126,9 @@ export function primeVoice(): void {
     });
 }
 
-/** Stop any reply mid-playback and clear its caption. */
+/** Stop any reply mid-playback. */
 export function stopVoice(): void {
   seq += 1; // Supersede a reply still being synthesized.
-  setCaption(null);
   if (el) {
     el.onended = null;
     try {
@@ -158,18 +146,12 @@ export function stopVoice(): void {
  * the browser may still be refusing autoplay; the greeting's text
  * is already on screen in the robot's speech bubble, so a blocked
  * first-open playback is not an error worth announcing.
- * With `noCaption`, the words are NOT pushed to the caption
- * listener: the speech still plays in full, but no 3D-letter
- * caption is set for it. Used for speech that originates from a
- * card's own listen button (the [data-say] delegation, or a slot
- * script calling api.speak) — those words are already written on
- * the card itself, so captioning them would only draw the same
- * text across the card's face. The app's own reply voice leaves
- * this off and captions exactly as before.
+ * Speech is audio only — nothing is drawn on the stage for it;
+ * the words themselves live in the chat bubble and transcript.
  */
 export function speakVoice(
   rawText: string,
-  opts?: { silent?: boolean; noCaption?: boolean },
+  opts?: { silent?: boolean },
 ): void {
   const text = rawText.trim();
   if (!text) return;
@@ -183,7 +165,6 @@ export function speakVoice(
       // Already stopped.
     }
   }
-  setCaption(null);
   void (async () => {
     let res: { audioBase64: string; mimeType: string } | null = null;
     try {
@@ -215,19 +196,12 @@ export function speakVoice(
     audio.src = url;
     audio.onended = () => {
       if (replyUrl === url) {
-        setCaption(null);
         URL.revokeObjectURL(url);
         replyUrl = null;
       }
       endedListener?.();
       for (const fn of [...endedSubscribers]) fn();
     };
-    // The reply lands on the canvas as animated 3D letters while
-    // it plays; if playback was blocked the letters still show the
-    // answer until the component's safety timer clears them.
-    // Card-originated speech (noCaption) skips the letters: its
-    // words are already on the card that asked for them.
-    if (!opts?.noCaption) setCaption(text);
     try {
       await audio.play();
     } catch (err) {

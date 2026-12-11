@@ -79,7 +79,7 @@ drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        annotations: drawAnnotation[] (≤12), slots: slotEdits,
                        worldObjects: worldObject[] (≤12) }
 placeResponse      = drawResponse & { chainSteps: string[] (≤6, each ≤300), stepFailed: boolean,
-                       intro: introSpec | null }
+                       intro: introSpec | null, closing: { line: string, avatar: avatarSpec } | null }
 webSearchResponse  = drawResponse & { query: string, sources: askSource[] }
 itemInfoResponse   = { identified: boolean, name: string, category: string, detail: string,
                        priceRange: string | null, facts: string[],
@@ -237,10 +237,13 @@ Puts something on screen at the user's request (or removes a named piece).
 Authors the overlay slots, returns marks, grid objects, narration, voice
 slot, camera order, avatar takeover, chain steps, tracker order, dock
 open/thumb/save fields, and `intro` (the show-response opening — a short
-line plus an avatar movement plan the app performs first, the build
-landing as the intro ends; `mode` says how far it travels — stay in
-place, drift a little, or take the stage; chain steps and failures
-never carry one). The image is **optional** — with the camera off the pass runs
+line plus an avatar movement plan the app performs first, the build's job
+riding the response's chain steps as its own pass afterwards; `mode` says
+how far it travels — stay in place, drift a little, or take the stage;
+chain steps and failures never carry one), and `closing` (the avatar
+answering again — a short line plus a tiny plan, performed in place as
+the build lands — returned only by the final step of an intro-opened
+chain; the handler gates it to exactly that pass). The image is **optional** — with the camera off the pass runs
 feed-less. A camera-order pass auto-follows-up with the frame attached.
 
 Both `drawFrame` and `placeOverlay` responses also carry the library
@@ -264,7 +267,7 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
             instruction: string (1–300),
             followUp?: boolean,
             chainStep?: int (2–8), chainTotal?: int (2–8),
-            chainOriginal?: string (1–300) }
+            chainOriginal?: string (1–300), chainIntro?: boolean }
 ```
 
 ### Library channel · on `drawFrame` / `placeOverlay` responses

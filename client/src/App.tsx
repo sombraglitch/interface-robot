@@ -20,7 +20,6 @@ import {
 } from "./library";
 import {
   primeVoice,
-  setVoiceCaptionListener,
   setVoiceFailureListener,
   subscribeVoiceEnded,
   speakVoice,
@@ -285,36 +284,6 @@ interface SlotEdit {
 }
 
 const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
-
-/** Does the window on the canvas carry a special card — a card
- *  or window section the agent built to BE the answer (a
- *  visual-answer window, a weather card, an info panel)? The
- *  app's own marker for one is its listen button: every card
- *  the agent builds carries a speaker button holding that
- *  card's own words, so the card can speak for itself. While
- *  such a card is up, the old voice-caption overlay (the big
- *  3D-letter Jarvis line) stays off the stage — it would only
- *  draw the same words again across the card's face. The voice
- *  itself still plays; only the duplicate letters are
- *  suppressed.
- *
- *  The listen button comes in TWO forms, and both count:
- *  - the delegated form: a [data-say] element holding the words
- *    outright, wired by the overlay root's click delegation;
- *  - the step-guide form (the HOW TO MAKE A CHATBOT / MAKE AN
- *    RC CAR cards): a button the card's own script wires —
- *    class "say", id "sayBtn", aria-label "Listen to …" — whose
- *    handler calls api.speak() with the CURRENT step's text, so
- *    no data-say attribute ever appears. Missing this form was
- *    why captions kept drawing over the step guides. */
-function slotsCarryCard(slots: OverlaySlots): boolean {
-  const html = slots.html;
-  if (html.includes("data-say")) return true;
-  if (html.includes("sayBtn")) return true;
-  if (/class\s*=\s*["'][^"']*\bsay\b/.test(html)) return true;
-  if (/aria-label\s*=\s*["']Listen to/.test(html)) return true;
-  return false;
-}
 
 // ---- The tab strip: open windows as tabs ----
 // The canvas used to hold ONE window: opening another (a saved
@@ -2802,6 +2771,11 @@ type IntroPerformance = {
   spec: AvatarSpec;
   line: string;
   drift: boolean;
+  /** True when this performance is a show response's CLOSING
+   *  (the avatar answering after the build landed) rather than
+   *  its intro: same in-place machinery, different tap label —
+   *  there is no result left to skip to. */
+  closing?: boolean;
   onDone: () => void;
 };
 
@@ -2853,8 +2827,8 @@ type IntroPerformance = {
 // in through the `perform` prop: the figure remounts on the
 // performance's own spec and movement plan (see
 // IntroIdleBotFigure), says the intro line in its bubble, and
-// ends itself the way a stage intro does, which lands the
-// reply's held work. A "drift" performance also moves the
+// ends itself the way a stage intro does, which starts the
+// reply's job as its own pass. A "drift" performance also moves the
 // wrapper: a short way from wherever the robot currently sits
 // toward the middle of the stage, growing only a touch, on
 // the slow linger beat (INTRO_LINGER_MS) — and when the
@@ -2988,10 +2962,16 @@ function IntroIdleBot({
   const [driftSpot, setDriftSpot] = useState<{ x: number; y: number } | null>(
     null,
   );
-  const wasPerformingRef = useRef(false);
+  // A performance's identity, for the wrapper: its line. The
+  // parent rebuilds the perform object on every render, so
+  // presence alone cannot say "a NEW performance started" —
+  // the line can: a fresh intro or closing (a new line) starts
+  // the figure over on its own machine, and the performance
+  // clearing (no line) settles it back to idling.
+  const performLineRef = useRef<string | null>(null);
   useEffect(() => {
-    if (perform && !wasPerformingRef.current) {
-      wasPerformingRef.current = true;
+    if (perform && performLineRef.current !== perform.line) {
+      performLineRef.current = perform.line;
       setGen((g) => g + 1);
       if (perform.drift) {
         const from = spotRef.current ?? currentCenterPct() ?? { x: 10, y: 88 };
@@ -3001,9 +2981,11 @@ function IntroIdleBot({
             y: from.y + (45 - from.y) * 0.35,
           }),
         );
+      } else {
+        setDriftSpot(null);
       }
-    } else if (!perform && wasPerformingRef.current) {
-      wasPerformingRef.current = false;
+    } else if (!perform && performLineRef.current !== null) {
+      performLineRef.current = null;
       setGen((g) => g + 1);
       setDriftSpot(null);
     }
@@ -3164,8 +3146,8 @@ function IntroIdleBotFigure({
   // the plan is done when the machine reaches a state with no
   // outgoing transitions (or there is no machine at all — a
   // bare hello); after a short dwell the performance ends and
-  // the reply's held work lands, and a hard cap ends even a
-  // looping plan. While the app thinks under the performance
+  // the reply's job starts as its own pass, and a hard cap
+  // ends even a looping plan. While the app thinks under the performance
   // the dwell pauses, like the stage intro's does. A tap on
   // the robot skips straight to the end (see the click
   // handler below).
@@ -3227,7 +3209,9 @@ function IntroIdleBotFigure({
           type="button"
           aria-label={
             perform
-              ? "Interface robot performing an intro — tap it to skip to the result"
+              ? perform.closing
+                ? "Interface robot giving its closing — tap it to wrap up"
+                : "Interface robot performing an intro — tap it to skip to the result"
               : dispName
                 ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
                 : "Interface robot — tap it to say hi, drag it to move it"
@@ -4716,18 +4700,34 @@ export function App() {
     intro?: boolean;
     mode?: "stay" | "drift" | "stage";
   } | null>(null);
+  // ---- The show response's closing ----
+  // When a job an intro opened completes, the completing pass
+  // returns a closing — a short line plus a tiny avatar plan —
+  // and the perch robot performs it IN PLACE as the build
+  // lands: the avatar answering once more ("here it is") to
+  // close the loop the intro opened. It rides the same
+  // in-place performance channel as a stay/drift intro (see
+  // IntroIdleBot's `perform` prop); it holds nothing back and
+  // ends itself the same way, and any newer show clears it.
+  const [closingShow, setClosingShow] = useState<{
+    spec: AvatarSpec;
+    line: string;
+  } | null>(null);
   // ---- The show response's held reveal ----
-  // When a placement reply carries an intro, the intro plays
-  // FIRST — the avatar performs its movement plan and says the
-  // short line, and the chat bubble gets that line at once —
-  // while the pass's real work (its slot edits, marks, dock /
-  // library results, and the chain's next step) is held here
-  // as a closure. The reveal runs when the intro ends: the
+  // The intro and the job are two separate tasks. When a
+  // placement reply carries an intro, that pass IS only the
+  // intro — the avatar performs its movement plan and says
+  // the short line, and the chat bubble gets that line at
+  // once — and the job rides the reply's chain steps, not
+  // this pass's slots. What is held here is the landing's
+  // completion as a closure: above all, firing the job's
+  // first chain step, which runs as its OWN pass the moment
+  // the intro ends. The reveal runs when the intro ends: the
   // user taps the avatar away, the plan reaches its final
-  // state and the takeover steps aside on its own, or the
-  // fallback timer below fires — the work is never hostage to
+  // state and the avatar steps aside on its own, or the
+  // fallback timer below fires — the job is never hostage to
   // the show. A newer reply landing flushes a held reveal
-  // first, so held work always lands before newer work.
+  // first, so a waiting job always starts before newer work.
   const heldRevealRef = useRef<(() => void) | null>(null);
   const heldRevealTimerRef = useRef<number | null>(null);
   const flushHeldReveal = () => {
@@ -4735,6 +4735,9 @@ export function App() {
       window.clearTimeout(heldRevealTimerRef.current);
       heldRevealTimerRef.current = null;
     }
+    // A flush means something newer is landing or starting:
+    // a closing performance from an earlier job is over.
+    setClosingShow(null);
     const reveal = heldRevealRef.current;
     heldRevealRef.current = null;
     reveal?.();
@@ -4759,15 +4762,6 @@ export function App() {
   // mutation callbacks that decide whether a landed result speaks.
   const [voiceOn, setVoiceOnState] = useState(true);
   const voiceOnRef = useRef(true);
-  // The voice caption: the reply currently being spoken, rendered
-  // on the canvas as animated 3D letters. `id` re-keys the letters
-  // so each new reply replays the letter-in animation.
-  const [voiceCaption, setVoiceCaption] = useState<{
-    id: number;
-    text: string;
-  } | null>(null);
-  const captionSeqRef = useRef(0);
-  const captionTimerRef = useRef<number | null>(null);
   // Set when a result should be spoken back as it lands — armed by
   // every user ask (voice, typed, or tapped) while voice replies are
   // on, and by voice asks even if the toggle was just flipped;
@@ -4871,6 +4865,7 @@ export function App() {
           index: number;
           total: number;
           original: string;
+          introOpened?: boolean;
         };
       }) => void)
     | null
@@ -4905,6 +4900,12 @@ export function App() {
     // The camera follow-up pass has already fired inside this
     // chain (its one-per-ask budget).
     followUpUsed: boolean;
+    // True when the chain OPENED with a show response's intro
+    // (the plan's first task was the greeting): its steps run
+    // with chainIntro set, and when the job completes, the
+    // completing pass's closing is performed in place — the
+    // avatar answering once more to close the loop.
+    introOpened?: boolean;
   };
   const placeChainRef = useRef<PlaceChain | null>(null);
   const chainSeqRef = useRef(0);
@@ -9046,6 +9047,7 @@ export function App() {
         index: number;
         total: number;
         original: string;
+        introOpened?: boolean;
       };
     }) => {
       // The hybrid: with no feed there is no frame to capture —
@@ -9083,6 +9085,7 @@ export function App() {
               chainStep: vars.chainStep.index,
               chainTotal: vars.chainStep.total,
               chainOriginal: vars.chainStep.original,
+              ...(vars.chainStep.introOpened ? { chainIntro: true } : {}),
             }
           : {}),
       });
@@ -9221,6 +9224,18 @@ export function App() {
           persistSlots(nextSlots, data.narration);
         }
       };
+      // Will this landing close an intro-opened job? The
+      // completing pass of such a job carries a closing (the
+      // handler gated it to exactly that pass): when the chain
+      // ends here, the robot performs the closing in place and
+      // speaks ITS line — so the voice slot, if the agent
+      // wrote one anyway, does not also speak over it.
+      const closingPlanned =
+        liveChain?.introOpened === true &&
+        data.closing != null &&
+        liveChain.remaining.length === 0 &&
+        !camChain &&
+        !data.stepFailed;
       if (speakResultRef.current) {
         speakResultRef.current = false;
         // The agent chose this reply's channels: the response is
@@ -9236,7 +9251,7 @@ export function App() {
           // agent wrote one anyway, it wins — it is the line it
           // chose to say out loud).
           if (intro) speakVoice(data.voice || intro.line);
-          else if (data.voice) speakVoice(data.voice);
+          else if (data.voice && !closingPlanned) speakVoice(data.voice);
           else if (data.avatar) speakVoice(data.narration);
         }
       }
@@ -9267,6 +9282,7 @@ export function App() {
           reports: [data.narration],
           wantSpeak,
           followUpUsed: vars.followUp === true,
+          introOpened: intro != null,
         };
         placeChainRef.current = chain;
       } else if (chain && !camChain) {
@@ -9294,7 +9310,10 @@ export function App() {
       // chain's next step. With no intro it runs right now, as
       // it always has. On an intro pass it is HELD instead (see
       // the held reveal by the avatar state): the intro plays
-      // first, and this runs the moment the intro ends.
+      // first, and this runs the moment the intro ends — on an
+      // intro pass there is no build in the pass to land (the
+      // job rides the chain), so what actually waits is the
+      // chain's first step: the job pass itself.
       const completeLanding = () => {
         applyBuild();
         // A feed-less chat message gets its reply in the transcript
@@ -9329,6 +9348,22 @@ export function App() {
         // Work the plan: end the chain, or run its next step.
         if (chain && !camChain) {
           if (chainDone) {
+            // The closing beat: when the job that just ended
+            // was opened by an intro, the avatar responds once
+            // more — the completing pass's closing, performed
+            // in place by the perch robot as the build sits on
+            // screen, its line spoken — closing the loop the
+            // intro opened. (The handler gated the closing to
+            // exactly this pass; a failed step carries none.)
+            if (chain.introOpened && data.closing && !data.stepFailed) {
+              setClosingShow({
+                spec: data.closing.avatar,
+                line: data.closing.line,
+              });
+              if (wantSpeak && voiceOnRef.current) {
+                speakVoice(data.closing.line);
+              }
+            }
             endChain();
           } else {
             runChainStepRef.current?.();
@@ -9459,6 +9494,7 @@ export function App() {
         index: number;
         total: number;
         original: string;
+        introOpened?: boolean;
       };
     }) => {
       const prevStream = streamRef.current;
@@ -9545,6 +9581,7 @@ export function App() {
           index,
           total: chain.total,
           original: chain.original,
+          introOpened: chain.introOpened === true,
         },
       });
     }, 700);
@@ -9791,12 +9828,10 @@ export function App() {
       // score, a countdown's remaining seconds). A card that
       // only reads its own fixed words needs no script at all:
       // a [data-say] button in the html slot is wired by the
-      // root's click delegation below. Script speech is the
-      // CARD's own voice, so it never sets the voice caption —
-      // the words it speaks are the card's own, already written
-      // on its face (the step guides' sayBtn speaks this way).
+      // root's click delegation below. (The step guides' sayBtn
+      // speaks this way.)
       speak: (text: unknown) => {
-        speakVoice(String(text ?? ""), { noCaption: true });
+        speakVoice(String(text ?? ""));
       },
       stopSpeak: () => stopVoice(),
       // A script that throws reports here instead of failing
@@ -12116,38 +12151,6 @@ export function App() {
     return () => setVoiceFailureListener(null);
   }, []);
 
-  // Voice captions: while a reply speaks, its words ride the canvas
-  // as animated 3D letters. Playback end clears them; a safety
-  // timer (roughly the speaking time) clears them if the end event
-  // never arrives — e.g. the browser blocked the audio and only
-  // the letters showed.
-  useEffect(() => {
-    setVoiceCaptionListener((text) => {
-      if (captionTimerRef.current != null) {
-        window.clearTimeout(captionTimerRef.current);
-        captionTimerRef.current = null;
-      }
-      if (text == null) {
-        setVoiceCaption(null);
-        return;
-      }
-      captionSeqRef.current += 1;
-      setVoiceCaption({ id: captionSeqRef.current, text });
-      const est = clamp(1800 + text.length * 62, 3200, 15000);
-      captionTimerRef.current = window.setTimeout(() => {
-        captionTimerRef.current = null;
-        setVoiceCaption(null);
-      }, est);
-    });
-    return () => {
-      setVoiceCaptionListener(null);
-      if (captionTimerRef.current != null) {
-        window.clearTimeout(captionTimerRef.current);
-        captionTimerRef.current = null;
-      }
-    };
-  }, []);
-
   // Prime the shared speech audio element on the user's first tap
   // or key press anywhere — starting the camera, tapping a
   // rectangle, any gesture — so the first spoken reply already
@@ -12235,15 +12238,6 @@ export function App() {
   // and visible TO the agent in its composite snapshots) until
   // it is actually removed.
   const overlayLive = !!(slots.html || slots.css || slots.js);
-
-  // A special card on the canvas (a visual-answer window or any
-  // card carrying its own listen button) suppresses the voice
-  // caption overlay: the card already carries the words — and
-  // can speak them itself — so the big 3D letters would only
-  // duplicate them across the card. A window pinched down to
-  // its dock icon is not on the stage, so it suppresses
-  // nothing.
-  const cardOnStage = overlayLive && !windowIsIcon && slotsCarryCard(slots);
 
   // The overlay's transform wrapper mounts and unmounts with
   // overlayLive; when it (re)mounts it must inherit the current
@@ -12634,9 +12628,8 @@ export function App() {
                   clearSaying,
                   Math.min(60000, 4000 + text.length * 90),
                 );
-                // The card speaks its own words: audio only, no
-                // voice caption — the text is already on the card.
-                speakVoice(text, { noCaption: true });
+                // The card speaks its own words aloud.
+                speakVoice(text);
               }}
             />
           </div>
@@ -13373,78 +13366,11 @@ export function App() {
           </div>
         )}
 
-        {/* Voice caption — the Jarvis line: while a reply speaks,
-            its words stand on the canvas as fancy 3D letters,
-            flipping in letter by letter in neon green, and clear
-            when the voice finishes. Display only — taps pass
-            through to the feed beneath. Long replies caption their
-            opening; the full text stays in the panels. NOT shown
-            while a special card is on the stage (cardOnStage): a
-            visual-answer window already carries these words on
-            its face — and speaks them itself from its own listen
-            button — so the letters would only overlap and
-            duplicate the card. The voice still plays either way. */}
-        {voiceCaption &&
-          !cardOnStage &&
-          (() => {
-            const full = voiceCaption.text;
-            const capText =
-              full.length > 130
-                ? `${full.slice(0, 130).replace(/\s+\S*$/, "")}…`
-                : full;
-            const fontSize =
-              capText.length <= 36
-                ? 38
-                : capText.length <= 70
-                  ? 30
-                  : capText.length <= 110
-                    ? 24
-                    : 20;
-            let letterIdx = 0;
-            return (
-              <div
-                aria-hidden
-                className="pointer-events-none absolute inset-x-0 bottom-[15%] z-[24] flex justify-center px-6"
-              >
-                <p
-                  key={voiceCaption.id}
-                  className="ov-shape3d max-w-full text-center font-extrabold uppercase leading-tight tracking-wide"
-                  style={{
-                    fontSize,
-                    color: "var(--accent)",
-                    textShadow:
-                      "0 0 18px rgba(61,255,115,0.55), 0 2px 0 #0a3d1e, 0 4px 0 #062812, 0 7px 16px rgba(0,0,0,0.85)",
-                  }}
-                >
-                  {capText.split(" ").map((word, wi, words) => (
-                    <span
-                      key={wi}
-                      className="cap-word"
-                      style={
-                        wi < words.length - 1
-                          ? { marginRight: "0.3em" }
-                          : undefined
-                      }
-                    >
-                      {[...word].map((ch, ci) => {
-                        const delay = Math.min(letterIdx * 34, 1100);
-                        letterIdx += 1;
-                        return (
-                          <span
-                            key={ci}
-                            className="cap-letter"
-                            style={{ animationDelay: `${delay}ms` }}
-                          >
-                            {ch}
-                          </span>
-                        );
-                      })}
-                    </span>
-                  ))}
-                </p>
-              </div>
-            );
-          })()}
+        {/* No voice caption overlay: spoken replies are audio
+            only — their words live in the chat bubble and the
+            transcript. (The animated 3D-letter caption that used
+            to ride the stage here was removed at Marco's word:
+            redundant once the agent answers through its bubble.) */}
 
         {/* Camera off: no start screen, no info text — the stage
             is blank (or holds whatever the agent built) and the
@@ -14081,12 +14007,20 @@ export function App() {
                     onDone: () => {
                       setAvatarShow(null);
                       // An in-place intro's end is the reveal,
-                      // same as a stage intro's: the reply's
-                      // held work lands now.
+                      // same as a stage intro's: the reply's job
+                      // starts now, as its own pass.
                       flushHeldReveal();
                     },
                   }
-                : null
+                : closingShow
+                  ? {
+                      spec: closingShow.spec,
+                      line: closingShow.line,
+                      drift: false,
+                      closing: true,
+                      onDone: () => setClosingShow(null),
+                    }
+                  : null
             }
             thinking={thinkingLabel != null}
           />
@@ -14114,7 +14048,8 @@ export function App() {
               onDone={() => {
                 setAvatarShow(null);
                 // When the stage act was an intro, its end is the
-                // reveal: the reply's held work lands now.
+                // reveal: the reply's job starts now, as its
+                // own pass.
                 flushHeldReveal();
               }}
             />
