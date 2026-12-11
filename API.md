@@ -313,9 +313,9 @@ request = { message: string (1–1000), history: conversationTurn[] (≤8, defau
 
 ### `speakReply` → `speechResponse` · ephemeral
 
-Synthesizes reply text into spoken audio (MP3, base64) in Muse's default
-voice, via the privileged `synthesizeSpeech` contract (host `tts` CLI).
-Replaced by a TTS API adapter in the standalone server.
+Synthesizes reply text into spoken audio (MP3, base64) in the voice
+chosen by `TTS_VOICE`, via the privileged `synthesizeSpeech` contract,
+which standalone runs in-process against the TTS API adapter.
 
 ```ts
 request = { text: string (1–1500) }

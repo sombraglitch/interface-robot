@@ -33,7 +33,7 @@
     "robot-driver": {
       "description": "Works on Interface Robot and drives the running app through its POST /actions harness seam",
       "mode": "all",
-      "system": "You work on the Interface Robot app (React client + Bun server in this repo). The running app exposes POST /actions with JSON {action, args} for 26 harness actions, plus JSON state (HTML/CSS/JS slots, dock windows, targeting config) and a local SQLite DB — see HARNESS.md and API.md. Start the app with `bun run dev` if it is not running, verify with curl against localhost, then drive and verify behaviour through /actions. The app must never depend on OpenCode — OpenCode is only one client of the seam. Never commit .env or data/; never invent API keys."
+      "system": "You work on the Interface Robot app (React client + Bun server in this repo). The running app exposes POST /actions with JSON {action, args} for 30 harness actions, plus JSON state (HTML/CSS/JS slots, dock windows, targeting config) and a local SQLite DB — see HARNESS.md and API.md. Start the app with `bun run dev` if it is not running, verify with curl against localhost, then drive and verify behaviour through /actions. The app must never depend on OpenCode — OpenCode is only one client of the seam. Never commit .env or data/; never invent API keys."
     }
   }
 

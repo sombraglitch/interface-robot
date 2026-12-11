@@ -120,7 +120,7 @@ cd interface-robot
 bun install
 cp .env.example .env   # fill in keys for live agent behavior (optional for smoke tests)
 bun run build          # builds the client bundle -> client/dist/
-bun run start          # serves the client + the 26 server actions on :3000
+bun run start          # serves the client + the 30 server actions on :3000
 ```
 
 Then open http://localhost:3000 in a browser, allow the camera, and ask it
@@ -145,7 +145,7 @@ On a fresh clone with no Muse access:
       the client + the 30 actions.
 - [x] Smoke test: 40/40 checks pass against the stub agent — dock
       save/update/list/delete round-trips, canvas memory round-trip with
-      dock link, tab strip save/get round-trip, interface save/list/delete, all 9 AI actions return
+      dock link, tab strip save/get round-trip, interface save/list/delete, all 11 AI actions return
       schema-valid stub responses, history/capture round-trips, script
       repair, honest missing-key errors, 404 for unknown actions, 400
       for invalid args.
@@ -164,7 +164,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── README.md            # this file — what it is, quickstart, smoke test
 ├── ARCHITECTURE.md      # client/server, actions, DB, slots/dock/targeting
 ├── HARNESS.md           # the harness seam contract + wiring a harness
-├── API.md               # the 26-action reference (from the zod schemas)
+├── API.md               # the 30-action reference (from the zod schemas)
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
 ├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
 ├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
