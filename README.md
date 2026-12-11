@@ -65,7 +65,7 @@ drive this app.
 - **Ask about anything** — tap a rectangle and ask, or ask about the whole
   scene. Vision answers, and when the frame can't hold the fact, a web
   lookup grounds the answer with sources.
-- **Visual answers** — ask a question and describe the layout of its answer ("a big title at the top, the answer in a card in the middle, a fun fact at the bottom") and the agent answers by building the answer as a window in that shape, with the short answer spoken alongside. A question with no layout described is answered the plain way.
+- **Visual answers** — ask a question and describe the layout of its answer ("a big title at the top, the answer in a card in the middle, a fun fact at the bottom") and the agent answers by building the answer as a window in that shape, with the short answer spoken alongside. A question with no layout described is answered the plain way. Every card the agent builds carries its own listen button — tap it and that card reads itself aloud in the app's voice.
 - **Draw and build** — the agent marks the scene and authors overlay pieces
   in three code slots (HTML, CSS, JS) that run live against the overlay DOM.
 - **Orb dock** — save a built window, scroll saved windows like a feed,
