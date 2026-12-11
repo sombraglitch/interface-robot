@@ -56,8 +56,8 @@ complete(
   object and enforced locally by the Zod parse, so the adapter works
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
-  `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `chatReply` — 9 of the 30 actions. This is the hardest replacement: the
+  `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
+  `chatReply` — 11 of the 30 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -99,13 +99,13 @@ web_search(query: string, opts?: { timeout_secs?: number })
 ### 3. `db` — Drizzle ORM
 
 ```ts
-db: Drizzle instance over the 6 tables in server/src/schema.ts
+db: Drizzle instance over the 7 tables in server/src/schema.ts
     (region_questions, captures, saved_interfaces,
-     canvas_state, canvas_creations, dock_windows)
+     canvas_state, canvas_creations, dock_windows, canvas_tabs)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0007` replay as-is
+  database. Migrations `drizzle/0001–0009` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
