@@ -11473,6 +11473,38 @@ export function App() {
       return;
     }
 
+    // The visual answer (the Visual Interaction Instruction
+    // System baseline): a question that describes the layout of
+    // its answer — "what's the weather? big temperature at the
+    // top, the forecast in a list below it" — is a build order,
+    // not a text question: the question becomes the instruction
+    // and the interface is the reply. It rides to the
+    // placeOverlay pass, which answers by building the answer as
+    // a window following the described layout (the narration and
+    // voice slot still carry the short spoken answer). A
+    // question with no layout in it falls through to the plain
+    // ask paths below.
+    {
+      const questionShaped =
+        /\?\s*$/.test(t) ||
+        /^(what|what's|how|why|when|where|who|which|is|are|do|does|did|can you|could you|tell me|explain)\b/.test(
+          t,
+        );
+      const layoutDescribed =
+        /\blayout\b/.test(t) ||
+        /\b(two|2) columns?\b|\bside by side\b/.test(t) ||
+        /\bin an? (card|window|panel|box)\b/.test(t) ||
+        /\bas an? (card|window|panel)\b/.test(t) ||
+        (/\b(title|header|heading|card|list|window|panel)\b/.test(t) &&
+          /\b(at|on) the (top|bottom|left|right)\b|\bin the (middle|center|centre)\b|\bbelow it\b|\bunder it\b|\babove it\b/.test(
+            t,
+          ));
+      if (questionShaped && layoutDescribed) {
+        placeOverlay(text, viaVoice);
+        return;
+      }
+    }
+
     // Anything question-shaped goes to the referenced/highlighted
     // rectangle when there is one; with no rectangle in play, the
     // same question is asked about the whole scene instead — "what
