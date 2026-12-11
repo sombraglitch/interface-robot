@@ -71,8 +71,8 @@ const TRACKER_INFO: Record<
   TrackerId,
   { label: string; icon: string; blurb: string }
 > = {
-  off: { label: "Off", icon: "○", blurb: "No tracker running. Tap the tracker toggle to cycle one on." },
-  objects: { label: "Objects", icon: "▣", blurb: "Rectangle tracker on — objects get boxes, labels, and lock-ons." },
+  off: { label: "Off", icon: "🚫", blurb: "No tracker running. Tap the tracker toggle to cycle one on." },
+  objects: { label: "Objects", icon: "🎯", blurb: "Rectangle tracker on — objects get boxes, labels, and lock-ons." },
   hands: { label: "Hands", icon: "✋", blurb: "Hand & face tracker on — fingertips, pinch, and face box are live." },
   body: { label: "Body", icon: "🧍", blurb: "Body tracker on — the full-body pose skeleton is live: shoulders, elbows, hips, knees, ankles." },
 };
@@ -13166,33 +13166,36 @@ export function App() {
               </button>
             )}
         </div>
-        {/* Tracker toggle: the manual tracker switch — always
-            on the stage while a feed is up. It shows the ONE
-            tracker running right now; keep tapping it and it
-            cycles through all of them: Off → Objects → Hands →
-            Body → back to Off. One tracker at a time — the new
-            one replaces the old. Bottom-left: the camera chip
-            owns the bottom-right, the dock chip the left edge.
-            The agent switches the same cycle by voice/order. */}
-        {introDone && (
+        {/* Tracker toggle: the manual tracker switch — a little
+            chip, and ONLY a chip (Marco's call, 2026-12-10): it
+            displays only once the camera is on (a feed is up —
+            with no feed there is nothing to track, so the stage
+            stays clean), and it carries nothing but an image —
+            the running tracker's picture, no words on it. The
+            image is the ONE tracker running right now; keep
+            tapping the chip and it cycles through all of them:
+            Off → Objects → Hands → Body → back to Off. One
+            tracker at a time — the new one replaces the old.
+            The tracker's name lives in the aria-label, for
+            anyone who needs it spoken. Bottom-left: the camera
+            chip owns the bottom-right, the dock chip the left
+            edge. The agent switches the same cycle by
+            voice/order. */}
+        {introDone && source !== "none" && (
           <button
             type="button"
             aria-label={`Tracker: ${TRACKER_INFO[activeTracker].label}. Tap to switch to ${TRACKER_INFO[TRACKER_CYCLE[(TRACKER_CYCLE.indexOf(activeTracker) + 1) % TRACKER_CYCLE.length] ?? "off"].label} tracker`}
             aria-pressed={activeTracker !== "off"}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={cycleTracker}
-            className={`pin-card absolute bottom-3 left-3 z-[22] flex items-center gap-2 rounded-full border px-3 py-2 font-mono text-xs font-bold shadow-lg ${
+            className={`pin-card absolute bottom-3 left-3 z-[22] flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur-sm ${
               activeTracker === "off"
-                ? "border-[var(--border)] bg-[rgba(6,10,7,0.88)] text-[var(--dim)]"
-                : "border-[var(--accent-dim)] bg-[rgba(6,10,7,0.9)] text-[var(--accent)]"
+                ? "border-[var(--border)] bg-[var(--surface)]/90"
+                : "border-[var(--accent-dim)] bg-[var(--surface)]/90"
             }`}
           >
-            <span aria-hidden className="text-sm leading-none">
+            <span aria-hidden className="text-lg leading-none">
               {TRACKER_INFO[activeTracker].icon}
-            </span>
-            Tracker · {TRACKER_INFO[activeTracker].label}
-            <span aria-hidden className="font-normal text-[var(--dim)]">
-              tap to switch
             </span>
           </button>
         )}
