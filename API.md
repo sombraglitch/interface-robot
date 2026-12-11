@@ -68,6 +68,7 @@ drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        targeting: targetingState | null, avatar: avatarSpec | null,
                        dockThumb: { id, glyph, color, anim } | null,
                        dockOpenId: number | null,
+                       dockSave: { list: "windows" | "library" } | null,
                        annotations: drawAnnotation[] (≤12), slots: slotEdits,
                        worldObjects: worldObject[] (≤12) }
 placeResponse      = drawResponse & { chainSteps: string[] (≤6, each ≤300), stepFailed: boolean }
@@ -215,7 +216,7 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 
 Puts something on screen at the user's request (or removes a named piece).
 Authors the overlay slots, returns marks, grid objects, narration, voice
-slot, camera order, avatar takeover, chain steps, and dock open/thumb
+slot, camera order, avatar takeover, chain steps, and dock open/thumb/save
 fields. The image is **optional** — with the camera off the pass runs
 feed-less. A camera-order pass auto-follows-up with the frame attached.
 
@@ -485,6 +486,16 @@ request = { name: string (1–80),
 `list` files the window into one of the dock's two lists: the
 saved-windows list (dropped on the orb) or the tool library (dropped on
 the tool, the orb's tool form).
+
+The agent can ask for the same save by chat or voice: `drawFrame` /
+`placeOverlay` responses may carry `dockSave: { list: "windows" |
+"library" } | null` — "save this to the dock" files the current canvas
+window in the saved-windows list, "save this to the tools" / "save this
+to the tool library" files it in the tool library. The client carries it
+out through this same `saveDockWindow` path (the manual drag uses it
+too); `cleanDockResult` validates the list name server-side. Note the
+wording trap: the built-in apps are tools to open and operate, while
+"save to the tools" files the window — never a `libraryAction`.
 
 ### `listDockWindows` → `{ entries: [{ id, name, slotsJson, thumbGlyph, thumbColor, thumbAnim, list, createdAt }] }`
 

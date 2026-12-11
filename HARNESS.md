@@ -275,6 +275,17 @@ form. The menu's "Tool library" button and the "open the library" voice
 command still raise the library open — they are explicit open commands,
 not the gesture.
 
+Agent save job (`dockSave`, 2026-12-10): `drawFrame` / `placeOverlay`
+responses may carry `dockSave: { list: "windows" | "library" } | null`
+— the third dock job in `DOCK_GUIDE`. "Save this to the dock" files the
+current canvas window in the saved-windows list; "save this to the
+tools" / "save this to the tool library" files it in the tool library.
+The client carries it out through the same `saveDockWindow` path the
+manual drag uses; the list name is validated server-side by
+`cleanDockResult`. The wording trap: the built-in apps are tools to open
+and operate, while "save to the tools" files the window — never a
+`libraryAction`.
+
 ### Tab strip — `getCanvasTabs` / `saveCanvasTabs` (foundation layer)
 
 Open windows live as tabs in a strip under the stage. Opening another

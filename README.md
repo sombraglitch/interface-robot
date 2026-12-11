@@ -65,6 +65,9 @@ drive this app.
   in three code slots (HTML, CSS, JS) that run live against the overlay DOM.
 - **Orb dock** — save a built window, scroll saved windows like a feed,
   tap to restore. Restored windows stay linked: edits update the dock copy.
+  The agent can save the current window by chat or voice too — "save this
+  to the dock" files it with the saved windows, "save this to the tools"
+  files it in the tool library.
 - **Tab strip** — open windows live as tabs in a strip under the stage:
   each tab shows its window's icon and name, the active one lit green.
   Opening another window adds a tab instead of replacing what's up;
