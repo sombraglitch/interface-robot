@@ -724,13 +724,33 @@ type SectionAudioMeter = {
 // One finished section, ready for its analysis pass: the stills
 // sampled across it, its length, its measured sound (null when
 // no sound could be measured), the one-line sound summary the
-// stage strip shows, and its running number.
+// stage strip shows, and its running number. It also carries
+// the section's LAST FRAME made explicit: the final still is
+// captured at the section's very end (not at a sampling
+// fraction short of it), `lastFrame` says which still that is
+// and the second it was taken at, and `tracksAtEnd` is the
+// track snapshot taken in the same moment — so the agent knows
+// exactly where the section ended, and the rectangle positions
+// it is handed are positions IN that last frame. That is the
+// frame an overlay would land on: the live feed continues from
+// it, so anything placed from the section's reading anchors to
+// the last frame's layout, not an earlier still's.
 type SectionPayload = {
   frames: Array<{ dataBase64: string; atSec: number }>;
   secs: number;
   audio: SectionAudioSummary | null;
   audioLine: string | null;
   index: number;
+  lastFrame: { atSec: number; stillIndex: number };
+  tracksAtEnd: Array<{
+    id: number;
+    num: number;
+    label?: string;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }>;
 };
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -4098,6 +4118,10 @@ export function App() {
   const [sectionReadout, setSectionReadout] = useState<{
     index: number;
     audioLine: string | null;
+    // The second the finished section's last frame was taken
+    // at — shown in the readout line so the section's end
+    // point (the frame an overlay would anchor to) is visible.
+    lastFrameAtSec: number | null;
   } | null>(null);
   const sectionIndexRef = useRef(0);
   // ---- The targeting system ----
@@ -8161,12 +8185,15 @@ export function App() {
 
   // ---- Section passes: one recorded section of the feed ----
   // The section engine (beside the live loop, below) captures
-  // each section — stills sampled across it while it runs, plus
-  // its measured sound — and hands the finished section here.
-  // The pass returns the same shape as a frame pass, so the
-  // result lands through applyLivePassResult identically; the
-  // only extra is the section readout line (its number and its
-  // one-line sound summary) under the narration strip.
+  // each section — stills sampled across it while it runs, a
+  // final still at its very end (its last frame), plus its
+  // measured sound — and hands the finished section here, with
+  // the last frame named and the end-of-section tracks riding
+  // along in the payload. The pass returns the same shape as a
+  // frame pass, so the result lands through
+  // applyLivePassResult identically; the only extra is the
+  // section readout line (its number, its last frame's second,
+  // and its one-line sound summary) under the narration strip.
   const sectionMutation = useMutation({
     mutationFn: async (payload: SectionPayload) =>
       api.analyzeSection({
@@ -8176,9 +8203,19 @@ export function App() {
           atSec: Math.min(SECTION_MAX_SECS, f.atSec),
         })),
         sectionSecs: payload.secs,
-        // The rectangles as they stand at the section's end —
-        // the labels and locks bind to these.
-        tracks: buildTracksPayload(),
+        // The section's last frame, named outright: which of
+        // the stills it is and the second it was taken at. The
+        // tracks below were snapshotted in the same moment, so
+        // their positions are positions in that last frame —
+        // the frame an overlay built from this reading lands
+        // on.
+        lastFrame: payload.lastFrame,
+        // The rectangles as they stood in the last frame
+        // (snapshotted by the engine at the section's end, not
+        // re-read here — by the time this runs the feed has
+        // moved on into the next section) — the labels and
+        // locks bind to these.
+        tracks: payload.tracksAtEnd,
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         cameraState: buildCameraState(),
@@ -8191,6 +8228,7 @@ export function App() {
       setSectionReadout({
         index: payload.index,
         audioLine: payload.audioLine,
+        lastFrameAtSec: payload.lastFrame.atSec,
       });
     },
     onError: () => {
@@ -9348,12 +9386,17 @@ export function App() {
   // loop). Each section: stills are sampled at fixed fractions
   // of its length from the live feed (the same captureFrame the
   // frame loop uses), the meter samples the sound, and at the
-  // section's end the finished section goes to analyzeSection
-  // — unless the previous section's pass is still in flight, in
-  // which case this one is dropped rather than stacked (the
-  // next section is already recording). Changing the length
-  // timer restarts the engine, so a section is never a mix of
-  // two lengths.
+  // section's end one more still is captured on the spot — the
+  // section's LAST FRAME, taken at the section's final second,
+  // with the track snapshot taken in the same moment — and the
+  // finished section goes to analyzeSection with that last
+  // frame named outright, so the agent knows where the section
+  // ended and can anchor anything it places to the last frame's
+  // layout — unless the previous section's pass is still in
+  // flight, in which case this one is dropped rather than
+  // stacked (the next section is already recording). Changing
+  // the length timer restarts the engine, so a section is never
+  // a mix of two lengths.
   const sectionsEngaged =
     analysisMode === "sections" &&
     liveMode &&
@@ -9364,7 +9407,10 @@ export function App() {
     if (!sectionsEngaged) return;
     let cancelled = false;
     const secs = sectionSecsRef.current;
-    const STILL_FRACTIONS = [0.12, 0.34, 0.5, 0.66, 0.88];
+    // Four sampled stills across the section; the fifth — the
+    // LAST FRAME — is captured at the section's end itself, in
+    // finishSection below (the analyzeSection cap is 5 stills).
+    const STILL_FRACTIONS = [0.1, 0.32, 0.54, 0.76];
     let meter: SectionAudioMeter | null = null;
     void setupSectionAudio().then((m) => {
       if (cancelled) {
@@ -9386,6 +9432,26 @@ export function App() {
         meter && sectionAudioComplete(meter, secs)
           ? finalizeSectionAudio(meter, secs)
           : null;
+      // The LAST FRAME: one final still captured right here, at
+      // the section's end, so the section's last still IS its
+      // last frame (the sampled fractions stop short of the
+      // end). If that capture fails, the last sampled still
+      // stands as the last frame instead. The track snapshot is
+      // taken in this same moment, so the positions the agent
+      // receives are positions in the last frame.
+      const endB64 = captureFrame();
+      if (endB64) {
+        stills.push({
+          dataBase64: endB64,
+          atSec: Math.round(secs * 10) / 10,
+        });
+      }
+      const lastStill = stills[stills.length - 1];
+      const lastFrame = {
+        atSec: lastStill ? lastStill.atSec : secs,
+        stillIndex: Math.max(0, stills.length - 1),
+      };
+      const tracksAtEnd = buildTracksPayload();
       if (stills.length >= 2 && !liveBusyRef.current) {
         liveBusyRef.current = true;
         sectionMutateRef.current({
@@ -9394,6 +9460,8 @@ export function App() {
           audio,
           audioLine: sectionAudioLine(audio),
           index,
+          lastFrame,
+          tracksAtEnd,
         });
       }
       startedAt = performance.now();
@@ -9439,7 +9507,7 @@ export function App() {
     // The audio helpers above are plain component functions over
     // refs; the engine restarts on the engagement inputs below,
     // which is the behavior the comments describe.
-  }, [sectionsEngaged, sectionSecs, captureFrame]);
+  }, [sectionsEngaged, sectionSecs, captureFrame, buildTracksPayload]);
 
   const setLive = useCallback((on: boolean) => {
     setLiveError(null);
@@ -12382,7 +12450,8 @@ export function App() {
             {/* Section status: while sections are being
                 captured, the section being recorded and how far
                 into it the capture is; under it, the latest
-                finished section's measured-sound line. */}
+                finished section's readout — the second its last
+                frame was taken at, and its measured-sound line. */}
             {analysisMode === "sections" &&
               (source === "camera" || source === "video") &&
               sectionCapture && (
@@ -12402,7 +12471,7 @@ export function App() {
             {analysisMode === "sections" && sectionReadout && (
               <div className="flex max-w-md items-center gap-2 rounded-full bg-[rgba(6,10,7,0.75)] px-3 py-1">
                 <p className="text-center text-[11px] leading-snug text-[var(--dim)]">
-                  {`Section ${sectionReadout.index} read${sectionReadout.audioLine ? ` · ${sectionReadout.audioLine}` : ""}`}
+                  {`Section ${sectionReadout.index} read${sectionReadout.lastFrameAtSec != null ? ` · last frame at ${sectionReadout.lastFrameAtSec.toFixed(1)}s` : ""}${sectionReadout.audioLine ? ` · ${sectionReadout.audioLine}` : ""}`}
                 </p>
               </div>
             )}

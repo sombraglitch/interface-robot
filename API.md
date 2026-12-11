@@ -138,18 +138,27 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 
 One recorded section of the live feed (the Live AI loop's sections
 mode, toggled by the clock chip in the camera chip's drop-down): stills sampled in order
-across the section plus the section's sound as device measurements.
+across the section — the final still captured at the section's very end and named
+outright as the LAST FRAME — plus the section's sound as device measurements.
 Returns what HAPPENED across the section as the narration, with the
 same labels, focus, offer, tracking order, and targeting maintenance
 as a frame pass — the client applies it through the same path.
+Overlays, focus picks, and labels anchor to the last frame's layout;
+earlier stills are history.
 
 ```ts
 request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
                        atSec: number (0–15) }] (2–5, in order),
             sectionSecs: int (3–15),   // timer: 10 default, 15 max
+            lastFrame?: { atSec: number (0–15),   // which still is the last
+                          stillIndex: int (0–4) }, // frame and when it was taken;
+                                                   // absent on older clients (falls
+                                                   // back to the final still)
             facing?: "user" | "environment",
             tracks: [{ id: int+, num?: int+, label?: string (≤40),
                        x, y, w, h: number (0–1000) }] (≤3),
+                       // snapshotted in the last frame's moment: positions
+                       // IN the last frame
             worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,

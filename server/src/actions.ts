@@ -3135,7 +3135,7 @@ export const Actions = {
 
   analyzeSection: defineAction({
     description:
-      "Analyzes one recorded SECTION of the live feed — the section mode of the Live AI loop, switched on by the toggle in the camera chip's menu (the original single-frame mode is analyzeFrame). Instead of one snapshot, the client captures the feed for a stretch of seconds (10 by default, 15 at most, set by the user's timer in the app menu beside the chat box), samples stills in order across the section, measures the section's sound on the device, and sends all of it: the action returns what HAPPENED across the section — what moved, entered, left, or changed — as the narration, plus the same per-rectangle labels, focus, next-step offer, tracking-gate order, and targeting maintenance as a frame pass, so the client applies it through the exact same path. The sound arrives as MEASUREMENTS only (per-second loudness and the low/mid/high pitch split the device's meter read): the agent never hears the section and there is no transcript — it may say when sound happened and how loud it was and line that up with what the stills show, and must never claim to know what a sound was. Ephemeral — nothing is saved.",
+      "Analyzes one recorded SECTION of the live feed — the section mode of the Live AI loop, switched on by the toggle in the camera chip's menu (the original single-frame mode is analyzeFrame). Instead of one snapshot, the client captures the feed for a stretch of seconds (10 by default, 15 at most, set by the user's timer in the app menu beside the chat box), samples stills in order across the section, captures one final still at the section's very end, measures the section's sound on the device, and sends all of it — with the LAST FRAME named outright (which still it is and the second it was taken at) and the tracked rectangles snapshotted in that same moment, so their positions are positions in the last frame: the frame the live feed continues from, and the one an overlay built from this reading would land on. The action returns what HAPPENED across the section — what moved, entered, left, or changed — as the narration, plus the same per-rectangle labels, focus, next-step offer, tracking-gate order, and targeting maintenance as a frame pass, so the client applies it through the exact same path. The sound arrives as MEASUREMENTS only (per-second loudness and the low/mid/high pitch split the device's meter read): the agent never hears the section and there is no transcript — it may say when sound happened and how loud it was and line that up with what the stills show, and must never claim to know what a sound was. Ephemeral — nothing is saved.",
     request: z.object({
       // Stills sampled in order across the recorded section:
       // the frame itself (JPEG base64) plus how far into the
@@ -3154,13 +3154,30 @@ export const Actions = {
       // the app menu beside the chat box: 10 by default, 15 at
       // most.
       sectionSecs: z.number().int().min(3).max(15),
+      // The section's LAST FRAME, named outright: which of the
+      // stills it is (0-based index into `frames` — the client
+      // captures it at the section's very end and appends it
+      // last) and how far into the section it was taken, in
+      // seconds. The tracks below were snapshotted in the same
+      // moment, so their positions are positions IN this frame
+      // — the frame the live feed continues from, and the one
+      // an overlay built from this reading would land on.
+      // Optional so an older client still reads; when absent
+      // the handler falls back to the final still by position.
+      lastFrame: z
+        .object({
+          atSec: z.number().min(0).max(15),
+          stillIndex: z.number().int().min(0).max(4),
+        })
+        .optional(),
       // Which camera is feeding the app: "user" is the selfie
       // camera (the person in view is most likely the user),
       // "environment" the rear one (watching what the user sees).
       facing: z.enum(["user", "environment"]).optional(),
       // Tracked rectangles in a 0-1000 relative coordinate grid
-      // (x, y = top-left corner; w, h = size), as they stand at
-      // the section's end.
+      // (x, y = top-left corner; w, h = size), snapshotted at
+      // the section's end — their positions in the section's
+      // last frame (see lastFrame above).
       tracks: z
         .array(
           z.object({
@@ -3231,6 +3248,23 @@ export const Actions = {
         }
       }
       const validIds = new Set(args.tracks.map((t) => t.id));
+      // The section's last frame, resolved: the client names it
+      // outright (lastFrame); fall back to the final still by
+      // position when an older client didn't. stillIndex is
+      // 0-based in the request; the prompt and captions speak
+      // in 1-based still numbers, like the stills themselves.
+      const lastStillIndex = Math.min(
+        args.lastFrame?.stillIndex ?? args.frames.length - 1,
+        args.frames.length - 1,
+      );
+      const lastFrameAtSec =
+        args.frames[lastStillIndex]?.atSec ??
+        args.lastFrame?.atSec ??
+        args.sectionSecs;
+      const lastFrameLines = [
+        `THE LAST FRAME: still ${lastStillIndex + 1} of ${args.frames.length}, taken at ${lastFrameAtSec.toFixed(1)} seconds into the ${args.sectionSecs}-second section, is the section's LAST FRAME — the final moment of the recording. The live feed continues from exactly this frame, and the rectangle positions listed below were measured in this frame, not in any earlier still.`,
+        "OVERLAYS ANCHOR TO THE LAST FRAME: if you offer a next step that the app will build as an overlay, or you describe where something is so a later pass can place a piece on it, judge placement by the LAST FRAME's layout — where things are as the section ended. Earlier stills are history: a thing that sat center-frame in still 1 but has moved to the left edge by the last frame is AT the left edge for anything placed now. Never anchor an overlay, a focus pick, or a label to where something was in an earlier still when the last frame shows it somewhere else.",
+      ];
       const trackList =
         args.tracks.length > 0
           ? args.tracks
@@ -3277,8 +3311,9 @@ export const Actions = {
       }
       const result = await ctx.inference.complete(
         [
-          `The attached images are stills sampled in order across ONE recorded section of a live feed, ${args.sectionSecs} seconds long — still 1 is near the section's start, the last still near its end. You are reading a SPAN of time, not a single moment: what happened across the section is the story. An on-screen tracker is following rectangles over things in the feed; their positions as the section ended, in a 0-1000 coordinate grid (x, y = top-left corner; w, h = size):`,
+          `The attached images are stills sampled in order across ONE recorded section of a live feed, ${args.sectionSecs} seconds long — still 1 is near the section's start, and the final still is the section's LAST FRAME, taken at its very end. You are reading a SPAN of time, not a single moment: what happened across the section is the story. An on-screen tracker is following rectangles over things in the feed; their positions in the LAST FRAME, in a 0-1000 coordinate grid (x, y = top-left corner; w, h = size):`,
           trackList,
+          ...lastFrameLines,
           "Numbering: the user sees the rectangles numbered on screen 1, 2, 3… in the order they appeared — the 'rectangle N on screen' in each line above is that number, and it is the number the user means when they say 'rectangle two'. If your narration mentions a rectangle, call it 'rectangle N' by its on-screen number — never by its #id; the #id is only for the trackId and focusTrackId fields.",
           ...facingLines(args.facing),
           ...(args.cameraState?.feedHidden
@@ -3293,7 +3328,7 @@ export const Actions = {
             : []),
           ...audioLines,
           "Write a narration: one or two short sentences, plain language, describing what HAPPENED across this section — what moved, what entered or left the scene, what changed between the first still and the last. When the measured sound lines up with something the stills show, fold that in ('…and something clattered loudly around second 7, as the pan went down'). If nothing changed across the section, say the scene held still — do not invent motion.",
-          "For each tracked rectangle whose contents you can recognize in the stills (judge by the later stills most of all — the positions above are where the rectangles are as the section ended), return its trackId, a short label (2-4 words) naming the main thing inside it, a one-line note about it, and a relevance rating: how much this rectangle matters in the scene right now. Rate 'high' for the main subject or anything moving, changing, or unusual; 'medium' for clear secondary objects; 'low' for background clutter, duplicates, or barely-there fragments. When a rectangle holds a specifically recognizable item — a car model, a branded product, a named device — use that specific name as the label (e.g. 'Toyota Camry', 'Nike Air Force 1') rather than a generic one ('sedan', 'shoe'); use the generic name only when the specific one is not genuinely readable. Skip any rectangle you cannot identify — do not guess. If none are recognizable, return an empty labels list.",
+          "For each tracked rectangle whose contents you can recognize in the stills (judge by the LAST FRAME above all — the positions above are where the rectangles are in that frame), return its trackId, a short label (2-4 words) naming the main thing inside it, a one-line note about it, and a relevance rating: how much this rectangle matters in the scene right now. Rate 'high' for the main subject or anything moving, changing, or unusual; 'medium' for clear secondary objects; 'low' for background clutter, duplicates, or barely-there fragments. When a rectangle holds a specifically recognizable item — a car model, a branded product, a named device — use that specific name as the label (e.g. 'Toyota Camry', 'Nike Air Force 1') rather than a generic one ('sedan', 'shoe'); use the generic name only when the specific one is not genuinely readable. Skip any rectangle you cannot identify — do not guess. If none are recognizable, return an empty labels list.",
           "Also pick focusTrackId: the trackId of the single most relevant rectangle — the one worth watching or zooming into. Use null when no rectangle is recognizable.",
           NEXT_STEP_GUIDE,
           CAMERA_CHARTER,
@@ -3331,7 +3366,10 @@ export const Actions = {
                 ? ("image/png" as const)
                 : ("image/jpeg" as const),
             filename: `section-still-${i + 1}.jpg`,
-            caption: `Still ${i + 1} of ${args.frames.length} from the recorded section — about ${Math.round(f.atSec)} seconds into the ${args.sectionSecs}-second section`,
+            caption:
+              i === lastStillIndex
+                ? `Still ${i + 1} of ${args.frames.length} from the recorded section — about ${Math.round(f.atSec)} seconds into the ${args.sectionSecs}-second section — THIS IS THE LAST FRAME: the section's final moment, the frame the live feed continues from and the one an overlay would land on`
+                : `Still ${i + 1} of ${args.frames.length} from the recorded section — about ${Math.round(f.atSec)} seconds into the ${args.sectionSecs}-second section`,
           })),
           timeout_secs: 90,
         },
