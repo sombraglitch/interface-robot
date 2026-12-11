@@ -47,6 +47,35 @@ import {
   type BodyTrackStatus,
   type Pt,
 } from "./pose";
+import {
+  POSE_LINKS,
+  PoseEngine,
+  PoseSmoother,
+  type BodyPose,
+  type BodyPoseStatus,
+} from "./bodypose";
+
+// ---- The trackers (one at a time) ----
+// Three trackers, exactly ONE running at a time (Marco's call,
+// 2026-12-10): "objects" — the rectangle tracker (object
+// detector first, edge fallback); "hands" — hand + face
+// landmarks; "body" — the NEW full-body pose tracker (33-point
+// skeleton: shoulders, elbows, hips, knees, ankles — the joints
+// drift detection and set completion read). "off" is no tracker.
+// The user cycles them by tapping the on-screen tracker toggle
+// (Off → Objects → Hands → Body → Off); the agent activates one
+// at a time through the `tracker` field of its passes.
+type TrackerId = "off" | "objects" | "hands" | "body";
+const TRACKER_CYCLE: TrackerId[] = ["off", "objects", "hands", "body"];
+const TRACKER_INFO: Record<
+  TrackerId,
+  { label: string; icon: string; blurb: string }
+> = {
+  off: { label: "Off", icon: "○", blurb: "No tracker running. Tap the tracker toggle to cycle one on." },
+  objects: { label: "Objects", icon: "▣", blurb: "Rectangle tracker on — objects get boxes, labels, and lock-ons." },
+  hands: { label: "Hands", icon: "✋", blurb: "Hand & face tracker on — fingertips, pinch, and face box are live." },
+  body: { label: "Body", icon: "🧍", blurb: "Body tracker on — the full-body pose skeleton is live: shoulders, elbows, hips, knees, ankles." },
+};
 
 
 const PROC_WIDTH = 320;
@@ -4195,6 +4224,36 @@ export function App() {
     trackingOnRef.current = on;
     setTrackingOnState(on);
   }, []);
+  // ---- The active tracker (one at a time) ----
+  // Which of the trackers is running right now. The real
+  // switching implementation is assigned further down (beside
+  // setLive, where the body/pose refs it clears also live) and
+  // reached through this ref — the same forward-ref pattern as
+  // applyTrackingOrder below. trackingOn above is now just the
+  // Objects tracker's gate, kept in sync by the implementation:
+  // it is on exactly while activeTracker is "objects".
+  const [activeTracker, setActiveTrackerState] = useState<TrackerId>("off");
+  const activeTrackerRef = useRef<TrackerId>("off");
+  const setActiveTrackerRef = useRef<(next: TrackerId) => void>(() => {});
+  const setActiveTracker = useCallback((next: TrackerId) => {
+    setActiveTrackerRef.current(next);
+  }, []);
+  /** Apply a tracker order from a landed agent pass: the
+   *  `tracker` field names the tracker to run (one at a time),
+   *  null leaves it exactly as it stands. */
+  const applyTrackerOrder = useCallback(
+    (next: TrackerId | null | undefined) => {
+      if (next) setActiveTrackerRef.current(next);
+    },
+    [],
+  );
+  /** The manual toggle: advance to the next tracker in the
+   *  cycle (Off → Objects → Hands → Body → Off). */
+  const cycleTracker = useCallback(() => {
+    const idx = TRACKER_CYCLE.indexOf(activeTrackerRef.current);
+    const next = TRACKER_CYCLE[(idx + 1) % TRACKER_CYCLE.length] ?? "off";
+    setActiveTrackerRef.current(next);
+  }, []);
   /** Apply a tracking order from a landed agent pass (or a local
    *  control): "on" starts the tracker and the live watching,
    *  "off" puts the whole watching layer away — rectangles,
@@ -4568,6 +4627,20 @@ export function App() {
   const landmarkRef = useRef<LandmarkTracker | null>(null);
   const [bodyStatus, setBodyStatus] = useState<BodyTrackStatus>("idle");
   const bodyErrorNoticeRef = useRef(false);
+
+  // ---- Full-body pose tracking (the Body tracker) ----
+  // MediaPipe's PoseLandmarker (33 landmarks) via PoseEngine in
+  // bodypose.ts; the smoother carries the skeleton between
+  // passes. Runs ONLY while Body is the active tracker (one
+  // tracker at a time). When the model can't load, poseStatus
+  // says so and no skeleton is reported — never a fake one.
+  const [poseParts, setPoseParts] = useState<BodyPose | null>(null);
+  const posePartsRef = useRef<BodyPose | null>(null);
+  posePartsRef.current = poseParts;
+  const poseEngineRef = useRef<PoseEngine | null>(null);
+  const poseSmootherRef = useRef<PoseSmoother>(new PoseSmoother());
+  const [poseStatus, setPoseStatus] = useState<BodyPoseStatus>("idle");
+  const poseErrorNoticeRef = useRef(false);
 
   // ---- Object detection (the tracker's primary source) ----
   // MediaPipe's ObjectDetector runs FIRST in the processing loop:
@@ -6513,6 +6586,10 @@ export function App() {
     // feed: the tracker never runs on its own — the agent
     // switches it on when it needs to look.
     setTrackingOn(false);
+    activeTrackerRef.current = "off";
+    setActiveTrackerState("off");
+    poseSmootherRef.current.reset();
+    setPoseParts(null);
     // A fresh scene clears any showing next-step offer; the
     // session's declined pairings stay declined (no nagging).
     offerRef.current = null;
@@ -6704,6 +6781,10 @@ export function App() {
     setTargeting({ active: false, targets: [] });
     // And no feed, no tracking: the gate goes off with it.
     setTrackingOn(false);
+    activeTrackerRef.current = "off";
+    setActiveTrackerState("off");
+    poseSmootherRef.current.reset();
+    setPoseParts(null);
     // No feed, no scenario: any showing offer goes with it.
     offerRef.current = null;
     setOffer(null);
@@ -7060,7 +7141,10 @@ export function App() {
   // both modes. The model loads lazily on first use; if it can't
   // load, one honest notice says so and body parts stay empty.
   useEffect(() => {
+    // ONE TRACKER AT A TIME: the hand/face landmarks run only
+    // while Hands is the active tracker.
     if (!running || source === "none" || srcSize.w === 0) return;
+    if (activeTracker !== "hands") return;
     const engine = (landmarkRef.current ??= new LandmarkTracker());
     let cancelled = false;
     void engine.ensureLoaded((s) => {
@@ -7094,7 +7178,51 @@ export function App() {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [running, source, srcSize]);
+  }, [running, source, srcSize, activeTracker]);
+
+  // ---- body pose loop (the Body tracker) ----
+  // The PoseLandmarker reads the camera element (or the photo)
+  // directly, ~8 times a second, ONLY while Body is the active
+  // tracker; the smoother carries the skeleton between passes.
+  // The model loads lazily on first use; if it can't load, one
+  // honest notice says so and the skeleton stays empty.
+  useEffect(() => {
+    if (!running || source === "none" || srcSize.w === 0) return;
+    if (activeTracker !== "body") return;
+    const engine = (poseEngineRef.current ??= new PoseEngine());
+    let cancelled = false;
+    void engine.ensureLoaded((st) => {
+      if (cancelled) return;
+      setPoseStatus(st);
+      if (st === "error" && !poseErrorNoticeRef.current) {
+        poseErrorNoticeRef.current = true;
+        setNotice({
+          kind: "err",
+          text: "Body tracking couldn't load on this device — the pose model didn't come down, so no skeleton right now. Everything else still works.",
+        });
+      }
+    });
+    const tick = () => {
+      if (cancelled) return;
+      const { w: pw, h: ph } = procSizeRef.current;
+      if (pw === 0 || ph === 0) return;
+      let det: BodyPose | null = null;
+      if (source === "camera" || source === "video") {
+        const v = videoRef.current;
+        if (v) det = engine.detectVideo(v, pw, ph);
+      } else {
+        const im = imgRef.current;
+        if (im) det = engine.detectImage(im, pw, ph);
+      }
+      setPoseParts(poseSmootherRef.current.update(det));
+    };
+    tick();
+    const id = window.setInterval(tick, 120);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [running, source, srcSize, activeTracker]);
 
   // ---- Hand occlusion layer ----
   // A second canvas stacked between the world-anchored overlay
@@ -7595,6 +7723,57 @@ export function App() {
       });
     }
 
+    // Full-body pose skeleton (the Body tracker): bones between
+    // the 33 landmarks in violet, joint dots, and a BODY tag —
+    // drawn only while Body is the active tracker and a pose is
+    // being followed. The joints are the points drift detection
+    // and form checks read.
+    if (activeTracker === "body" && poseParts) {
+      const ptToStage2 = (pt: Pt): { x: number; y: number } | null => {
+        const b = procToStage({ x: pt.x, y: pt.y, w: 0, h: 0 });
+        return b ? { x: b.x, y: b.y } : null;
+      };
+      ctx.save();
+      ctx.strokeStyle = "rgba(192,132,252,0.8)";
+      ctx.lineWidth = 2;
+      ctx.shadowColor = "rgba(192,132,252,0.5)";
+      ctx.shadowBlur = 4;
+      ctx.beginPath();
+      for (const [a, b] of POSE_LINKS) {
+        const pa = poseParts.landmarks[a];
+        const pb = poseParts.landmarks[b];
+        if (!pa || !pb) continue;
+        const sa = ptToStage2(pa);
+        const sb = ptToStage2(pb);
+        if (!sa || !sb) continue;
+        ctx.moveTo(sa.x, sa.y);
+        ctx.lineTo(sb.x, sb.y);
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      for (const pt of poseParts.landmarks) {
+        const sp = ptToStage2(pt);
+        if (!sp) continue;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = "#e9d5ff";
+        ctx.fill();
+      }
+      const bb = procToStage(poseParts.box);
+      if (bb) {
+        ctx.font = "600 10px ui-monospace, Menlo, monospace";
+        const tag = poseStatus === "ready" ? "BODY" : "BODY · LOADING";
+        const tw = ctx.measureText(tag).width;
+        const ly = bb.y - 18 < 2 ? bb.y + 4 : bb.y - 18;
+        const lx = clamp(bb.x, 2, Math.max(2, stageSize.w - tw - 10));
+        ctx.fillStyle = "rgba(6,10,7,0.8)";
+        ctx.fillRect(lx, ly, tw + 8, 14);
+        ctx.fillStyle = "#c084fc";
+        fillTagText(tag, lx + 4, ly + 10.5);
+      }
+      ctx.restore();
+    }
+
     // The agent's marks. Anchored marks are placed
     // relative to the combined box of their anchor tracks, so they
     // follow the tracked things as those move; body-anchored marks
@@ -7767,6 +7946,9 @@ export function App() {
     drawings,
     procSize,
     bodyParts,
+    poseParts,
+    activeTracker,
+    poseStatus,
     mirrored,
   ]);
 
@@ -8054,8 +8236,30 @@ export function App() {
       x: clamp((p.x / procSizeRef.current.w) * 1000, 0, 1000),
       y: clamp((p.y / procSizeRef.current.h) * 1000, 0, 1000),
     });
+    const pose = posePartsRef.current;
+    const poseJoint = (pt: Pt | null) => (pt ? toGridPt(pt) : null);
     return {
       face: bp.face ? toGrid(bp.face.box) : null,
+      pose: pose
+        ? {
+            ...toGrid(pose.box),
+            joints: {
+              nose: poseJoint(pose.joints.nose),
+              leftShoulder: poseJoint(pose.joints.leftShoulder),
+              rightShoulder: poseJoint(pose.joints.rightShoulder),
+              leftElbow: poseJoint(pose.joints.leftElbow),
+              rightElbow: poseJoint(pose.joints.rightElbow),
+              leftWrist: poseJoint(pose.joints.leftWrist),
+              rightWrist: poseJoint(pose.joints.rightWrist),
+              leftHip: poseJoint(pose.joints.leftHip),
+              rightHip: poseJoint(pose.joints.rightHip),
+              leftKnee: poseJoint(pose.joints.leftKnee),
+              rightKnee: poseJoint(pose.joints.rightKnee),
+              leftAnkle: poseJoint(pose.joints.leftAnkle),
+              rightAnkle: poseJoint(pose.joints.rightAnkle),
+            },
+          }
+        : null,
       hands: bp.hands.map((hd) => ({
         ...toGrid(hd.box),
         // Real fingertip positions (thumb → pinky) and the pinch
@@ -8112,6 +8316,7 @@ export function App() {
       // The tracking gate: this pass may have ordered tracking
       // switched on or off. Null = no change.
       applyTrackingOrder(data.tracking);
+      applyTrackerOrder(data.tracker);
       // The targeting system: this pass may have re-bound the
       // active targets to their current tracks, dropped one, or
       // (rarely) activated the system itself. Null = no change.
@@ -8129,7 +8334,7 @@ export function App() {
         return next;
       });
     },
-    [applyOffer, applyTrackingOrder, applyTargeting],
+    [applyOffer, applyTrackingOrder, applyTargeting, applyTrackerOrder],
   );
 
   const analyzeMutation = useMutation({
@@ -8150,6 +8355,7 @@ export function App() {
         // whether the agent is currently watching — and can
         // order the gate switched in its response.
         trackingOn: trackingOnRef.current,
+        activeTracker: activeTrackerRef.current,
         // The camera's state — above all whether the feed is
         // hidden (mirror mode), so the pass knows it is doing
         // feed-hidden authoring: it keeps watching and offering
@@ -8218,6 +8424,7 @@ export function App() {
         tracks: payload.tracksAtEnd,
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
+        activeTracker: activeTrackerRef.current,
         cameraState: buildCameraState(),
         ...(payload.audio ? { audio: payload.audio } : {}),
         facing:
@@ -8269,6 +8476,7 @@ export function App() {
         tracks: buildTracksPayload(),
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
+        activeTracker: activeTrackerRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -8291,6 +8499,7 @@ export function App() {
       // The tracking gate: this pass may have ordered tracking
       // switched on or off. Null = no change.
       applyTrackingOrder(data.tracking);
+      applyTrackerOrder(data.tracker);
       // An instructed pass may also have aimed the targeting
       // system (a track / lock-on order rides this path too).
       applyTargeting(data.targeting);
@@ -8446,6 +8655,7 @@ export function App() {
         tracks: buildTracksPayload(),
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
+        activeTracker: activeTrackerRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -8475,6 +8685,7 @@ export function App() {
       // switched on (a look / track ask while the gate was off)
       // or off (the watching is done). Null = no change.
       applyTrackingOrder(data.tracking);
+      applyTrackerOrder(data.tracker);
       // The targeting system: a tracking request ("track the
       // red car", "lock onto my dog", "stop tracking") is worked
       // through this field — the pass may have activated the
@@ -8884,6 +9095,7 @@ export function App() {
         tracks: buildTracksPayload(),
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
+        activeTracker: activeTrackerRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -8926,6 +9138,7 @@ export function App() {
       // tracking gate and the targeting config in step with
       // whatever it returned.
       applyTrackingOrder(res.data.tracking);
+      applyTrackerOrder(res.data.tracker);
       applyTargeting(res.data.targeting);
       const marksChanged =
         JSON.stringify(res.data.annotations) !==
@@ -9530,11 +9743,19 @@ export function App() {
   // live layer clears (through setLive), and the targeting
   // locks go with them, since a lock names a track that no
   // longer exists.
-  applyTrackingOrderRef.current = (order) => {
-    if (order === "on") {
-      if (!trackingOnRef.current) setTrackingOn(true);
-      setLive(true);
-    } else if (order === "off") {
+  // The tracker switch (see the active-tracker state beside
+  // the tracking gate): exactly ONE tracker runs at a time.
+  // Switching replaces the running tracker — the previous
+  // tracker's layer clears (rectangles + targeting for Objects,
+  // hand/face parts for Hands, the skeleton for Body) — and
+  // trackingOn / Live AI follow the Objects tracker, since the
+  // live watching passes read the rectangles.
+  setActiveTrackerRef.current = (next) => {
+    const prev = activeTrackerRef.current;
+    if (prev === next) return;
+    activeTrackerRef.current = next;
+    setActiveTrackerState(next);
+    if (prev === "objects" || next !== "objects") {
       if (trackingOnRef.current) setTrackingOn(false);
       trackerRef.current.reset();
       setTracks([]);
@@ -9543,6 +9764,26 @@ export function App() {
       setTargeting({ active: false, targets: [] });
       setLive(false);
     }
+    if (next === "objects") {
+      setTrackingOn(true);
+      setLive(true);
+    }
+    if (next !== "hands" && prev === "hands") {
+      bodyTrackerRef.current.reset();
+      setBodyParts({ face: null, hands: [] });
+    }
+    if (next !== "body" && prev === "body") {
+      poseSmootherRef.current.reset();
+      setPoseParts(null);
+    }
+    setNotice({
+      kind: "ok",
+      text: `Tracker · ${TRACKER_INFO[next].label} — ${TRACKER_INFO[next].blurb}`,
+    });
+  };
+  applyTrackingOrderRef.current = (order) => {
+    if (order === "on") setActiveTrackerRef.current("objects");
+    else if (order === "off") setActiveTrackerRef.current("off");
   };
 
   const toggleLive = useCallback(() => {
@@ -10741,6 +10982,31 @@ export function App() {
         restoreDockWindow(hit);
         return;
       }
+    }
+
+    // The trackers (one at a time): cycle them, or name the
+    // one to run — "next tracker", "body tracking", "hand
+    // tracking", "object tracking", "tracker off". The agent
+    // activates the same trackers through its passes.
+    if (/\b(next|switch|cycle|change)\b[^.]*\btracker\b/.test(t)) {
+      cycleTracker();
+      return;
+    }
+    if (/\b(body|pose|full[- ]body)\s+tracking\b/.test(t) || /\btrack my body\b/.test(t)) {
+      setActiveTracker("body");
+      return;
+    }
+    if (/\bhand(s)?\s+tracking\b/.test(t) || /\bface\s+tracking\b/.test(t)) {
+      setActiveTracker("hands");
+      return;
+    }
+    if (/\bobject\s+tracking\b/.test(t) || /\brectangle\s+tracking\b/.test(t)) {
+      setActiveTracker("objects");
+      return;
+    }
+    if (/\btracker off\b/.test(t)) {
+      setActiveTracker("off");
+      return;
     }
 
     // Live audit on/off. Watching runs through the tracking
@@ -12900,6 +13166,57 @@ export function App() {
               </button>
             )}
         </div>
+        {/* Tracker toggle: the manual tracker switch — always
+            on the stage while a feed is up. It shows the ONE
+            tracker running right now; keep tapping it and it
+            cycles through all of them: Off → Objects → Hands →
+            Body → back to Off. One tracker at a time — the new
+            one replaces the old. Bottom-left: the camera chip
+            owns the bottom-right, the dock chip the left edge.
+            The agent switches the same cycle by voice/order. */}
+        {introDone && (
+          <button
+            type="button"
+            aria-label={`Tracker: ${TRACKER_INFO[activeTracker].label}. Tap to switch to ${TRACKER_INFO[TRACKER_CYCLE[(TRACKER_CYCLE.indexOf(activeTracker) + 1) % TRACKER_CYCLE.length] ?? "off"].label} tracker`}
+            aria-pressed={activeTracker !== "off"}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={cycleTracker}
+            className={`pin-card absolute bottom-3 left-3 z-[22] flex items-center gap-2 rounded-full border px-3 py-2 font-mono text-xs font-bold shadow-lg ${
+              activeTracker === "off"
+                ? "border-[var(--border)] bg-[rgba(6,10,7,0.88)] text-[var(--dim)]"
+                : "border-[var(--accent-dim)] bg-[rgba(6,10,7,0.9)] text-[var(--accent)]"
+            }`}
+          >
+            <span aria-hidden className="text-sm leading-none">
+              {TRACKER_INFO[activeTracker].icon}
+            </span>
+            Tracker · {TRACKER_INFO[activeTracker].label}
+            <span aria-hidden className="font-normal text-[var(--dim)]">
+              tap to switch
+            </span>
+          </button>
+        )}
+        {/* Tracker status for Hands/Body loading + errors ride
+            just above the toggle, so switching to a tracker that
+            is still loading says so right there. */}
+        {introDone && source !== "none" && activeTracker === "body" && poseStatus !== "ready" && (
+          <p className="pointer-events-none absolute bottom-14 left-3 z-[22] rounded-full bg-[rgba(6,10,7,0.85)] px-3 py-1 font-mono text-[11px] text-[var(--dim)]">
+            {poseStatus === "loading"
+              ? "Body tracker: loading the pose model…"
+              : poseStatus === "error"
+                ? "Body tracker couldn't load on this device."
+                : "Body tracker: show your whole body to the camera."}
+          </p>
+        )}
+        {introDone && source !== "none" && activeTracker === "hands" && bodyStatus !== "ready" && (
+          <p className="pointer-events-none absolute bottom-14 left-3 z-[22] rounded-full bg-[rgba(6,10,7,0.85)] px-3 py-1 font-mono text-[11px] text-[var(--dim)]">
+            {bodyStatus === "loading"
+              ? "Hands tracker: loading the landmark model…"
+              : bodyStatus === "error"
+                ? "Hands tracker couldn't load on this device."
+                : "Hands tracker: show a hand or your face."}
+          </p>
+        )}
         {/* Dock chip: the orb dock's home on the stage — it
             starts on the left edge, the mirror of the camera
             chip on the right, for balance, but it is the
@@ -13512,6 +13829,48 @@ export function App() {
                     <AnswerSources sources={sceneAnswer.sources} />
                   </div>
                 )}
+                <div className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] p-3">
+                  <p className="font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent)]">
+                    Trackers · one at a time · now: {TRACKER_INFO[activeTracker].label}
+                  </p>
+                  <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+                    Tap the tracker toggle on the stage to keep cycling through them, tap one here to jump straight to it, or ask the agent — it activates one at a time too (“body tracking”, “hand tracking”, “object tracking”, “next tracker”). Body is the new one: a full-body pose skeleton for form, drift, and set completion.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Choose the active tracker">
+                    {TRACKER_CYCLE.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={activeTracker === id}
+                        aria-label={`Activate the ${TRACKER_INFO[id].label} tracker`}
+                        onClick={() => setActiveTracker(id)}
+                        className={
+                          activeTracker === id
+                            ? "rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-black"
+                            : "rounded-full border border-[var(--border)] px-3 py-1.5 text-xs"
+                        }
+                      >
+                        {TRACKER_INFO[id].icon} {TRACKER_INFO[id].label}
+                      </button>
+                    ))}
+                  </div>
+                  {activeTracker === "body" && (
+                    <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">
+                      {poseStatus === "loading"
+                        ? "Body pose: loading the on-device pose model…"
+                        : poseStatus === "error"
+                          ? "Body pose couldn't load on this device."
+                          : poseParts
+                            ? "Body pose: skeleton live — shoulders, elbows, hips, knees, and ankles are being followed."
+                            : "Body pose: on — step back so your whole body is in frame."}
+                    </p>
+                  )}
+                  {activeTracker === "hands" && (
+                    <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">
+                      Hands: hand + face landmarks — show a hand or your face and overlays can stick to it.
+                    </p>
+                  )}
+                </div>
                 <div className="mb-3 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] p-3">
                   <div className="flex items-center gap-2">
                     <p className="font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent)]">
@@ -14162,6 +14521,18 @@ export function App() {
                 }
               >
                 {liveMode ? "Live AI · on" : "Live AI"}
+              </button>
+              <button
+                type="button"
+                aria-label={`Active tracker: ${TRACKER_INFO[activeTracker].label} — tap to switch to the next tracker`}
+                onClick={cycleTracker}
+                className={
+                  activeTracker !== "off"
+                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
+                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
+                }
+              >
+                {`Tracker · ${TRACKER_INFO[activeTracker].label}`}
               </button>
               <button
                 type="button"

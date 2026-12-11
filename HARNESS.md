@@ -377,6 +377,33 @@ Nothing is persisted — sections, stills, and sound numbers are
 per-pass, like frame snapshots. No DB migration: mode, length, and
 readouts are device/session state like the other toggles.
 
+### Trackers — one at a time
+
+Three trackers, exactly one running at a time (never two together), all
+on-device:
+
+- **Objects** — the rectangle tracker: MediaPipe ObjectDetector first
+  (whole objects with labels), the edge detector as fallback. Rectangles,
+  targeting locks, and the tracking gate live here.
+- **Hands** — hand + face landmarks (real fingertips, pinch, face box).
+  Runs only while Hands is the active tracker.
+- **Body** — full-body pose tracking (MediaPipe PoseLandmarker, 33
+  landmarks). The skeleton is drawn in violet with a BODY tag; the named
+  joints (shoulders, elbows, wrists, hips, knees, ankles, nose) ride in
+  `bodyParts.pose` on the authoring passes, so form, drift, and set
+  completion read them.
+
+The user cycles them by tapping the on-stage tracker toggle at the
+bottom-left (Off → Objects → Hands → Body → Off); the same cycle lives in
+the app menu, a Trackers panel in the deck, and voice/text commands
+("next tracker", "body tracking", "hand tracking", "object tracking").
+The agent activates one at a time through the `tracker` field of its
+passes (`analyzeResponse`, `drawResponse`); every pass is told which
+tracker is running through the request's `activeTracker` field. Switching
+replaces the running tracker and clears its layer. The legacy
+`tracking: "on" / "off"` order still means Objects / off. Tracker choice
+is session UI state — no DB migration, no persisted data.
+
 ## What a harness must NOT change
 
 - The 30 action names or their zod request/response schemas.

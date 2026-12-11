@@ -259,6 +259,23 @@ const cameraAction = z.enum([
 // rectangles, the labels, and the targeting locks with it.
 const trackingOrder = z.enum(["on", "off"]);
 
+// The trackers cycle: exactly ONE tracker runs at a time
+// (Marco's call, 2026-12-10). "off" = no tracker; "objects" =
+// the rectangle tracker (on-device object detector first, edge
+// fallback); "hands" = hand + face landmarks; "body" = the NEW
+// full-body pose tracker (33-landmark skeleton — shoulders,
+// elbows, hips, knees, ankles — the joints drift detection and
+// set completion read). The user cycles them by tapping the
+// on-screen tracker toggle (Off → Objects → Hands → Body →
+// Off); the agent activates one at a time by returning the
+// `tracker` field of a pass ("objects" / "hands" / "body" /
+// "off"), and the request's `activeTracker` says which one is
+// running right now. The legacy `tracking` on/off order still
+// works and maps onto objects/off.
+const trackerId = z.enum(["off", "objects", "hands", "body"]);
+const TRACKER_GUIDE =
+  "THE TRACKERS — ONE AT A TIME: this app has three trackers and exactly one runs at a time (never two together). 'objects' is the rectangle tracker — whole objects with detector labels plus the edge fallback, the rectangles and targeting locks. 'hands' is the hand + face landmark tracker — real fingertips, pinch, face box; overlays stick to hands and face. 'body' is the full-body pose tracker (NEW) — a 33-point skeleton (shoulders, elbows, wrists, hips, knees, ankles) drawn over the person; it is the tracker for form work: drift detection and set completion read these joints. 'off' is no tracker. The user cycles them by tapping the on-screen tracker toggle (Off → Objects → Hands → Body → Off). YOU activate one at a time too: return the `tracker` field of your pass with the tracker you need — 'body' when the user asks for body/form/posture tracking or a workout check, 'hands' for hand/face work, 'objects' for object tracking, 'off' when the tracking is done — and say in the narration which tracker you switched to. The request's activeTracker field tells you which tracker is running right now; leave `tracker` null when it should stay as it is. Switching trackers replaces the running one — the previous tracker's overlays clear. The legacy tracking:'on' still means tracker:'objects' and tracking:'off' means tracker:'off'; prefer the `tracker` field when a specific tracker other than objects is wanted.";
+
 const cameraState = z.object({
   // What is feeding the app right now: the live camera, a still
   // photo the user picked, a simulated feed (a video playing as
@@ -459,6 +476,28 @@ const gridPoint = z.object({
 const gridHand = gridBox.extend({
   fingertips: z.array(gridPoint).max(5).optional(),
   pinching: z.boolean().optional(),
+});
+
+// A full-body pose from the Body tracker: its box plus the
+// named joints (0-1000 grid) drift / form work reads.
+const gridPose = gridBox.extend({
+  joints: z
+    .object({
+      nose: gridPoint.nullable().optional(),
+      leftShoulder: gridPoint.nullable().optional(),
+      rightShoulder: gridPoint.nullable().optional(),
+      leftElbow: gridPoint.nullable().optional(),
+      rightElbow: gridPoint.nullable().optional(),
+      leftWrist: gridPoint.nullable().optional(),
+      rightWrist: gridPoint.nullable().optional(),
+      leftHip: gridPoint.nullable().optional(),
+      rightHip: gridPoint.nullable().optional(),
+      leftKnee: gridPoint.nullable().optional(),
+      rightKnee: gridPoint.nullable().optional(),
+      leftAnkle: gridPoint.nullable().optional(),
+      rightAnkle: gridPoint.nullable().optional(),
+    })
+    .optional(),
 });
 
 // A next-step offer: the agent noticed a scenario happening in
@@ -752,6 +791,9 @@ const analyzeResponse = z.object({
   // "on" / "off" when the agent switched tracking, null when it
   // left the gate exactly as it stands.
   tracking: trackingOrder.nullable(),
+  // The active tracker after this pass (see trackerId above):
+  // which tracker runs now, or null for no change.
+  tracker: trackerId.nullable(),
   // The targeting system after this pass (see the targeting
   // schemas above): the full updated config with its locks
   // bound to live tracks, or null when the agent left the
@@ -842,6 +884,9 @@ const drawResponse = z.object({
   // "on" / "off" when the agent switched tracking, null when it
   // left the gate exactly as it stands.
   tracking: trackingOrder.nullable(),
+  // The active tracker after this pass (see trackerId above):
+  // which tracker runs now, or null for no change.
+  tracker: trackerId.nullable(),
   // The targeting system after this pass (see the targeting
   // schemas above): when the request asked the agent to track,
   // lock onto, follow, or target something — or to stop — the
@@ -1573,6 +1618,7 @@ function sceneContext(input: {
     | {
         face: z.infer<typeof gridBox> | null;
         hands: z.infer<typeof gridHand>[];
+        pose?: z.infer<typeof gridPose> | null | undefined;
       }
     | undefined;
   facing?: "user" | "environment" | undefined;
@@ -1644,6 +1690,34 @@ function sceneContext(input: {
       }
       parts.push(line);
     });
+    if (input.bodyParts.pose) {
+      const pz = input.bodyParts.pose;
+      const j = pz.joints;
+      const jp = (name: string, pt?: { x: number; y: number } | null) =>
+        pt ? `${name}=(${Math.round(pt.x)},${Math.round(pt.y)})` : null;
+      const jointText = j
+        ? [
+            jp("nose", j.nose),
+            jp("L-shoulder", j.leftShoulder),
+            jp("R-shoulder", j.rightShoulder),
+            jp("L-elbow", j.leftElbow),
+            jp("R-elbow", j.rightElbow),
+            jp("L-wrist", j.leftWrist),
+            jp("R-wrist", j.rightWrist),
+            jp("L-hip", j.leftHip),
+            jp("R-hip", j.rightHip),
+            jp("L-knee", j.leftKnee),
+            jp("R-knee", j.rightKnee),
+            jp("L-ankle", j.leftAnkle),
+            jp("R-ankle", j.rightAnkle),
+          ]
+            .filter(Boolean)
+            .join(" ")
+        : "";
+      parts.push(
+        `BODY POSE (Body tracker): x=${Math.round(pz.x)}, y=${Math.round(pz.y)}, w=${Math.round(pz.w)}, h=${Math.round(pz.h)}${jointText ? `; joints: ${jointText}` : ""}`,
+      );
+    }
     if (parts.length > 0) {
       bodyLines.push(
         "Body parts the on-device tracker is following right now, in the same 0-1000 frame grid:",
@@ -2138,14 +2212,35 @@ const TRACKING_GUIDE =
  *  return a tracking order (analyzeFrame, drawFrame,
  *  placeOverlay). An undefined state (an older client) adds no
  *  lines. */
-function trackingLines(trackingOn: boolean | undefined): string[] {
-  if (trackingOn === undefined) return [];
-  return [
-    trackingOn
-      ? "TRACKING IS ON RIGHT NOW: the tracker is running — the rectangles named above are live, your live watching is running, and the user sees the tracked objects (at most three) on the feed."
-      : "TRACKING IS OFF RIGHT NOW: the tracker is not running — there are no rectangles on the user's screen and no live watching. The frame snapshot attached to this pass is still yours to judge; if this pass needs tracking on (the user asked you to look, watch, or track something), return tracking: 'on' with your reply.",
-    TRACKING_GUIDE,
-  ];
+function trackingLines(
+  trackingOn: boolean | undefined,
+  activeTracker?: z.infer<typeof trackerId> | undefined,
+): string[] {
+  if (trackingOn === undefined && activeTracker === undefined) return [];
+  const lines: string[] = [];
+  if (activeTracker !== undefined) {
+    lines.push(
+      activeTracker === "off"
+        ? "ACTIVE TRACKER RIGHT NOW: none — no tracker is running. The user can tap the on-screen tracker toggle to cycle one on (Off → Objects → Hands → Body), and you can activate one by returning the tracker field."
+        : `ACTIVE TRACKER RIGHT NOW: '${activeTracker}' — that is the one tracker running (one at a time). ${
+            activeTracker === "objects"
+              ? "The rectangles named above are live and your live watching is running."
+              : activeTracker === "hands"
+                ? "Hand + face landmarks are live; there are no object rectangles right now."
+                : "The full-body pose skeleton (33 joints) is live; there are no object rectangles right now. Form, drift, and set completion read these joints."
+          }`,
+      TRACKER_GUIDE,
+    );
+  }
+  if (trackingOn !== undefined) {
+    lines.push(
+      trackingOn
+        ? "TRACKING IS ON RIGHT NOW: the tracker is running — the rectangles named above are live, your live watching is running, and the user sees the tracked objects (at most three) on the feed."
+        : "TRACKING IS OFF RIGHT NOW: the tracker is not running — there are no rectangles on the user's screen and no live watching. The frame snapshot attached to this pass is still yours to judge; if this pass needs tracking on (the user asked you to look, watch, or track something), return tracking: 'on' with your reply.",
+      TRACKING_GUIDE,
+    );
+  }
+  return lines;
 }
 
 // ---- The targeting system: the tracker is a tool the agent aims ----
@@ -3036,6 +3131,7 @@ export const Actions = {
       // the agent is not watching; the response may carry a
       // tracking order switching it (see trackingOrder above).
       trackingOn: z.boolean().optional(),
+      activeTracker: trackerId.optional(),
     }),
     response: analyzeResponse,
     async handler(ctx, args): Promise<z.infer<typeof analyzeResponse>> {
@@ -3073,7 +3169,7 @@ export const Actions = {
           "Also pick focusTrackId: the trackId of the single most relevant rectangle — the one worth watching or zooming into. Use null when no rectangle is recognizable.",
           NEXT_STEP_GUIDE,
           CAMERA_CHARTER,
-          ...trackingLines(args.trackingOn),
+          ...trackingLines(args.trackingOn, args.activeTracker),
           ...targetingLines(args.targeting),
           "In this auditing mode you cannot build anything yourself — the `offer` field is your only way to act on a scenario, and the app turns an accepted offer into a build order. Return offer=null unless a scenario is clearly underway right now.",
           ...gridContextLines(args.worldObjects, args.gridState),
@@ -3085,6 +3181,7 @@ export const Actions = {
             focusTrackId: z.number().int().nullable(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
+        tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
             labels: z
               .array(
@@ -3122,6 +3219,7 @@ export const Actions = {
         // The tracking gate after this pass: the agent's order
         // to switch tracking on or off, or null for no change.
         tracking: result.tracking ?? null,
+        tracker: (result as { tracker?: z.infer<typeof trackerId> | null }).tracker ?? null,
         // The targeting system after this pass: the full updated
         // config when the agent re-bound, dropped, or activated
         // targets — bindings validated against the submitted
@@ -3224,6 +3322,7 @@ export const Actions = {
       // the agent is not watching; the response may carry a
       // tracking order switching it (see trackingOrder above).
       trackingOn: z.boolean().optional(),
+      activeTracker: trackerId.optional(),
       // The section's sound, MEASURED on the device — never
       // heard by the agent: per-second loudness (RMS 0..1, one
       // entry per second of the section) and the share of the
@@ -3332,7 +3431,7 @@ export const Actions = {
           "Also pick focusTrackId: the trackId of the single most relevant rectangle — the one worth watching or zooming into. Use null when no rectangle is recognizable.",
           NEXT_STEP_GUIDE,
           CAMERA_CHARTER,
-          ...trackingLines(args.trackingOn),
+          ...trackingLines(args.trackingOn, args.activeTracker),
           ...targetingLines(args.targeting),
           "In this auditing mode you cannot build anything yourself — the `offer` field is your only way to act on a scenario, and the app turns an accepted offer into a build order. Return offer=null unless a scenario is clearly underway right now.",
           ...gridContextLines(args.worldObjects, args.gridState),
@@ -3344,6 +3443,7 @@ export const Actions = {
             focusTrackId: z.number().int().nullable(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
+        tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
             labels: z
               .array(
@@ -3385,6 +3485,7 @@ export const Actions = {
         // The tracking gate after this pass: the agent's order
         // to switch tracking on or off, or null for no change.
         tracking: result.tracking ?? null,
+        tracker: (result as { tracker?: z.infer<typeof trackerId> | null }).tracker ?? null,
         // The targeting system after this pass: the full updated
         // config when the agent re-bound, dropped, or activated
         // targets — bindings validated against the submitted
@@ -3577,6 +3678,7 @@ export const Actions = {
         .object({
           face: gridBox.nullable(),
           hands: z.array(gridHand).max(2),
+          pose: gridPose.nullable().optional(),
         })
         .optional(),
       // Which camera is feeding the app: "user" is the selfie camera
@@ -3602,6 +3704,7 @@ export const Actions = {
       // The tracking gate's current state (see analyzeFrame);
       // the response may carry a tracking order switching it.
       trackingOn: z.boolean().optional(),
+      activeTracker: trackerId.optional(),
       // The stage's real size in CSS pixels — the agent sizes
       // everything it builds to fit inside it.
       stage: stageSize.optional(),
@@ -3638,7 +3741,7 @@ export const Actions = {
         }),
         ...gridLines,
         ...cameraStateLines(args.cameraState),
-        ...trackingLines(args.trackingOn),
+        ...trackingLines(args.trackingOn, args.activeTracker),
         ...targetingLines(args.targeting),
         ...stageLines(args.stage),
       ];
@@ -3688,6 +3791,7 @@ export const Actions = {
             camera: cameraAction.optional(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
+        tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
             avatar: avatarSpec.nullable().optional(),
             lookupQuery: z.string().max(200).optional(),
@@ -3801,6 +3905,7 @@ export const Actions = {
         // The tracking gate after this pass: the agent's order
         // to switch tracking on or off, or null for no change.
         tracking: result.tracking ?? null,
+        tracker: (result as { tracker?: z.infer<typeof trackerId> | null }).tracker ?? null,
         // The targeting system after this pass: an instructed
         // pass may have aimed the tracker (a track / lock-on /
         // stop order), and any pass re-binds active targets —
@@ -3843,6 +3948,7 @@ export const Actions = {
         .object({
           face: gridBox.nullable(),
           hands: z.array(gridHand).max(2),
+          pose: gridPose.nullable().optional(),
         })
         .optional(),
       facing: z.enum(["user", "environment"]).optional(),
@@ -3868,6 +3974,7 @@ export const Actions = {
       // a request to look or track something is worked through
       // it when the gate is off.
       trackingOn: z.boolean().optional(),
+      activeTracker: trackerId.optional(),
       // The stage's real size in CSS pixels — the agent sizes
       // everything it builds to fit inside it.
       stage: stageSize.optional(),
@@ -3949,7 +4056,7 @@ export const Actions = {
         ...gridLines,
         ...conversationLines(args.history),
         ...cameraStateLines(args.cameraState),
-        ...trackingLines(args.trackingOn),
+        ...trackingLines(args.trackingOn, args.activeTracker),
         ...targetingLines(args.targeting),
         ...stageLines(args.stage),
       ];
@@ -3991,6 +4098,7 @@ export const Actions = {
             camera: cameraAction.optional(),
             avatar: avatarSpec.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
+        tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
             lookupQuery: z.string().max(200).optional(),
             videoQuery: z.string().max(200).optional(),
@@ -4112,6 +4220,7 @@ export const Actions = {
         // The tracking gate after this pass: the agent's order
         // to switch tracking on or off, or null for no change.
         tracking: result.tracking ?? null,
+        tracker: (result as { tracker?: z.infer<typeof trackerId> | null }).tracker ?? null,
         // The targeting system after this pass: a tracking
         // request in the instruction is worked here — the full
         // updated config, its targets bound to live tracks
@@ -4165,6 +4274,7 @@ export const Actions = {
         .object({
           face: gridBox.nullable(),
           hands: z.array(gridHand).max(2),
+          pose: gridPose.nullable().optional(),
         })
         .optional(),
       facing: z.enum(["user", "environment"]).optional(),
@@ -4336,6 +4446,7 @@ export const Actions = {
         targeting: null,
         // A web answer never works the tracking gate either.
         tracking: null,
+        tracker: null,
         // A web answer never touches the dock.
         dockThumb: null,
         dockOpenId: null,

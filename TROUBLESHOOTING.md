@@ -125,12 +125,13 @@ The tracker loads WASM and models lazily from:
 
 - `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm`
 - `https://storage.googleapis.com/mediapipe-models/...` (`hand_landmarker`,
-  `face_landmarker`, `efficientdet_lite0.tflite`)
+  `face_landmarker`, `efficientdet_lite0.tflite`, `pose_landmarker_lite`)
 
 No API key needed, but a clone depends on those URLs staying up. Pin or
 vendor the exact URLs in the repo so a clone doesn't depend on CDN drift. If
 the model can't load, the app shows one honest notice and tracking continues
-with edges alone.
+with edges alone. The Body tracker shows its own honest notice when the pose
+model can't load and reports no skeleton — never a fake one.
 
 ## The overlay disappeared / a piece is dead but looks fine
 
