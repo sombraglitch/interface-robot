@@ -290,15 +290,30 @@ const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
  *  or window section the agent built to BE the answer (a
  *  visual-answer window, a weather card, an info panel)? The
  *  app's own marker for one is its listen button: every card
- *  the agent builds carries a [data-say] speaker button holding
- *  that card's own words, so the card can speak for itself.
- *  While such a card is up, the old voice-caption overlay (the
- *  big 3D-letter Jarvis line) stays off the stage — it would
- *  only draw the same words again across the card's face. The
- *  voice itself still plays; only the duplicate letters are
- *  suppressed. */
+ *  the agent builds carries a speaker button holding that
+ *  card's own words, so the card can speak for itself. While
+ *  such a card is up, the old voice-caption overlay (the big
+ *  3D-letter Jarvis line) stays off the stage — it would only
+ *  draw the same words again across the card's face. The voice
+ *  itself still plays; only the duplicate letters are
+ *  suppressed.
+ *
+ *  The listen button comes in TWO forms, and both count:
+ *  - the delegated form: a [data-say] element holding the words
+ *    outright, wired by the overlay root's click delegation;
+ *  - the step-guide form (the HOW TO MAKE A CHATBOT / MAKE AN
+ *    RC CAR cards): a button the card's own script wires —
+ *    class "say", id "sayBtn", aria-label "Listen to …" — whose
+ *    handler calls api.speak() with the CURRENT step's text, so
+ *    no data-say attribute ever appears. Missing this form was
+ *    why captions kept drawing over the step guides. */
 function slotsCarryCard(slots: OverlaySlots): boolean {
-  return slots.html.includes("data-say");
+  const html = slots.html;
+  if (html.includes("data-say")) return true;
+  if (html.includes("sayBtn")) return true;
+  if (/class\s*=\s*["'][^"']*\bsay\b/.test(html)) return true;
+  if (/aria-label\s*=\s*["']Listen to/.test(html)) return true;
+  return false;
 }
 
 // ---- The tab strip: open windows as tabs ----
@@ -9344,9 +9359,12 @@ export function App() {
       // score, a countdown's remaining seconds). A card that
       // only reads its own fixed words needs no script at all:
       // a [data-say] button in the html slot is wired by the
-      // root's click delegation below.
+      // root's click delegation below. Script speech is the
+      // CARD's own voice, so it never sets the voice caption —
+      // the words it speaks are the card's own, already written
+      // on its face (the step guides' sayBtn speaks this way).
       speak: (text: unknown) => {
-        speakVoice(String(text ?? ""));
+        speakVoice(String(text ?? ""), { noCaption: true });
       },
       stopSpeak: () => stopVoice(),
       // A script that throws reports here instead of failing
@@ -12184,7 +12202,9 @@ export function App() {
                   clearSaying,
                   Math.min(60000, 4000 + text.length * 90),
                 );
-                speakVoice(text);
+                // The card speaks its own words: audio only, no
+                // voice caption — the text is already on the card.
+                speakVoice(text, { noCaption: true });
               }}
             />
           </div>

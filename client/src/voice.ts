@@ -158,10 +158,18 @@ export function stopVoice(): void {
  * the browser may still be refusing autoplay; the greeting's text
  * is already on screen in the robot's speech bubble, so a blocked
  * first-open playback is not an error worth announcing.
+ * With `noCaption`, the words are NOT pushed to the caption
+ * listener: the speech still plays in full, but no 3D-letter
+ * caption is set for it. Used for speech that originates from a
+ * card's own listen button (the [data-say] delegation, or a slot
+ * script calling api.speak) — those words are already written on
+ * the card itself, so captioning them would only draw the same
+ * text across the card's face. The app's own reply voice leaves
+ * this off and captions exactly as before.
  */
 export function speakVoice(
   rawText: string,
-  opts?: { silent?: boolean },
+  opts?: { silent?: boolean; noCaption?: boolean },
 ): void {
   const text = rawText.trim();
   if (!text) return;
@@ -217,7 +225,9 @@ export function speakVoice(
     // The reply lands on the canvas as animated 3D letters while
     // it plays; if playback was blocked the letters still show the
     // answer until the component's safety timer clears them.
-    setCaption(text);
+    // Card-originated speech (noCaption) skips the letters: its
+    // words are already on the card that asked for them.
+    if (!opts?.noCaption) setCaption(text);
     try {
       await audio.play();
     } catch (err) {
