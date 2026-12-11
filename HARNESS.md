@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 30 actions, the same prompts and
+one codebase: the same client, the same 31 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -68,7 +68,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `chatReply` — 11 of the 30 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply` — 12 of the 31 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -165,7 +165,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 30 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 31 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -428,7 +428,7 @@ is session UI state — no DB migration, no persisted data.
 
 ## What a harness must NOT change
 
-- The 30 action names or their zod request/response schemas.
+- The 31 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

@@ -86,6 +86,77 @@ const QUICK_QUESTIONS = [
   "What is it made of?",
 ];
 
+// ---- The balance: simple, detailed, or a build ----
+// The response balance the user asked for (2026-12-11): a
+// simple message gets a simple, fast answer — no intro, no
+// chain, no second task — while a question whose honest answer
+// is necessarily long ("how do combustion engines work") gets
+// a second inquiry for the full answer, and a build keeps the
+// full show. The triage itself lives in the placement pass
+// (the server's balance guide); these two matchers are the
+// client's conservative reinforcement at both ends:
+// isSimpleChatMessage routes OBVIOUS conversation — greetings,
+// thanks, presence and speed checks — to the quickReply fast
+// lane, so it never pays for the full placement pass at all;
+// isDetailedQuestion flags explicit explanation asks as a
+// tier-two HINT for the placement pass — the tiers are a guide,
+// not fixed rules, and the agent's own judgment makes the call.
+// Both matchers err
+// toward NOT matching: anything that builds, looks, fetches,
+// points at the scene, or is merely unrecognized falls through
+// to the ordinary paths, exactly as before.
+function isSimpleChatMessage(raw: string): boolean {
+  const t = raw
+    .toLowerCase()
+    .replace(/[!.\s]+$/, "")
+    .trim();
+  if (!t || t.length > 64) return false;
+  // Never fast-lane anything that asks the agent to DO, SEE, or
+  // FETCH something, or that points at the scene — those have
+  // their own paths and the fast lane can do none of them.
+  if (
+    /\b(put|place|build|make|create|draw|open|close|turn|set|start|stop|play|find|search|look|check|show|remove|take|capture|zoom|track|watch|read|tell me about|explain)\b/.test(
+      t,
+    )
+  ) {
+    return false;
+  }
+  return (
+    /^(hi|hello|hey|yo|hiya|good (morning|afternoon|evening|night))\b/.test(t) ||
+    /^(thanks|thank you|thx)\b/.test(t) ||
+    /^(bye|goodbye|see you|good night)\b/.test(t) ||
+    /^how are you\b/.test(t) ||
+    /^how'?s it going\b/.test(t) ||
+    /^what'?s up\b/.test(t) ||
+    /^how fast\b/.test(t) ||
+    /^are you (there|working|listening|awake|ready|alive|fast|quick)\b/.test(t) ||
+    /^(can|do) you hear me\b/.test(t) ||
+    /^you (good|ok|okay)\b/.test(t) ||
+    /^who are you\b/.test(t) ||
+    /^what are you\b/.test(t) ||
+    /^what'?s your name\b/.test(t) ||
+    /^(ok|okay|cool|nice|great|awesome|got it|sounds good)$/.test(t)
+  );
+}
+
+/** True when the ask explicitly wants a real explanation — the
+ *  balance guide's tier two. The wording markers only: explain,
+ *  "how does … work", "in detail", "walk me through", "tell me
+ *  about / how", "the history of", "teach me". A plain question
+ *  with none of these is left for the placement pass's own
+ *  triage to place. */
+function isDetailedQuestion(raw: string): boolean {
+  const t = raw.toLowerCase();
+  return (
+    /\bexplain\b/.test(t) ||
+    /\bin detail\b|\bdetailed\b|\bdeep dive\b|\bwalk me through\b|\bstep by step\b/.test(t) ||
+    /\bhow (does|do|did|can|could)\b.{1,60}\bworks?\b/.test(t) ||
+    /\btell me (about|everything about|how)\b/.test(t) ||
+    /\bthe history of\b/.test(t) ||
+    /\bteach me\b/.test(t)
+  );
+}
+
 // ---- Ask timeout ----
 // The action client sends its fetch with no timeout and no abort
 // signal, so a stalled ask (a hung connection, a wedged inference
@@ -3896,7 +3967,10 @@ export function App() {
     | { kind: "scene" }
     // A feed-less chat exchange: the reply came from the agent
     // pass (placeOverlay), and a retry re-runs that pass.
-    | { kind: "agent" };
+    | { kind: "agent" }
+    // A simple conversational exchange: the reply came from
+    // the quickReply fast lane, and a retry re-runs that lane.
+    | { kind: "quick" };
   type ChatEntry = {
     id: number;
     question: string;
@@ -9039,6 +9113,11 @@ export function App() {
       instruction: string;
       entryId?: number;
       followUp?: boolean;
+      // Set when the user's own wording explicitly asks for a
+      // detailed explanation (see isDetailedQuestion): the
+      // pass opens it as the balance guide's tier two — intro
+      // first, the full answer as the second inquiry.
+      detailHint?: boolean;
       // Set when this pass is one step of a general multi-step
       // chain: which chain, which step, and the original
       // request the plan came from.
@@ -9080,6 +9159,7 @@ export function App() {
           sourceRef.current === "camera" ? facingRef.current : undefined,
         instruction: vars.instruction,
         ...(vars.followUp ? { followUp: true } : {}),
+        ...(vars.detailHint ? { detailHint: true } : {}),
         ...(vars.chainStep
           ? {
               chainStep: vars.chainStep.index,
@@ -10875,11 +10955,93 @@ export function App() {
     sceneMutation.mutate({ question: q, entryId, history });
   };
 
+  // ---- The fast lane: a simple message, a simple answer ----
+  // A simple conversational message (see isSimpleChatMessage)
+  // rides the quickReply action instead of the placement pass:
+  // one small inference call, the answer straight into the
+  // transcript and out loud — no intro performance, no chain,
+  // no second inquiry, no canvas work. That is the balance the
+  // user asked for at the simple end: the ceremony is for
+  // builds and detailed answers, and a plain "how fast can you
+  // respond" should feel instant next to them.
+  const quickMutation = useMutation({
+    mutationFn: async (vars: {
+      question: string;
+      entryId: number;
+      history: { question: string; answer: string }[];
+    }) =>
+      withAskTimeout(
+        api.quickReply({ message: vars.question, history: vars.history }),
+      ),
+    onSuccess: (data, vars) => {
+      setNarration(data.answer);
+      settleChatEntry(vars.entryId, {
+        status: "answered",
+        label: "Agent",
+        answer: data.answer,
+        error: undefined,
+      });
+      if (speakResultRef.current) {
+        speakResultRef.current = false;
+        speakVoice(data.answer);
+      }
+    },
+    onError: (e, vars) => {
+      speakResultRef.current = false;
+      const message =
+        e instanceof Error ? e.message : "Something went wrong. Try again.";
+      setAskError(message);
+      settleChatEntry(vars.entryId, { status: "failed", error: message });
+    },
+    onSettled: () => {
+      askBusyRef.current = false;
+    },
+  });
+  const quickMutateRef = useRef(quickMutation.mutate);
+  quickMutateRef.current = quickMutation.mutate;
+
+  const askQuick = (q: string, viaVoice: boolean) => {
+    if (askBusyRef.current || placeBusyRef.current) {
+      // Same no-silent-drop rule as every other ask path.
+      chatBusyRef.current = true;
+      setNotice({
+        kind: "err",
+        text: "Still working on the last one — give it a moment, then send that again.",
+      });
+      return;
+    }
+    askBusyRef.current = true;
+    speakResultRef.current = viaVoice || voiceOnRef.current;
+    const history = conversationHistory();
+    const entryId = pushChatEntry(q, "Chat", { kind: "quick" });
+    quickMutateRef.current({ question: q, entryId, history });
+  };
+
   /** Re-run a failed or timed-out ask, under its own transcript
    *  entry. A region ask whose rectangle has left the scene falls
    *  back to asking about the whole scene, and the entry says so. */
   const retryChatEntry = (entry: ChatEntry) => {
     const retry = entry.retry;
+    // A fast-lane exchange retries through the fast lane.
+    if (retry.kind === "quick") {
+      if (askBusyRef.current || placeBusyRef.current) {
+        setNotice({
+          kind: "err",
+          text: "Still working on the last one — give it a moment, then send that again.",
+        });
+        return;
+      }
+      askBusyRef.current = true;
+      speakResultRef.current = voiceOnRef.current;
+      setAskError(null);
+      settleChatEntry(entry.id, { status: "pending", error: undefined });
+      quickMutateRef.current({
+        question: entry.question,
+        entryId: entry.id,
+        history: conversationHistory(entry.id),
+      });
+      return;
+    }
     // A feed-less chat exchange retries through the agent pass,
     // under its own busy flag — not the ask path.
     if (retry.kind === "agent") {
@@ -11041,6 +11203,7 @@ export function App() {
       placeMutateRef.current({
         instruction,
         ...(entryId != null ? { entryId } : {}),
+        ...(isDetailedQuestion(instruction) ? { detailHint: true } : {}),
       });
       setNotice({
         kind: "ok",
@@ -11803,6 +11966,13 @@ export function App() {
         });
         return;
       }
+      // The balance, simple end: an obvious conversational
+      // message takes the fast lane — a quick, plain answer,
+      // no intro and no chain — instead of the full agent pass.
+      if (isSimpleChatMessage(text)) {
+        askQuick(text, viaVoice);
+        return;
+      }
       placeOverlay(text, viaVoice);
       return;
     }
@@ -12051,6 +12221,14 @@ export function App() {
     const track = resolveTrack(num);
     if (track) {
       askAbout(track, text, viaVoice);
+      return;
+    }
+    // The balance, simple end: an obvious conversational
+    // message ("how fast can you respond", "are you there") is
+    // not a question about the scene — it takes the fast lane
+    // and gets its quick, plain answer with no chain at all.
+    if (isSimpleChatMessage(text)) {
+      askQuick(text, viaVoice);
       return;
     }
     askScene(text, viaVoice);

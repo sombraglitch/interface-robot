@@ -15,7 +15,7 @@ drive this app.
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 30 actions, and provider-configurable
+> standalone Bun server serving all 31 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
@@ -144,7 +144,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 30 actions over HTTP, no keys needed.
+# Stub mode: all 31 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -155,7 +155,7 @@ On a fresh clone with no Muse access:
 - [x] Migrations replay on an empty database; all 7 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 30 actions.
+      the client + the 31 actions.
 - [x] Smoke test: 40/40 checks pass against the stub agent — dock
       save/update/list/delete round-trips, canvas memory round-trip with
       dock link, tab strip save/get round-trip, interface save/list/delete, all 11 AI actions return
@@ -212,7 +212,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 30 actions, request/response schemas.
+- [API.md](API.md) — all 31 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
