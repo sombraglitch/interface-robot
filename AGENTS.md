@@ -10,7 +10,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 30 actions, same prompts and schemas. The harness adapter is the
+same 31 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
@@ -44,7 +44,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 30 actions.
+for the contracts and `API.md` for the 31 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -120,7 +120,7 @@ layers, not this build.
 
 ## Don't break
 
-- The 30 action names and their zod request/response schemas.
+- The 31 action names and their zod request/response schemas.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that

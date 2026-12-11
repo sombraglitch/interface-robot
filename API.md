@@ -1,4 +1,4 @@
-# API — the 30 actions
+# API — the 31 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -348,6 +348,22 @@ which standalone runs in-process against the TTS API adapter.
 
 ```ts
 request = { text: string (1–1500) }
+```
+
+### `quickReply` → `quickReplyResponse` · ephemeral
+
+The fast lane for a simple conversational message in the canvas chat
+bar (a greeting, thanks, "how fast can you respond", "are you there"):
+one small, fast inference pass returns one short answer — no intro, no
+avatar performance, no chain, no second inquiry, no canvas work. The
+client routes only messages its conservative matcher recognizes as
+simple conversation here; anything that builds, looks, fetches, or
+needs real detail goes through `placeOverlay` and its balance triage
+instead. Nothing is persisted.
+
+```ts
+request = { message: string (1–500), history: conversationTurn[] (≤8, default []) }
+response = { answer: string (1–600) }
 ```
 
 ## History

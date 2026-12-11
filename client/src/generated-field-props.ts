@@ -32,6 +32,26 @@ export const FIELDS = {
       }
     }
   },
+  "quickReply": {
+    "message": {
+      "name": "message",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 500
+    },
+    "history": {
+      "question": {
+        "name": "question",
+        "minLength": 1,
+        "maxLength": 500
+      },
+      "answer": {
+        "name": "answer",
+        "minLength": 1,
+        "maxLength": 1200
+      }
+    }
+  },
   "askAboutRegion": {
     "imageBase64": {
       "name": "imageBase64",
@@ -1722,6 +1742,9 @@ export const FIELDS = {
     },
     "chainIntro": {
       "name": "chainIntro"
+    },
+    "detailHint": {
+      "name": "detailHint"
     }
   },
   "webSearch": {

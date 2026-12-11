@@ -1,4 +1,4 @@
-// Smoke test: exercises all 30 actions over HTTP against a running
+// Smoke test: exercises all 31 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
@@ -121,6 +121,7 @@ async function expectHonestError(
 
 const AI_ACTIONS = [
   "chatReply",
+  "quickReply",
   "askAboutRegion",
   "askAboutScene",
   "analyzeFrame",
