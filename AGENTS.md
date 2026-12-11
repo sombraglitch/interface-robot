@@ -87,8 +87,9 @@ opened file — photo read, video frames sampled across the clip,
 follow-ups from session history; embeds can't be analyzed and audio
 is played, not listened to (no speech-to-text anywhere in this app).
 Section analysis (2026-12-10): the Live AI loop's second mode,
-`analyzeSection` — the camera chip's menu holds the toggle and the
-length slider (10s default, 15 max); sound arrives as measured
+`analyzeSection` — the camera chip's menu holds the toggle; the length
+is set on a clock timer in the app menu beside the chat box (10s default,
+15 max); sound arrives as measured
 loudness/pitch only, never heard or transcribed. The library is reached by swiping up on the displayed orb,
 which only flips the orb into the tool — tap the tool to open the
 library, tap again to put it away; the mode is a saved state and the

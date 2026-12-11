@@ -298,8 +298,9 @@ audio file was heard.
 The loop's analysis comes in two modes, switched by a toggle in the
 camera chip's menu: single frames (`analyzeFrame`, the original) or
 sections. In sections mode the client records a stretch of the feed —
-10 seconds by default, 15 at most, 3 at minimum, set by a slider in
-the same menu — samples five stills in order across it, measures the
+10 seconds by default, 15 at most, 3 at minimum, set by a clock timer
+in the app menu beside the chat box — samples five stills in order
+across it, measures the
 section's sound on the device, and fires `analyzeSection` at the
 section's end. The action returns what HAPPENED across the section
 (what moved, entered, left, or changed) as the narration, plus the

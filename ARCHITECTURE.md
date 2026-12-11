@@ -56,7 +56,8 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   narrates, labels, and offers the next step. Two analysis modes,
   switched by a toggle in the camera chip's menu: single frames
   (`analyzeFrame`, the original) or recorded sections (`analyzeSection`)
-  — 10 seconds by default, 15 at most, slider in the same menu; the
+  — 10 seconds by default, 15 at most, clock timer in the app menu
+  beside the chat box; the
   section's sound is folded in as measured loudness and pitch-band
   shares, never heard or transcribed. Sections run on the camera and
   picked videos; a photo keeps the frame loop.

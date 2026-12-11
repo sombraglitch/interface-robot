@@ -611,9 +611,10 @@ function saveDockMode(mode: "windows" | "library"): void {
 // stretch of the feed captured over time, stills sampled across
 // it, its sound measured on the device, and the agent reads
 // what HAPPENED across the whole stretch. The toggle lives in
-// the camera chip's drop-down menu, beside a slider for the
-// section length: 10 seconds by default, 15 at most (the user's
-// call, 2026-12-10). Both settings persist on the device
+// the camera chip's drop-down menu; the timer for the section
+// length lives in the app menu beside the chat box (10 seconds
+// by default, 15 at most — the user's calls, 2026-12-10).
+// Both settings persist on the device
 // (localStorage, like the chip spots and the dock mode), so the
 // loop comes back the way the user left it.
 type AnalysisMode = "frame" | "sections";
@@ -4025,8 +4026,9 @@ export function App() {
   // section goes to the analyzeSection pass: stills sampled
   // across it plus the sound the device measured while it ran,
   // and the agent reads what HAPPENED across the stretch. The
-  // toggle and the length slider live in the camera chip's
-  // drop-down menu; both settings persist on the device (see
+  // toggle lives in the camera chip's drop-down menu and the
+  // length timer in the app menu beside the chat box; both
+  // settings persist on the device (see
   // the module-level section settings). Sections need a moving
   // feed — the camera or a picked video; a photo keeps being
   // read frame by frame. The engine itself lives beside the
@@ -8748,7 +8750,7 @@ export function App() {
   // — unless the previous section's pass is still in flight, in
   // which case this one is dropped rather than stacked (the
   // next section is already recording). Changing the length
-  // slider restarts the engine, so a section is never a mix of
+  // timer restarts the engine, so a section is never a mix of
   // two lengths.
   const sectionsEngaged =
     analysisMode === "sections" &&
@@ -10054,12 +10056,13 @@ export function App() {
       return;
     }
 
-    // Section analysis: the same toggle and slider that live
-    // in the camera chip's menu, by voice or text. Sections
+    // Section analysis: the same toggle (camera chip's menu)
+    // and timer (the app menu beside the chat box), by voice
+    // or text. Sections
     // make the live loop read the feed in recorded chunks —
     // what happens across each one, sound included — instead
     // of one frame at a time. A length order ("section length
-    // 12", "sections 12 seconds") sets the slider's value
+    // 12", "sections 12 seconds") sets the timer's value
     // (clamped to 3–15) and turns sections on with it.
     const sectionLenHit =
       /\bsection length\b[^0-9]{0,10}(\d{1,2})/.exec(t) ??
@@ -10088,7 +10091,7 @@ export function App() {
         kind: "ok",
         text: toFrame
           ? "Frame analysis — the agent reads the feed one frame at a time again."
-          : `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecsRef.current}-second sections, sound included, instead of single frames. The camera chip's menu holds the toggle and the length slider.`,
+          : `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecsRef.current}-second sections, sound included, instead of single frames. The camera chip's menu holds the toggle; the length timer is in the menu beside the chat box.`,
       });
       return;
     }
@@ -11951,9 +11954,12 @@ export function App() {
                     the section's length, stills are sampled
                     across it, its sound is measured on the
                     device, and the agent reads what HAPPENED
-                    across the whole stretch. The slider sets
-                    the length: 10 seconds by default, 15 at
-                    most. Both settings persist on the device. */}
+                    across the whole stretch. The chip stays
+                    minimal — just this toggle: the length
+                    timer (10 seconds by default, 15 at most)
+                    lives in the app menu beside the chat box,
+                    where the settings belong. Both settings
+                    persist on the device. */}
                 <div className="flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2.5">
                   <button
                     type="button"
@@ -11985,32 +11991,10 @@ export function App() {
                       ? "Sections · on"
                       : "Sections · off"}
                   </button>
-                  {analysisMode === "sections" && (
-                    <>
-                      <label
-                        htmlFor="section-length"
-                        className="flex items-center justify-between font-mono text-xs uppercase tracking-wide text-[var(--dim)]"
-                      >
-                        <span>Section length</span>
-                        <span>{sectionSecs}s</span>
-                      </label>
-                      <input
-                        id="section-length"
-                        {...FIELDS.analyzeSection.sectionSecs}
-                        type="range"
-                        value={sectionSecs}
-                        onChange={(e) =>
-                          setSectionSecs(Number(e.target.value))
-                        }
-                        aria-label="Section length in seconds — 10 by default, 15 at most"
-                        className="w-full accent-[var(--accent)]"
-                      />
-                    </>
-                  )}
                   <p className="text-[11px] leading-snug text-[var(--dim)]">
                     {analysisMode === "sections"
-                      ? "While Live AI watches, the agent reads the feed in sections — what happens across each one, sound included — instead of single frames. Works on the camera and picked videos; a photo is still read frame by frame."
-                      : "The agent reads the feed one frame at a time. Turn sections on and it reads recorded chunks of the feed instead — what happens across each chunk, sound included."}
+                      ? `Reads the feed in ${sectionSecs}-second sections, sound included — not single frames. Set the length on the timer in the menu beside the chat box.`
+                      : "Reads one frame at a time. Sections read chunks of the feed instead."}
                   </p>
                 </div>
                 {source === "camera" && (
@@ -13185,7 +13169,7 @@ export function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, and the camera chip's menu holds the same toggle and slider — 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Or close these panels from the menu — the button beside the chat box — and the screen goes back to just the canvas and the chat bar; the transcript hides the same way."}
+                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Or close these panels from the menu — the button beside the chat box — and the screen goes back to just the canvas and the chat bar; the transcript hides the same way."}
                 </p>
               </>
             ) : (
@@ -13394,6 +13378,150 @@ export function App() {
               >
                 {autoLabelOn ? "Auto label · on" : "Auto label"}
               </button>
+            </div>
+            {/* Section analysis settings — the toggle also
+                lives in the camera chip's menu, but the length
+                timer lives HERE only (the user's call,
+                2026-12-10: the chip dropdown stays minimal).
+                The timer is a clock: the set length shows
+                inside it, the ring and hand sweep that share
+                of a 15-second face, and the − / + steppers
+                beside it set the length. 10 seconds by
+                default, 15 at most; both settings persist on
+                the device. */}
+            <div className="mt-3 flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs uppercase tracking-wide text-[var(--dim)]">
+                  Sections
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={analysisMode === "sections"}
+                  aria-label={
+                    analysisMode === "sections"
+                      ? "Section analysis is on — switch back to single-frame analysis"
+                      : "Turn on section analysis — the agent reads the feed in recorded sections instead of single frames"
+                  }
+                  onClick={() => {
+                    const next =
+                      analysisMode === "sections" ? "frame" : "sections";
+                    setAnalysisMode(next);
+                    setNotice({
+                      kind: "ok",
+                      text:
+                        next === "sections"
+                          ? `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecs}-second sections, sound included, instead of single frames.`
+                          : "Frame analysis — the agent reads the feed one frame at a time again.",
+                    });
+                  }}
+                  className={
+                    analysisMode === "sections"
+                      ? "ml-auto rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-black"
+                      : "ml-auto rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold"
+                  }
+                >
+                  {analysisMode === "sections"
+                    ? "Sections · on"
+                    : "Sections · off"}
+                </button>
+              </div>
+              {analysisMode === "sections" && (
+                <div className="flex items-center justify-center gap-5 py-1">
+                  <button
+                    type="button"
+                    aria-label="Shorten the section length by one second"
+                    disabled={sectionSecs <= SECTION_MIN_SECS}
+                    onClick={() => setSectionSecs(sectionSecs - 1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] text-lg font-semibold disabled:opacity-35"
+                  >
+                    −
+                  </button>
+                  <div
+                    role="img"
+                    aria-label={`Section length timer — set to ${sectionSecs} seconds`}
+                    className="relative h-24 w-24 shrink-0"
+                  >
+                    <svg
+                      viewBox="0 0 96 96"
+                      className="h-24 w-24"
+                      aria-hidden
+                    >
+                      <circle
+                        cx="48"
+                        cy="48"
+                        r="42"
+                        fill="var(--surface)"
+                        stroke="var(--border)"
+                        strokeWidth="3"
+                      />
+                      <circle
+                        cx="48"
+                        cy="48"
+                        r="42"
+                        fill="none"
+                        stroke="var(--accent)"
+                        strokeWidth="5"
+                        strokeLinecap="round"
+                        strokeDasharray={2 * Math.PI * 42}
+                        strokeDashoffset={
+                          2 * Math.PI * 42 *
+                          (1 - sectionSecs / SECTION_MAX_SECS)
+                        }
+                        transform="rotate(-90 48 48)"
+                      />
+                      {Array.from({ length: 12 }, (_, i) => {
+                        const a = (i * Math.PI) / 6;
+                        const inner = i % 3 === 0 ? 33 : 36;
+                        return (
+                          <line
+                            key={i}
+                            x1={48 + inner * Math.sin(a)}
+                            y1={48 - inner * Math.cos(a)}
+                            x2={48 + 39 * Math.sin(a)}
+                            y2={48 - 39 * Math.cos(a)}
+                            stroke="var(--dim)"
+                            strokeWidth={i % 3 === 0 ? 2.4 : 1.4}
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
+                      <line
+                        x1="48"
+                        y1="48"
+                        x2={
+                          48 +
+                          27 * Math.sin((sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI)
+                        }
+                        y2={
+                          48 -
+                          27 * Math.cos((sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI)
+                        }
+                        stroke="var(--accent)"
+                        strokeWidth="3.4"
+                        strokeLinecap="round"
+                      />
+                      <circle cx="48" cy="48" r="3.4" fill="var(--accent)" />
+                    </svg>
+                    <span className="pointer-events-none absolute inset-x-0 bottom-[13px] text-center font-mono text-base font-bold leading-none">
+                      {sectionSecs}s
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Lengthen the section length by one second"
+                    disabled={sectionSecs >= SECTION_MAX_SECS}
+                    onClick={() => setSectionSecs(sectionSecs + 1)}
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] text-lg font-semibold disabled:opacity-35"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+              <p className="text-[11px] leading-snug text-[var(--dim)]">
+                {analysisMode === "sections"
+                  ? "Reads the feed in sections, sound included — not single frames."
+                  : "Reads one frame at a time. Sections read chunks of the feed instead."}
+              </p>
             </div>
             <p className="mt-2.5 text-xs leading-snug text-[var(--dim)]">
               Tip: the dock chip, the camera chip, and the chat
