@@ -520,8 +520,13 @@ function applySlotEdits(
 // the class is now a harmless no-op — the automatic flip
 // already covers every piece, tagged or not.
 const OV_BASE_CSS = [
-  "#ov-root button, #ov-root input, #ov-root textarea, #ov-root select, #ov-root a, #ov-root iframe, #ov-root [data-touch] { pointer-events: auto; }",
+  "#ov-root button, #ov-root input, #ov-root textarea, #ov-root select, #ov-root a, #ov-root iframe, #ov-root [data-touch], #ov-root [data-say] { pointer-events: auto; }",
   "#ov-root.ov-mirrored > * { scale: -1 1; }",
+  // Per-card audio: a card's listen button ([data-say]) wears
+  // this while its card is being read aloud — a pulse and an
+  // accent ring, so the speaking card is visible, not just
+  // audible. The root's click delegation adds/removes it.
+  "#ov-root .ir-saying { animation: overlay-pulse 0.9s ease-in-out infinite; outline: 2px solid #3dff73; outline-offset: 2px; }",
 ].join("\n");
 
 interface Crop {
@@ -4549,6 +4554,25 @@ export function App() {
   // effects fill them from the slots.
   const ovRootRef = useRef<HTMLDivElement | null>(null);
   const ovStyleRef = useRef<HTMLStyleElement | null>(null);
+  // Per-card audio: the listen button (a [data-say] element in
+  // the overlay) whose card is being read aloud right now. It
+  // wears the .ir-saying marker while its speech plays; the
+  // marker clears when the speech ends, when another card's
+  // button takes over, when the same button is tapped again to
+  // stop it, or on a safety timer (a superseded reply never
+  // fires the speech-end event, so the marker must not rely on
+  // it alone).
+  const sayingElRef = useRef<HTMLElement | null>(null);
+  const sayingTimerRef = useRef<number | null>(null);
+  const clearSaying = useCallback(() => {
+    if (sayingTimerRef.current != null) {
+      window.clearTimeout(sayingTimerRef.current);
+      sayingTimerRef.current = null;
+    }
+    sayingElRef.current?.classList.remove("ir-saying");
+    sayingElRef.current = null;
+  }, []);
+  useEffect(() => subscribeVoiceEnded(clearSaying), [clearSaying]);
   // The last error the overlay's JS slot threw, shown in the
   // deck's code panel so a broken script says so out loud.
   const [ovError, setOvError] = useState<string | null>(null);
@@ -9300,6 +9324,16 @@ export function App() {
       // i.e. only when the user asked.
       analyzeMedia: (payload: MediaAnalysisPayload) =>
         analyzeMediaForSlot(payload),
+      // Per-card audio for scripts: speak any text aloud in the
+      // app's voice — for a button that reads a LIVE value (a
+      // score, a countdown's remaining seconds). A card that
+      // only reads its own fixed words needs no script at all:
+      // a [data-say] button in the html slot is wired by the
+      // root's click delegation below.
+      speak: (text: unknown) => {
+        speakVoice(String(text ?? ""));
+      },
+      stopSpeak: () => stopVoice(),
       // A script that throws reports here instead of failing
       // silently; the deck's code panel shows the message.
       __fail: (e: unknown) => {
@@ -9332,7 +9366,11 @@ export function App() {
     }
     return () => {
       // The placeholders are about to be wiped with the root's
-      // innerHTML; their PlacedAvatar portals go with them.
+      // innerHTML; their PlacedAvatar portals go with them. A
+      // card's listen button goes with them too — drop the
+      // speaking marker rather than leave it pointing at a
+      // detached element.
+      clearSaying();
       setAvatarMounts([]);
       for (const c of cleanups) {
         try {
@@ -9348,6 +9386,7 @@ export function App() {
     buildTracksPayload,
     buildBodyPayload,
     analyzeMediaForSlot,
+    clearSaying,
   ]);
 
   useEffect(() => {
@@ -12090,6 +12129,38 @@ export function App() {
                 ) {
                   ev.stopPropagation();
                 }
+              }}
+              onClick={(ev) => {
+                // Per-card audio: a tap on a card's listen
+                // button — any [data-say] element the agent put
+                // in the card, holding that card's own words —
+                // reads the card aloud in the app's voice.
+                // Tapping the same button again stops it; the
+                // button wears the .ir-saying marker while its
+                // card speaks. Delegated here so the agent needs
+                // no script wiring for it at all.
+                const sayEl = (
+                  ev.target as HTMLElement
+                ).closest<HTMLElement>("[data-say]");
+                if (!sayEl || !ev.currentTarget.contains(sayEl)) return;
+                const text = (sayEl.getAttribute("data-say") ?? "").trim();
+                if (!text) return;
+                if (sayingElRef.current === sayEl) {
+                  stopVoice();
+                  clearSaying();
+                  return;
+                }
+                clearSaying();
+                sayingElRef.current = sayEl;
+                sayEl.classList.add("ir-saying");
+                // Safety clear: if this speech is superseded
+                // before it ends, no speech-end event fires for
+                // it, so don't let the marker outlive the words.
+                sayingTimerRef.current = window.setTimeout(
+                  clearSaying,
+                  Math.min(60000, 4000 + text.length * 90),
+                );
+                speakVoice(text);
               }}
             />
           </div>
