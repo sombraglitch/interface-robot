@@ -292,13 +292,21 @@ responses may carry `intro: { line: string (1–240), mode: "stay" |
 — the show-response opening. The harness returns it like any field;
 `mode` says how far the performance travels: "stay" performs in place,
 "drift" inches to a linger spot, "stage" takes the full trip to the
-middle. The client performs the intro first (the avatar runs its
-movement plan and says the line — spoken aloud, settling in the chat
-bubble at once) and holds the pass's build (slots, marks, dock/library
-results, the chain's next step) until the intro ends — tap to skip, the
-plan reaching its final state, or a 25s fallback. Chain steps and
-failed steps never carry one (dropped server-side); the plan is
-choreographed fresh per ask, freeform, never a fixed script.
+middle. The intro is its own task: an intro pass carries only the
+greeting, and the job rides the response's chain steps, running
+afterwards as its own pass — the client performs the intro first (the
+avatar runs its movement plan and says the line — spoken aloud,
+settling in the chat bubble at once), then fires the job's first chain
+step the moment the intro ends — tap to skip, the plan reaching its
+final state, or a 25s fallback. Chain steps and failed steps never
+carry one (dropped server-side); the plan is choreographed fresh per
+ask, freeform, never a fixed script. The loop closes with `closing`
+(`{ line, avatar }` on `placeResponse`): the pass that completes an
+intro-opened job returns it, and the robot performs it in place as the
+build lands, speaking the line — gated server-side to the final step of
+an intro-opened chain only. Spoken replies are audio only: the green
+3D-letter voice caption overlay was removed entirely (2026-12-10) —
+answers live in the chat bubble.
 
 ### Tab strip — `getCanvasTabs` / `saveCanvasTabs` (foundation layer)
 

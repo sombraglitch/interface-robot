@@ -188,17 +188,6 @@
   100% { transform: scale(1); }
 }
 
-/* Voice captions (the Jarvis line): each letter of a spoken reply
-   flips up into place in 3D; the component staggers the letters
-   with per-letter animation-delay. */
-@keyframes caption-letter-in {
-  0% { opacity: 0; transform: perspective(520px) rotateX(88deg) translateY(16px) scale(0.55); }
-  60% { opacity: 1; transform: perspective(520px) rotateX(-14deg) translateY(-3px) scale(1.06); }
-  100% { opacity: 1; transform: perspective(520px) rotateX(0deg) translateY(0) scale(1); }
-}
-.cap-letter { display: inline-block; animation: caption-letter-in 400ms cubic-bezier(0.22, 1.2, 0.36, 1) both; }
-.cap-word { display: inline-block; white-space: nowrap; }
-
 /* Intro animation (the interface robot's boot-up, once per
    session): the robot rises in, its boot dots light in sequence,
    its eyes blink once awake, and the little interface pieces it
@@ -273,7 +262,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pin-card { animation: none; }
-  .cap-letter { animation: none; }
   .ov-bob, .ov-spin, .ov-pulse, .ov-sway, .ov-blink, .ov-pop, .ov-drift, .ov-bounce, .ov-dance, .ov-wave, .ov-wobble, .ov-tremble, .ov-look { animation: none; }
   .intro-bot, .intro-piece, .intro-frame, .intro-boot-dot, .intro-eyes, .intro-dance { animation: none; }
   .avatar-in { animation: none; }
