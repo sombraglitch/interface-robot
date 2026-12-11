@@ -1,4 +1,4 @@
-// Smoke test: exercises all 26 actions over HTTP against a running
+// Smoke test: exercises all 28 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
@@ -45,6 +45,7 @@ function fixPayload(value: unknown): unknown {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (k === "imageBase64") out[k] = PNG_1X1;
+      else if (k === "dataBase64") out[k] = PNG_1X1;
       else if (k === "mimeType") out[k] = "image/png";
       else if (k === "thumbColor") out[k] = "#3dff73";
       else if (k === "slotsJson") out[k] = SLOTS_JSON;
@@ -123,6 +124,8 @@ const AI_ACTIONS = [
   "askAboutRegion",
   "askAboutScene",
   "analyzeFrame",
+  "analyzeSection",
+  "analyzeMedia",
   "identifyItem",
   "drawFrame",
   "placeOverlay",
@@ -191,8 +194,19 @@ async function main(): Promise<void> {
 
   // --- AI actions (stub or honest failure) ---
   for (const action of AI_ACTIONS) {
+    // analyzeMedia needs at least one still or the handler refuses;
+    // the schema filler leaves `frames` empty, so supply one.
+    const args =
+      action === "analyzeMedia"
+        ? {
+            kind: "image",
+            fileName: "test-photo.png",
+            frames: [{ dataBase64: PNG_1X1, mimeType: "image/png" }],
+            history: [],
+          }
+        : payloadFor(action);
     if (STUB_MODE) {
-      const res = await expectOk(action, payloadFor(action));
+      const res = await expectOk(action, args);
       if (res && action === "askAboutRegion") {
         const id = res.id;
         if (typeof id === "number") {
@@ -206,8 +220,25 @@ async function main(): Promise<void> {
         }
       }
     } else {
-      await expectHonestError(action, payloadFor(action), "LLM_API_KEY");
+      await expectHonestError(action, args, "LLM_API_KEY");
     }
+  }
+  // analyzeMedia on an audio file: no inference runs — the action
+  // returns the honest no-listen answer with the measured file facts.
+  const audioRes = await expectOk("analyzeMedia", {
+    kind: "audio",
+    fileName: "test-song.mp3",
+    frames: [],
+    history: [],
+    audioFacts: { durationSec: 187, format: "audio/mpeg" },
+  });
+  if (audioRes) {
+    const answer = String(audioRes.answer ?? "");
+    record(
+      "analyzeMedia-audio",
+      answer.includes("can't listen") && answer.includes("3:07"),
+      "audio returns honest no-listen answer with measured length",
+    );
   }
   await expectOk("listHistory", { limit: 30 });
   await expectOk("listCaptures", { limit: 60 });

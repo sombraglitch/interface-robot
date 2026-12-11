@@ -15,7 +15,7 @@ drive this app.
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 26 actions, and provider-configurable
+> standalone Bun server serving all 28 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
@@ -26,8 +26,15 @@ drive this app.
 > saved state, and windows can be dragged into the library (migration
 > 0008). The library's Video player is now Media: the demo clip is
 > gone, an Open file button shows the user's own photos/videos and
-> plays their audio. What still needs you: API keys in
-> `.env` for live agent replies (`LLM_API_KEY`), web lookups
+> plays their audio. Media analysis is in (2026-12-10): on request
+> only, the agent reads an opened photo or samples frames across an
+> opened video and answers questions about it — audio files it plays
+> but cannot listen to yet. Section analysis is in too: the Live AI
+> loop can read recorded sections of the feed (10 seconds by default,
+> 15 at most, set by a slider in the camera chip's menu) instead of
+> single frames, with the section's sound folded in as measurements
+> the device took — never a claim to hear or transcribe. What still
+> needs you: API keys in `.env` for live agent replies (`LLM_API_KEY`), web lookups
 > (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
 > AI actions fail honestly with a message naming the missing key — nothing
 > is faked. A real-browser camera test (tracking gate, target lock) still
@@ -37,7 +44,12 @@ drive this app.
 
 - **Live tracking** — camera feed fills the stage; the tracker boxes things
   (detector-first, edges as fallback). Tracking is off by default; the agent
-  switches it on when it needs to look.
+  switches it on when it needs to look. The Live AI loop has two modes,
+  switched by a toggle in the camera chip's menu: single frames (the
+  original), or sections — recorded stretches of the feed (10 seconds by
+  default, 15 at most, slider in the same menu) that the agent reads as
+  what *happened* across the stretch, with the section's sound folded in
+  as measured loudness and pitch character, never a claim to hear.
 - **Ask about anything** — tap a rectangle and ask, or ask about the whole
   scene. Vision answers, and when the frame can't hold the fact, a web
   lookup grounds the answer with sources.
@@ -59,6 +71,11 @@ drive this app.
   instruction set, shown only while that app is displayed or when you
   ask about it; the main instruction set carries just a one-line pointer
   per app, so it stays uncluttered.
+- **Media analysis** — open a file in Media and, only when asked, the agent
+  reads it: what's in a photo, what happens across a video's sampled frames,
+  with follow-up questions answered from those frames. YouTube/Vimeo links
+  can't be analyzed (no stills from an embed); audio files are played, not
+  listened to — the app reports length and format instead of pretending.
 - **Targeting** — lock onto up to three things; Terminator-style lock-on
   plates ride the tracked thing itself.
 - **Voice** — replies are spoken aloud; voice input via the browser's speech
@@ -96,7 +113,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 26 actions over HTTP, no keys needed.
+# Stub mode: all 28 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -107,7 +124,7 @@ On a fresh clone with no Muse access:
 - [x] Migrations replay on an empty database; all 6 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 26 actions.
+      the client + the 28 actions.
 - [x] Smoke test: 32/32 checks pass against the stub agent — dock
       save/update/list/delete round-trips, canvas memory round-trip with
       dock link, interface save/list/delete, all 9 AI actions return
@@ -164,7 +181,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 26 actions, request/response schemas.
+- [API.md](API.md) — all 28 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 

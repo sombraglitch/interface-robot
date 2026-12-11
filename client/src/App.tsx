@@ -95,6 +95,21 @@ function withAskTimeout<T>(work: Promise<T>): Promise<T> {
 
 type Relevance = "high" | "medium" | "low";
 
+/** What the Media library app's script hands the analyzeMedia
+ *  bridge (see the slot api): the stills it grabbed from the
+ *  file the user opened, their question when they asked one,
+ *  this file's earlier analysis exchanges, and — for audio —
+ *  the facts the client measured off the file itself. Mirrors
+ *  the analyzeMedia action's request shape. */
+interface MediaAnalysisPayload {
+  kind: "image" | "video" | "audio";
+  fileName: string;
+  frames: Array<{ dataBase64: string; mimeType: string }>;
+  question?: string;
+  history: Array<{ question: string; answer: string }>;
+  audioFacts?: { durationSec?: number; format?: string };
+}
+
 // One web source behind an answer the agent looked up: title and
 // URL copied from the real search results server-side.
 interface AskSource {
@@ -589,6 +604,98 @@ function saveDockMode(mode: "windows" | "library"): void {
     // session, it just won't persist.
   }
 }
+
+// ---- Section analysis settings ----
+// The Live AI loop reads the feed two ways: single FRAMES (the
+// original — one snapshot per pass) or recorded SECTIONS — a
+// stretch of the feed captured over time, stills sampled across
+// it, its sound measured on the device, and the agent reads
+// what HAPPENED across the whole stretch. The toggle lives in
+// the camera chip's drop-down menu, beside a slider for the
+// section length: 10 seconds by default, 15 at most (the user's
+// call, 2026-12-10). Both settings persist on the device
+// (localStorage, like the chip spots and the dock mode), so the
+// loop comes back the way the user left it.
+type AnalysisMode = "frame" | "sections";
+
+const SECTION_SETTINGS_KEY = "interface-robot.section-analysis.v1";
+const SECTION_MIN_SECS = 3;
+const SECTION_MAX_SECS = 15;
+const SECTION_DEFAULT_SECS = 10;
+
+function clampSectionSecs(n: number): number {
+  if (!Number.isFinite(n)) return SECTION_DEFAULT_SECS;
+  return Math.min(
+    SECTION_MAX_SECS,
+    Math.max(SECTION_MIN_SECS, Math.round(n)),
+  );
+}
+
+function loadSectionSettings(): { mode: AnalysisMode; secs: number } {
+  try {
+    const raw = window.localStorage.getItem(SECTION_SETTINGS_KEY);
+    if (!raw) return { mode: "frame", secs: SECTION_DEFAULT_SECS };
+    const parsed = JSON.parse(raw) as { mode?: unknown; secs?: unknown };
+    return {
+      mode: parsed.mode === "sections" ? "sections" : "frame",
+      secs:
+        typeof parsed.secs === "number"
+          ? clampSectionSecs(parsed.secs)
+          : SECTION_DEFAULT_SECS,
+    };
+  } catch {
+    return { mode: "frame", secs: SECTION_DEFAULT_SECS };
+  }
+}
+
+function saveSectionSettings(mode: AnalysisMode, secs: number): void {
+  try {
+    window.localStorage.setItem(
+      SECTION_SETTINGS_KEY,
+      JSON.stringify({ mode, secs }),
+    );
+  } catch {
+    // Storage unavailable: the settings still hold for this
+    // session, they just won't persist.
+  }
+}
+
+// The section's sound, measured on the device while the section
+// is captured: per-second loudness (RMS averages) and the share
+// of the sound's energy in the low / mid / high pitch bands.
+// Measurements only — the agent never hears the section; these
+// numbers are what it knows about the sound (see analyzeSection
+// on the server, which words them with the same honesty).
+type SectionAudioSummary = {
+  perSecond: number[];
+  lowShare: number;
+  midShare: number;
+  highShare: number;
+};
+
+// The live meter a running section samples from: an analyser
+// fed by the microphone (camera feed) or by the picked video's
+// own sound. Accumulators reset at each section boundary.
+type SectionAudioMeter = {
+  ctx: AudioContext;
+  analyser: AnalyserNode;
+  micStream: MediaStream | null;
+  perSecondSum: number[];
+  perSecondCount: number[];
+  bandSum: [number, number, number];
+};
+
+// One finished section, ready for its analysis pass: the stills
+// sampled across it, its length, its measured sound (null when
+// no sound could be measured), the one-line sound summary the
+// stage strip shows, and its running number.
+type SectionPayload = {
+  frames: Array<{ dataBase64: string; atSec: number }>;
+  secs: number;
+  audio: SectionAudioSummary | null;
+  audioLine: string | null;
+  index: number;
+};
 
 const WORD_NUMBERS: Record<string, number> = {
   one: 1,
@@ -3911,6 +4018,51 @@ export function App() {
   const [liveLabels, setLiveLabels] = useState<Record<number, LiveLabel>>({});
   const [focusId, setFocusId] = useState<number | null>(null);
   const [narration, setNarration] = useState<string | null>(null);
+  // ---- Section analysis ----
+  // The loop's second reading mode (the user's build, 2026-12-10):
+  // instead of one frame per pass, the feed is captured in
+  // SECTIONS — stretches of recorded media — and each finished
+  // section goes to the analyzeSection pass: stills sampled
+  // across it plus the sound the device measured while it ran,
+  // and the agent reads what HAPPENED across the stretch. The
+  // toggle and the length slider live in the camera chip's
+  // drop-down menu; both settings persist on the device (see
+  // the module-level section settings). Sections need a moving
+  // feed — the camera or a picked video; a photo keeps being
+  // read frame by frame. The engine itself lives beside the
+  // live loop, further down.
+  const [analysisMode, setAnalysisModeState] =
+    useState<AnalysisMode>(() => loadSectionSettings().mode);
+  const [sectionSecs, setSectionSecsState] = useState<number>(
+    () => loadSectionSettings().secs,
+  );
+  const analysisModeRef = useRef(analysisMode);
+  analysisModeRef.current = analysisMode;
+  const sectionSecsRef = useRef(sectionSecs);
+  sectionSecsRef.current = sectionSecs;
+  const setAnalysisMode = useCallback((mode: AnalysisMode) => {
+    analysisModeRef.current = mode;
+    setAnalysisModeState(mode);
+    saveSectionSettings(mode, sectionSecsRef.current);
+  }, []);
+  const setSectionSecs = useCallback((secs: number) => {
+    const clamped = clampSectionSecs(secs);
+    sectionSecsRef.current = clamped;
+    setSectionSecsState(clamped);
+    saveSectionSettings(analysisModeRef.current, clamped);
+  }, []);
+  // The section being captured right now (its number and how
+  // far in it is) and the latest finished section's readout —
+  // both feed the small status line under the narration strip.
+  const [sectionCapture, setSectionCapture] = useState<{
+    index: number;
+    elapsed: number;
+  } | null>(null);
+  const [sectionReadout, setSectionReadout] = useState<{
+    index: number;
+    audioLine: string | null;
+  } | null>(null);
+  const sectionIndexRef = useRef(0);
   // ---- The targeting system ----
   // The tracker as a tool the agent activates and aims — not an
   // always-on background process. The agent owns a JSON
@@ -7316,6 +7468,44 @@ export function App() {
     [],
   );
 
+  // Land a live watching pass's result — shared by the frame
+  // pass (analyzeFrame) and the section pass (analyzeSection),
+  // whose responses have the same shape on purpose: the
+  // narration, the offer, the tracking-gate order, the
+  // targeting maintenance, the focus, and the rectangle labels
+  // all land exactly the same way whichever mode read the feed.
+  const applyLivePassResult = useCallback(
+    (data: ApiResponse<typeof api, "analyzeFrame">) => {
+      liveFailRef.current = 0;
+      lastLiveOkRef.current = Date.now();
+      setNarration(data.narration);
+      // The next-step job: this pass may carry an offer (a
+      // scenario it spotted + the tool it calls for). Show it,
+      // or clear the card when the pass offers nothing.
+      applyOffer(data.offer);
+      // The tracking gate: this pass may have ordered tracking
+      // switched on or off. Null = no change.
+      applyTrackingOrder(data.tracking);
+      // The targeting system: this pass may have re-bound the
+      // active targets to their current tracks, dropped one, or
+      // (rarely) activated the system itself. Null = no change.
+      applyTargeting(data.targeting);
+      setFocusId(data.focusTrackId);
+      setLiveLabels((prev) => {
+        const next = { ...prev };
+        for (const l of data.labels) {
+          next[l.trackId] = {
+            label: l.label,
+            note: l.note,
+            relevance: l.relevance,
+          };
+        }
+        return next;
+      });
+    },
+    [applyOffer, applyTrackingOrder, applyTargeting],
+  );
+
   const analyzeMutation = useMutation({
     mutationFn: async () => {
       const base64 = captureFrame();
@@ -7349,32 +7539,7 @@ export function App() {
       });
     },
     onSuccess: (data) => {
-      liveFailRef.current = 0;
-      lastLiveOkRef.current = Date.now();
-      setNarration(data.narration);
-      // The next-step job: this pass may carry an offer (a
-      // scenario it spotted + the tool it calls for). Show it,
-      // or clear the card when the pass offers nothing.
-      applyOffer(data.offer);
-      // The tracking gate: this pass may have ordered tracking
-      // switched on or off. Null = no change.
-      applyTrackingOrder(data.tracking);
-      // The targeting system: this pass may have re-bound the
-      // active targets to their current tracks, dropped one, or
-      // (rarely) activated the system itself. Null = no change.
-      applyTargeting(data.targeting);
-      setFocusId(data.focusTrackId);
-      setLiveLabels((prev) => {
-        const next = { ...prev };
-        for (const l of data.labels) {
-          next[l.trackId] = {
-            label: l.label,
-            note: l.note,
-            relevance: l.relevance,
-          };
-        }
-        return next;
-      });
+      applyLivePassResult(data);
     },
     onError: () => {
       liveFailRef.current += 1;
@@ -7391,6 +7556,56 @@ export function App() {
   });
   const analyzeMutateRef = useRef(analyzeMutation.mutate);
   analyzeMutateRef.current = analyzeMutation.mutate;
+
+  // ---- Section passes: one recorded section of the feed ----
+  // The section engine (beside the live loop, below) captures
+  // each section — stills sampled across it while it runs, plus
+  // its measured sound — and hands the finished section here.
+  // The pass returns the same shape as a frame pass, so the
+  // result lands through applyLivePassResult identically; the
+  // only extra is the section readout line (its number and its
+  // one-line sound summary) under the narration strip.
+  const sectionMutation = useMutation({
+    mutationFn: async (payload: SectionPayload) =>
+      api.analyzeSection({
+        frames: payload.frames.map((f) => ({
+          dataBase64: f.dataBase64,
+          mimeType: "image/jpeg",
+          atSec: Math.min(SECTION_MAX_SECS, f.atSec),
+        })),
+        sectionSecs: payload.secs,
+        // The rectangles as they stand at the section's end —
+        // the labels and locks bind to these.
+        tracks: buildTracksPayload(),
+        targeting: buildTargetingPayload(),
+        trackingOn: trackingOnRef.current,
+        cameraState: buildCameraState(),
+        ...(payload.audio ? { audio: payload.audio } : {}),
+        facing:
+          sourceRef.current === "camera" ? facingRef.current : undefined,
+      }),
+    onSuccess: (data, payload) => {
+      applyLivePassResult(data);
+      setSectionReadout({
+        index: payload.index,
+        audioLine: payload.audioLine,
+      });
+    },
+    onError: () => {
+      liveFailRef.current += 1;
+      if (liveFailRef.current >= 2) {
+        setLiveMode(false);
+        setLiveError(
+          "Section analysis stopped — it couldn't read the feed twice in a row. Tap Live AI to try again.",
+        );
+      }
+    },
+    onSettled: () => {
+      liveBusyRef.current = false;
+    },
+  });
+  const sectionMutateRef = useRef(sectionMutation.mutate);
+  sectionMutateRef.current = sectionMutation.mutate;
 
   // ---- AI drawing passes: user-requested only (a chat/voice
   // draw order, or the Redraw now button). The live loop never
@@ -8131,6 +8346,17 @@ export function App() {
   const removeMutateRef = useRef(removeMutation.mutate);
   removeMutateRef.current = removeMutation.mutate;
 
+  // Media analysis bridge for slot scripts: the Media library
+  // app's script grabs stills from the file the user opened and
+  // sends them through here to the analyzeMedia action — slot
+  // scripts have no other way to reach the server. Defined at
+  // component level (where `api` is the actions client, not the
+  // slot api) and handed into the slot api object below.
+  const analyzeMediaForSlot = useCallback(
+    (payload: MediaAnalysisPayload) => api.analyzeMedia(payload),
+    [],
+  );
+
   // ---- Overlay slot runner ----
   // The CSS slot lives in a <style> element; the HTML slot is
   // the root's innerHTML; the JS slot runs against that real
@@ -8212,6 +8438,13 @@ export function App() {
       onCleanup: (fn: () => void) => {
         cleanups.push(fn);
       },
+      // Media analysis: the Media library app calls this with
+      // the stills it grabbed from the user's opened file (plus
+      // their question, if any) and gets the analysis back as a
+      // promise. Analysis happens only when the app calls it —
+      // i.e. only when the user asked.
+      analyzeMedia: (payload: MediaAnalysisPayload) =>
+        analyzeMediaForSlot(payload),
       // A script that throws reports here instead of failing
       // silently; the deck's code panel shows the message.
       __fail: (e: unknown) => {
@@ -8254,7 +8487,13 @@ export function App() {
         }
       }
     };
-  }, [slots.html, slots.js, buildTracksPayload, buildBodyPayload]);
+  }, [
+    slots.html,
+    slots.js,
+    buildTracksPayload,
+    buildBodyPayload,
+    analyzeMediaForSlot,
+  ]);
 
   useEffect(() => {
     // The live loop is the agent watching — and the agent only
@@ -8269,6 +8508,18 @@ export function App() {
         Date.now() - lastLiveOkRef.current > 15000
       ) {
         setNarration(null);
+      }
+      // Sections mode: while a moving feed (the camera or a
+      // picked video) is being read in sections, the section
+      // engine below drives the analysis passes — one per
+      // finished section — and this frame loop stands down so
+      // the two never stack. A photo has no sections to record,
+      // so it keeps being read frame by frame right here.
+      if (
+        analysisModeRef.current === "sections" &&
+        (sourceRef.current === "camera" || sourceRef.current === "video")
+      ) {
+        return;
       }
       // The one loop of the one mode: the audit pass watches the
       // scene — it narrates, labels the rectangles, and can offer
@@ -8288,6 +8539,303 @@ export function App() {
     const id = window.setInterval(tick, 5000);
     return () => window.clearInterval(id);
   }, [liveMode, running, source, trackingOn]);
+
+  // ---- Section audio: measured on the device, never heard ----
+  // While a section is captured, a meter reads its sound: for
+  // the camera, a microphone-only stream opened just for this
+  // (the camera stream itself is video-only; the mic stream is
+  // analysis-only — never played back, never recorded to
+  // storage, stopped the moment sections disengage); for a
+  // picked video, the video element's own sound via
+  // captureStream. An AnalyserNode turns the sound into
+  // numbers: per-second loudness (RMS) and the low / mid / high
+  // pitch-band split. That is ALL the agent ever gets about the
+  // sound — measurements, not listening: there is no
+  // transcription anywhere in this app, and the section pass
+  // is instructed to say only when sound happened and how loud
+  // it was. Any failure along the way (no mic permission, no
+  // captureStream, a suspended audio context) leaves the meter
+  // null and the section is read from its stills alone, with
+  // the readout saying no sound was measured.
+  const setupSectionAudio =
+    async (): Promise<SectionAudioMeter | null> => {
+      try {
+        const AC =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (!AC) return null;
+        const actx = new AC();
+        let node: AudioNode | null = null;
+        let micStream: MediaStream | null = null;
+        if (sourceRef.current === "camera") {
+          try {
+            micStream = await navigator.mediaDevices.getUserMedia({
+              audio: true,
+            });
+            node = actx.createMediaStreamSource(micStream);
+          } catch {
+            // No microphone for the meter: the section is read
+            // from its stills alone.
+            node = null;
+          }
+        } else {
+          const v = videoRef.current as
+            | (HTMLVideoElement & { captureStream?: () => MediaStream })
+            | null;
+          if (v?.captureStream) {
+            try {
+              const s = v.captureStream();
+              if (s.getAudioTracks().length > 0) {
+                node = actx.createMediaStreamSource(s);
+              }
+            } catch {
+              node = null;
+            }
+          }
+        }
+        if (!node) {
+          void actx.close().catch(() => undefined);
+          return null;
+        }
+        const analyser = actx.createAnalyser();
+        analyser.fftSize = 2048;
+        node.connect(analyser);
+        await actx.resume().catch(() => undefined);
+        if (actx.state !== "running") {
+          // A context that never started reads as digital
+          // silence — reporting that as "a quiet section" would
+          // be inventing a measurement. No meter instead.
+          micStream?.getTracks().forEach((t) => t.stop());
+          void actx.close().catch(() => undefined);
+          return null;
+        }
+        return {
+          ctx: actx,
+          analyser,
+          micStream,
+          perSecondSum: new Array<number>(SECTION_MAX_SECS).fill(0),
+          perSecondCount: new Array<number>(SECTION_MAX_SECS).fill(0),
+          bandSum: [0, 0, 0],
+        };
+      } catch {
+        return null;
+      }
+    };
+
+  const teardownSectionAudio = (meter: SectionAudioMeter | null): void => {
+    if (!meter) return;
+    try {
+      meter.analyser.disconnect();
+    } catch {
+      // Already disconnected — teardown continues regardless.
+    }
+    meter.micStream?.getTracks().forEach((t) => t.stop());
+    void meter.ctx.close().catch(() => undefined);
+  };
+
+  const resetSectionAudio = (meter: SectionAudioMeter): void => {
+    meter.perSecondSum.fill(0);
+    meter.perSecondCount.fill(0);
+    meter.bandSum[0] = 0;
+    meter.bandSum[1] = 0;
+    meter.bandSum[2] = 0;
+  };
+
+  const sampleSectionAudio = (
+    meter: SectionAudioMeter,
+    elapsed: number,
+  ): void => {
+    const td = new Float32Array(meter.analyser.fftSize);
+    meter.analyser.getFloatTimeDomainData(td);
+    let squares = 0;
+    for (const v of td) squares += v * v;
+    const rms = Math.sqrt(squares / td.length);
+    const sec = Math.min(
+      meter.perSecondSum.length - 1,
+      Math.max(0, Math.floor(elapsed)),
+    );
+    meter.perSecondSum[sec] = (meter.perSecondSum[sec] ?? 0) + rms;
+    meter.perSecondCount[sec] = (meter.perSecondCount[sec] ?? 0) + 1;
+    const fd = new Float32Array(meter.analyser.frequencyBinCount);
+    meter.analyser.getFloatFrequencyData(fd);
+    const nyquist = meter.ctx.sampleRate / 2;
+    let low = 0;
+    let mid = 0;
+    let high = 0;
+    for (let i = 1; i < fd.length; i++) {
+      const db = fd[i] ?? -100;
+      if (!Number.isFinite(db)) continue;
+      const hz = (i / fd.length) * nyquist;
+      const energy = Math.pow(10, db / 10);
+      if (hz < 250) low += energy;
+      else if (hz < 4000) mid += energy;
+      else high += energy;
+    }
+    meter.bandSum[0] += low;
+    meter.bandSum[1] += mid;
+    meter.bandSum[2] += high;
+  };
+
+  // A section's sound counts as measured only if the meter
+  // actually sampled EVERY second of it: the meter starts
+  // asynchronously (a microphone permission prompt can take a
+  // moment), and an unmeasured second must never be reported
+  // as a silent one.
+  const sectionAudioComplete = (
+    meter: SectionAudioMeter,
+    secs: number,
+  ): boolean => {
+    for (let i = 0; i < secs; i++) {
+      if ((meter.perSecondCount[i] ?? 0) === 0) return false;
+    }
+    return true;
+  };
+
+  const finalizeSectionAudio = (
+    meter: SectionAudioMeter,
+    secs: number,
+  ): SectionAudioSummary => {
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const perSecond: number[] = [];
+    for (let i = 0; i < secs; i++) {
+      const count = meter.perSecondCount[i] ?? 0;
+      perSecond.push(
+        count > 0 ? round2((meter.perSecondSum[i] ?? 0) / count) : 0,
+      );
+    }
+    const total = meter.bandSum[0] + meter.bandSum[1] + meter.bandSum[2];
+    return {
+      perSecond,
+      lowShare: total > 0 ? round2(meter.bandSum[0] / total) : 0,
+      midShare: total > 0 ? round2(meter.bandSum[1] / total) : 0,
+      highShare: total > 0 ? round2(meter.bandSum[2] / total) : 0,
+    };
+  };
+
+  // The one-line sound summary the stage strip shows for a
+  // finished section — the same measured facts the agent got,
+  // in the user's words, never dressed up as listening.
+  const sectionAudioLine = (audio: SectionAudioSummary | null): string => {
+    if (!audio || audio.perSecond.length === 0) {
+      return "No sound was measured for this section.";
+    }
+    const peak = Math.max(...audio.perSecond);
+    if (peak < 0.02) return "Sound: near silent the whole section.";
+    const peakSec = audio.perSecond.indexOf(peak) + 1;
+    const word =
+      peak < 0.06
+        ? "quiet"
+        : peak < 0.15
+          ? "moderate"
+          : peak < 0.3
+            ? "loud"
+            : "very loud";
+    const quietShare =
+      audio.perSecond.filter((v) => v < 0.02).length / audio.perSecond.length;
+    const mostly = quietShare >= 0.7 ? "mostly quiet · " : "";
+    return `Sound: ${mostly}loudest at ~${peakSec}s in (${word}).`;
+  };
+
+  // ---- The section engine: capture a section, analyze it, repeat ----
+  // Engaged exactly while the watching conditions hold AND the
+  // analysis mode is sections AND the feed moves (camera or
+  // picked video — a photo has no sections and keeps the frame
+  // loop). Each section: stills are sampled at fixed fractions
+  // of its length from the live feed (the same captureFrame the
+  // frame loop uses), the meter samples the sound, and at the
+  // section's end the finished section goes to analyzeSection
+  // — unless the previous section's pass is still in flight, in
+  // which case this one is dropped rather than stacked (the
+  // next section is already recording). Changing the length
+  // slider restarts the engine, so a section is never a mix of
+  // two lengths.
+  const sectionsEngaged =
+    analysisMode === "sections" &&
+    liveMode &&
+    running &&
+    trackingOn &&
+    (source === "camera" || source === "video");
+  useEffect(() => {
+    if (!sectionsEngaged) return;
+    let cancelled = false;
+    const secs = sectionSecsRef.current;
+    const STILL_FRACTIONS = [0.12, 0.34, 0.5, 0.66, 0.88];
+    let meter: SectionAudioMeter | null = null;
+    void setupSectionAudio().then((m) => {
+      if (cancelled) {
+        teardownSectionAudio(m);
+        return;
+      }
+      meter = m;
+    });
+    let index = sectionIndexRef.current;
+    let startedAt = performance.now();
+    let stills: Array<{ dataBase64: string; atSec: number }> = [];
+    let grabbed = 0;
+    let shownSec = -1;
+    setSectionCapture({ index: index + 1, elapsed: 0 });
+    const finishSection = () => {
+      index += 1;
+      sectionIndexRef.current = index;
+      const audio =
+        meter && sectionAudioComplete(meter, secs)
+          ? finalizeSectionAudio(meter, secs)
+          : null;
+      if (stills.length >= 2 && !liveBusyRef.current) {
+        liveBusyRef.current = true;
+        sectionMutateRef.current({
+          frames: stills,
+          secs,
+          audio,
+          audioLine: sectionAudioLine(audio),
+          index,
+        });
+      }
+      startedAt = performance.now();
+      stills = [];
+      grabbed = 0;
+      shownSec = -1;
+      if (meter) resetSectionAudio(meter);
+      setSectionCapture({ index: index + 1, elapsed: 0 });
+    };
+    const tick = () => {
+      if (cancelled) return;
+      const elapsed = (performance.now() - startedAt) / 1000;
+      if (meter) sampleSectionAudio(meter, elapsed);
+      while (grabbed < STILL_FRACTIONS.length) {
+        const frac = STILL_FRACTIONS[grabbed];
+        if (frac === undefined || elapsed < frac * secs) break;
+        const b64 = captureFrame();
+        if (b64) {
+          stills.push({
+            dataBase64: b64,
+            atSec: Math.round(elapsed * 10) / 10,
+          });
+        }
+        grabbed += 1;
+      }
+      if (elapsed >= secs) {
+        finishSection();
+        return;
+      }
+      const wholeSec = Math.floor(elapsed);
+      if (wholeSec !== shownSec) {
+        shownSec = wholeSec;
+        setSectionCapture({ index: index + 1, elapsed: wholeSec });
+      }
+    };
+    const id = window.setInterval(tick, 250);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      teardownSectionAudio(meter);
+      setSectionCapture(null);
+    };
+    // The audio helpers above are plain component functions over
+    // refs; the engine restarts on the engagement inputs below,
+    // which is the behavior the comments describe.
+  }, [sectionsEngaged, sectionSecs, captureFrame]);
 
   const setLive = useCallback((on: boolean) => {
     setLiveError(null);
@@ -9502,6 +10050,45 @@ export function App() {
           : source === "none"
             ? "Live AI armed — it'll start watching the moment the camera's on."
             : "Live AI audit on — I'm watching the rectangles.",
+      });
+      return;
+    }
+
+    // Section analysis: the same toggle and slider that live
+    // in the camera chip's menu, by voice or text. Sections
+    // make the live loop read the feed in recorded chunks —
+    // what happens across each one, sound included — instead
+    // of one frame at a time. A length order ("section length
+    // 12", "sections 12 seconds") sets the slider's value
+    // (clamped to 3–15) and turns sections on with it.
+    const sectionLenHit =
+      /\bsection length\b[^0-9]{0,10}(\d{1,2})/.exec(t) ??
+      /\bsections?\b[^0-9]{0,10}(\d{1,2})\s*(?:seconds?|secs?)\b/.exec(t);
+    if (sectionLenHit) {
+      const clamped = clampSectionSecs(Number(sectionLenHit[1]));
+      setSectionSecs(clamped);
+      setAnalysisMode("sections");
+      setNotice({
+        kind: "ok",
+        text: `Section analysis on — sections are ${clamped} seconds long (10 by default, 15 at most). While Live AI watches, it reads the feed one section at a time.`,
+      });
+      return;
+    }
+    if (
+      /\bsections?\s+(analysis|mode)\b/.test(t) ||
+      /\banaly[sz]e in sections\b/.test(t) ||
+      /\bsections?\s+on\b/.test(t) ||
+      /\bframe\s+(analysis|mode)\b/.test(t) ||
+      /\bsingle frames?\b/.test(t) ||
+      /\bsections?\s+off\b/.test(t)
+    ) {
+      const toFrame = /\bframe\b|\bsingle\b|\boff\b/.test(t);
+      setAnalysisMode(toFrame ? "frame" : "sections");
+      setNotice({
+        kind: "ok",
+        text: toFrame
+          ? "Frame analysis — the agent reads the feed one frame at a time again."
+          : `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecsRef.current}-second sections, sound included, instead of single frames. The camera chip's menu holds the toggle and the length slider.`,
       });
       return;
     }
@@ -11123,7 +11710,7 @@ export function App() {
 
         {/* Live AI narration strip */}
         {liveMode && source !== "none" && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col items-center gap-1.5 p-2">
             <div className="flex max-w-md items-center gap-2 rounded-full bg-[rgba(6,10,7,0.85)] px-3 py-1.5">
               <span
                 aria-hidden
@@ -11134,6 +11721,33 @@ export function App() {
                 {narration ?? "Watching the feed…"}
               </p>
             </div>
+            {/* Section status: while sections are being
+                captured, the section being recorded and how far
+                into it the capture is; under it, the latest
+                finished section's measured-sound line. */}
+            {analysisMode === "sections" &&
+              (source === "camera" || source === "video") &&
+              sectionCapture && (
+                <div className="flex max-w-md items-center gap-2 rounded-full bg-[rgba(6,10,7,0.75)] px-3 py-1">
+                  <span
+                    aria-hidden
+                    className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pin)]"
+                    style={{
+                      animation: "track-pulse 1.2s ease-in-out infinite",
+                    }}
+                  />
+                  <p className="text-center text-[11px] leading-snug text-[var(--dim)]">
+                    {`Section ${sectionCapture.index} · capturing ${sectionCapture.elapsed}s of ${sectionSecs}s`}
+                  </p>
+                </div>
+              )}
+            {analysisMode === "sections" && sectionReadout && (
+              <div className="flex max-w-md items-center gap-2 rounded-full bg-[rgba(6,10,7,0.75)] px-3 py-1">
+                <p className="text-center text-[11px] leading-snug text-[var(--dim)]">
+                  {`Section ${sectionReadout.index} read${sectionReadout.audioLine ? ` · ${sectionReadout.audioLine}` : ""}`}
+                </p>
+              </div>
+            )}
           </div>
         )}
 
@@ -11329,6 +11943,76 @@ export function App() {
                     ? "Camera on — tap to turn off"
                     : "Camera off — tap to turn on"}
                 </button>
+                {/* Analysis mode: single frames or recorded
+                    sections — the toggle the user asked for,
+                    in this menu. Sections switch the Live AI
+                    loop from one frame per pass to one recorded
+                    SECTION per pass: the feed is captured for
+                    the section's length, stills are sampled
+                    across it, its sound is measured on the
+                    device, and the agent reads what HAPPENED
+                    across the whole stretch. The slider sets
+                    the length: 10 seconds by default, 15 at
+                    most. Both settings persist on the device. */}
+                <div className="flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2.5">
+                  <button
+                    type="button"
+                    aria-pressed={analysisMode === "sections"}
+                    aria-label={
+                      analysisMode === "sections"
+                        ? "Section analysis is on — switch back to single-frame analysis"
+                        : "Turn on section analysis — the agent reads the feed in recorded sections instead of single frames"
+                    }
+                    onClick={() => {
+                      const next =
+                        analysisMode === "sections" ? "frame" : "sections";
+                      setAnalysisMode(next);
+                      setNotice({
+                        kind: "ok",
+                        text:
+                          next === "sections"
+                            ? `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecs}-second sections, sound included, instead of single frames.`
+                            : "Frame analysis — the agent reads the feed one frame at a time again.",
+                      });
+                    }}
+                    className={
+                      analysisMode === "sections"
+                        ? "rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-semibold text-black"
+                        : "rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-semibold"
+                    }
+                  >
+                    {analysisMode === "sections"
+                      ? "Sections · on"
+                      : "Sections · off"}
+                  </button>
+                  {analysisMode === "sections" && (
+                    <>
+                      <label
+                        htmlFor="section-length"
+                        className="flex items-center justify-between font-mono text-xs uppercase tracking-wide text-[var(--dim)]"
+                      >
+                        <span>Section length</span>
+                        <span>{sectionSecs}s</span>
+                      </label>
+                      <input
+                        id="section-length"
+                        {...FIELDS.analyzeSection.sectionSecs}
+                        type="range"
+                        value={sectionSecs}
+                        onChange={(e) =>
+                          setSectionSecs(Number(e.target.value))
+                        }
+                        aria-label="Section length in seconds — 10 by default, 15 at most"
+                        className="w-full accent-[var(--accent)]"
+                      />
+                    </>
+                  )}
+                  <p className="text-[11px] leading-snug text-[var(--dim)]">
+                    {analysisMode === "sections"
+                      ? "While Live AI watches, the agent reads the feed in sections — what happens across each one, sound included — instead of single frames. Works on the camera and picked videos; a photo is still read frame by frame."
+                      : "The agent reads the feed one frame at a time. Turn sections on and it reads recorded chunks of the feed instead — what happens across each chunk, sound included."}
+                  </p>
+                </div>
                 {source === "camera" && (
                   <button
                     type="button"
@@ -12501,7 +13185,7 @@ export function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Or close these panels from the menu — the button beside the chat box — and the screen goes back to just the canvas and the chat bar; the transcript hides the same way."}
+                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, and the camera chip's menu holds the same toggle and slider — 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Or close these panels from the menu — the button beside the chat box — and the screen goes back to just the canvas and the chat bar; the transcript hides the same way."}
                 </p>
               </>
             ) : (
