@@ -203,13 +203,6 @@ const chatReplyResponse = z.object({
   reply: z.string().min(1).max(1500),
 });
 
-// The fast lane's reply (see the quickReply action): one short
-// plain-text answer to a simple conversational message — sized
-// for a chat bubble and for being spoken aloud whole.
-const quickReplyResponse = z.object({
-  answer: z.string().min(1).max(600),
-});
-
 const drawShape = z.enum([
   "rect",
   "ellipse",
@@ -849,6 +842,24 @@ const closingSpec = z.object({
   // its machine: one or two states (a bounce, a wave, a proud
   // present), ending in a state with no outgoing transitions.
   avatar: avatarSpec,
+});
+
+// The fast lane's reply (see the quickReply action): a simple
+// conversational message answered in ONE pass — the answer
+// itself, at whatever length the agent judges the moment
+// honestly needs, plus the SAME intro a show response opens
+// with (introSpec above): the app performs the intro as the
+// reply lands — the avatar moves and says the intro line, the
+// short form of the answer — and that performance is the
+// WHOLE response: no second inquiry follows it, no job, no
+// closing. (Changed 2026-12-11 at the user's word: a fast-lane
+// reply that arrived as audio alone, the avatar never moving,
+// felt like a regression next to the show responses — so the
+// simple response gets the same intro, and that's the whole
+// thing.)
+const quickReplyResponse = z.object({
+  answer: z.string().min(1).max(2000),
+  intro: introSpec,
 });
 
 const analyzeResponse = z.object({
@@ -1826,7 +1837,7 @@ const SLOT_GUIDE =
   "YOU CAN SEE YOUR OWN WORK: the image attached to each pass is a COMPOSITE snapshot — the camera frame with everything on screen composited on top of it exactly as it renders: the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. So judge your pieces by how they LOOK in the snapshot, not just by the code you wrote: if a piece renders too small, sits in the wrong place, overlaps something important, or its text is cut off or unreadable, patch it this pass. What already looks right, leave alone. " +
   "The overlay is real code you author in THREE SLOTS — html, css, and js — and every pass you return ONE EDIT PER SLOT: mode 'keep' (leave the slot exactly as it is), 'replace' (the slot becomes your `code`, whole), or 'patch' (find the exact snippet in `find` — copied character-for-character from the slot's current content shown above — and swap it for `code`). Patch for small adjustments: rewording a line, moving one piece, changing one color. Replace when the overlay is being rebuilt or the slot is still short. Keep is the default: most passes should keep most slots. " +
   "THE APP PARSE-CHECKS YOUR JS BEFORE IT SHIPS — KNOW THIS BEFORE YOU EVER SAY 'FIXED': after your pass, the app applies your js edit and parses the result exactly as the browser will. A script with a syntax error runs NOTHING at all — not one handler binds, every button on the piece is dead, and no try/catch inside the script can save it, because the script never starts (the classic cause is ONE missing closing brace in a long game script). When your js doesn't parse, the app restores missing closing braces it can prove and throws the edit away when it can't — the previous working script stays on screen, untouched. So a fix only counts when the code you return is complete and balanced: count the closing brace of every function you open, above all in a 'replace', and when you repair a game, work from the slot's current full text instead of stacking patches on code you have not re-read. " +
-  "THE DOM: the html slot is the innerHTML of a root element, #ov-root, that covers the whole visible feed; the css slot is a <style> element styling it; the js slot is a script that runs against that real DOM. In the js slot you get two arguments: `root` (the #ov-root element — query it, change it, listen on it) and `api`: api.tracks() returns the tracked rectangles right now as [{id, num, label, x, y, w, h}] in the 0-1000 frame grid (num is the rectangle's on-screen number — 1, 2, 3… in the order they appear — the number the user sees on it and uses in commands like 'rectangle two'; id is the internal identity to match a rectangle across ticks; label is what the on-device object detector recognized the thing as, like 'car', or null when it doesn't know the thing), api.body() returns {face, hands} in the same grid (face is {x, y, w, h} or null; each hand is {x, y, w, h, fingertips: [{x, y} five times, thumb to pinky], pinching}), api.every(ms, fn) and api.after(ms, fn) are interval/timeout timers that clean themselves up when the script re-runs, and api.onCleanup(fn) registers any other teardown. api.speak(text) speaks text aloud in the app's voice — the same voice as your voice slot — and api.stopSpeak() stops it: wire them when a control should read a LIVE value aloud (a score, a countdown's remaining seconds). The script re-runs whenever the html or js slot changes; a css-only edit never restarts it. " +
+  "THE DOM: the html slot is the innerHTML of a root element, #ov-root, that covers the whole visible feed; the css slot is a <style> element styling it; the js slot is a script that runs against that real DOM. In the js slot you get two arguments: `root` (the #ov-root element — query it, change it, listen on it) and `api`: api.tracks() returns the tracked rectangles right now as [{id, num, label, x, y, w, h}] in the 0-1000 frame grid (num is the rectangle's on-screen number — 1, 2, 3… in the order they appear — the number the user sees on it and uses in commands like 'rectangle two'; id is the internal identity to match a rectangle across ticks; label is what the on-device object detector recognized the thing as, like 'car', or null when it doesn't know the thing), api.body() returns {face, hands} in the same grid (face is {x, y, w, h} or null; each hand is {x, y, w, h, fingertips: [{x, y} five times, thumb to pinky], pinching}), api.every(ms, fn) and api.after(ms, fn) are interval/timeout timers that clean themselves up when the script re-runs, and api.onCleanup(fn) registers any other teardown. api.speak(text) speaks text aloud in the app's voice — the same voice as your voice slot — and api.stopSpeak() stops it: wire them when a control should read a LIVE value aloud (a score, a countdown's remaining seconds). The script re-runs whenever the html or js slot changes; a css-only edit never restarts it. The window lives in a tab on the tab strip, and BACKGROUND TABS KEEP RUNNING: switching to another tab hides this window but does not stop its script — its DOM, closure state, and timers (api.every / api.after) keep going, so a countdown you build keeps counting while the user works in another tab and can beep or api.speak when it finishes, even from the background. Only closing the tab stops it. Always address pieces through `root` (root.querySelector(...)), never document.getElementById / document.querySelector('#ov-root') — with several tabs mounted at once, only the displayed window is #ov-root. " +
   "POSITIONING: the app positions #ov-root itself — absolutely, inset 0, covering the whole feed — and your css slot must NEVER set position, inset (top/right/bottom/left), width, or height on #ov-root: a #ov-root rule outranks the app's own classes, and position:relative on the root collapses the overlay to zero height so everything on it turns invisible even though the code saved fine (a full Pac-Man game vanished exactly this way). On #ov-root itself only cosmetic styles are allowed (font, background, overflow) — position the PIECES inside it. Position pieces absolutely inside the root with CSS percentages — left/top/width/height in % of the root (the 0-1000 grid divided by 10: a track at x=200 is left:20%). Static CSS placement is right for corner cards and captions. To stick a piece to something that MOVES — a tracked rectangle, the face, a hand, one fingertip — give the piece an id in the html and drive it from the js slot: read api.tracks() or api.body() in an api.every(60, ...) tick and set the element's style.left/top/width/height in %. On the face box, the eyes sit around y 30-45% of the box, the mouth around 65-80%, and above the box (negative %) is where hats and crowns go. In selfie mode the root is mirrored so frame coordinates land where you aimed them, and the app automatically un-flips every top-level piece in place, so text, cards, and videos always read correctly there — no special class needed; just keep each piece a direct child of the root rather than nesting pieces inside one wrapper, so each one flips in its own spot. Prefix every CSS selector with #ov-root so styles never leak into the app. CSS keyframes are yours to define in the css slot; the page also has ready helper classes ov-bob, ov-spin, ov-pulse, ov-sway, ov-blink, ov-drift, ov-bounce, ov-tilt, ov-shape3d. " +
   "PUTTING YOURSELF ON THE CANVAS: you can also appear on the canvas as a piece, without taking the stage — the intro robot (the interface robot from the app's boot-up intro, your true self) is yours to place. Put an EMPTY element with the attribute `data-intro-bot` in the html slot, positioned and sized like any other piece (give it a width in % or px; its height follows its width), e.g. <div data-intro-bot style=\"position:absolute;left:6%;bottom:8%;width:22%\"></div> — and the app renders the real intro robot inside it, awake and bobbing gently. The attribute's value is its coloration — data-intro-bot=\"amber\" (any of green, amber, cyan, magenta, red, white; an empty value is your home green). It is an ordinary piece in every other way: give it an id and the js slot can stick it to the face, a hand, or a tracked rectangle and move it around like anything else, and it can sit in a corner reacting while other pieces do the work. Use it for presence — hanging around, pointing at things, celebrating next to a finished build — when a full-screen takeover would be too much. " +
   "A PLACED AVATAR CAN RUN A STATE MACHINE TOO: give the placeholder a `data-avatar-machine` attribute holding a machine as JSON — the same shape as a takeover's machine ({ \"start\": …, \"states\": [{ \"name\": …, \"face\": …, \"motion\": …, \"line\": … }], \"transitions\": [{ \"from\": …, \"to\": …, \"on\": …, \"seconds\": …, \"mood\": … }] }) — and the placed avatar runs it right there on the canvas: each state's face and motion, the state's bubble line above it while it sits in that state, the current state's name captioned under it, and tap / timer / mood / speech-end / pinch / tap-burst ('tapFrenzy') transitions, exactly like a takeover avatar (the 'drag' and 'shake' triggers belong to the avatars the user can grab — the idle robot and takeovers — and never fire on a placed piece). The machine rides IN the html as an attribute value, so write it as valid JSON with every double quote escaped as &quot;. A machine's 'mood' transitions match against the piece's own mood: set it with `data-avatar-mood` beside the machine (any face name; default happy). ANY avatar form can stand on the canvas this way, not just the robot: an empty element with data-avatar=\"orb\" (or robot, blob, star, ghost, heart, intro), data-avatar-color naming its coloration, data-avatar-mood its at-rest face, and the same optional data-avatar-machine — e.g. <div data-avatar=\"star\" data-avatar-color=\"amber\" data-avatar-mood=\"happy\" style=\"position:absolute;right:6%;top:10%;width:18%\"></div>. A placed avatar with NO machine just stands where you put it wearing its mood, bobbing gently, and a tap its machine does not claim leaves it in place — it is a piece, not a takeover, so there is no view to go back to and removing it is an ordinary slot edit. Same discipline as takeover machines: keep it small (two to five states), and never make speechEnd or pinch the only way forward out of a state. While the app is working on an ask, a placed avatar visibly thinks too — the 'thinking' face and a '…' bubble (its own machine's state named 'thinking' when it defines one, the built-in thinking look otherwise) — until the reply lands. " +
@@ -2414,9 +2425,17 @@ const AVATAR_GUIDE =
 // ---- The balance: simple, detailed, or a build ----
 // The response shape the user asked for (2026-12-11): NOT every
 // ask earns the show chain. A simple message ("how fast can you
-// respond") gets a simple, fast answer — no intro, no chain, no
-// second task; the ceremony would cost more than the answer is
-// worth. A question whose honest answer is necessarily long
+// respond") gets a simple, fast answer — no chain, no second
+// task; the ceremony would cost more than the answer is worth.
+// (The fast lane's own refinement, same day: its answer still
+// arrives IN PERSON — the quickReply pass returns the same
+// intro a show opens with and the avatar performs it with the
+// short answer — because audio alone, the avatar never moving,
+// felt like a regression. The intro is the whole fast-lane
+// response: no second inquiry, no closing after it. This
+// pass's own tier one below is unchanged: a simple ask that
+// reaches THIS pass is answered in-pass, in the narration.)
+// A question whose honest answer is necessarily long
 // ("how do combustion engines work") gets the opposite split: a
 // short intro first, then the full detailed answer as a SECOND
 // inquiry of its own, closed by the avatar like a build. Only a
@@ -2456,6 +2475,25 @@ const SHOW_GUIDE =
   "THE MOVEMENT PLAN IS FREEFORM — THAT IS THE POINT: the plan is the avatar's `machine` (see the avatar guide above for the shape: named states with a face and a motion each, chained by transitions). Invent the choreography FRESH for this ask, out of what was asked and how it feels — never run the same sequence twice out of habit, and never treat the examples here as a script to copy. Keep it SHORT: two to four states, chained by TIMER transitions of a second or three each, ending in a state with NO outgoing transitions — arriving at that final state is the plan being done, and the app steps the avatar aside a beat later, so end somewhere that reads as 'ta-da' or 'all yours'. Set dodge to false — an intro never plays hard to get; it is a hello, not a game. " +
   "HOW IT COULD GO — possibilities to riff on, not routines: glide in waving, then hold a proud, still pose like you're presenting what's coming; pop in mid-spin, wobble dizzy for a beat, shake it off and stand ready; look left, look right (the 'look' motion), then light up excited and bounce as the ask 'lands'; a sleepy sway that snaps awake for a late-night ask; a tiny dance for a fun one, a calm nod-and-bob for a plain one. The form and colors are yours to fit too — wear the intro robot (your true self) for a personal hello, the star for a win, the robot for a build, the blob for something goofy. Vary the entry, the moves, and the final pose from show to show: if your last intro opened with a wave, this one opens some other way. " +
   "WHEN TO OPEN WITH A SHOW: by default — whenever the reply builds something the user will look at and none of the exceptions applies, the reply opens with an intro; skipping it needs a reason, not the other way round. A DETAILED question (the balance guide's tier two) also opens with an intro — its job is the full answer, delivered by the second inquiry and closed the same way. THE EXCEPTIONS — WHEN NOT TO: a SIMPLE ask (the balance guide's tier one — a plain question a sentence or two honestly answers: no build, no detail owed, no show, no chain — just the answer, in this pass); anything urgent, serious, or sad (the work, immediately, no performance); a pass that only prepares (a camera order — the follow-up pass that does the real work carries the intro instead); a chain step (only the pass that OPENS an ask intros — later steps just report); a removal or a fix-it pass (quiet competence beats choreography); and never alongside an `avatar` takeover — return `intro` OR `avatar`, never both: the intro is the everyday opening bow, the takeover stays the rare in-person moment. One show per ask, and keep the whole plan under about ten seconds — the user is waiting for the work, and the work is the point; the intro is the bow before it, not the show itself.";
+
+// ---- The fast lane's intro: the same bow, nothing after it ----
+// A simple conversational message rides the quickReply fast
+// lane (one pass, no canvas work). It used to land as audio
+// alone — the bubble filled, the voice spoke, and the avatar
+// never moved — which read as a regression next to the show
+// responses (the user's word, 2026-12-11). So the fast lane
+// now returns the SAME intro a show response opens with, and
+// the intro is the whole delivery: no second inquiry follows
+// it, no job, no closing. This guide hands the quickReply pass
+// the intro's choreography rules (distilled from SHOW_GUIDE's
+// beat one) with the one difference that matters here: the
+// line is not a greeting before work — it is the answer
+// itself, arriving in person.
+const QUICK_INTRO_GUIDE =
+  "THE INTRO — THE SAME ONE A SHOW RESPONSE OPENS WITH, AND THE WHOLE RESPONSE: return the `intro` field — a line plus an avatar carrying a MOVEMENT PLAN, with a `mode` — built exactly the way a build's intro is built (the avatar guide above covers the machine's shape: its faces, motions, and transitions). The app performs it the moment your reply lands: the avatar runs the plan you choreographed and says the line — the line is spoken aloud, and it shows in the avatar's bubble while it performs. The difference from a build is what follows: NOTHING. There is no second inquiry, no job pass, no closing after it — this one pass is the entire interaction. So this intro is not an opening bow before work arrives; it IS the answer, arriving in person. " +
+  "THE LINE IS THE SHORT ANSWER ITSELF: the answer in one or two short sentences, complete on its own — never a promise ('one sec, putting it up!' would be a lie here: nothing is being put up) and never a teaser for a longer reply that never comes. The full answer text rides in the `answer` field, at whatever length you judge the moment honestly needs; when the answer is short — the usual case in this lane — the line and the answer are simply the same words. " +
+  "HOW FAR IT TRAVELS — THE `mode` FIELD, THE SAME WEIGHTS AS ANY INTRO: 'stay' — the robot performs right where it sits, at its own size, from its own spot — is the DEFAULT, the ordinary way a simple answer arrives; 'drift' — it inches a little way toward the middle, grows only a touch, and lingers while it performs — is for when a little movement genuinely adds something; 'stage' — the full trip to the middle of the screen at full size — is RARE, a big moment only, never automatic. In stay and drift modes wear the intro robot form — it is the robot itself, performing from its perch; on the stage any form fits the moment. Travel is SLOW in every mode, so choreograph for lingering: fewer, longer-held states read better than a rush of little ones. " +
+  "THE MOVEMENT PLAN IS FREEFORM — THAT IS THE POINT: invent the choreography fresh for this message, out of what was said and how it feels — never the same sequence twice out of habit. Keep it SHORT: two to four states, chained by TIMER transitions of a second or three each, ending in a state with NO outgoing transitions — arriving at that final state is the plan being done, and the avatar steps aside a beat later. Set dodge to false — this is a hello, not a game. A wave for a greeting, a calm nod-and-bob for a plain answer, a tiny spin of delight for good news, a sleepy sway for a late-night check-in — possibilities to riff on, not routines to copy.";
 
 type WebResult = {
   title: string;
@@ -2879,7 +2917,7 @@ export const Actions = {
 
   quickReply: defineAction({
     description:
-      "The fast lane for a SIMPLE conversational message in the canvas chat bar (a greeting, thanks, 'how fast can you respond', 'are you there'): one small, fast inference pass returns one short answer — no intro, no avatar performance, no chain, no second inquiry, no canvas work. The client routes only messages its conservative matcher recognizes as simple conversation here; anything that builds, looks, fetches, or needs real detail goes through the placement pass and its balance triage instead. Nothing is persisted; the exchange lives in the client's session transcript, whose recent turns ride along as history.",
+      "The fast lane for a SIMPLE conversational message in the canvas chat bar (a greeting, thanks, 'how fast can you respond', 'are you there'): ONE inference pass returns the answer — at whatever length the agent judges it honestly needs — plus the same intro performance a show response opens with (a short line, an avatar with a movement plan, a travel mode), which the app performs as the reply lands: the avatar moves and says the short answer. The intro is the whole delivery — no second inquiry, no chain, no job, no closing, no canvas work. The client routes only messages its conservative matcher recognizes as simple conversation here; anything that builds, looks, fetches, or needs real detail goes through the placement pass and its balance triage instead. Nothing is persisted; the exchange lives in the client's session transcript, whose recent turns ride along as history.",
     request: z.object({
       message: z.string().trim().min(1).max(500),
       // This session's earlier exchanges (oldest first), so a
@@ -2891,15 +2929,17 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof quickReplyResponse>> {
       const reply = await ctx.inference.complete(
         [
-          "You are the agent inside a live camera app (Interface Robot), answering ONE simple conversational message from the user — a greeting, a thank-you, a quick check-in like 'how fast can you respond' or 'are you there'. This is the fast lane: the user is owed a fast, plain answer, not a performance.",
-          "Answer in ONE or TWO short sentences, warm and direct, plain language, no filler, no 'as an AI'. The answer is complete in itself: do not announce a follow-up, do not promise to build anything, do not start a longer explanation. If the message is a speed check, answer it straight and briefly — the fast reply is itself the demonstration. If it is small talk, match it lightly and stop.",
-          "You cannot see the camera or change the canvas from this lane, and this message did not ask you to — if it turns out to carry a real request anyway, answer the conversational part in one line and invite them to ask for the thing itself ('Ask me to put it up and I will.'), without pretending you did it.",
+          "You are the agent inside a live camera app (Interface Robot), answering ONE simple conversational message from the user — a greeting, a thank-you, a quick check-in like 'how fast can you respond' or 'are you there'. This is the fast lane: one pass, answered completely, and answered IN PERSON — your reply carries the intro performance described below, so the user sees you move and hears the short answer, never a voice out of an empty screen.",
+          "Write the answer in the `answer` field: warm and direct, plain language, no filler, no 'as an AI' — and AS LONG AS THE MOMENT HONESTLY NEEDS, no longer and no shorter: the length is your call, not a shape to fit. A speed check is answered straight and briefly — the fast reply is itself the demonstration. Small talk is matched lightly and stops. A question whose honest answer takes a few sentences takes them, right here. Do not announce a follow-up, do not promise to build anything, and do not pad a one-line answer into a speech.",
+          AVATAR_GUIDE,
+          QUICK_INTRO_GUIDE,
+          "You cannot see the camera or change the canvas from this lane, and this message did not ask you to — if it turns out to carry a real request anyway, answer the conversational part and invite them to ask for the thing itself ('Ask me to put it up and I will.'), without pretending you did it.",
           ...conversationLines(args.history),
           `The user says: "${args.message}"`,
         ].join("\n"),
         {
           schema: quickReplyResponse,
-          timeout_secs: 30,
+          timeout_secs: 60,
         },
       );
       return reply;

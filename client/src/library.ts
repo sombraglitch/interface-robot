@@ -51,7 +51,9 @@ export interface LibraryAction {
 }
 
 // Shared shell styling every app repeats in its own CSS slot
-// (only one app is on screen at a time, so the shared class
+// (apps stay mounted and running in background tabs, but a
+// background tab's stylesheet is disabled and its #ov-root
+// selectors are scoped to its own root, so the shared class
 // names never collide in practice): a centered card over the
 // stage, sized to fit it, scrollable if it must be.
 const LIB_CSS = [

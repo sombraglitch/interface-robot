@@ -63,13 +63,13 @@ Open windows live as tabs in a strip under the stage (`getCanvasTabs` /
 Tabs accumulate — opening another window never closes one — and a tab
 closes only on purpose (its ×, putting its window away in the dock,
 erasing it, or clearing the screen); closing the active tab hands the
-canvas to the most recently used remaining tab. Honest foundation
-limit: one window is displayed at a time and a background tab's code
-isn't running — switching back re-runs its script from its saved slots.
-A window that keeps state in its code (Notes saving as you type, a
-deadline stored as a timestamp) picks up where it left off; a purely
-in-script countdown (the library Timer's closure `endAt`) restarts.
-The draggable edge, shrunk overlay tabs, and background running are
+canvas to the most recently used remaining tab. Background tabs keep
+running (added 2026-12-11): every open tab stays mounted, so a window
+keeps its DOM, script state, and timers through a switch — a purely
+in-script countdown (the library Timer's closure `endAt`) keeps
+counting in the background instead of restarting, and closing a tab
+is the only thing that stops its code.
+The draggable edge and shrunk overlay tabs are
 next layers, not this build. Wiping the canvas memory forgets the tabs
 too.
 

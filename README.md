@@ -38,9 +38,10 @@ drive this app.
 > is in (2026-12-10): open windows live as tabs under the stage — tap
 > to switch, × to close just that one, + for a fresh blank tab — and
 > the strip persists server-side, so the open windows come back when
-> the app reopens. One window is displayed at a time and a background
-> tab's code isn't running yet; switching back re-runs it from its
-> saved slots. What still
+> the app reopens. One window is displayed at a time, and every open tab
+> stays mounted and running in the background (2026-12-11) — a
+> countdown started in one tab keeps counting while you work in
+> another. What still
 > needs you: API keys in `.env` for live agent replies (`LLM_API_KEY`), web lookups
 > (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
 > AI actions fail honestly with a message naming the missing key — nothing
@@ -86,8 +87,9 @@ time, never a fixed script.
   tab you're on hands the canvas to the window you used most recently.
   "new tab" / "close tab" / "next tab" work by voice or text too. The
   strip is saved server-side, so open tabs come back when the app
-  reopens — one window displayed at a time, and a background tab's code
-  isn't running yet (switching back re-runs it from its saved code).
+  reopens — one window displayed at a time, and every open tab stays
+  mounted and running in the background (switching back finds its
+  window exactly as left, mid-countdown included).
 - **Tool library** — the dock's second list: five built-in general-purpose
   apps (Calculator, Notes, Timer, Weather, Media) as overlay
   windows. Swipe up on the displayed orb and it flips into the tool

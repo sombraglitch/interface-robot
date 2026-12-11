@@ -354,8 +354,12 @@ request = { text: string (1–1500) }
 
 The fast lane for a simple conversational message in the canvas chat
 bar (a greeting, thanks, "how fast can you respond", "are you there"):
-one small, fast inference pass returns one short answer — no intro, no
-avatar performance, no chain, no second inquiry, no canvas work. The
+ONE inference pass returns the answer — at whatever length the agent
+judges it honestly needs — plus the same intro performance a show
+response opens with (a short line, an avatar with a movement plan, a
+travel mode), which the app performs as the reply lands: the avatar
+moves and says the short answer. The intro is the whole delivery — no
+second inquiry, no chain, no job, no closing, no canvas work. The
 client routes only messages its conservative matcher recognizes as
 simple conversation here; anything that builds, looks, fetches, or
 needs real detail goes through `placeOverlay` and its balance triage
@@ -363,7 +367,7 @@ instead. Nothing is persisted.
 
 ```ts
 request = { message: string (1–500), history: conversationTurn[] (≤8, default []) }
-response = { answer: string (1–600) }
+response = { answer: string (1–2000), intro: introSpec }
 ```
 
 ## History

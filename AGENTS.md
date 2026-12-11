@@ -112,11 +112,11 @@ purpose (its ×, putting its window away in the dock, erasing it, or
 clearing the screen); closing the active tab hands the canvas to the
 most recently used remaining tab. "new tab" / "close tab" / "next tab"
 work by voice or text. The strip persists server-side, so open tabs
-come back when the app reopens. Foundation scope, deliberately: one
-window is displayed at a time and a background tab's code isn't
-running — switching back re-runs it from its saved slots. The
-draggable edge, shrunk overlay tabs, and background running are next
-layers, not this build.
+come back when the app reopens. Background tabs keep running (added
+2026-12-11): every open tab stays mounted — its DOM, script closure,
+and timers never torn down on a switch — so switching tabs changes
+only which window is displayed. The draggable edge and shrunk overlay
+tabs are next layers, not this build.
 
 ## Don't break
 

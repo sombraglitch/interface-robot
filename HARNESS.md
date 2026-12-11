@@ -318,11 +318,13 @@ dock, erasing it, or clearing the screen), and closing the active tab
 hands the canvas to the most recently used remaining tab. "new tab" /
 "close tab" / "next tab" work by voice or text. The strip persists
 server-side (`canvas_tabs` table, migration 0009, max 12 tabs), so open
-tabs come back when the app reopens. Honest foundation limit: one window
-is displayed at a time and a background tab's code isn't running —
-switching back re-runs it from its saved slots. The draggable edge,
-shrunk overlay tabs, and background running are next layers, not this
-build.
+tabs come back when the app reopens. Every open tab stays mounted and
+running in the background (added 2026-12-11) — switching tabs changes
+only which window is displayed, never rebuilds a window or restarts
+its script, so a countdown started in one tab keeps counting while
+the user works in another; closing a tab is the only thing that stops
+its code. The draggable edge and shrunk overlay tabs are next layers,
+not this build.
 
 ### Media analysis — `analyzeMedia` (on request only)
 
