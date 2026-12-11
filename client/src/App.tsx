@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
@@ -88,11 +89,17 @@ const QUICK_QUESTIONS = [
 
 // ---- The balance: simple, detailed, or a build ----
 // The response balance the user asked for (2026-12-11): a
-// simple message gets a simple, fast answer — no intro, no
-// chain, no second task — while a question whose honest answer
+// simple message gets a simple, fast answer — no chain, no
+// second task — while a question whose honest answer
 // is necessarily long ("how do combustion engines work") gets
 // a second inquiry for the full answer, and a build keeps the
-// full show. The triage itself lives in the placement pass
+// full show. (The fast lane's own refinement, same day: the
+// simple answer still arrives in person — the quickReply pass
+// returns the same intro a show opens with and the avatar
+// performs it with the short answer, because audio alone felt
+// like a regression; the intro is the whole fast-lane
+// response, with no second inquiry and no closing after it.)
+// The triage itself lives in the placement pass
 // (the server's balance guide); these two matchers are the
 // client's conservative reinforcement at both ends:
 // isSimpleChatMessage routes OBVIOUS conversation — greetings,
@@ -370,14 +377,14 @@ const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 // recently used remaining tab. The strip (tabs + which one is
 // active) persists server-side (getCanvasTabs /
 // saveCanvasTabs), so the open windows come back when the app
-// reopens. Foundation scope, deliberately: one window is
-// DISPLAYED at a time and a background tab's code is not
-// running — switching back re-runs its script from its slots,
-// so a window that keeps its state in its code (a note saved
-// as it is typed, a deadline stored as a timestamp) picks up
-// where it left off, while a purely in-script countdown
-// restarts. Background running and shrunk overlay tabs are
-// later layers on top of this strip.
+// reopens. One window is DISPLAYED at a time, but every open
+// tab stays MOUNTED and RUNNING (see TabOverlay): a background
+// tab's DOM, script closure, and timers are never torn down on
+// a switch, so a countdown started in one tab keeps counting
+// while the user works in another — and beeps on time even
+// from the background. A tab's code stops only when the tab
+// closes. Shrunk overlay tabs are a later layer on top of
+// this strip.
 interface CanvasTab {
   id: string;
   name: string;
@@ -598,6 +605,27 @@ const OV_BASE_CSS = [
   // audible. The root's click delegation adds/removes it.
   "#ov-root .ir-saying { animation: overlay-pulse 0.9s ease-in-out infinite; outline: 2px solid #3dff73; outline-offset: 2px; }",
 ].join("\n");
+
+// Every open tab mounts its own overlay root at once (background
+// tabs keep running — see TabOverlay), so the one shared
+// `#ov-root` name the agent and the library write their CSS
+// against is scoped per tab before it lands in that tab's
+// <style>: each root carries data-ov-root="<tab id>", and the
+// rewrite points the slot's #ov-root selectors at its own root
+// only. The root element itself still carries id="ov-root"
+// while its tab is the displayed one, so anything addressing
+// the visible window by that id keeps working. A background
+// tab's stylesheet is additionally DISABLED while it is in the
+// background, so even unscoped selectors in its CSS slot can
+// never restyle the window on screen; its script and DOM run
+// on regardless, and the sheet re-enables the moment its tab
+// comes forward.
+function scopeOvCss(css: string, tabId: string): string {
+  return css.replace(
+    /#ov-root(?![\w-])/g,
+    `[data-ov-root="${tabId}"]`,
+  );
+}
 
 interface Crop {
   base64: string;
@@ -3724,6 +3752,329 @@ function introBotHTML(hex: string): string {
   );
 }
 
+// ---- One open tab's overlay, mounted and running ----
+// Every open tab renders one of these for as long as the tab
+// exists — the displayed tab and the background tabs alike.
+// Only the active tab's wrapper is visible (and carries the
+// pinch transform, the ov-root id, and an enabled stylesheet);
+// a background tab's wrapper is visibility:hidden and inert,
+// so it cannot be seen, tapped, or tabbed into, but its DOM
+// keeps its layout, its script closure keeps its state, and
+// its timers keep firing: a countdown started in one tab
+// keeps counting — and finishes, beep and all — while the
+// user works in another. Switching tabs therefore never
+// rebuilds a window or re-runs its script; the window the
+// user comes back to is the very DOM they left, mid-count,
+// mid-note, mid-game. The script re-runs only when its own
+// tab's html/js slots change (an agent pass or code edit on
+// the active tab), and its timers/listeners are cleaned up
+// only then or when the tab closes. The CSS slot lives in the
+// tab's own <style>, scoped to its root (scopeOvCss) and
+// disabled while the tab is in the background, so a
+// background window's styles can never leak onto the window
+// on screen; a CSS-only edit still never rebuilds the DOM or
+// restarts the script.
+function TabOverlay({
+  tabId,
+  slots,
+  active,
+  mirrored,
+  windowIsIcon,
+  pinching,
+  thinking,
+  registerRoot,
+  registerView,
+  buildTracks,
+  buildBody,
+  analyzeMedia,
+  onError,
+  onRunCleanup,
+  onSayClick,
+}: {
+  tabId: string;
+  slots: OverlaySlots;
+  active: boolean;
+  mirrored: boolean;
+  /** The active window pinched down to its dock icon: the
+   *  window leaves the stage, its icon card stands for it. */
+  windowIsIcon: boolean;
+  pinching: boolean;
+  thinking: boolean;
+  registerRoot: (tabId: string, el: HTMLDivElement | null) => void;
+  registerView: (el: HTMLDivElement | null) => void;
+  buildTracks: () => Array<{
+    id: number;
+    num: number;
+    label: string | null;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  }>;
+  buildBody: () => unknown;
+  analyzeMedia: (payload: MediaAnalysisPayload) => Promise<unknown>;
+  onError: (tabId: string, message: string | null) => void;
+  onRunCleanup: (root: HTMLDivElement) => void;
+  onSayClick: (ev: ReactMouseEvent<HTMLDivElement>) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const styleRef = useRef<HTMLStyleElement | null>(null);
+  const viewRef = useRef<HTMLDivElement | null>(null);
+  // Avatars placed on this tab's canvas as pieces: the runner
+  // finds each avatar placeholder in the HTML slot and records
+  // it here; the render below portals a PlacedAvatar into each
+  // placeholder, so the piece runs the state-machine runtime
+  // live, inside the overlay — in the background too, unseen.
+  const [avatarMounts, setAvatarMounts] = useState<
+    Array<{ key: number; el: HTMLElement; spec: AvatarSpec }>
+  >([]);
+
+  useEffect(() => {
+    registerRoot(tabId, rootRef.current);
+    return () => registerRoot(tabId, null);
+  }, [tabId, registerRoot]);
+
+  // The displayed tab's wrapper is THE pinch-view wrapper: the
+  // gesture code writes its transform there. Registering on
+  // activation hands the current pinch view to the incoming
+  // window exactly as the single overlay used to inherit it.
+  useEffect(() => {
+    if (active) registerView(viewRef.current);
+  }, [active, registerView]);
+
+  // Leaving a tab drops any focus inside it (a half-typed note
+  // keeps its text; the keyboard does not stay up over the
+  // window that took the stage).
+  useEffect(() => {
+    if (active) return;
+    const ae = document.activeElement;
+    if (ae instanceof HTMLElement && rootRef.current?.contains(ae)) {
+      ae.blur();
+    }
+  }, [active]);
+
+  // The CSS slot, scoped to this tab's root and enabled only
+  // while the tab is displayed. Toggling `active` flips the
+  // sheet without rewriting it, so coming forward never
+  // restarts the window — only its styles switch back on.
+  useEffect(() => {
+    const styleEl = styleRef.current;
+    if (!styleEl) return;
+    const text = scopeOvCss(`${OV_BASE_CSS}\n${slots.css}`, tabId);
+    if (styleEl.textContent !== text) styleEl.textContent = text;
+    if (styleEl.sheet) styleEl.sheet.disabled = !active;
+  }, [slots.css, active, tabId]);
+
+  // The HTML + JS slots: the markup is the root's innerHTML,
+  // the script runs against that real DOM. Keyed on this tab's
+  // own html/js only — a tab switch changes neither, so the
+  // script (and every timer it set) rides straight through.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    root.innerHTML = slots.html;
+    // Avatar placeholders: an element the agent marked as an
+    // avatar becomes one, live, as a canvas piece. Two marks:
+    // `data-avatar` (any form, with data-avatar-color /
+    // data-avatar-mood / data-avatar-machine companions) and
+    // the older `data-intro-bot`. A placeholder carrying a
+    // programmed machine — and every `data-avatar` placeholder
+    // — is mounted as a React PlacedAvatar (recorded here, the
+    // portals render below), so it runs the state-machine
+    // runtime exactly like a takeover avatar. A data-intro-bot
+    // placeholder WITHOUT a machine keeps the original static
+    // hydration: introBotHTML fills it with the robot itself,
+    // awake and bobbing (see introBotHTML). Either way it
+    // happens here, before the JS slot runs, so the script can
+    // find and move the piece like any other, and so the
+    // composite snapshot the agent sees shows the avatar, not
+    // an empty box.
+    const mounts: Array<{ key: number; el: HTMLElement; spec: AvatarSpec }> =
+      [];
+    root
+      .querySelectorAll<HTMLElement>("[data-avatar], [data-intro-bot]")
+      .forEach((el) => {
+        const spec = placedAvatarSpec(el);
+        if (spec && (el.hasAttribute("data-avatar") || spec.machine)) {
+          mounts.push({ key: mounts.length + 1, el, spec });
+          return;
+        }
+        if (el.hasAttribute("data-intro-bot")) {
+          const name = el.getAttribute("data-intro-bot") as DrawColorName | null;
+          const hex = (name && DRAW_COLORS[name]) || DRAW_COLORS.green;
+          el.innerHTML = introBotHTML(hex);
+        }
+      });
+    setAvatarMounts(mounts);
+    const cleanups: Array<() => void> = [];
+    const api = {
+      root,
+      // Live scene data, in the same 0-1000 frame grid the
+      // agent's passes use (divide by 10 for CSS percentages).
+      // `label` is normalized to null here (the pass payload
+      // omits it when the detector doesn't know the thing), so
+      // scripts can rely on the key always being present.
+      tracks: () => buildTracks(),
+      body: () => buildBody(),
+      every: (ms: number, fn: () => void) => {
+        const id = window.setInterval(fn, ms);
+        cleanups.push(() => window.clearInterval(id));
+        return id;
+      },
+      after: (ms: number, fn: () => void) => {
+        const id = window.setTimeout(fn, ms);
+        cleanups.push(() => window.clearTimeout(id));
+        return id;
+      },
+      onCleanup: (fn: () => void) => {
+        cleanups.push(fn);
+      },
+      // Media analysis: the Media library app calls this with
+      // the stills it grabbed from the user's opened file (plus
+      // their question, if any) and gets the analysis back as a
+      // promise. Analysis happens only when the app calls it —
+      // i.e. only when the user asked.
+      analyzeMedia: (payload: MediaAnalysisPayload) =>
+        analyzeMedia(payload),
+      // Per-card audio for scripts: speak any text aloud in the
+      // app's voice — for a button that reads a LIVE value (a
+      // score, a countdown's remaining seconds). A card that
+      // only reads its own fixed words needs no script at all:
+      // a [data-say] button in the html slot is wired by the
+      // root's click delegation. (The step guides' sayBtn
+      // speaks this way.) A background tab speaking is the
+      // point of background running: a timer that finishes
+      // behind another window can say so.
+      speak: (text: unknown) => {
+        speakVoice(String(text ?? ""));
+      },
+      stopSpeak: () => stopVoice(),
+      // A script that throws reports here instead of failing
+      // silently; the deck's code panel shows the message for
+      // whichever tab is displayed.
+      __fail: (e: unknown) => {
+        onError(tabId, e instanceof Error ? e.message : String(e));
+      },
+    };
+    // The script runs as a classic script element in page
+    // scope, wrapped in an IIFE that hands it `root` and
+    // `api` (staged on a per-tab window slot, so two tabs'
+    // scripts can never be handed each other's root) and
+    // catches its errors.
+    const stageKey = `__ov_${tabId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+    const stage = window as unknown as Record<
+      string,
+      { root: HTMLDivElement; api: typeof api; started: boolean }
+    >;
+    stage[stageKey] = { root, api, started: false };
+    onError(tabId, null);
+    const scriptEl = document.createElement("script");
+    scriptEl.textContent = `(function (root, api) { window.${stageKey}.started = true; try {\n${slots.js}\n} catch (e) { api.__fail(e); } })(window.${stageKey}.root, window.${stageKey}.api);`;
+    document.body.appendChild(scriptEl);
+    scriptEl.remove();
+    // A script with a syntax error never executes at all — not
+    // even the wrapper's first line — so `started` staying false
+    // means the whole slot was dead on arrival: no handlers
+    // bound, every button on the piece inert, and the try/catch
+    // powerless (it can only catch errors in code that runs).
+    // Say so in the code panel instead of leaving dead controls
+    // with no explanation.
+    if (!stage[stageKey]?.started && slots.js.trim()) {
+      onError(
+        tabId,
+        "the script never ran — it has a syntax error (a missing or extra bracket is the usual cause), so none of its buttons respond. Ask me to fix the script and I'll repair it.",
+      );
+    }
+    return () => {
+      // The placeholders are about to be wiped with the root's
+      // innerHTML (or the tab is closing); their PlacedAvatar
+      // portals go with them. The parent drops the speaking
+      // marker if it was riding an element in this root.
+      onRunCleanup(root);
+      setAvatarMounts([]);
+      for (const c of cleanups) {
+        try {
+          c();
+        } catch {
+          // A cleanup that throws must not stop the others.
+        }
+      }
+    };
+  }, [
+    slots.html,
+    slots.js,
+    tabId,
+    buildTracks,
+    buildBody,
+    analyzeMedia,
+    onError,
+    onRunCleanup,
+  ]);
+
+  return (
+    <>
+      <div
+        ref={viewRef}
+        className="absolute inset-0 z-[15]"
+        inert={!active}
+        style={{
+          transformOrigin: "0 0",
+          willChange: active ? "transform" : undefined,
+          pointerEvents: "none",
+          // Background tabs and the pinched-to-icon active
+          // window are visibility:hidden — nothing paints and
+          // nothing is hit-testable, but layout, DOM state,
+          // and every timer keep running underneath.
+          visibility:
+            !active || windowIsIcon ? "hidden" : undefined,
+        }}
+      >
+        <style ref={styleRef} />
+        <div
+          ref={rootRef}
+          id={active ? "ov-root" : undefined}
+          data-ov-root={tabId}
+          className={`absolute inset-0 overflow-hidden${mirrored ? " ov-mirrored" : ""}`}
+          style={{
+            pointerEvents: "none",
+            transform: mirrored ? "scaleX(-1)" : undefined,
+          }}
+          onPointerDown={(ev) => {
+            // Taps on real controls inside the overlay (a
+            // notepad, a poke button) belong to the overlay,
+            // not to the stage's tap-to-select.
+            if (
+              (ev.target as HTMLElement).closest(
+                "button, input, textarea, select, a, [data-touch]",
+              )
+            ) {
+              ev.stopPropagation();
+            }
+          }}
+          onClick={onSayClick}
+        />
+      </div>
+      {/* Placed avatars: a PlacedAvatar portal per avatar
+          placeholder the runner found in this tab's HTML slot,
+          rendered INTO the placeholder element itself — so the
+          piece lives in the overlay DOM (the JS slot can move
+          it, the snapshot composites it) while React runs its
+          state machine, background tabs included. */}
+      {avatarMounts.map((m) =>
+        createPortal(
+          <PlacedAvatar
+            spec={m.spec}
+            pinching={pinching}
+            thinking={thinking}
+          />,
+          m.el,
+          m.key,
+        ),
+      )}
+    </>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
 
@@ -5008,10 +5359,30 @@ export function App() {
   // reads it after runCommand and keeps the typed text in the box
   // instead of clearing it, so the message is never silently lost.
   const chatBusyRef = useRef(false);
-  // The overlay's DOM root and its <style> element; the runner
-  // effects fill them from the slots.
+  // Every open tab mounts its own overlay root (TabOverlay);
+  // this registry maps tab id → root so the systems that act
+  // on the DISPLAYED window (the library control surfaces, the
+  // composite snapshot) can reach the active tab's root
+  // through ovRootRef, kept pointing at it by the effect in
+  // the tab section below.
   const ovRootRef = useRef<HTMLDivElement | null>(null);
-  const ovStyleRef = useRef<HTMLStyleElement | null>(null);
+  const ovRootsRef = useRef(new Map<string, HTMLDivElement>());
+  const registerOvRoot = useCallback(
+    (tabId: string, el: HTMLDivElement | null) => {
+      if (el) ovRootsRef.current.set(tabId, el);
+      else ovRootsRef.current.delete(tabId);
+    },
+    [],
+  );
+  // The displayed tab's wrapper is the pinch-view wrapper;
+  // registering it hands it the current pinch transform.
+  const registerOvView = useCallback(
+    (el: HTMLDivElement | null) => {
+      ovViewRef.current = el;
+      applyView();
+    },
+    [applyView],
+  );
   // Per-card audio: the listen button (a [data-say] element in
   // the overlay) whose card is being read aloud right now. It
   // wears the .ir-saying marker while its speech plays; the
@@ -5031,20 +5402,68 @@ export function App() {
     sayingElRef.current = null;
   }, []);
   useEffect(() => subscribeVoiceEnded(clearSaying), [clearSaying]);
-  // The last error the overlay's JS slot threw, shown in the
-  // deck's code panel so a broken script says so out loud.
-  const [ovError, setOvError] = useState<string | null>(null);
-  // Avatars placed on the canvas as pieces: the slot runner
-  // finds each avatar placeholder in the HTML slot (a
-  // `data-avatar` element, or a `data-intro-bot` carrying a
-  // `data-avatar-machine`) and records it here; the render
-  // below portals a PlacedAvatar into each placeholder, so the
-  // piece runs the state-machine runtime live, inside the
-  // overlay, while the slot's own text keeps just the empty
-  // placeholder. Rebuilt by the runner on every HTML/JS run.
-  const [avatarMounts, setAvatarMounts] = useState<
-    Array<{ key: number; el: HTMLElement; spec: AvatarSpec }>
-  >([]);
+  // The last error each tab's JS slot threw, by tab id; the
+  // deck's code panel shows the displayed tab's, so a broken
+  // script says so out loud — and a background tab's snag is
+  // waiting in the panel when the user switches to it.
+  const [ovErrors, setOvErrors] = useState<
+    Record<string, string | null>
+  >({});
+  const reportOvError = useCallback(
+    (tabId: string, message: string | null) => {
+      setOvErrors((prev) =>
+        prev[tabId] === message ? prev : { ...prev, [tabId]: message },
+      );
+    },
+    [],
+  );
+  // A tab's script run is being torn down (its slots changed,
+  // or the tab closed): if the speaking marker was riding an
+  // element in that root, drop it rather than leave it
+  // pointing at a detached element.
+  const onOvRunCleanup = useCallback(
+    (root: HTMLDivElement) => {
+      if (sayingElRef.current && root.contains(sayingElRef.current)) {
+        clearSaying();
+      }
+    },
+    [clearSaying],
+  );
+  // Per-card audio: a tap on a card's listen button — any
+  // [data-say] element the agent put in the card, holding that
+  // card's own words — reads the card aloud in the app's
+  // voice. Tapping the same button again stops it; the button
+  // wears the .ir-saying marker while its card speaks.
+  // Delegated on each tab's root so the agent needs no script
+  // wiring for it at all.
+  const onOvSayClick = useCallback(
+    (ev: ReactMouseEvent<HTMLDivElement>) => {
+      const sayEl = (ev.target as HTMLElement).closest<HTMLElement>(
+        "[data-say]",
+      );
+      if (!sayEl || !ev.currentTarget.contains(sayEl)) return;
+      const text = (sayEl.getAttribute("data-say") ?? "").trim();
+      if (!text) return;
+      if (sayingElRef.current === sayEl) {
+        stopVoice();
+        clearSaying();
+        return;
+      }
+      clearSaying();
+      sayingElRef.current = sayEl;
+      sayEl.classList.add("ir-saying");
+      // Safety clear: if this speech is superseded before it
+      // ends, no speech-end event fires for it, so don't let
+      // the marker outlive the words.
+      sayingTimerRef.current = window.setTimeout(
+        clearSaying,
+        Math.min(60000, 4000 + text.length * 90),
+      );
+      // The card speaks its own words aloud.
+      speakVoice(text);
+    },
+    [clearSaying],
+  );
 
   // ---- Canvas memory: the agent remembers what it built ----
   // The overlay slots and a build log (one entry per thing the
@@ -6496,13 +6915,17 @@ export function App() {
   // The state and operations behind the strip under the stage
   // (see CanvasTab above for the model). The live `slots` state
   // IS the active tab's window — every existing system (agent
-  // passes, the slot runners, the dock link, the canvas memory)
-  // keeps working on it untouched — and each inactive tab holds
-  // its own snapshot, kept current by the sync effect below
-  // while its tab is active. Switching tabs is a swap: the new
-  // active tab's snapshot goes into the live slots (and its
-  // dock link becomes THE dock link), and the canvas memory
-  // persist carries it from there.
+  // passes, the dock link, the canvas memory) keeps working on
+  // it untouched — and each inactive tab holds its own
+  // snapshot, kept current by the sync effect below while its
+  // tab is active. Every tab's window stays mounted and
+  // running in its own TabOverlay (background tabs hidden and
+  // inert, never torn down), so switching is only a change of
+  // which window is displayed: the new active tab's snapshot
+  // goes into the live slots (identical to what its overlay
+  // already holds, so its script does not re-run), its dock
+  // link becomes THE dock link, and the canvas memory persist
+  // carries it from there.
   const [tabs, setTabs] = useState<CanvasTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const tabsRef = useRef<CanvasTab[]>(tabs);
@@ -6515,6 +6938,17 @@ export function App() {
   const tabMruRef = useRef<string[]>([]);
   const tabsRestoredRef = useRef(false);
   const tabSeqRef = useRef(0);
+
+  // ovRootRef always names the DISPLAYED window's root (the
+  // library control surfaces and the composite snapshot act
+  // on that one); background roots stay reachable only
+  // through their own scripts. With no tab tracking the
+  // canvas yet, the untracked window renders under the
+  // "__canvas" id and is the displayed one.
+  useEffect(() => {
+    ovRootRef.current =
+      ovRootsRef.current.get(activeTabId ?? "__canvas") ?? null;
+  }, [activeTabId, tabs]);
 
   const canvasTabsQuery = useQuery({
     queryKey: ["canvasTabs"],
@@ -6597,7 +7031,7 @@ export function App() {
       activateTab(tab);
       setNotice({
         kind: "ok",
-        text: `Switched to “${tab.name}” — the other tabs stay open in the strip.`,
+        text: `Switched to “${tab.name}” — the other tabs stay open and keep running in the background.`,
       });
     },
     [activateTab],
@@ -7093,7 +7527,7 @@ export function App() {
     // don't depend on which camera or photo is showing. Clearing
     // it here is what made a camera restart wipe the saved laser
     // build while its build-log entry survived.
-    setOvError(null);
+    setOvErrors({});
     lastDrawBoxRef.current.clear();
     lastBodyBoxRef.current.clear();
     bodyTrackerRef.current.reset();
@@ -9814,160 +10248,24 @@ export function App() {
     (payload: MediaAnalysisPayload) => api.analyzeMedia(payload),
     [],
   );
+  // The tracks bridge for slot scripts: `label` normalized to
+  // null (the pass payload omits it when the detector doesn't
+  // know the thing), so scripts can rely on the key always
+  // being present. Stable identity — it rides in every tab's
+  // runner-effect deps, and a fresh closure per render would
+  // re-run every open tab's script.
+  const buildTracksForSlot = useCallback(
+    () =>
+      buildTracksPayload().map((t) => ({ ...t, label: t.label ?? null })),
+    [buildTracksPayload],
+  );
 
-  // ---- Overlay slot runner ----
-  // The CSS slot lives in a <style> element; the HTML slot is
-  // the root's innerHTML; the JS slot runs against that real
-  // DOM. Two effects, so a CSS-only edit never rebuilds the
-  // DOM or restarts the script (what the user typed into a
-  // tool survives it), while an HTML or JS edit rebuilds and
-  // re-runs — cleaning up the previous script's timers and
-  // listeners first.
-  useEffect(() => {
-    const styleEl = ovStyleRef.current;
-    if (!styleEl) return;
-    styleEl.textContent = `${OV_BASE_CSS}\n${slots.css}`;
-    // Any slot change re-writes the style: the <style> element
-    // remounts together with the overlay root (which mounts when
-    // the slots gain code), and a fresh element starts empty.
-  }, [slots.css, slots.html, slots.js]);
-
-  useEffect(() => {
-    // The root is mounted whenever the slots hold code — the
-    // canvas is live across the whole app, so the script runs
-    // wherever the pieces are. No root, nothing to run.
-    const root = ovRootRef.current;
-    if (!root) return;
-    root.innerHTML = slots.html;
-    // Avatar placeholders: an element the agent marked as an
-    // avatar becomes one, live, as a canvas piece. Two marks:
-    // `data-avatar` (any form, with data-avatar-color /
-    // data-avatar-mood / data-avatar-machine companions) and
-    // the older `data-intro-bot`. A placeholder carrying a
-    // programmed machine — and every `data-avatar` placeholder
-    // — is mounted as a React PlacedAvatar (recorded here, the
-    // portals render below), so it runs the state-machine
-    // runtime exactly like a takeover avatar. A data-intro-bot
-    // placeholder WITHOUT a machine keeps the original static
-    // hydration: introBotHTML fills it with the robot itself,
-    // awake and bobbing (see introBotHTML). Either way it
-    // happens here, before the JS slot runs, so the script can
-    // find and move the piece like any other, and so the
-    // composite snapshot the agent sees shows the avatar, not
-    // an empty box.
-    const mounts: Array<{ key: number; el: HTMLElement; spec: AvatarSpec }> =
-      [];
-    root
-      .querySelectorAll<HTMLElement>("[data-avatar], [data-intro-bot]")
-      .forEach((el) => {
-        const spec = placedAvatarSpec(el);
-        if (spec && (el.hasAttribute("data-avatar") || spec.machine)) {
-          mounts.push({ key: mounts.length + 1, el, spec });
-          return;
-        }
-        if (el.hasAttribute("data-intro-bot")) {
-          const name = el.getAttribute("data-intro-bot") as DrawColorName | null;
-          const hex = (name && DRAW_COLORS[name]) || DRAW_COLORS.green;
-          el.innerHTML = introBotHTML(hex);
-        }
-      });
-    setAvatarMounts(mounts);
-    const cleanups: Array<() => void> = [];
-    const api = {
-      root,
-      // Live scene data, in the same 0-1000 frame grid the
-      // agent's passes use (divide by 10 for CSS percentages).
-      // `label` is normalized to null here (the pass payload
-      // omits it when the detector doesn't know the thing), so
-      // scripts can rely on the key always being present.
-      tracks: () =>
-        buildTracksPayload().map((t) => ({ ...t, label: t.label ?? null })),
-      body: () => buildBodyPayload(),
-      every: (ms: number, fn: () => void) => {
-        const id = window.setInterval(fn, ms);
-        cleanups.push(() => window.clearInterval(id));
-        return id;
-      },
-      after: (ms: number, fn: () => void) => {
-        const id = window.setTimeout(fn, ms);
-        cleanups.push(() => window.clearTimeout(id));
-        return id;
-      },
-      onCleanup: (fn: () => void) => {
-        cleanups.push(fn);
-      },
-      // Media analysis: the Media library app calls this with
-      // the stills it grabbed from the user's opened file (plus
-      // their question, if any) and gets the analysis back as a
-      // promise. Analysis happens only when the app calls it —
-      // i.e. only when the user asked.
-      analyzeMedia: (payload: MediaAnalysisPayload) =>
-        analyzeMediaForSlot(payload),
-      // Per-card audio for scripts: speak any text aloud in the
-      // app's voice — for a button that reads a LIVE value (a
-      // score, a countdown's remaining seconds). A card that
-      // only reads its own fixed words needs no script at all:
-      // a [data-say] button in the html slot is wired by the
-      // root's click delegation below. (The step guides' sayBtn
-      // speaks this way.)
-      speak: (text: unknown) => {
-        speakVoice(String(text ?? ""));
-      },
-      stopSpeak: () => stopVoice(),
-      // A script that throws reports here instead of failing
-      // silently; the deck's code panel shows the message.
-      __fail: (e: unknown) => {
-        setOvError(e instanceof Error ? e.message : String(e));
-      },
-    };
-    // The script runs as a classic script element in page
-    // scope, wrapped in an IIFE that hands it `root` and
-    // `api` (staged on a window slot) and catches its errors.
-    const stage = window as unknown as {
-      __ov?: { root: HTMLDivElement; api: typeof api; started: boolean };
-    };
-    stage.__ov = { root, api, started: false };
-    setOvError(null);
-    const scriptEl = document.createElement("script");
-    scriptEl.textContent = `(function (root, api) { window.__ov.started = true; try {\n${slots.js}\n} catch (e) { api.__fail(e); } })(window.__ov.root, window.__ov.api);`;
-    document.body.appendChild(scriptEl);
-    scriptEl.remove();
-    // A script with a syntax error never executes at all — not
-    // even the wrapper's first line — so `started` staying false
-    // means the whole slot was dead on arrival: no handlers
-    // bound, every button on the piece inert, and the try/catch
-    // powerless (it can only catch errors in code that runs).
-    // Say so in the code panel instead of leaving dead controls
-    // with no explanation.
-    if (!stage.__ov.started && slots.js.trim()) {
-      setOvError(
-        "the script never ran — it has a syntax error (a missing or extra bracket is the usual cause), so none of its buttons respond. Ask me to fix the script and I'll repair it.",
-      );
-    }
-    return () => {
-      // The placeholders are about to be wiped with the root's
-      // innerHTML; their PlacedAvatar portals go with them. A
-      // card's listen button goes with them too — drop the
-      // speaking marker rather than leave it pointing at a
-      // detached element.
-      clearSaying();
-      setAvatarMounts([]);
-      for (const c of cleanups) {
-        try {
-          c();
-        } catch {
-          // A cleanup that throws must not stop the others.
-        }
-      }
-    };
-  }, [
-    slots.html,
-    slots.js,
-    buildTracksPayload,
-    buildBodyPayload,
-    analyzeMediaForSlot,
-    clearSaying,
-  ]);
+  // The overlay slot runner itself lives in TabOverlay (one
+  // per open tab, background tabs included): each tab runs
+  // its own slots against its own root, so no tab switch
+  // ever rebuilds a window or restarts its script. The
+  // bridges above (tracks/body payloads, media analysis) are
+  // handed into every tab's slot api at render.
 
   useEffect(() => {
     // The live loop is the agent watching — and the agent only
@@ -10958,12 +11256,21 @@ export function App() {
   // ---- The fast lane: a simple message, a simple answer ----
   // A simple conversational message (see isSimpleChatMessage)
   // rides the quickReply action instead of the placement pass:
-  // one small inference call, the answer straight into the
-  // transcript and out loud — no intro performance, no chain,
-  // no second inquiry, no canvas work. That is the balance the
-  // user asked for at the simple end: the ceremony is for
-  // builds and detailed answers, and a plain "how fast can you
-  // respond" should feel instant next to them.
+  // one inference call, and the answer arrives IN PERSON — the
+  // pass returns the same intro a show response opens with,
+  // and the avatar performs it as the reply lands (the code
+  // below hands it to the exact machinery a placement intro
+  // uses), saying the intro line, the short form of the
+  // answer, while the full answer text settles into the
+  // transcript. That performance is the WHOLE response: no
+  // chain, no second inquiry, no closing, no canvas work —
+  // nothing is held for the intro to reveal, so when it ends
+  // the avatar simply steps aside and the exchange is done.
+  // (It used to land as audio alone — bubble plus voice, the
+  // avatar never moving — which the user called a regression
+  // next to the show responses; the intro is the fix, and a
+  // plain "how fast can you respond" still feels instant next
+  // to a build's full chain.)
   const quickMutation = useMutation({
     mutationFn: async (vars: {
       question: string;
@@ -10974,6 +11281,10 @@ export function App() {
         api.quickReply({ message: vars.question, history: vars.history }),
       ),
     onSuccess: (data, vars) => {
+      // A held intro reveal from an earlier reply lands before
+      // this reply is processed — held work always precedes
+      // newer work (the same rule the placement landing runs).
+      flushHeldReveal();
       setNarration(data.answer);
       settleChatEntry(vars.entryId, {
         status: "answered",
@@ -10981,9 +11292,25 @@ export function App() {
         answer: data.answer,
         error: undefined,
       });
+      // The intro performs as the reply lands — the same call
+      // the placement landing makes for its intro. Nothing is
+      // held underneath it: no held reveal is armed, so the
+      // performance's end (a tap away, the plan's final state)
+      // just clears the show — no job pass runs, no closing
+      // follows.
+      setAvatarShow({
+        spec: data.intro.avatar,
+        line: data.intro.line,
+        intro: true,
+        mode: data.intro.mode,
+      });
       if (speakResultRef.current) {
         speakResultRef.current = false;
-        speakVoice(data.answer);
+        // The avatar is the speaker: the line it performs is
+        // what gets said aloud, exactly as on a placement
+        // intro pass. The full answer text is in the
+        // transcript, settled above.
+        speakVoice(data.intro.line);
       }
     },
     onError: (e, vars) => {
@@ -11967,8 +12294,9 @@ export function App() {
         return;
       }
       // The balance, simple end: an obvious conversational
-      // message takes the fast lane — a quick, plain answer,
-      // no intro and no chain — instead of the full agent pass.
+      // message takes the fast lane — a quick answer performed
+      // with the same intro, no chain — instead of the full
+      // agent pass.
       if (isSimpleChatMessage(text)) {
         askQuick(text, viaVoice);
         return;
@@ -12226,7 +12554,8 @@ export function App() {
     // The balance, simple end: an obvious conversational
     // message ("how fast can you respond", "are you there") is
     // not a question about the scene — it takes the fast lane
-    // and gets its quick, plain answer with no chain at all.
+    // and gets its quick answer, performed with the same
+    // intro, with no chain at all.
     if (isSimpleChatMessage(text)) {
       askQuick(text, viaVoice);
       return;
@@ -12378,7 +12707,9 @@ export function App() {
       ? "Taking that off the screen…"
       : captureMutation.isPending
         ? "Saving that capture…"
-        : askMutation.isPending || sceneMutation.isPending
+        : askMutation.isPending ||
+            sceneMutation.isPending ||
+            quickMutation.isPending
           ? "Thinking…"
           : chainProgress
             ? `Step ${chainProgress.step} of ${chainProgress.total}…`
@@ -12411,19 +12742,25 @@ export function App() {
   const fullyMinimized =
     !deckOpen && (chatLog.length === 0 || transcriptHidden);
 
-  // The overlay layer is mounted whenever the slots hold code,
-  // so a piece the agent built stays on the canvas (on screen,
-  // and visible TO the agent in its composite snapshots) until
-  // it is actually removed.
+  // The displayed window's overlay is mounted whenever the
+  // live slots hold code, so a piece the agent built stays on
+  // the canvas (on screen, and visible TO the agent in its
+  // composite snapshots) until it is actually removed. Every
+  // OTHER open tab's overlay is mounted too — hidden, inert,
+  // and running (TabOverlay) — so background windows keep
+  // counting, playing, and holding their state.
   const overlayLive = !!(slots.html || slots.css || slots.js);
+  // The displayed tab's script error, for the code panel.
+  const ovError = ovErrors[activeTabId ?? "__canvas"] ?? null;
 
-  // The overlay's transform wrapper mounts and unmounts with
-  // overlayLive; when it (re)mounts it must inherit the current
-  // pinch view, which lives in viewRef and is otherwise only
-  // written during gestures.
+  // The displayed tab's transform wrapper must inherit the
+  // current pinch view when it (re)mounts or a switch brings
+  // it forward; the view lives in viewRef and is otherwise
+  // only written during gestures. (registerOvView applies it
+  // on activation too; this covers the mount edges.)
   useEffect(() => {
     applyView();
-  }, [overlayLive, applyView]);
+  }, [overlayLive, activeTabId, applyView]);
 
   // The deck never reopens itself. Selecting or zooming a
   // rectangle, a whole-scene answer landing, a live-loop pass —
@@ -12708,128 +13045,78 @@ export function App() {
 
         </div>
 
-        {/* HTML overlay canvas — three code slots: the agent
-            authors the overlay as real HTML, CSS, and JavaScript.
-            The HTML slot is the innerHTML of #ov-root, the CSS
-            slot lives in a <style> element, and the JS slot runs
-            against the real DOM (it receives `root` and an `api`
-            with the live tracks and body parts), so pieces can
-            stick to moving things and tools can really work.
-            The root lives in its own TRANSFORM WRAPPER: the
-            pinch zoom and pan apply to this wrapper and nothing
-            else — the feed underneath never moves, so a piece
-            the agent built too big or off the edge can be shrunk
-            or dragged back into reach over the steady picture.
-            (Pieces the JS slot sticks to a tracked rectangle or
-            a hand follow it in overlay coordinates; zoomed away
-            from home they no longer sit exactly on their anchor
-            — that is the decoupling the user asked for: the
-            overlay is its own movable layer.) The wrapper sits
-            at z-15, under the hand-occlusion layer (z-16, in the
-            feed wrapper), so a tracked hand passes in front of
-            the overlay; both wrapper and root ignore touches
-            except on real controls (buttons, inputs, textareas,
-            links — the runner's base CSS re-enables those), so
-            taps fall through to the feed and its cards wherever
-            the overlay has no control. In selfie mode the root
-            is mirrored so frame coordinates land where the agent
-            aimed them; the runner's base CSS counter-flips
-            every piece in place there, so the HTML reads
-            correctly. Mounted whenever the slots hold code (see
-            overlayLive above), so the canvas the agent built is
-            the canvas, full stop. */}
-        {overlayLive && (
-          <div
-            ref={ovViewRef}
-            className="absolute inset-0 z-[15]"
-            style={{
-              transformOrigin: "0 0",
-              willChange: "transform",
-              pointerEvents: "none",
-              // Pinched small enough, the window IS its icon:
-              // the window itself leaves the stage and only the
-              // dock's icon card stands for it until it is put
-              // away or sized back up into a window again. (The
-              // transform applyView writes lands on this same
-              // element's style.transform, not its visibility.)
-              visibility: windowIsIcon ? "hidden" : undefined,
-            }}
-          >
-            <style ref={ovStyleRef} />
-            <div
-              ref={ovRootRef}
-              id="ov-root"
-              className={`absolute inset-0 overflow-hidden${mirrored ? " ov-mirrored" : ""}`}
-              style={{
-                pointerEvents: "none",
-                transform: mirrored ? "scaleX(-1)" : undefined,
-              }}
-              onPointerDown={(ev) => {
-                // Taps on real controls inside the overlay (a
-                // notepad, a poke button) belong to the overlay,
-                // not to the stage's tap-to-select.
-                if (
-                  (ev.target as HTMLElement).closest(
-                    "button, input, textarea, select, a, [data-touch]",
-                  )
-                ) {
-                  ev.stopPropagation();
-                }
-              }}
-              onClick={(ev) => {
-                // Per-card audio: a tap on a card's listen
-                // button — any [data-say] element the agent put
-                // in the card, holding that card's own words —
-                // reads the card aloud in the app's voice.
-                // Tapping the same button again stops it; the
-                // button wears the .ir-saying marker while its
-                // card speaks. Delegated here so the agent needs
-                // no script wiring for it at all.
-                const sayEl = (
-                  ev.target as HTMLElement
-                ).closest<HTMLElement>("[data-say]");
-                if (!sayEl || !ev.currentTarget.contains(sayEl)) return;
-                const text = (sayEl.getAttribute("data-say") ?? "").trim();
-                if (!text) return;
-                if (sayingElRef.current === sayEl) {
-                  stopVoice();
-                  clearSaying();
-                  return;
-                }
-                clearSaying();
-                sayingElRef.current = sayEl;
-                sayEl.classList.add("ir-saying");
-                // Safety clear: if this speech is superseded
-                // before it ends, no speech-end event fires for
-                // it, so don't let the marker outlive the words.
-                sayingTimerRef.current = window.setTimeout(
-                  clearSaying,
-                  Math.min(60000, 4000 + text.length * 90),
-                );
-                // The card speaks its own words aloud.
-                speakVoice(text);
-              }}
-            />
-          </div>
-        )}
+        {/* HTML overlay canvas — three code slots per open
+            tab: the agent authors each window as real HTML,
+            CSS, and JavaScript. EVERY open tab's window is
+            mounted here at once (TabOverlay): the active tab
+            displayed over the feed in its pinch-transform
+            wrapper at z-15 (under the hand-occlusion layer,
+            so a tracked hand passes in front of it), and each
+            background tab hidden and inert but RUNNING — its
+            DOM, script state, and timers ride through tab
+            switches untouched, so a timer started in one tab
+            keeps counting while work happens in another.
+            Wrapper and root ignore touches except on real
+            controls (buttons, inputs, textareas, links — the
+            runner's base CSS re-enables those on the displayed
+            tab), so taps fall through to the feed wherever the
+            overlay has no control. In selfie mode each root is
+            mirrored so frame coordinates land where the agent
+            aimed them; the base CSS counter-flips every piece
+            in place there, so the HTML reads correctly. A tab
+            with empty slots mounts nothing (a blank window);
+            a window no tab tracks yet (the canvas memory
+            restored one before the strip woke) renders under
+            the "__canvas" id until its tab is created. */}
+        {tabs.length === 0
+          ? overlayLive && (
+              <TabOverlay
+                key="__canvas"
+                tabId="__canvas"
+                slots={slots}
+                active
+                mirrored={mirrored}
+                windowIsIcon={windowIsIcon}
+                pinching={bodyParts.hands.some((h) => h.pinching)}
+                thinking={thinkingLabel != null}
+                registerRoot={registerOvRoot}
+                registerView={registerOvView}
+                buildTracks={buildTracksForSlot}
+                buildBody={buildBodyPayload}
+                analyzeMedia={analyzeMediaForSlot}
+                onError={reportOvError}
+                onRunCleanup={onOvRunCleanup}
+                onSayClick={onOvSayClick}
+              />
+            )
+          : tabs.map((tab) => {
+              const isActive = tab.id === activeTabId;
+              const tabSlots = isActive ? slots : tab.slots;
+              if (!tabSlots.html && !tabSlots.css && !tabSlots.js) {
+                return null;
+              }
+              return (
+                <TabOverlay
+                  key={tab.id}
+                  tabId={tab.id}
+                  slots={tabSlots}
+                  active={isActive}
+                  mirrored={mirrored}
+                  windowIsIcon={isActive && windowIsIcon}
+                  pinching={bodyParts.hands.some((h) => h.pinching)}
+                  thinking={thinkingLabel != null}
+                  registerRoot={registerOvRoot}
+                  registerView={registerOvView}
+                  buildTracks={buildTracksForSlot}
+                  buildBody={buildBodyPayload}
+                  analyzeMedia={analyzeMediaForSlot}
+                  onError={reportOvError}
+                  onRunCleanup={onOvRunCleanup}
+                  onSayClick={onOvSayClick}
+                />
+              );
+            })}
 
-        {/* Placed avatars: a PlacedAvatar portal per avatar
-            placeholder the slot runner found in the HTML slot,
-            rendered INTO the placeholder element itself — so
-            the piece lives in the overlay DOM (the JS slot can
-            move it, the snapshot composites it) while React
-            runs its state machine. */}
-        {avatarMounts.map((m) =>
-          createPortal(
-            <PlacedAvatar
-              spec={m.spec}
-              pinching={bodyParts.hands.some((h) => h.pinching)}
-              thinking={thinkingLabel != null}
-            />,
-            m.el,
-            m.key,
-          ),
-        )}
 
         {/* The orb dock — the slot machine. It stays HIDDEN
             until it is tapped: nothing of it shows but its side
@@ -14237,8 +14524,10 @@ export function App() {
       {/* Tab strip: the open windows, one tab each, in a row
           under the stage. The active tab's window is the one on
           the canvas; tapping another tab switches to it (its
-          window exactly as it was left — the others stay open),
-          a tab's × closes just that tab, and + opens a fresh
+          window exactly as it was left, still running — the
+          others stay open and keep running in the background,
+          timers included), a tab's × closes just that tab
+          (the only thing that stops its code), and + opens a fresh
           blank tab without closing anything. Tabs stay until
           they are closed: opening another window — from the
           dock, the library, or a new build — adds a tab instead
@@ -15173,7 +15462,7 @@ export function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”."}
+                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Background tabs keep running while you work in another one — start a timer in one tab, switch away, and it keeps counting down (and beeps on time) behind the window you're using. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”."}
                 </p>
               </>
             ) : (
