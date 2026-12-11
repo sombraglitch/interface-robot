@@ -44,9 +44,9 @@ were inspected; the user's thumb is the real test.
   measured length and format — there is no speech-to-text anywhere
   in this app (inference rejects audio input; no STT CLI or local
   model), so never wire a fake transcription path.
-- Section analysis is the Live AI loop's second mode (toggle + length
-  slider, 10s default / 15 max, in the camera chip's menu; settings
-  persist on the device). Sections run on the camera and picked
+- Section analysis is the Live AI loop's second mode (toggle in the
+  camera chip's menu + clock timer in the app menu beside the chat box,
+  10s default / 15 max; settings persist on the device). Sections run on the camera and picked
   videos; a photo keeps the frame loop. The section's sound is
   measurements only (per-second loudness, low/mid/high pitch shares)
   — the agent may say when sound happened and how loud it was, and

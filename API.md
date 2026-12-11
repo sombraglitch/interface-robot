@@ -142,7 +142,7 @@ as a frame pass — the client applies it through the same path.
 ```ts
 request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
                        atSec: number (0–15) }] (2–5, in order),
-            sectionSecs: int (3–15),   // slider: 10 default, 15 max
+            sectionSecs: int (3–15),   // timer: 10 default, 15 max
             facing?: "user" | "environment",
             tracks: [{ id: int+, num?: int+, label?: string (≤40),
                        x, y, w, h: number (0–1000) }] (≤3),

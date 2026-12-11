@@ -31,7 +31,8 @@ drive this app.
 > opened video and answers questions about it — audio files it plays
 > but cannot listen to yet. Section analysis is in too: the Live AI
 > loop can read recorded sections of the feed (10 seconds by default,
-> 15 at most, set by a slider in the camera chip's menu) instead of
+> 15 at most, set by a clock timer in the app menu beside the chat box)
+> instead of
 > single frames, with the section's sound folded in as measurements
 > the device took — never a claim to hear or transcribe. What still
 > needs you: API keys in `.env` for live agent replies (`LLM_API_KEY`), web lookups
@@ -47,7 +48,8 @@ drive this app.
   switches it on when it needs to look. The Live AI loop has two modes,
   switched by a toggle in the camera chip's menu: single frames (the
   original), or sections — recorded stretches of the feed (10 seconds by
-  default, 15 at most, slider in the same menu) that the agent reads as
+  default, 15 at most, set by a clock timer in the app menu beside the
+  chat box) that the agent reads as
   what *happened* across the stretch, with the section's sound folded in
   as measured loudness and pitch character, never a claim to hear.
 - **Ask about anything** — tap a rectangle and ask, or ask about the whole
