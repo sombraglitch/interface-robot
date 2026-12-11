@@ -996,6 +996,68 @@ async function loadCanvasMemory(
   };
 }
 
+// One open tab on the tab strip: a window the user has open —
+// its own three overlay code slots, the dock row it was
+// restored from (its edits keep updating that row while it is
+// the active tab), and the library app it is (when the tab is
+// a library app opened from the tool library).
+const canvasTab = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().trim().min(1).max(80),
+  slots: overlaySlots,
+  dockWindowId: z.number().int().positive().nullable(),
+  libraryId: z.string().min(1).max(64).nullable(),
+});
+
+const canvasTabsResponse = z.object({
+  tabs: z.array(canvasTab),
+  activeTabId: z.string().nullable(),
+});
+
+/** Read the persisted tab strip: every open tab (with its
+ *  window's slots) and which tab is active. Tabs whose dock
+ *  link names a dock row that no longer exists come back with
+ *  the link dropped — the window simply becomes an unsaved one
+ *  again, exactly as a stale canvas-memory link is dropped. */
+async function loadCanvasTabs(
+  ctx: Ctx,
+): Promise<z.infer<typeof canvasTabsResponse>> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.canvasTabs)
+    .where(eq(schema.canvasTabs.id, 1))
+    .limit(1);
+  const row = rows[0];
+  if (!row) return { tabs: [], activeTabId: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.tabsJson);
+  } catch {
+    return { tabs: [], activeTabId: null };
+  }
+  const checked = z.array(canvasTab).safeParse(parsed);
+  if (!checked.success) return { tabs: [], activeTabId: null };
+  const tabs = checked.data;
+  if (tabs.some((t) => t.dockWindowId != null)) {
+    const wins = await db
+      .select({ id: schema.dockWindows.id })
+      .from(schema.dockWindows);
+    const alive = new Set(wins.map((w) => w.id));
+    for (const t of tabs) {
+      if (t.dockWindowId != null && !alive.has(t.dockWindowId)) {
+        t.dockWindowId = null;
+      }
+    }
+  }
+  const activeTabId =
+    row.activeTabId != null &&
+    tabs.some((t) => t.id === row.activeTabId)
+      ? row.activeTabId
+      : (tabs[tabs.length - 1]?.id ?? null);
+  return { tabs, activeTabId };
+}
+
 /** Prompt lines handing the agent its build log — its memory of
  *  what it created on the canvas in earlier passes and sessions. */
 function memoryLines(memory: string[]): string[] {
@@ -4565,8 +4627,72 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       await db.delete(schema.canvasState);
       await db.delete(schema.canvasCreations);
+      // The tab strip forgets with the canvas: every open tab
+      // was a window on this canvas, so a wiped memory leaves
+      // no tabs behind either.
+      await db.delete(schema.canvasTabs);
       ctx.invalidateQueries();
       return loadCanvasMemory(ctx);
+    },
+  }),
+
+  getCanvasTabs: defineAction({
+    description:
+      "Returns the tab strip's memory: every window the user currently has open as a tab — each tab's id, name, three overlay code slots, dock link (the orb dock row it was restored from, or null), and library app id — plus which tab is active, so the strip and the window the user was looking at come back when the app reopens.",
+    request: z.object({}),
+    response: canvasTabsResponse,
+    async handler(ctx): Promise<z.infer<typeof canvasTabsResponse>> {
+      return loadCanvasTabs(ctx);
+    },
+  }),
+
+  saveCanvasTabs: defineAction({
+    description:
+      "Saves the tab strip's memory: the full list of open tabs (each with its window's three overlay code slots, its dock link, and its library app id) and which tab is active. The client calls this whenever tabs open, close, switch, or the active window's code changes, so the strip survives the app closing and reopening. A tab's dock link is stored only while it names a dock row that still exists. Returns the refreshed tab list.",
+    request: z.object({
+      tabs: z.array(canvasTab).max(12),
+      activeTabId: z.string().min(1).max(64).nullable(),
+    }),
+    response: canvasTabsResponse,
+    async handler(ctx, args): Promise<z.infer<typeof canvasTabsResponse>> {
+      const db = ctx.db<typeof schema>();
+      // A dock link is stored only while its row still exists —
+      // the same rule the canvas memory applies to its link.
+      const linked = args.tabs.filter((t) => t.dockWindowId != null);
+      if (linked.length > 0) {
+        const wins = await db
+          .select({ id: schema.dockWindows.id })
+          .from(schema.dockWindows);
+        const alive = new Set(wins.map((w) => w.id));
+        for (const t of args.tabs) {
+          if (t.dockWindowId != null && !alive.has(t.dockWindowId)) {
+            t.dockWindowId = null;
+          }
+        }
+      }
+      const activeTabId =
+        args.activeTabId != null &&
+        args.tabs.some((t) => t.id === args.activeTabId)
+          ? args.activeTabId
+          : (args.tabs[args.tabs.length - 1]?.id ?? null);
+      await db
+        .insert(schema.canvasTabs)
+        .values({
+          id: 1,
+          tabsJson: JSON.stringify(args.tabs),
+          activeTabId,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: schema.canvasTabs.id,
+          set: {
+            tabsJson: JSON.stringify(args.tabs),
+            activeTabId,
+            updatedAt: new Date(),
+          },
+        });
+      ctx.invalidateQueries();
+      return loadCanvasTabs(ctx);
     },
   }),
 

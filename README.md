@@ -15,11 +15,11 @@ drive this app.
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 28 actions, and provider-configurable
+> standalone Bun server serving all 30 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
-> The smoke test passes 32/32 checks against the stub agent (see
+> The smoke test passes 40/40 checks against the stub agent (see
 > [Verify it works](#verify-it-works)). The dock's tool library now
 > opens by swipe: swipe up on the displayed orb flips it into the tool
 > (displayed only — tap the tool to open the library), the mode is a
@@ -34,7 +34,13 @@ drive this app.
 > 15 at most, set by a clock timer in the app menu beside the chat box)
 > instead of
 > single frames, with the section's sound folded in as measurements
-> the device took — never a claim to hear or transcribe. What still
+> the device took — never a claim to hear or transcribe. The tab strip
+> is in (2026-12-10): open windows live as tabs under the stage — tap
+> to switch, × to close just that one, + for a fresh blank tab — and
+> the strip persists server-side, so the open windows come back when
+> the app reopens. One window is displayed at a time and a background
+> tab's code isn't running yet; switching back re-runs it from its
+> saved slots. What still
 > needs you: API keys in `.env` for live agent replies (`LLM_API_KEY`), web lookups
 > (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
 > AI actions fail honestly with a message naming the missing key — nothing
@@ -59,6 +65,16 @@ drive this app.
   in three code slots (HTML, CSS, JS) that run live against the overlay DOM.
 - **Orb dock** — save a built window, scroll saved windows like a feed,
   tap to restore. Restored windows stay linked: edits update the dock copy.
+- **Tab strip** — open windows live as tabs in a strip under the stage:
+  each tab shows its window's icon and name, the active one lit green.
+  Opening another window adds a tab instead of replacing what's up;
+  tabs stay open until you close them (× on the tab, putting the window
+  away in the dock, erasing it, or clearing the screen), and closing the
+  tab you're on hands the canvas to the window you used most recently.
+  "new tab" / "close tab" / "next tab" work by voice or text too. The
+  strip is saved server-side, so open tabs come back when the app
+  reopens — one window displayed at a time, and a background tab's code
+  isn't running yet (switching back re-runs it from its saved code).
 - **Tool library** — the dock's second list: five built-in general-purpose
   apps (Calculator, Notes, Timer, Weather, Media) as overlay
   windows. Swipe up on the displayed orb and it flips into the tool
@@ -115,7 +131,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 28 actions over HTTP, no keys needed.
+# Stub mode: all 30 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -123,13 +139,13 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 6 tables exist
+- [x] Migrations replay on an empty database; all 7 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 28 actions.
-- [x] Smoke test: 32/32 checks pass against the stub agent — dock
+      the client + the 30 actions.
+- [x] Smoke test: 40/40 checks pass against the stub agent — dock
       save/update/list/delete round-trips, canvas memory round-trip with
-      dock link, interface save/list/delete, all 9 AI actions return
+      dock link, tab strip save/get round-trip, interface save/list/delete, all 9 AI actions return
       schema-valid stub responses, history/capture round-trips, script
       repair, honest missing-key errors, 404 for unknown actions, 400
       for invalid args.
@@ -156,7 +172,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0008 + meta/_journal.json
+├── drizzle/             # migrations 0001–0009 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -183,7 +199,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 28 actions, request/response schemas.
+- [API.md](API.md) — all 30 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 

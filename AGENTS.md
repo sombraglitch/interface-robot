@@ -10,7 +10,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 28 actions, same prompts and schemas. The harness adapter is the
+same 30 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
@@ -25,7 +25,7 @@ bun run build          # client bundle -> client/dist/
 bun run start          # serves client + POST /actions on $PORT (default 3000)
 bun run dev            # build + start
 bun run typecheck      # client + server
-bun run migrate        # replay drizzle/0001-0008 (also runs on start)
+bun run migrate        # replay drizzle/0001-0009 (also runs on start)
 ```
 
 Smoke test (stub agent, no keys needed):
@@ -40,7 +40,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 `ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak`.
 Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 28 actions.
+for the contracts and `API.md` for the 30 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -96,9 +96,25 @@ library, tap again to put it away; the mode is a saved state and the
 dock chip wears the matching icon. Windows dragged onto the tool file
 into the library (`dock_windows.list`, migration 0008).
 
+## The tab strip
+
+Open windows live as tabs in a strip under the stage (`App.tsx` tab
+section; `getCanvasTabs` / `saveCanvasTabs`, `canvas_tabs` table,
+migration 0009, max 12 tabs). Tabs accumulate — opening another window
+adds a tab instead of replacing what's up — and a tab closes only on
+purpose (its ×, putting its window away in the dock, erasing it, or
+clearing the screen); closing the active tab hands the canvas to the
+most recently used remaining tab. "new tab" / "close tab" / "next tab"
+work by voice or text. The strip persists server-side, so open tabs
+come back when the app reopens. Foundation scope, deliberately: one
+window is displayed at a time and a background tab's code isn't
+running — switching back re-runs it from its saved slots. The
+draggable edge, shrunk overlay tabs, and background running are next
+layers, not this build.
+
 ## Don't break
 
-- The 28 action names and their zod request/response schemas.
+- The 30 action names and their zod request/response schemas.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that

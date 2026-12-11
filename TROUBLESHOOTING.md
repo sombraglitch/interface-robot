@@ -56,6 +56,23 @@ were inspected; the user's thumb is the real test.
   loop was verified by source and through the `analyzeSection` action
   it feeds; the user's phone is the real check.
 
+## The tab strip (added 2026-12-10)
+
+Open windows live as tabs in a strip under the stage (`getCanvasTabs` /
+`saveCanvasTabs`, `canvas_tabs` table, migration 0009, max 12 tabs).
+Tabs accumulate — opening another window never closes one — and a tab
+closes only on purpose (its ×, putting its window away in the dock,
+erasing it, or clearing the screen); closing the active tab hands the
+canvas to the most recently used remaining tab. Honest foundation
+limit: one window is displayed at a time and a background tab's code
+isn't running — switching back re-runs its script from its saved slots.
+A window that keeps state in its code (Notes saving as you type, a
+deadline stored as a timestamp) picks up where it left off; a purely
+in-script countdown (the library Timer's closure `endAt`) restarts.
+The draggable edge, shrunk overlay tabs, and background running are
+next layers, not this build. Wiping the canvas memory forgets the tabs
+too.
+
 ## The standalone server works; live agent behavior needs keys
 
 Phases 2–4 are done: local SQLite via Drizzle + libsql, filesystem

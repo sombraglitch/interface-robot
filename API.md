@@ -1,4 +1,4 @@
-# API — the 28 actions
+# API — the 30 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -80,6 +80,9 @@ captureListResponse= { entries: [{ id, label, note, imageUrl: string | null, cre
 canvasMemoryResponse = { slots: { html, css, js } | null, dockWindowId: number | null,
                          creations: [{ id, summary, createdAt }] }
 repairSavedScriptsResponse = { ok: true, repairedCanvas: boolean, repairedWindows: string[] }
+canvasTab          = { id: string (1–64), name: string (1–80), slots: overlaySlots,
+                       dockWindowId: int+ | null, libraryId: string (1–64) | null }
+canvasTabsResponse = { tabs: canvasTab[] (≤12), activeTabId: string | null }
 ```
 
 ## Vision Q&A
@@ -419,10 +422,35 @@ request = { slots: overlaySlots, summary?: string (1–400),
 ### `clearCanvasMemory` → `canvasMemoryResponse`
 
 Forgets the canvas memory entirely: wipes the saved slots and the whole
-build log.
+build log. Also forgets the tab strip (`canvas_tabs` row is deleted).
 
 ```ts
 request = {}
+```
+
+### `getCanvasTabs` → `canvasTabsResponse`
+
+Returns the tab strip's memory: every window the user currently has open
+as a tab — each tab's id, name, three overlay code slots, dock link (the
+orb dock row it was restored from, or null), and library app id — plus
+which tab is active, so the strip and the window the user was looking at
+come back when the app reopens. Tabs whose dock link names a dock row
+that no longer exists come back with the link dropped.
+
+```ts
+request = {}
+```
+
+### `saveCanvasTabs` → `canvasTabsResponse` · persists to `canvas_tabs`
+
+Saves the tab strip's memory: the full list of open tabs and which tab is
+active. The client calls this whenever tabs open, close, switch, or the
+active window's code changes. A tab's dock link is stored only while it
+names a dock row that still exists. Returns the refreshed tab list. At
+most 12 tabs.
+
+```ts
+request = { tabs: canvasTab[] (≤12), activeTabId: string (1–64) | null }
 ```
 
 ### `repairSavedScripts` → `repairSavedScriptsResponse` · persists repairs
