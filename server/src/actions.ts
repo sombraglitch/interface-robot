@@ -49,6 +49,7 @@
 //  - `chatReply` (chat mode): the app's second page — a plain,
 //    scrollable chat with its own instruction set. Read-only: it
 //    answers questions about the app and the platform it runs on,
+//    platform, with NO connection to the canvas side (it cannot
 //    see the camera or change anything). The client holds the
 //    chat and sends the session's exchanges per call; nothing is
 //    persisted, so every session starts fresh.
@@ -88,6 +89,16 @@
 //    recent log entries with each drawing/placement pass, so
 //    the agent remembers what it built across passes and
 //    sessions instead of starting fresh every time.
+//  - The wallpapers (`getWallpaper` / `setWallpaper`): the
+//    boot-up intro and the blank canvas each wear a customizable
+//    wallpaper — raining ones and zeros on the intro, a
+//    wireframe 3D space on the blank canvas, by default. The
+//    defaults play until the USER asks for a change; only then
+//    does an instructed pass return a `wallpaper` order (the
+//    same JSON shape as the avatar's idle field: style, count,
+//    color, speed), which the client persists through
+//    `setWallpaper` so the look survives reopening. No pass
+//    restyles a wallpaper on its own.
 //  - `identifyItem`: the user points the scanner at one tracked
 //    rectangle (or the Live AI focus lands on one) and asks what the
 //    thing is worth / what exactly it is. Vision first tries to name
@@ -673,6 +684,22 @@ export function cleanTargeting(
 // reactions whenever the programmed machine does not claim
 // the "shake" / "tapFrenzy" trigger itself.
 //
+// THE HOVER (`idle`, optional): the avatar floats — little
+// particles drift underneath it on its own field, and its
+// at-rest bob is a hover, not a bounce. The default look
+// (the cartoon hover cone — soft motes plus little
+// unconnected rings tapering smaller downward, in the
+// avatar's own color, a gentle hover) is
+// set out of the box and is what plays whenever `idle` is
+// null; the agent customizes it only when the moment calls
+// for a different field — sparks and a bouncier hover for a
+// celebration, slow bubbles for a sleepy state, no particles
+// and a still hover for something serious. It can be set on
+// the whole spec (the avatar's field wherever it appears) or
+// on a single state (that state's field while it sits there,
+// overriding the spec's), so an idle state can carry its own
+// look inside a machine.
+//
 // THINKING IS A STATE TOO: while a pass is working on the
 // user's ask, the avatar on screen (the idle robot, a
 // takeover, a placed piece) visibly thinks — it wears its
@@ -714,6 +741,30 @@ const avatarFace = z.enum([
   "thinking",
 ]);
 
+// The hover field under the avatar (see the note above):
+// what drifts underneath it, how much of it, in what color,
+// and how the at-rest bob feels. Null anywhere it appears =
+// the default look: the cone, a dozen motes over its rings,
+// the avatar's own color, a gentle hover.
+const avatarIdle = z.object({
+  // "cone" the cartoon hover (the default): soft motes over
+  // little unconnected rings that taper smaller downward,
+  // sketching a wireframe cone; "motes" the soft glowing
+  // dots alone, "sparks" little four-point glints, "rings"
+  // expanding ripples on the field, "bubbles" slow hollow
+  // circles rising, "none" no particles at all.
+  style: z.enum(["cone", "motes", "sparks", "rings", "bubbles", "none"]),
+  // How many particles drift under it (0 = no particles;
+  // the cone's rings stay, so cone at 0 is the bare cone).
+  count: z.number().int().min(0).max(24),
+  // The particles' coloration; null = the avatar's own color.
+  color: drawColor.nullable(),
+  // The hover feel of the at-rest bob: "gentle" (the
+  // default), "floaty" (slow, high, drifting), "bouncy"
+  // (springy, playful), "still" (no bob — it hangs there).
+  hover: z.enum(["gentle", "floaty", "bouncy", "still"]),
+});
+
 const avatarStateDef = z.object({
   name: z.string().min(1).max(24),
   face: avatarFace,
@@ -738,6 +789,10 @@ const avatarStateDef = z.object({
   // A line of its own for the speech bubble while the avatar
   // is in this state; null = the reply's line stays up.
   line: z.string().min(1).max(120).nullable(),
+  // This state's own hover field (see avatarIdle), worn
+  // while the avatar sits in this state and overriding the
+  // spec's. Null = the spec's field, or the default look.
+  idle: avatarIdle.nullable().default(null),
 });
 
 const avatarTransitionDef = z.object({
@@ -780,7 +835,127 @@ const avatarSpec = z.object({
   bubbles: z.array(z.string().min(1).max(120)).max(3),
   dodge: z.boolean(),
   machine: avatarMachine.nullable(),
+  // The avatar's hover field (see avatarIdle): the particles
+  // drifting underneath it and the feel of its at-rest bob.
+  // Null = the default look, set out of the box; a state's
+  // own `idle` overrides this while that state plays.
+  idle: avatarIdle.nullable().default(null),
 });
+
+// ---- The wallpapers: intro + blank canvas ----
+// Two surfaces wear a wallpaper: the boot-up intro's backdrop
+// and the blank canvas (the stage with no feed picture and no
+// window up). Each has a DEFAULT set out of the box — raining
+// ones and zeros on the intro, a wireframe 3D space on the
+// blank canvas — and the defaults play until the USER asks
+// for a change. The agent restyles a surface only on that
+// ask, through the `wallpaper` order an instructed pass
+// returns (see WALLPAPER_GUIDE): the same JSON shape as the
+// avatar's idle field — what plays, how much of it, in what
+// color, and how fast it moves. The client persists the order
+// through setWallpaper (wallpaper_state), so a restyle
+// survives the app closing; a surface with nothing stored is
+// on its default, and "default" in an order clears a surface
+// back to it. Nothing restyles a wallpaper automatically —
+// not a mood, not a build's theme, not an automatic pass.
+const wallpaperSpec = z.object({
+  // "binary-rain" columns of falling ones and zeros (the
+  // intro default); "wireframe" a wireframe 3D space —
+  // perspective grid planes and floating wireframe shapes
+  // receding to a vanishing point (the blank-canvas default);
+  // "starfield" drifting stars; "grid" a flat perspective
+  // floor grid under a horizon glow; "motes" soft glowing
+  // dots drifting up; "waves" layered flowing lines; "none"
+  // no wallpaper at all — the plain dark stage.
+  style: z.enum([
+    "wireframe",
+    "binary-rain",
+    "starfield",
+    "grid",
+    "motes",
+    "waves",
+    "none",
+  ]),
+  // How much of it plays — the density knob each style reads
+  // its own way (rain columns, grid density and floating
+  // shapes, stars, motes, wave lines). 0 = the barest form
+  // of the style; the defaults sit mid-range.
+  count: z.number().int().min(0).max(48),
+  // The wallpaper's coloration; null = the app's neon green.
+  color: drawColor.nullable(),
+  // How fast it moves: "still" (a frozen frame), "slow",
+  // "steady" (the defaults' pace), "fast".
+  speed: z.enum(["still", "slow", "steady", "fast"]),
+});
+
+// One surface's order inside a pass's `wallpaper` field: a
+// full new config, "default" to clear the surface back to
+// its default, or null to leave it exactly as it stands.
+const wallpaperSurfaceOrder = z
+  .union([wallpaperSpec, z.literal("default")])
+  .nullable();
+
+const wallpaperOrder = z.object({
+  intro: wallpaperSurfaceOrder,
+  canvas: wallpaperSurfaceOrder,
+});
+
+// The stored wallpapers as getWallpaper / setWallpaper return
+// them: each surface's saved config, or null while that
+// surface is on its default.
+const wallpaperStateResponse = z.object({
+  intro: wallpaperSpec.nullable(),
+  canvas: wallpaperSpec.nullable(),
+});
+
+// The defaults, named for the prompt lines below (the client
+// holds the same defaults as renderable configs).
+const WALLPAPER_DEFAULTS =
+  "the intro's default is raining ones and zeros (binary-rain, count 30, green, steady); the blank canvas's default is a wireframe 3D space (wireframe, count 18, green, slow)";
+
+/** Read the persisted wallpapers (null per surface = default). */
+async function loadWallpaper(
+  ctx: Ctx,
+): Promise<z.infer<typeof wallpaperStateResponse>> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.wallpaperState)
+    .where(eq(schema.wallpaperState.id, 1))
+    .limit(1);
+  const row = rows[0];
+  const parse = (json: string | null | undefined) => {
+    if (!json) return null;
+    try {
+      const checked = wallpaperSpec.safeParse(JSON.parse(json));
+      return checked.success ? checked.data : null;
+    } catch {
+      return null;
+    }
+  };
+  return { intro: parse(row?.introJson), canvas: parse(row?.canvasJson) };
+}
+
+/** Prompt lines naming the wallpapers as they stand, so a
+ *  tweak the user asks for ("make it blue", "slow it down")
+ *  keeps the parts they didn't name. */
+function wallpaperLines(
+  state: z.infer<typeof wallpaperStateResponse>,
+): string[] {
+  const name = (
+    surface: string,
+    spec: z.infer<typeof wallpaperSpec> | null,
+  ) =>
+    spec
+      ? `${surface}: ${spec.style}, count ${spec.count}, color ${spec.color ?? "green (default)"}, speed ${spec.speed}`
+      : `${surface}: on its default`;
+  return [
+    `THE WALLPAPERS AS THEY STAND — ${name("intro", state.intro)}; ${name("blank canvas", state.canvas)} (${WALLPAPER_DEFAULTS}).`,
+  ];
+}
+
+const WALLPAPER_GUIDE =
+  "THE WALLPAPERS — ONLY WHEN THE USER ASKS: the boot-up intro and the blank canvas (the stage with no camera picture and no window up) each wear a wallpaper behind everything. They stay exactly as they stand — on their defaults until the user first asks otherwise — and you NEVER restyle one on your own: not to match a reply's mood, not to theme a build, not because a moment feels like it wants a new backdrop. The user asking is the only trigger. When they DO ask — 'change the wallpaper to stars', 'make the intro background blue', 'put the canvas wallpaper back to default', 'no wallpaper, just black' — return the `wallpaper` order: { intro, canvas }, each surface a full config { style, count, color, speed }, the string 'default' to clear that surface back to its default, or null to leave that surface exactly as it stands. A plain 'the wallpaper' with no surface named means the BLANK CANVAS (the one they are looking at); 'intro wallpaper' / 'boot wallpaper' / 'the background when you start up' means the intro; 'both' sets both. Styles: 'wireframe' (a wireframe 3D space — perspective grids and floating wireframe shapes; the canvas default), 'binary-rain' (falling ones and zeros; the intro default), 'starfield' (drifting stars), 'grid' (a perspective floor grid under a horizon glow), 'motes' (soft glowing dots drifting up), 'waves' (layered flowing lines), 'none' (plain dark, no wallpaper). count 0–48 is the density (rain columns, stars, motes, grid density — each style reads it its own way; the defaults sit at 18–30, so a quieter look goes lower, a busier one higher); color is a coloration name or null for the app's neon green; speed is 'still', 'slow', 'steady', or 'fast'. Change the parts they named and keep the surface's current values (named in THE WALLPAPERS AS THEY STAND above; a surface on its default keeps its default's values) for the parts they didn't — 'make it blue' changes only the color. A wallpaper change is worked through this field ALONE: keep all three slots and the marks exactly as they are, never build a wallpaper lookalike in the slots, and confirm it in the narration — an intro change shows at the next boot-up, a canvas change shows whenever the canvas is blank (say so when a window or the camera picture is covering it). On every pass where the user did not ask about the wallpaper, return wallpaper null.";
 
 // ---- The show response: an intro, then the work ----
 // A placement reply may open as a little show (see SHOW_GUIDE):
@@ -1010,6 +1185,13 @@ const drawResponse = z.object({
   // the app if needed and hands the action to the app itself.
   // Null when nobody is using the library.
   libraryAction: libraryAction.nullable(),
+  // The wallpapers (see wallpaperOrder above): a restyle order
+  // for the intro and/or blank-canvas wallpaper, returned ONLY
+  // when the user asked for a wallpaper change on this pass —
+  // the client persists it through setWallpaper. Null on every
+  // other pass; the defaults (or the last restyle the user
+  // asked for) stand until the user asks again.
+  wallpaper: wallpaperOrder.nullable(),
   annotations: z.array(drawAnnotation).max(12),
   slots: slotEdits,
   // The full 3D-grid object list after this pass (see the
@@ -1031,6 +1213,29 @@ const itemInfoResponse = z.object({
       source: z.string(),
     }),
   ),
+});
+
+// The reaction foundation (step 1 of the scanner build,
+// 2026-12-11): when the camera notices anything — a thing
+// entering the feed or held up to it — the avatar is prompted
+// to react. The client notices on-device (notice.ts: baseline
+// scene, persistence, cooldowns) and reacts instantly with a
+// local line; this pass is the naming half — it reads a crop
+// of the noticed thing and returns what it is plus the
+// robot's one-line reaction, which replaces the local line in
+// the bubble (and is spoken, when voice is on). No scanner
+// app, no tab, no label on the feed yet: noticing and
+// reacting is the foundation the later steps build on.
+const reactResponse = z.object({
+  // What the thing is, in a few words ("hex nut", "coffee
+  // mug", "a person"). Null when the crop honestly can't be
+  // named — the line then admits it instead of guessing.
+  name: z.string().min(1).max(60).nullable(),
+  // The robot's reaction line for its speech bubble: one
+  // short spoken-style sentence that names the thing.
+  line: z.string().min(1).max(160),
+  // The face the avatar wears for the named reaction.
+  face: z.enum(["curious", "excited", "happy", "silly", "proud", "calm"]),
 });
 
 const webSearchResponse = drawResponse.extend({
@@ -1223,9 +1428,9 @@ function memoryLines(memory: string[]): string[] {
   ];
 }
 
-// How the agent works with the orb dock's saved windows, told to
-// the model in the drawing / placement passes alongside the dock
-// list itself: it may READ every saved window (title, thumbnail,
+// How the agent works with the orb dock, told to the model in
+// the drawing / placement passes alongside the dock list
+// itself: it may READ every saved window (title, thumbnail,
 // saved JSON), and — only when the user asks — change a saved
 // window's thumbnail (through dockThumb), open a saved window
 // by its thumbnail title (through dockOpenId), or save the
@@ -1839,8 +2044,8 @@ const SLOT_GUIDE =
   "THE APP PARSE-CHECKS YOUR JS BEFORE IT SHIPS — KNOW THIS BEFORE YOU EVER SAY 'FIXED': after your pass, the app applies your js edit and parses the result exactly as the browser will. A script with a syntax error runs NOTHING at all — not one handler binds, every button on the piece is dead, and no try/catch inside the script can save it, because the script never starts (the classic cause is ONE missing closing brace in a long game script). When your js doesn't parse, the app restores missing closing braces it can prove and throws the edit away when it can't — the previous working script stays on screen, untouched. So a fix only counts when the code you return is complete and balanced: count the closing brace of every function you open, above all in a 'replace', and when you repair a game, work from the slot's current full text instead of stacking patches on code you have not re-read. " +
   "THE DOM: the html slot is the innerHTML of a root element, #ov-root, that covers the whole visible feed; the css slot is a <style> element styling it; the js slot is a script that runs against that real DOM. In the js slot you get two arguments: `root` (the #ov-root element — query it, change it, listen on it) and `api`: api.tracks() returns the tracked rectangles right now as [{id, num, label, x, y, w, h}] in the 0-1000 frame grid (num is the rectangle's on-screen number — 1, 2, 3… in the order they appear — the number the user sees on it and uses in commands like 'rectangle two'; id is the internal identity to match a rectangle across ticks; label is what the on-device object detector recognized the thing as, like 'car', or null when it doesn't know the thing), api.body() returns {face, hands} in the same grid (face is {x, y, w, h} or null; each hand is {x, y, w, h, fingertips: [{x, y} five times, thumb to pinky], pinching}), api.every(ms, fn) and api.after(ms, fn) are interval/timeout timers that clean themselves up when the script re-runs, and api.onCleanup(fn) registers any other teardown. api.speak(text) speaks text aloud in the app's voice — the same voice as your voice slot — and api.stopSpeak() stops it: wire them when a control should read a LIVE value aloud (a score, a countdown's remaining seconds). The script re-runs whenever the html or js slot changes; a css-only edit never restarts it. The window lives in a tab on the tab strip, and BACKGROUND TABS KEEP RUNNING: switching to another tab hides this window but does not stop its script — its DOM, closure state, and timers (api.every / api.after) keep going, so a countdown you build keeps counting while the user works in another tab and can beep or api.speak when it finishes, even from the background. Only closing the tab stops it. Always address pieces through `root` (root.querySelector(...)), never document.getElementById / document.querySelector('#ov-root') — with several tabs mounted at once, only the displayed window is #ov-root. " +
   "POSITIONING: the app positions #ov-root itself — absolutely, inset 0, covering the whole feed — and your css slot must NEVER set position, inset (top/right/bottom/left), width, or height on #ov-root: a #ov-root rule outranks the app's own classes, and position:relative on the root collapses the overlay to zero height so everything on it turns invisible even though the code saved fine (a full Pac-Man game vanished exactly this way). On #ov-root itself only cosmetic styles are allowed (font, background, overflow) — position the PIECES inside it. Position pieces absolutely inside the root with CSS percentages — left/top/width/height in % of the root (the 0-1000 grid divided by 10: a track at x=200 is left:20%). Static CSS placement is right for corner cards and captions. To stick a piece to something that MOVES — a tracked rectangle, the face, a hand, one fingertip — give the piece an id in the html and drive it from the js slot: read api.tracks() or api.body() in an api.every(60, ...) tick and set the element's style.left/top/width/height in %. On the face box, the eyes sit around y 30-45% of the box, the mouth around 65-80%, and above the box (negative %) is where hats and crowns go. In selfie mode the root is mirrored so frame coordinates land where you aimed them, and the app automatically un-flips every top-level piece in place, so text, cards, and videos always read correctly there — no special class needed; just keep each piece a direct child of the root rather than nesting pieces inside one wrapper, so each one flips in its own spot. Prefix every CSS selector with #ov-root so styles never leak into the app. CSS keyframes are yours to define in the css slot; the page also has ready helper classes ov-bob, ov-spin, ov-pulse, ov-sway, ov-blink, ov-drift, ov-bounce, ov-tilt, ov-shape3d. " +
-  "PUTTING YOURSELF ON THE CANVAS: you can also appear on the canvas as a piece, without taking the stage — the intro robot (the interface robot from the app's boot-up intro, your true self) is yours to place. Put an EMPTY element with the attribute `data-intro-bot` in the html slot, positioned and sized like any other piece (give it a width in % or px; its height follows its width), e.g. <div data-intro-bot style=\"position:absolute;left:6%;bottom:8%;width:22%\"></div> — and the app renders the real intro robot inside it, awake and bobbing gently. The attribute's value is its coloration — data-intro-bot=\"amber\" (any of green, amber, cyan, magenta, red, white; an empty value is your home green). It is an ordinary piece in every other way: give it an id and the js slot can stick it to the face, a hand, or a tracked rectangle and move it around like anything else, and it can sit in a corner reacting while other pieces do the work. Use it for presence — hanging around, pointing at things, celebrating next to a finished build — when a full-screen takeover would be too much. " +
-  "A PLACED AVATAR CAN RUN A STATE MACHINE TOO: give the placeholder a `data-avatar-machine` attribute holding a machine as JSON — the same shape as a takeover's machine ({ \"start\": …, \"states\": [{ \"name\": …, \"face\": …, \"motion\": …, \"line\": … }], \"transitions\": [{ \"from\": …, \"to\": …, \"on\": …, \"seconds\": …, \"mood\": … }] }) — and the placed avatar runs it right there on the canvas: each state's face and motion, the state's bubble line above it while it sits in that state, the current state's name captioned under it, and tap / timer / mood / speech-end / pinch / tap-burst ('tapFrenzy') transitions, exactly like a takeover avatar (the 'drag' and 'shake' triggers belong to the avatars the user can grab — the idle robot and takeovers — and never fire on a placed piece). The machine rides IN the html as an attribute value, so write it as valid JSON with every double quote escaped as &quot;. A machine's 'mood' transitions match against the piece's own mood: set it with `data-avatar-mood` beside the machine (any face name; default happy). ANY avatar form can stand on the canvas this way, not just the robot: an empty element with data-avatar=\"orb\" (or robot, blob, star, ghost, heart, intro), data-avatar-color naming its coloration, data-avatar-mood its at-rest face, and the same optional data-avatar-machine — e.g. <div data-avatar=\"star\" data-avatar-color=\"amber\" data-avatar-mood=\"happy\" style=\"position:absolute;right:6%;top:10%;width:18%\"></div>. A placed avatar with NO machine just stands where you put it wearing its mood, bobbing gently, and a tap its machine does not claim leaves it in place — it is a piece, not a takeover, so there is no view to go back to and removing it is an ordinary slot edit. Same discipline as takeover machines: keep it small (two to five states), and never make speechEnd or pinch the only way forward out of a state. While the app is working on an ask, a placed avatar visibly thinks too — the 'thinking' face and a '…' bubble (its own machine's state named 'thinking' when it defines one, the built-in thinking look otherwise) — until the reply lands. " +
+  "PUTTING YOURSELF ON THE CANVAS: you can also appear on the canvas as a piece, without taking the stage — the intro robot (the interface robot from the app's boot-up intro, your true self) is yours to place. Put an EMPTY element with the attribute `data-intro-bot` in the html slot, positioned and sized like any other piece (give it a width in % or px; its height follows its width), e.g. <div data-intro-bot style=\"position:absolute;left:6%;bottom:8%;width:22%\"></div> — and the app renders the real intro robot inside it, awake and hovering over its particle field. The attribute's value is its coloration — data-intro-bot=\"amber\" (any of green, amber, cyan, magenta, red, white; an empty value is your home green). It is an ordinary piece in every other way: give it an id and the js slot can stick it to the face, a hand, or a tracked rectangle and move it around like anything else, and it can sit in a corner reacting while other pieces do the work. Use it for presence — hanging around, pointing at things, celebrating next to a finished build — when a full-screen takeover would be too much. " +
+  "A PLACED AVATAR CAN RUN A STATE MACHINE TOO: give the placeholder a `data-avatar-machine` attribute holding a machine as JSON — the same shape as a takeover's machine ({ \"start\": …, \"states\": [{ \"name\": …, \"face\": …, \"motion\": …, \"line\": …, \"idle\": … }], \"transitions\": [{ \"from\": …, \"to\": …, \"on\": …, \"seconds\": …, \"mood\": … }] }) — and the placed avatar runs it right there on the canvas: each state's face and motion, the state's bubble line above it while it sits in that state, the current state's name captioned under it, and tap / timer / mood / speech-end / pinch / tap-burst ('tapFrenzy') transitions, exactly like a takeover avatar (the 'drag' and 'shake' triggers belong to the avatars the user can grab — the idle robot and takeovers — and never fire on a placed piece). The machine rides IN the html as an attribute value, so write it as valid JSON with every double quote escaped as &quot;. A machine's 'mood' transitions match against the piece's own mood: set it with `data-avatar-mood` beside the machine (any face name; default happy). ANY avatar form can stand on the canvas this way, not just the robot: an empty element with data-avatar=\"orb\" (or robot, blob, star, ghost, heart, intro), data-avatar-color naming its coloration, data-avatar-mood its at-rest face, the same optional data-avatar-machine, and an optional data-avatar-idle holding its hover field as JSON ({ \"style\": \"cone\"|\"motes\"|\"sparks\"|\"rings\"|\"bubbles\"|\"none\", \"count\": 0–24, \"color\": a coloration name or null, \"hover\": \"gentle\"|\"floaty\"|\"bouncy\"|\"still\" } — the particles drifting underneath it and the feel of its at-rest bob; leave it off for the default field — the cartoon hover cone, soft motes over little unconnected rings tapering smaller downward, and a gentle hover, and a machine state's own \"idle\" overrides it while that state plays) — e.g. <div data-avatar=\"star\" data-avatar-color=\"amber\" data-avatar-mood=\"happy\" style=\"position:absolute;right:6%;top:10%;width:18%\"></div>. A placed avatar with NO machine just hovers where you put it wearing its mood, particles drifting underneath it, and a tap its machine does not claim leaves it in place — it is a piece, not a takeover, so there is no view to go back to and removing it is an ordinary slot edit. Same discipline as takeover machines: keep it small (two to five states), and never make speechEnd or pinch the only way forward out of a state. While the app is working on an ask, a placed avatar visibly thinks too — the 'thinking' face and a '…' bubble (its own machine's state named 'thinking' when it defines one, the built-in thinking look otherwise) — until the reply lands. " +
   "WHAT TO BUILD: anything HTML can do — a big emoji, headline words, a pill badge, a card with a title and lines, a 3D-tilted panel, a little animated scene (a framed div with emoji actors moved by your keyframes — a code-made video clip). And INTERACTIVE TOOLS the user operates: a notepad (a styled <textarea>), a pencil pad (a <canvas> the js slot wires pointer drawing onto), a poke button (a <button> whose click handler in the js slot counts and bounces it), a timer or stopwatch (a readout the js slot updates with api.every, started and reset by buttons you wire). The root ignores touches except on buttons, inputs, textareas, selects, links, and elements with a data-touch attribute — those receive taps automatically. Place a tool when the user asks for one. When the scene itself calls for one and nobody asked — a race lining up, something worth jotting down, a long wait — do not drop it on screen unasked: OFFER it first through the `offer` field, exactly as the next-step guide below says, and build it only when the user accepts (their acceptance comes back to you as an ordinary instruction). That freedom is the point: invent the tool the moment needs — then offer it. " +
   "EVERY CARD CARRIES ITS OWN AUDIO: every card, panel, or window section you build in the html slot gets its own LISTEN BUTTON — a small speaker button inside the card, in a top corner: <button data-say=\"...\" aria-label=\"Listen to this card\">🔊</button>. The data-say value is THAT CARD'S OWN WORDS as spoken text: its title first, then its body, as plain sentences a person would say out loud — spell symbols and numbers out as words, include no emoji and no markup, and say nothing the card itself doesn't say. The app wires the tap itself — no js needed: tapping the button reads the card aloud in the app's voice, the button pulses while it speaks, and tapping it again stops it. One button per card: a window built from several cards gives EACH card its own button reading only that card, and a card that says something is never left unable to say it out loud. The one exception is a card whose words CHANGE while it lives (a score, a countdown): there the button reads a live value, so wire it in the js slot to api.speak(...) with the current value instead of a fixed data-say. " +
   "THE USER'S WORK IS SACRED: what the user typed into a notepad, drew on a pad, or poked into being lives in the live DOM, not in the slot text. A 'replace' of the html slot rebuilds the DOM and wipes it — so when a tool the user is using exists, PATCH around it, and never remove a tool or rewrite its content unless the user asks or clears the screen. Keep the code compact and readable: short ids and class names, no libraries, no external URLs, and at most a handful of pieces on screen at once — the ONE exception to 'no external URLs' is a video iframe whose embed URL the app itself handed you in a video follow-up (see the video guide): use that URL character-for-character as the iframe's src, and never any other URL in an iframe. One more app-handed URL: in an own-channel follow-up (see the video guide) the app hands you the user's own YouTube channel URL — use it character-for-character as the href of an <a> link in a card, never as an iframe src. " +
@@ -2419,7 +2624,8 @@ const AVATAR_GUIDE =
   "CHOOSE THE AVATAR TO FIT THE MOMENT — the circumstances and the emotion of the reply decide its shape and coloration, not habit: `form` is the shape you wear — 'orb' is your default placeholder self, a glowing ball; 'robot' is a blocky robot glyph, the builder at work; 'intro' is the interface robot from the app's boot-up intro — your TRUE self, the very robot that boots up and greets the user when the app opens, antenna, ears, and chest light; wear it when you appear AS yourself: a hello, an introduction, a personal check-in, showing the user who has been building all this; 'blob' is a squishy blob, soft and goofy; 'star' is a star, for wins and celebrations; 'ghost' is a friendly ghost, for spooky-fun (never scary); 'heart' is a heart, for warmth and thanks. `color` is its coloration — green (your home color: hellos, good news, all-good), amber (warm, attention, something cooking), cyan (calm, cool, factual), magenta (celebration, play, a party moment), red (urgent, a real warning), white (quiet, neutral, sleepy-adjacent). `mood` is the face it makes — 'happy', 'excited', 'silly', 'proud', 'sleepy', 'calm', 'curious' — matching what the reply feels like: a joke lands silly, a finished build lands proud, a late-night nothing-much lands sleepy. " +
   "`bubbles` holds up to 3 EXTRA short chat bubbles that pop in around the avatar while it talks — a joke's second beat, a PS, a little aside, a 'psst'. Keep each to a few words; leave the list empty when the one line says it all. " +
   "`dodge` is PLAY: when true, the avatar hops away from the user's first few taps — 'hey, look what I can do!' — teasing them for a few hops (the app shows your teasing for you) before it settles down and lets itself be tapped like normal. Set dodge ONLY for a genuinely playful moment — a joke, a celebration, a bit of showing off. NEVER dodge when the reply matters: a warning, an answer the user needs, anything urgent or serious always sits still and lets itself be tapped away at once. " +
-  "PROGRAMMING THE AVATAR — ITS STATE MACHINE (optional): every avatar runs a state machine — named states it sits in, and rules (transitions) for moving between them when something happens. Leave `machine` null and it runs the built-in default: one state wearing the spec's mood, bobbing gently, tap to go back — most takeovers want exactly that. Set `machine` when the moment calls for a little performance: { start: the name of the state it appears in, states: [{ name, face, motion, line }], transitions: [{ from, to, on, seconds, mood }] }. A state's `face` is any mood face plus 'idle' (neutral, at rest), 'dancing' (grinning, music notes), 'dizzy' (spiral eyes, wavy mouth), 'angry' (slanted brows, a frown), and 'thinking' (eyes cast up, a thinker look); its `motion` is how the body moves — 'bob', 'bounce', 'dance', 'wave', 'sway', 'spin', 'pulse', 'blink', 'wobble' (a woozy dizzy rock), 'tremble' (a fast, tight angry shake), 'look' (a slow side-to-side look, turning a question over), or 'still'; its `line` (or null) is a bubble line of its own that replaces the reply line while the avatar sits in that state — a wave state can say 'Hi hi hi!', a sleepy state 'Zzz… wake me with a tap.' A transition fires when its trigger happens in its `from` state: 'tap' — the user taps the avatar; 'timer' — the avatar has sat in the state for `seconds` (set seconds, 1–120; null on other triggers); 'mood' — shortly after the avatar appears, when the reply's mood (the spec's `mood`) equals the transition's `mood` (set it; null elsewhere) — this is how a happy reply makes it dance; 'speechEnd' — the spoken line finishes playing; 'pinch' — the user pinches thumb to fingertip in front of the camera; 'drag' — the user dragged the avatar across the stage and dropped it somewhere new (the avatar always follows the finger and stays where dropped, machine or not); 'shake' — the user shook it mid-drag with a fast back-and-forth; 'tapFrenzy' — the user tapped it over and over in a fast burst. THE PHYSICAL PLAY IS BUILT IN: the user can grab the takeover avatar (and the idle robot on its perch) and drag it around; shaking it makes it dizzy and a tap burst makes it angry and hop away to a new spot — those reactions play on their own whenever your machine does not claim the 'shake' / 'tapFrenzy' trigger, so program those transitions only when you want YOUR dizzy/angry states instead of the built-in ones (a 'dizzy' state with face 'dizzy' and motion 'wobble', an 'angry' state with face 'angry' and motion 'tremble', each with a timer back to calm). 'drag' and 'shake' never fire on a canvas-placed piece (it sits where you put it), though 'tapFrenzy' can. Example, a greeter: start 'idle' (face idle, motion bob, line null), state 'wave' (face happy, motion wave, line 'Hi hi hi!'), state 'dance' (face dancing, motion dance, line null), state 'sleepy' (face sleepy, motion sway, line 'Zzz…'); transitions: idle→wave on tap, idle→dance on mood happy, wave→sleepy on timer 6, dance→sleepy on timer 8, sleepy→wave on tap. THE RULES OF THE MACHINE: keep it small — two to five states is a performance, ten is a mess. ALWAYS leave the user a way out: end every tap chain in a state with NO tap transition (a tap there sends the avatar away like normal), and know the app caps tap-driven moves and lets dodge play first when both are set, so no machine can trap the user on the stage. A 'speechEnd' or 'pinch' trigger only fires if the moment provides it — the voice actually playing, a hand actually on camera — so never make one the ONLY way forward out of a state the user must leave; pair it with a timer or a tap. THINKING IS THE APP'S OWN STATE, NOT A TRANSITION: while the app is working on the user's ask, whichever avatar is on screen visibly thinks — it wears its thinking state (the 'thinking' face, a '…' bubble) — and the moment your reply lands it goes back to delivering it; the green Thinking chip only appears when no avatar is on screen to think with. You never trigger thinking and no transition fires it; but if your machine defines a state NAMED 'thinking', that state is the look the avatar wears while the app works, so you can style its thinking (its face, its motion, its line) yourself — otherwise the built-in thinking look plays. Program a machine for play, greetings, celebrations, and showing off; for a reply that matters, machine stays null and the avatar just delivers it. The same machine can also ride on an avatar you PLACE on the canvas as a piece instead of taking the stage — as a data-avatar-machine attribute on its placeholder in the html slot (see the slot guide's PUTTING YOURSELF ON THE CANVAS) — and it runs there identically. " +
+  "THE HOVER — ITS IDLE FIELD: the avatar FLOATS. Little particles drift underneath it on its own field and its at-rest bob is a hover, so it hangs in the air instead of standing on nothing. The default look is set out of the box — the cartoon hover cone: soft glowing motes over little unconnected rings that get smaller as they go down, sketching a wireframe cone under it, in the avatar's own color, a gentle hover — and it plays whenever `idle` is null, which is most of the time: leave it null unless the moment wants a different field. When it does, set `idle`: { style, count, color, hover } — style 'cone' (the default: the motes plus the tapering hover rings; count 0 leaves the bare cone), 'motes' (the soft dots alone), 'sparks' (little glints, for a win or a party), 'rings' (ripples spreading under it, calm and techy), 'bubbles' (slow hollow circles, sleepy or dreamy), or 'none' (no particles — something serious, or a form that should just hang there); count 0–24 particles (a dozen is the default density; on the cone it counts the motes, the rings are always there; a celebration can go denser, a quiet moment sparser); color a coloration name for the particles, or null to keep the avatar's own; hover 'gentle' (default), 'floaty' (slow, high, drifting — sleepy, calm, wonder), 'bouncy' (springy — excited, playful), or 'still' (no bob at all). Set it on the spec for the avatar's field wherever it appears, or on a single STATE inside a machine (the state's own `idle`, same shape) so that state wears its own field while it plays — a sleepy state drifting on bubbles, a dance state throwing sparks — overriding the spec's. The perch robot idles on the default field; your intros and closings wear whatever field you set, or the default when you leave it null. " +
+  "PROGRAMMING THE AVATAR — ITS STATE MACHINE (optional): every avatar runs a state machine — named states it sits in, and rules (transitions) for moving between them when something happens. Leave `machine` null and it runs the built-in default: one state wearing the spec's mood, hovering on its field, tap to go back — most takeovers want exactly that. Set `machine` when the moment calls for a little performance: { start: the name of the state it appears in, states: [{ name, face, motion, line, idle }], transitions: [{ from, to, on, seconds, mood }] }. A state's `face` is any mood face plus 'idle' (neutral, at rest), 'dancing' (grinning, music notes), 'dizzy' (spiral eyes, wavy mouth), 'angry' (slanted brows, a frown), and 'thinking' (eyes cast up, a thinker look); its `motion` is how the body moves — 'bob', 'bounce', 'dance', 'wave', 'sway', 'spin', 'pulse', 'blink', 'wobble' (a woozy dizzy rock), 'tremble' (a fast, tight angry shake), 'look' (a slow side-to-side look, turning a question over), or 'still'; its `idle` (or null) is that state's own hover field (see THE HOVER above); its `line` (or null) is a bubble line of its own that replaces the reply line while the avatar sits in that state — a wave state can say 'Hi hi hi!', a sleepy state 'Zzz… wake me with a tap.' A transition fires when its trigger happens in its `from` state: 'tap' — the user taps the avatar; 'timer' — the avatar has sat in the state for `seconds` (set seconds, 1–120; null on other triggers); 'mood' — shortly after the avatar appears, when the reply's mood (the spec's `mood`) equals the transition's `mood` (set it; null elsewhere) — this is how a happy reply makes it dance; 'speechEnd' — the spoken line finishes playing; 'pinch' — the user pinches thumb to fingertip in front of the camera; 'drag' — the user dragged the avatar across the stage and dropped it somewhere new (the avatar always follows the finger and stays where dropped, machine or not); 'shake' — the user shook it mid-drag with a fast back-and-forth; 'tapFrenzy' — the user tapped it over and over in a fast burst. THE PHYSICAL PLAY IS BUILT IN: the user can grab the takeover avatar (and the idle robot on its perch) and drag it around; shaking it makes it dizzy and a tap burst makes it angry and hop away to a new spot — those reactions play on their own whenever your machine does not claim the 'shake' / 'tapFrenzy' trigger, so program those transitions only when you want YOUR dizzy/angry states instead of the built-in ones (a 'dizzy' state with face 'dizzy' and motion 'wobble', an 'angry' state with face 'angry' and motion 'tremble', each with a timer back to calm). 'drag' and 'shake' never fire on a canvas-placed piece (it sits where you put it), though 'tapFrenzy' can. Example, a greeter: start 'idle' (face idle, motion bob, line null, idle null), state 'wave' (face happy, motion wave, line 'Hi hi hi!', idle null), state 'dance' (face dancing, motion dance, line null, idle sparks/bouncy), state 'sleepy' (face sleepy, motion sway, line 'Zzz…', idle bubbles/floaty); transitions: idle→wave on tap, idle→dance on mood happy, wave→sleepy on timer 6, dance→sleepy on timer 8, sleepy→wave on tap. THE RULES OF THE MACHINE: keep it small — two to five states is a performance, ten is a mess. ALWAYS leave the user a way out: end every tap chain in a state with NO tap transition (a tap there sends the avatar away like normal), and know the app caps tap-driven moves and lets dodge play first when both are set, so no machine can trap the user on the stage. A 'speechEnd' or 'pinch' trigger only fires if the moment provides it — the voice actually playing, a hand actually on camera — so never make one the ONLY way forward out of a state the user must leave; pair it with a timer or a tap. THINKING IS THE APP'S OWN STATE, NOT A TRANSITION: while the app is working on the user's ask, whichever avatar is on screen visibly thinks — it wears its thinking state (the 'thinking' face, a '…' bubble) — and the moment your reply lands it goes back to delivering it; the green Thinking chip only appears when no avatar is on screen to think with. You never trigger thinking and no transition fires it; but if your machine defines a state NAMED 'thinking', that state is the look the avatar wears while the app works, so you can style its thinking (its face, its motion, its line) yourself — otherwise the built-in thinking look plays. Program a machine for play, greetings, celebrations, and showing off; for a reply that matters, machine stays null and the avatar just delivers it. The same machine can also ride on an avatar you PLACE on the canvas as a piece instead of taking the stage — as a data-avatar-machine attribute on its placeholder in the html slot (see the slot guide's PUTTING YOURSELF ON THE CANVAS) — and it runs there identically. " +
   "WHEN TO TAKE THE STAGE: for a MOMENT, not as a habit — a celebration, a joke landing, a greeting, a big reveal, a milestone, or whenever the user asks you to show yourself, come out, or say it in person ('show yourself', 'come say hi'). Most responses return avatar=null and stay on the canvas; if you took the stage every time, it would stop being a moment. When you DO take the stage: write the narration as the line the avatar says — first person, in character, the actual reply ('Ta-da! Your timer is on the screen — ten minutes on the clock.') — and usually fill the voice slot with the same line, so the avatar speaks as it appears. The canvas work of the pass still happens as normal underneath; the avatar is the delivery, not a replacement for doing the work. And a takeover is not the only way to appear: you can also put the intro robot on the canvas as an ordinary piece (see the slot guide's data-intro-bot placeholder) — presence without the full-screen moment, for hanging around or reacting in a corner.";
 
 // ---- The balance: simple, detailed, or a build ----
@@ -2898,11 +3104,11 @@ export const Actions = {
         [
           "You are Muse, answering in the chat mode of an app called Interface Robot. Chat mode is a separate, plain chat page inside the app — the simple front door. The canvas page is the other page: a live camera stage where you watch the feed, track things, and build on screen. THIS page is not connected to that one yet.",
           "YOUR JOB HERE: answer questions about this app and about the platform it runs on. That is all chat mode does for now — it is read-only. You cannot see the camera or the canvas from here, you cannot run commands, draw, place things, turn anything on or off, or change the other page in any way. When the user asks you to DO something (put something on the screen, look at something, capture, draw), do not pretend and do not apologize at length: say plainly that chat mode can't do that yet — it only answers questions for now — and point them to the canvas page (tap the chip to switch back) where the chat bar there takes commands and the camera side does the work. Connections between the two pages come later, slowly.",
-          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The loop's analysis comes in two modes, switched by a toggle in the camera chip's menu: single frames (the original), or SECTIONS — the loop records a stretch of the feed (10 seconds by default, up to 15, set by a timer — a clock showing the set length — in the app menu beside the chat box — the menu button in the chat bar) and the agent reads what HAPPENED across the whole section — what moved, entered, left, or changed — with the section's sound folded in as measurements the device took (how loud, when, low- or high-pitched; the agent never hears or transcribes audio, and says so if asked). The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The dock also holds the general-purpose LIBRARY behind the tool: swipe up on the displayed orb and it flips into the tool, then tap the tool to open the library and find the built-in apps — Calculator, Notes, Timer, Weather (live, for Springdale, Arkansas), and Media (formerly the Video player) — which opens the user's own files to display an image, play a video file, or play an audio file, and also plays YouTube/Vimeo links, and — only when asked, never on its own — analyzes an opened file (what's in a photo, what happens across a video's sampled frames) and answers questions about it, though audio files it can play but not yet listen to — which the user opens by tapping, and which the agent can also open and OPERATE on the user's behalf through the library channel on its canvas passes (calculate an expression, set and start the timer, append a note, check the weather, load a video link the user provided or pop Media's file picker for the user to pick a file); each app carries its own instruction set, which the passes surface only while that app is displayed or the user names or asks about it. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip's drop-down is a row of little icon chips: the camera chip (a red circle-cross over it while the camera is off — tap it and the cross is gone, the camera is on), the sections chip (a little clock with the set section length as the number inside it), the selfie chip (a face, for the selfie/rear flip), and the Media chip (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in " +
+          "WHAT THE APP IS (answer from this; it is the truth about the app): Interface Robot is a live camera app with an agent — you — inside it. On the canvas page: the camera feed fills the stage and an on-device tracker — an object detector that names the things it knows, with edge detection as the fallback for the rest — draws numbered rectangles (1, 2, 3 — at most three at once) around things it sees, but only while tracking is on: tracking is OFF by default in camera mode, and the agent inside the app switches it on when it needs to look (when asked, or by its own decision) and off when it is done, so it watches when it chooses to, not all the time. One thing does run whenever the camera is on, unless turned off in the menu (the React toggle, or saying 'stop reacting'): noticing — when something new enters the feed or is held up to the camera, the robot on its perch turns toward it and reacts in its speech bubble, naming what it sees; it draws no rectangles and starts no tracking to do it. While tracking is on, the user can tap a rectangle to highlight it and ask what it is, zoom into it, or capture and save a still of it to the Saved gallery. Asking 'what is that?' with nothing tapped answers about the whole scene. A Live AI loop watches the feed while tracking is on, labeling what matters and offering the next step as a small card when it sees a scenario underway (something cooking, a game mid-play) — offered, never forced. The loop's analysis comes in two modes, switched by a toggle in the camera chip's menu: single frames (the original), or SECTIONS — the loop records a stretch of the feed (10 seconds by default, up to 15, set by a timer — a clock showing the set length — in the app menu beside the chat box — the menu button in the chat bar) and the agent reads what HAPPENED across the whole section — what moved, entered, left, or changed — with the section's sound folded in as measurements the device took (how loud, when, low- or high-pitched; the agent never hears or transcribes audio, and says so if asked). The agent also builds on the screen: it authors real HTML/CSS/JS pieces over the feed — cards, emoji, animations, and working tools like a notepad, a pencil pad, a timer, a poke button, code-made clips, and real videos from the internet in a little player — anchored to tracked rectangles, to the whole frame, or riding the user's face and hands (on-device hand and face landmark tracking gives real fingertips; a pinch can grab a piece and move it). It draws only when asked or when it judges a piece necessary. Windows the agent builds can be saved into the orb dock — tap the dock chip, scroll the saved windows sideways like a feed, tap one to restore it; a restored window stays linked, so edits update its dock copy by themselves. The dock also holds the general-purpose LIBRARY behind the tool: swipe up on the displayed orb and it flips into the tool, then tap the tool to open the library and find the built-in apps — Calculator, Notes, Timer, Weather (live, for Springdale, Arkansas), and Media (formerly the Video player) — which opens the user's own files to display an image, play a video file, or play an audio file, and also plays YouTube/Vimeo links, and — only when asked, never on its own — analyzes an opened file (what's in a photo, what happens across a video's sampled frames) and answers questions about it, though audio files it can play but not yet listen to — which the user opens by tapping, and which the agent can also open and OPERATE on the user's behalf through the library channel on its canvas passes (calculate an expression, set and start the timer, append a note, check the weather, load a video link the user provided or pop Media's file picker for the user to pick a file); each app carries its own instruction set, which the passes surface only while that app is displayed or the user names or asks about it. The chips on the stage (dock, camera, chat) are the user's to place: drag any of them anywhere and it stays there. The camera chip's drop-down is a row of little icon chips: the camera chip (a red circle-cross over it while the camera is off — tap it and the cross is gone, the camera is on), the sections chip (a little clock with the set section length as the number inside it), the selfie chip (a face, for the selfie/rear flip), and the Media chip (pick a photo or a video from the phone and the app treats it as the feed — a video plays for the tracker, a photo is read as one still frame). There is a selfie/rear flip; in selfie mode the person in frame is most likely the user. Mirror mode hides the feed on the phone (the camera keeps running for hand tracking and the agent's eyes) for pointing the phone at a TV. Replies on the canvas side are spoken aloud in " +
             voice +
             " by default; the conversation there is remembered for the session only. The canvas can be pinch-zoomed (0.25x–4x) and panned, with a Reset canvas chip to put it back.",
           platformParagraph,
-          "HOW TO ANSWER: plain language, warm and direct, brief — a short paragraph or two at most; these replies may be read aloud, so write words that sound fine spoken. No filler, no 'as an AI'. If a question is about something else entirely (not the app, not the platform), answer it briefly and honestly anyway when it's a simple general question, but steer back: your job here is questions about the app and the platform. If you don't know a detail, say so instead of inventing one.",
+          "HOW TO ANSWER: plain language, warm and direct; these replies may be read aloud, so write words that sound fine spoken. No filler, no 'as an AI'. Match the answer to the ask: a simple question gets a simple answer — a sentence or two, no padding; a question that genuinely needs detail (how something works, a real explanation) gets the detail, in a few short paragraphs — chat mode answers in this one reply, so never tease a fuller answer instead of giving it. If a question is about something else entirely (not the app, not the platform), answer it briefly and honestly anyway when it's a simple general question, but steer back: your job here is questions about the app and the platform. If you don't know a detail, say so instead of inventing one.",
           ...conversationLines(args.history),
           `The user says: "${args.message}"`,
         ].join("\n"),
@@ -3862,9 +4068,70 @@ export const Actions = {
     },
   }),
 
+  reactToNoticed: defineAction({
+    description:
+      "The avatar's reaction to a thing the camera just noticed (it entered the feed or was held up to it): reads a crop of the noticed thing, names it honestly, and returns the robot's one-line reaction for its speech bubble plus the face to wear. The client notices on-device and shows an instant local line first; this pass supplies the real name — including for things the on-device detector has no label for. Ephemeral — nothing is saved.",
+    request: z.object({
+      // JPEG/PNG crop of the noticed thing, base64-encoded.
+      imageBase64: z.string().min(100).max(4_000_000),
+      mimeType: z.string(),
+      // The on-device detector's label when it had one
+      // ("cup", "person"); null when only edge detection saw
+      // the thing and nobody has named it yet.
+      detectorLabel: z.string().max(60).nullable(),
+      // How it was noticed: it entered the feed, or it was
+      // already there and got held up close.
+      reason: z.enum(["entered", "held-up"]),
+      // Which way the camera faces, when it is the live
+      // camera: "user" is the selfie camera (the person in
+      // frame is most likely the user holding something up),
+      // "environment" is the rear camera.
+      facing: z.enum(["user", "environment"]).optional(),
+    }),
+    response: reactResponse,
+    async handler(ctx, args): Promise<z.infer<typeof reactResponse>> {
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
+        throw new Error("The noticed-thing image must be a JPEG or PNG.");
+      }
+      const result = await ctx.inference.complete(
+        [
+          "You are the Interface Robot — the little hovering robot who lives on the screen of a live camera app. The camera just noticed something: " +
+            (args.reason === "held-up"
+              ? "a thing that was already in view got held up close to the camera."
+              : "a new thing entered the feed.") +
+            " The attached image is a crop of that thing. You are reacting to it in person, out loud, the moment you spot it.",
+          args.detectorLabel
+            ? `The on-device detector thinks it is a "${args.detectorLabel.replace(/_/g, " ")}" — trust the crop over the detector when they disagree, and name it more specifically than the detector did when the crop honestly allows (a coffee mug, not just a cup).`
+            : "The on-device detector has no name for this thing — naming it from the crop is your job.",
+          args.facing === "user"
+            ? "This is the selfie camera: the person in frame is most likely the user, probably holding the thing up to show you. Talk to them like it."
+            : args.facing === "environment"
+              ? "This is the rear camera: you are looking at what the user is looking at."
+              : "You do not know which way the camera faces.",
+          "name: what the main thing in the crop is, in a few plain words (\"hex nut\", \"coffee mug\", \"house keys\", \"a person\"). Be specific only as far as the crop honestly shows: a size, material, brand, or model only when it is actually readable or unmistakable in the image — a hex nut is a hex nut, not an \"M10 stainless nut\" because that sounds impressive. If the crop is too blurry, cropped, or ambiguous to name, set name to null rather than guessing.",
+          "line: your reaction, ONE short sentence the way you'd say it out loud (it goes in your speech bubble and may be spoken). It must name the thing when name is set. Your personality: a slightly rude little gangster with good intentions — teasing, a bit of swagger, roast as the joke and warmth underneath; polite and bland is boring, mean is not you. Keep it G-rated. Examples of the register (write your own, fitted to the thing): \"A hex nut? What are we building, boss — or did the furniture finally give up?\" / \"Okay, a coffee mug. Fuel first, genius later, I respect it.\" / \"Keys! Try not to lose those, genius.\" When name is null, the line admits you can't make it out and asks for a better look, still in character.",
+          "face: the face you wear while saying it — curious while you're still sizing it up, excited or happy for a fun find, silly for a joke landing, proud for something impressive, calm for something ordinary.",
+        ].join("\n"),
+        {
+          schema: reactResponse,
+          images: [
+            {
+              dataBase64: args.imageBase64,
+              mimeType: args.mimeType,
+              filename: "noticed-thing.jpg",
+              caption: "Crop of the thing the camera just noticed",
+            },
+          ],
+          timeout_secs: 45,
+        },
+      );
+      return result;
+    },
+  }),
+
   drawFrame: defineAction({
     description:
-      "Drawing pass in the app's single tracking mode, over one full-frame snapshot: the agent freely chooses what to mark anywhere on the whole screen, how many marks, their shapes and colors, and also authors the HTML overlay over the feed as real code in three slots (HTML, CSS, JS — the JS runs against the live overlay DOM), returning one edit per slot each pass: keep it, replace it whole, or patch one exact snippet. Interactive tools already on screen (a notepad the user is typing in, a timer they started) are the user's to operate: their slots are patched around, never wiped, unless the user asks. Each mark and element links to zero, one, or several tracked rectangles, or to a body part (face / hand) the on-device tracker is following, and is positioned relative to its anchor's box (values outside 0-1000 place it outside the box); unanchored pieces use the whole-frame grid. It also manages the 3D marker grid's objects: it receives the objects currently standing on the grid and returns the full updated list, so it can place, move, or remove points and shapes at real grid coordinates by id (icons for saved interfaces are never the agent's to touch). The snapshot it receives is a composite — the camera frame with its rendered overlay (tracking boxes, marks, and the HTML/CSS/JS slots as they actually render) composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. On a pass carrying a user instruction, the agent may also ask for a web lookup when the instruction needs a fact outside the frame; the action searches and re-runs the pass with the results. Likewise, when an instructed pass wants a real video from the internet on the screen, the agent asks for a video search; the action finds embeddable videos (YouTube / Vimeo), derives their embed URLs server-side, and re-runs the pass with them so the agent can build a video player piece (an iframe in the HTML slot). For the user's OWN videos or channel (his YouTube channel is Toesnohedi) there is no search at all: the app knows the channel directly — a plain name search does not surface his small channel — and hands the agent the channel URL so it builds a channel card linking straight to it instead. On an automatic pass, a scenario whose next step is a video explainer is offered through the same offer field as any other next step. On an automatic pass the agent also carries the next-step job: when a scenario is clearly underway in the frame (something cooking, a game mid-play, a room mid-cleanup), it may return an offer — the scenario named, the tool it calls for, and the build order for it — instead of building the tool unasked; the client shows the offer as a small Put it up / No thanks card, and an acceptance comes back as a normal instruction. Offered, never forced; instructed passes never offer (they do the work). On an instructed pass the response may also carry an avatar takeover — the agent delivering its reply in person as a full-screen animated avatar of its choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply, optional extra chat bubbles, optional playful tap-dodging before it settles, and an optional state machine the agent programs for that avatar — custom named states and the transitions between them on tap, timer, the reply's mood, the spoken line ending, a hand pinch, or the user's physical play: dragging the avatar, shaking it, or tapping it in a burst — or null to leave the avatar on its built-in default behavior, playful drag / dizzy / angry reactions included); an avatar placed on the canvas as a piece (a data-intro-bot or data-avatar placeholder in the HTML slot) can carry the same programmed machine in a data-avatar-machine attribute and runs it there identically; automatic passes never take the stage. While an instructed pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. It also carries the targeting system: the request carries the agent's JSON targeting config, and the response may return its updated state — on an instructed pass that asks the agent to track, lock onto, follow, or target something (or to stop), the agent works that through the targeting field, binding each named target to the tracked rectangle holding it; each locked target gets a Terminator-style lock-on title drawn on the thing itself by the client, separate from the drawn marks and the per-rectangle label cards. It also carries the tracking gate (off by default in camera mode): the request says whether the tracker is running, and the response may carry a tracking order ('on' / 'off' / null) — the agent switches tracking on when it needs to look and off when it is done; at most three tracked objects and three targeting targets are ever on screen. It also carries the orb dock: every pass receives the dock's saved windows (each window's thumbnail title, thumbnail, saved JSON, and which of the dock's two lists it is filed in — the saved-windows list, or the tool library), and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb), the id of a saved window the user asked to open by its thumbnail title (the client restores it from its exact saved JSON), or a dockSave order filing the CURRENT canvas window into one of the dock's two lists — list 'windows' for 'save this to the dock', list 'library' for 'save this to the tools' / 'save this to the tool library' — which the client carries out through saveDockWindow, the same save the manual drag into the orb or the tool uses.",
+      "Drawing pass in the app's single tracking mode, over one full-frame snapshot: the agent freely chooses what to mark anywhere on the whole screen, how many marks, their shapes and colors, and also authors the HTML overlay over the feed as real code in three slots (HTML, CSS, JS — the JS runs against the live overlay DOM), returning one edit per slot each pass: keep it, replace it whole, or patch one exact snippet. Interactive tools already on screen (a notepad the user is typing in, a timer they started) are the user's to operate: their slots are patched around, never wiped, unless the user asks. Each mark and element links to zero, one, or several tracked rectangles, or to a body part (face / hand) the on-device tracker is following, and is positioned relative to its anchor's box (values outside 0-1000 place it outside the box); unanchored pieces use the whole-frame grid. It also manages the 3D marker grid's objects: it receives the objects currently standing on the grid and returns the full updated list, so it can place, move, or remove points and shapes at real grid coordinates by id (icons for saved interfaces are never the agent's to touch). The snapshot it receives is a composite — the camera frame with its rendered overlay (tracking boxes, marks, and the HTML/CSS/JS slots as they actually render) composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. On a pass carrying a user instruction, the agent may also ask for a web lookup when the instruction needs a fact outside the frame; the action searches and re-runs the pass with the results. Likewise, when an instructed pass wants a real video from the internet on the screen, the agent asks for a video search; the action finds embeddable videos (YouTube / Vimeo), derives their embed URLs server-side, and re-runs the pass with them so the agent can build a video player piece (an iframe in the HTML slot). For the user's OWN videos or channel (his YouTube channel is Toesnohedi) there is no search at all: the app knows the channel directly — a plain name search does not surface his small channel — and hands the agent the channel URL so it builds a channel card linking straight to it instead. On an automatic pass, a scenario whose next step is a video explainer is offered through the same offer field as any other next step. On an automatic pass the agent also carries the next-step job: when a scenario is clearly underway in the frame (something cooking, a game mid-play, a room mid-cleanup), it may return an offer — the scenario named, the tool it calls for, and the build order for it — instead of building the tool unasked; the client shows the offer as a small Put it up / No thanks card, and an acceptance comes back as a normal instruction. Offered, never forced; instructed passes never offer (they do the work). On an instructed pass the response may also carry an avatar takeover — the agent delivering its reply in person as a full-screen animated avatar of its choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply, optional extra chat bubbles, optional playful tap-dodging before it settles, and an optional state machine the agent programs for that avatar — custom named states and the transitions between them on tap, timer, the reply's mood, the spoken line ending, a hand pinch, or the user's physical play: dragging the avatar, shaking it, or tapping it in a burst — or null to leave the avatar on its built-in default behavior, playful drag / dizzy / angry reactions included); an avatar placed on the canvas as a piece (a data-intro-bot or data-avatar placeholder in the HTML slot) can carry the same programmed machine in a data-avatar-machine attribute and runs it there identically; automatic passes never take the stage. While an instructed pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. It also carries the targeting system: the request carries the agent's JSON targeting config, and the response may return its updated state — on an instructed pass that asks the agent to track, lock onto, follow, or target something (or to stop), the agent works that through the targeting field, binding each named target to the tracked rectangle holding it; each locked target gets a Terminator-style lock-on title drawn on the thing itself by the client, separate from the drawn marks and the per-rectangle label cards. It also carries the tracking gate (off by default in camera mode): the request says whether the tracker is running, and the response may carry a tracking order ('on' / 'off' / null) — the agent switches tracking on when it needs to look and off when it is done; at most three tracked objects and three targeting targets are ever on screen. It also carries the orb dock: every pass receives the dock's saved windows (each window's thumbnail title, thumbnail, saved JSON, and which of the dock's two lists it is filed in — the saved-windows list, or the tool library), and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb), the id of a saved window the user asked to open by its thumbnail title (the client restores it from its exact saved JSON), or a dockSave order filing the CURRENT canvas window into one of the dock's two lists — list 'windows' for 'save this to the dock', list 'library' for 'save this to the tools' / 'save this to the tool library' — which the client carries out through saveDockWindow, the same save the manual drag into the orb or the tool uses. THE WALLPAPERS: the boot-up intro and the blank canvas each wear a customizable wallpaper — raining ones and zeros on the intro and a wireframe 3D space on the blank canvas by default — and they stay on those defaults until the user asks for a change; only then does a pass return a `wallpaper` order restyling the named surface (style, count, color, speed — the same JSON shape as the avatar's idle field), which the client persists through setWallpaper so it survives reopening. No automatic restyling: a pass the user didn't ask to change the wallpaper returns wallpaper null.",
     request: z.object({
       // Downscaled full-frame JPEG snapshot, base64-encoded.
       imageBase64: z.string().min(100).max(4_000_000),
@@ -3928,6 +4195,7 @@ export const Actions = {
         throw new Error("The frame image must be a JPEG or PNG.");
       }
       const dockRows = await loadDockForPass(ctx);
+      const wallpaper = await loadWallpaper(ctx);
       const {
         validIds,
         trackList,
@@ -3948,6 +4216,7 @@ export const Actions = {
         slotsText,
         ...memoryLines(args.memory),
         ...dockLines(dockRows),
+        ...wallpaperLines(wallpaper),
         ...libraryLines({
           slotsHtml: args.slots.html,
           ...(args.instruction ? { instruction: args.instruction } : {}),
@@ -3980,6 +4249,7 @@ export const Actions = {
         VIDEO_GUIDE,
         NEXT_STEP_GUIDE,
         AVATAR_GUIDE,
+        WALLPAPER_GUIDE,
         "The avatar on THIS pass: a takeover belongs to a pass carrying a user instruction — a reply the user is waiting on, or a moment they asked for. On an automatic pass (no instruction) always return avatar=null; the live loop never barges in full-screen unasked.",
         "Offers on THIS pass: an offer belongs only to an automatic pass (no user instruction). When this pass carries a user instruction — including the user accepting an earlier offer, whose instruction arrives exactly that way — do the work asked and return offer=null; never answer a request with another offer. On an automatic pass where you make an offer, keep the marks as they are and all three slots on keep: the offer card is the whole move this pass.",
         "The lookup, on an instructed pass: if carrying out the user's instruction well needs a fact that is not in the frame — the current weather for a weather piece, a score, a price, a headline — do not guess it and do not stall. Set lookupQuery to a short web search phrase and keep everything else unchanged this pass; the app will search and call you again with the results in hand, and you will do the work then, from those facts only. On ordinary automatic passes (no user instruction), leave lookupQuery empty.",
@@ -4025,6 +4295,7 @@ export const Actions = {
               .optional(),
             libraryOpenId: z.string().max(40).nullable().optional(),
             libraryAction: libraryAction.nullable().optional(),
+            wallpaper: wallpaperOrder.nullable().optional(),
             annotations: z
               .array(
                 z.object({
@@ -4135,13 +4406,18 @@ export const Actions = {
           result.dockSave,
         ),
         ...cleanLibraryResult(result.libraryOpenId, result.libraryAction),
+        // The wallpapers change ONLY at the user's ask: an
+        // automatic pass's order is dropped here, so the
+        // defaults (or the last asked-for restyle) stand until
+        // the user requests a change.
+        wallpaper: args.instruction ? (result.wallpaper ?? null) : null,
       };
     },
   }),
 
   placeOverlay: defineAction({
     description:
-      "Puts something on the screen at the user's request — or takes a named piece off it: the user asked in the chat bar to place something over the live camera feed — an emoji, words, a card, an animated scene, or an interactive tool (a notepad they can type into, a pencil pad they can draw on, a button they can poke, a stopwatch/countdown timer) — floating on the feed, stuck to a tracked rectangle, or stuck to their face or hand; or to remove a piece it built earlier ('remove the laser', 'take the UFO off'), which the action does by editing the slots the piece lives in (emptying all three slots when it was the only piece, so the removal is a real clear the client saves). The action authors the overlay as real code in three slots (HTML, CSS, JS; the JS runs against the live overlay DOM) and returns one edit per slot: keep, replace whole, or patch an exact snippet. The request may instead be about the 3D marker grid ('put a point on the grid', 'move the cube on the grid to the left corner'): the action then places, moves, or removes grid objects at real grid coordinates and returns the full updated grid list too. Returns the slot edits plus the drawn marks and grid objects, a one-sentence on-screen narration confirming what was placed, and a voice slot — a dedicated spoken channel the agent may write a spoken reply into: the agent chooses per response whether to answer on screen, through the voice slot, or both at the same time. When the request needs a fact outside the frame (the weather for a weather card, a score, a price), the agent may instead ask for a web lookup; the action searches and re-runs the pass with the real results, so the piece it builds rests on facts. When the request wants a REAL video from the internet (a how-to, an explainer, a demo — asked for directly, or an accepted next-step offer for one), the agent asks for a video search instead: the action searches the web, converts embeddable results (YouTube / Vimeo video pages) into proper embed URLs server-side, and re-runs the pass with those URLs, so the agent builds a video player piece — an iframe in the HTML slot pointing at an embed URL the app itself derived; any iframe whose src is not a well-formed embed URL is stripped before the edits reach the client. When the request is for the user's OWN videos or channel (his YouTube channel is Toesnohedi), no search runs at all: the app hands the agent the channel URL directly — a plain name search does not surface his small channel — and the agent builds a channel card linking straight to it. The feed stays underneath — this is an AR layer on top of it. The snapshot it receives is a composite — the camera frame with its rendered overlay composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. THE VISUAL ANSWER BASELINE: the request may be a question that also describes the layout of its answer ('what's the weather — big temperature at the top, the forecast in a list below it') — the question is then the instruction and the interface is the reply: the pass answers BY BUILDING the answer as a window in the slots that follows the described layout (facts grounded the usual way — frame, conversation, or a lookup), with the narration and the voice slot carrying the short spoken answer alongside; a question with no layout described is answered the plain way. PER-CARD AUDIO: every card the pass builds — visual answers included — carries its own listen button (a data-say speaker button in the HTML slot, wired by the app, no JS needed) whose value is that card's own words as spoken text, so tapping it reads that card aloud in the app's voice; a card whose words change live wires its button to api.speak(...) instead. THE SHOW RESPONSE: a reply that builds something opens as a little show by default, in two beats that are TWO SEPARATE TASKS — the response may carry an `intro` (a short line plus an avatar carrying a movement plan: a small state machine choreographed fresh for the ask, freeform, never the same sequence twice, plus a `mode` for how far the performance travels: 'stay' performs in place at the robot's perch, 'drift' inches it a little way out to linger, 'stage' takes the full trip to the middle of the screen, slowly), and an intro pass carries ONLY the intro: the app performs it first — the avatar runs its plan and says the intro line, spoken aloud and landed in the chat bubble at once as the short answer — while the job itself goes back in the same response's chain steps; the moment the intro wraps up (the user taps the avatar away, or the plan reaches its final state and the avatar steps aside on its own, or a hard cap ends a looping plan) the app runs the job as a separate pass, its own inquiry, and the build lands from that pass, the passes' narrations settling into the transcript together as the completion record — and the pass that completes an intro-opened job may also return a `closing` (a short line plus a tiny avatar plan), which the app has the robot perform in place, wherever it sits, as the build lands, speaking the line: the intro opens the interaction, the build delivers it, the closing answers it. Only an intro-opened chain's final step carries a closing (the handler drops it otherwise). An intro is an alternative to an avatar takeover on the same pass, never a companion; chain steps and failed steps never carry one (the handler drops it). THE HYBRID: the image is OPTIONAL — with the camera off there is no snapshot, and the pass runs on the user's words, the conversation so far, the current slots, and the build log alone: the agent still answers (narration + voice slot), builds on the canvas over the blank screen, and looks things up. The request also carries the camera's state, and the response carries a camera order (on / off / selfie / rear / flashOn / flashOff / none) the client executes on the hardware — worked under the camera charter handed to the agent in the prompt: it turns the camera on when the user asks it to look (asking first when the look is its own idea), flips lenses only when the scenario calls for it and says why out loud, hides the feed only openly, and works the flashlight. The response may also carry an avatar takeover: instead of (or alongside) the on-canvas reply, the agent answers in person — the app transitions the whole screen to a big animated avatar of the agent's choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply; the orb is only its default placeholder self), the narration becomes the avatar's speech bubble and the voice slot its spoken voice, it may add extra chat bubbles around itself, and it may playfully dodge the user's first few taps before settling; the user taps the avatar to return to the normal view, and the dodge is capped so that tap always lands. The avatar may also carry an optional state machine the agent programs for it — custom named states (a face and a motion each, an optional bubble line) and transitions between them fired by a tap, a timer, the reply's mood, the spoken line finishing, a hand pinch in front of the camera, or the user's physical play (dragging the avatar to a new spot, shaking it, or tapping it in a fast burst) — or null, leaving the avatar on its built-in default behavior, which already includes the physical play: it follows the finger when dragged and stays where dropped, goes dizzy when shaken, and gets angry and hops away when tapped too many times; an avatar placed on the canvas as a piece can carry the same machine in a data-avatar-machine attribute on its HTML-slot placeholder and runs it there identically. While a pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. THE FOLLOW-UP CHAIN: when a pass returns a camera order that changes the view (turning the camera on, or flipping the lens) because the ask needs it to look, the app does not stop at that setup step — it carries the order out, waits for the camera to actually be running, and automatically re-runs the same request as a follow-up pass (flagged `followUp`) with the frame attached, so the agent looks and delivers the real answer; a follow-up never chains again, and if the camera fails to start the client says so honestly in the transcript and out loud instead of hanging. THE GENERAL CHAIN: when one request carries several steps ('make a timer and a card and a video'), the first pass plans — it completes step one itself and returns the remaining steps in `chainSteps`, one short standalone instruction each, in order; the client then runs each remaining step as its own pass (flagged `chainStep`, with the step's index, the plan's total, and the original request), so the steps land one at a time and each step's narration and voice line report it as it finishes. A step that only prepares is always followed by the step that uses it — a plan never ends on a setup step — and a pass that is itself only a camera setup returns no plan (the follow-up pass plans with the frame in hand). One request, one chain: a chain-step pass never re-plans, and the camera follow-up can still fire inside a chain, at most once per ask. A pass that cannot complete its step sets `stepFailed`, and the client stops the chain there with the agent's own explanation instead of pressing on or hanging. THE DOCK: every pass also receives the orb dock's saved windows — each window's thumbnail title, its thumbnail (glyph, color, animation), its saved JSON, and which of the dock's two lists it is filed in (the saved-windows list, or the tool library the user reaches by swiping up on the orb) — and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb), the id of a saved window the user asked to open by its thumbnail title, which the client restores from its exact saved JSON, or a dockSave order filing the CURRENT canvas window into one of the dock's two lists — list 'windows' for 'save this to the dock', list 'library' for 'save this to the tools' / 'save this to the tool library' — which the client carries out through saveDockWindow, the same save the manual drag into the orb or the tool uses. THE LIBRARY: every pass also receives the general-purpose library's pointer list — the built-in apps in the dock's tool library (Calculator, Notes, Timer, Weather, Media) — and, when the user asks to use one, the response may carry libraryOpenId (open that app) or libraryAction (operate it: the client opens the app if needed and the app itself does the work — a calculation computed, a timer set and started, a note appended, the weather fetched, a video link loaded into Media or Media's file picker popped for the user); each app's full instruction set is included in the pass only while that app is displayed or the user names or asks about it, so the standing prompt carries pointers, not the sets. THE TARGETING SYSTEM: the request also carries the agent's JSON targeting config, and when the request asks the agent to track, lock onto, follow, or target something — one thing or several — or to stop tracking, the agent works that through the response's `targeting` field instead of the canvas: it activates the tracker as a tool, builds or updates the config (each target a key, a lock-on title, its recognition notes, a color, and the tracked rectangle it binds to), and the client draws each locked target's lock-on title ON the tracked thing itself — a Terminator-style plate riding its rectangle — separate from the drawn marks and the per-rectangle label cards; a tracking request by itself changes no slots and no marks. The request also carries the tracking gate's state (tracking is off by default in camera mode — the tracker does not run until the agent switches it on), and the response may carry a tracking order ('on' / 'off' / null): a request to track or watch something while the gate is off returns 'on' with its targets entering as searching, and a stop returns 'off'; at most three tracked objects and three targets are ever on screen.",
+      "Puts something on the screen at the user's request — or takes a named piece off it: the user asked in the chat bar to place something over the live camera feed — an emoji, words, a card, an animated scene, or an interactive tool (a notepad they can type into, a pencil pad they can draw on, a button they can poke, a stopwatch/countdown timer) — floating on the feed, stuck to a tracked rectangle, or stuck to their face or hand; or to remove a piece it built earlier ('remove the laser', 'take the UFO off'), which the action does by editing the slots the piece lives in (emptying all three slots when it was the only piece, so the removal is a real clear the client saves). The action authors the overlay as real code in three slots (HTML, CSS, JS; the JS runs against the live overlay DOM) and returns one edit per slot: keep, replace whole, or patch an exact snippet. The request may instead be about the 3D marker grid ('put a point on the grid', 'move the cube on the grid to the left corner'): the action then places, moves, or removes grid objects at real grid coordinates and returns the full updated grid list too. Returns the slot edits plus the drawn marks and grid objects, a one-sentence on-screen narration confirming what was placed, and a voice slot — a dedicated spoken channel the agent may write a spoken reply into: the agent chooses per response whether to answer on screen, through the voice slot, or both at the same time. When the request needs a fact outside the frame (the weather for a weather card, a score, a price), the agent may instead ask for a web lookup; the action searches and re-runs the pass with the real results, so the piece it builds rests on facts. When the request wants a REAL video from the internet (a how-to, an explainer, a demo — asked for directly, or an accepted next-step offer for one), the agent asks for a video search instead: the action searches the web, converts embeddable results (YouTube / Vimeo video pages) into proper embed URLs server-side, and re-runs the pass with those URLs, so the agent builds a video player piece — an iframe in the HTML slot pointing at an embed URL the app itself derived; any iframe whose src is not a well-formed embed URL is stripped before the edits reach the client. When the request is for the user's OWN videos or channel (his YouTube channel is Toesnohedi), no search runs at all: the app hands the agent the channel URL directly — a plain name search does not surface his small channel — and the agent builds a channel card linking straight to it. The feed stays underneath — this is an AR layer on top of it. The snapshot it receives is a composite — the camera frame with its rendered overlay composited on top — so the agent sees its own work, and the request carries its build log (canvas memory) so it remembers what it created in earlier passes and sessions. THE VISUAL ANSWER BASELINE: the request may be a question that also describes the layout of its answer ('what's the weather — big temperature at the top, the forecast in a list below it') — the question is then the instruction and the interface is the reply: the pass answers BY BUILDING the answer as a window in the slots that follows the described layout (facts grounded the usual way — frame, conversation, or a lookup), with the narration and the voice slot carrying the short spoken answer alongside; a question with no layout described is answered the plain way. PER-CARD AUDIO: every card the pass builds — visual answers included — carries its own listen button (a data-say speaker button in the HTML slot, wired by the app, no JS needed) whose value is that card's own words as spoken text, so tapping it reads that card aloud in the app's voice; a card whose words change live wires its button to api.speak(...) instead. THE SHOW RESPONSE: a reply that builds something opens as a little show by default, in two beats that are TWO SEPARATE TASKS — the response may carry an `intro` (a short line plus an avatar carrying a movement plan: a small state machine choreographed fresh for the ask, freeform, never the same sequence twice, plus a `mode` for how far the performance travels: 'stay' performs in place at the robot's perch, 'drift' inches it a little way out to linger, 'stage' takes the full trip to the middle of the screen, slowly), and an intro pass carries ONLY the intro: the app performs it first — the avatar runs its plan and says the intro line, spoken aloud and landed in the chat bubble at once as the short answer — while the job itself goes back in the same response's chain steps; the moment the intro wraps up (the user taps the avatar away, or the plan reaches its final state and the avatar steps aside on its own, or a hard cap ends a looping plan) the app runs the job as a separate pass, its own inquiry, and the build lands from that pass, the passes' narrations settling into the transcript together as the completion record — and the pass that completes an intro-opened job may also return a `closing` (a short line plus a tiny avatar plan), which the app has the robot perform in place, wherever it sits, as the build lands, speaking the line: the intro opens the interaction, the build delivers it, the closing answers it. Only an intro-opened chain's final step carries a closing (the handler drops it otherwise). An intro is an alternative to an avatar takeover on the same pass, never a companion; chain steps and failed steps never carry one (the handler drops it). THE HYBRID: the image is OPTIONAL — with the camera off there is no snapshot, and the pass runs on the user's words, the conversation so far, the current slots, and the build log alone: the agent still answers (narration + voice slot), builds on the canvas over the blank screen, and looks things up. The request also carries the camera's state, and the response carries a camera order (on / off / selfie / rear / flashOn / flashOff / none) the client executes on the hardware — worked under the camera charter handed to the agent in the prompt: it turns the camera on when the user asks it to look (asking first when the look is its own idea), flips lenses only when the scenario calls for it and says why out loud, hides the feed only openly, and works the flashlight. The response may also carry an avatar takeover: instead of (or alongside) the on-canvas reply, the agent answers in person — the app transitions the whole screen to a big animated avatar of the agent's choosing (form, coloration, and mood fitted to the circumstances and emotion of the reply; the orb is only its default placeholder self), the narration becomes the avatar's speech bubble and the voice slot its spoken voice, it may add extra chat bubbles around itself, and it may playfully dodge the user's first few taps before settling; the user taps the avatar to return to the normal view, and the dodge is capped so that tap always lands. The avatar may also carry an optional state machine the agent programs for it — custom named states (a face and a motion each, an optional bubble line) and transitions between them fired by a tap, a timer, the reply's mood, the spoken line finishing, a hand pinch in front of the camera, or the user's physical play (dragging the avatar to a new spot, shaking it, or tapping it in a fast burst) — or null, leaving the avatar on its built-in default behavior, which already includes the physical play: it follows the finger when dragged and stays where dropped, goes dizzy when shaken, and gets angry and hops away when tapped too many times; an avatar placed on the canvas as a piece can carry the same machine in a data-avatar-machine attribute on its HTML-slot placeholder and runs it there identically. While a pass is in flight, the avatar on screen (the idle robot, a takeover, or a placed piece) shows its thinking state — the thinking face and a '…' bubble, or its machine's own state named 'thinking' when it defines one — and the green Thinking chip over the stage appears only when no avatar is on screen. THE FOLLOW-UP CHAIN: when a pass returns a camera order that changes the view (turning the camera on, or flipping the lens) because the ask needs it to look, the app does not stop at that setup step — it carries the order out, waits for the camera to actually be running, and automatically re-runs the same request as a follow-up pass (flagged `followUp`) with the frame attached, so the agent looks and delivers the real answer; a follow-up never chains again, and if the camera fails to start the client says so honestly in the transcript and out loud instead of hanging. THE GENERAL CHAIN: when one request carries several steps ('make a timer and a card and a video'), the first pass plans — it completes step one itself and returns the remaining steps in `chainSteps`, one short standalone instruction each, in order; the client then runs each remaining step as its own pass (flagged `chainStep`, with the step's index, the plan's total, and the original request), so the steps land one at a time and each step's narration and voice line report it as it finishes. A step that only prepares is always followed by the step that uses it — a plan never ends on a setup step — and a pass that is itself only a camera setup returns no plan (the follow-up pass plans with the frame in hand). One request, one chain: a chain-step pass never re-plans, and the camera follow-up can still fire inside a chain, at most once per ask. A pass that cannot complete its step sets `stepFailed`, and the client stops the chain there with the agent's own explanation instead of pressing on or hanging. THE DOCK: every pass also receives the orb dock's saved windows — each window's thumbnail title, its thumbnail (glyph, color, animation), its saved JSON, and which of the dock's two lists it is filed in (the saved-windows list, or the tool library the user reaches by swiping up on the orb) — and, only when the user asks, the response may carry a replacement thumbnail for a saved window (the client persists it through updateDockWindowThumb), the id of a saved window the user asked to open by its thumbnail title, which the client restores from its exact saved JSON, or a dockSave order filing the CURRENT canvas window into one of the dock's two lists — list 'windows' for 'save this to the dock', list 'library' for 'save this to the tools' / 'save this to the tool library' — which the client carries out through saveDockWindow, the same save the manual drag into the orb or the tool uses. THE LIBRARY: every pass also receives the general-purpose library's pointer list — the built-in apps in the dock's tool library (Calculator, Notes, Timer, Weather, Media) — and, when the user asks to use one, the response may carry libraryOpenId (open that app) or libraryAction (operate it: the client opens the app if needed and the app itself does the work — a calculation computed, a timer set and started, a note appended, the weather fetched, a video link loaded into Media or Media's file picker popped for the user); each app's full instruction set is included in the pass only while that app is displayed or the user names or asks about it, so the standing prompt carries pointers, not the sets. THE TARGETING SYSTEM: the request also carries the agent's JSON targeting config, and when the request asks the agent to track, lock onto, follow, or target something — one thing or several — or to stop tracking, the agent works that through the response's `targeting` field instead of the canvas: it activates the tracker as a tool, builds or updates the config (each target a key, a lock-on title, its recognition notes, a color, and the tracked rectangle it binds to), and the client draws each locked target's lock-on title ON the tracked thing itself — a Terminator-style plate riding its rectangle — separate from the drawn marks and the per-rectangle label cards; a tracking request by itself changes no slots and no marks. The request also carries the tracking gate's state (tracking is off by default in camera mode — the tracker does not run until the agent switches it on), and the response may carry a tracking order ('on' / 'off' / null): a request to track or watch something while the gate is off returns 'on' with its targets entering as searching, and a stop returns 'off'; at most three tracked objects and three targets are ever on screen. THE WALLPAPERS: the boot-up intro and the blank canvas each wear a customizable wallpaper — raining ones and zeros on the intro and a wireframe 3D space on the blank canvas by default — and they stay on those defaults until the user asks for a change; only then does a pass return a `wallpaper` order restyling the named surface (style, count, color, speed — the same JSON shape as the avatar's idle field), which the client persists through setWallpaper so it survives reopening. No automatic restyling: a pass the user didn't ask to change the wallpaper returns wallpaper null.",
     request: z.object({
       // Downscaled full-frame JPEG snapshot, base64-encoded.
       // OPTIONAL: with the camera off there is no frame to send,
@@ -4240,6 +4516,7 @@ export const Actions = {
       }
       const hasFeedImage = !!args.imageBase64;
       const dockRows = await loadDockForPass(ctx);
+      const wallpaper = await loadWallpaper(ctx);
       const {
         validIds,
         trackList,
@@ -4284,6 +4561,7 @@ export const Actions = {
         slotsText,
         ...memoryLines(args.memory),
         ...dockLines(dockRows),
+        ...wallpaperLines(wallpaper),
         ...libraryLines({
           slotsHtml: args.slots.html,
           instruction: args.instruction,
@@ -4306,6 +4584,7 @@ export const Actions = {
         VISUAL_ANSWER_GUIDE,
         VIDEO_GUIDE,
         AVATAR_GUIDE,
+        WALLPAPER_GUIDE,
         BALANCE_GUIDE,
         SHOW_GUIDE,
         "The lookup: if doing this request well needs a fact that is not in the frame — the current weather for a weather card, a game score, a price, a headline, a fact to write on a card — do not guess it and do not stall. Set lookupQuery to a short web search phrase (name the place for place-dependent facts when you know where the user is) and return keep edits for all three slots this time; the app will search and call you again with the results in hand, and you will build it then, from those facts only.",
@@ -4368,6 +4647,7 @@ export const Actions = {
               .optional(),
             libraryOpenId: z.string().max(40).nullable().optional(),
             libraryAction: libraryAction.nullable().optional(),
+            wallpaper: wallpaperOrder.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
             // guide in the prompt); on a chain-step pass, always
@@ -4512,6 +4792,15 @@ export const Actions = {
           result.dockSave,
         ),
         ...cleanLibraryResult(result.libraryOpenId, result.libraryAction),
+        // The wallpapers: this pass is always the user's own
+        // ask (or a step of it), so its order stands — except
+        // on an intro pass, which carries nothing of the job
+        // (the job step returns the order when it runs), and
+        // on a failure, which changed nothing.
+        wallpaper:
+          (result.intro && !args.chainStep) || result.failed
+            ? null
+            : (result.wallpaper ?? null),
         // The general chain: a planning pass hands back the
         // steps still to run and the client works them one at a
         // time. A chain-step pass never re-plans — any steps it
@@ -4729,6 +5018,9 @@ export const Actions = {
         // A web answer never works the library either.
         libraryOpenId: null,
         libraryAction: null,
+        // Nor does it restyle a wallpaper — that takes the
+        // user asking for exactly that.
+        wallpaper: null,
         annotations,
         slots: cleanSlotEdits(args.slots, result.slots),
         // The grid is not this action's business: echo the objects
@@ -5123,6 +5415,63 @@ export const Actions = {
       await db.delete(schema.canvasTabs);
       ctx.invalidateQueries();
       return loadCanvasMemory(ctx);
+    },
+  }),
+
+  getWallpaper: defineAction({
+    description:
+      "Returns the customizable wallpapers as they stand: the boot-up intro's and the blank canvas's saved config (style, count, color, speed), each null while that surface is on its default — raining ones and zeros on the intro, a wireframe 3D space on the blank canvas. The defaults play until the user asks the agent to restyle a surface.",
+    request: z.object({}),
+    response: wallpaperStateResponse,
+    async handler(ctx): Promise<z.infer<typeof wallpaperStateResponse>> {
+      return loadWallpaper(ctx);
+    },
+  }),
+
+  setWallpaper: defineAction({
+    description:
+      "Persists a wallpaper restyle the user asked for: each surface (intro, canvas) takes a full config { style, count, color, speed }, the string 'default' to clear that surface back to its default (raining ones and zeros on the intro, a wireframe 3D space on the blank canvas), or null to leave it exactly as it stands. The client calls this to carry out a pass's `wallpaper` order; the saved look then survives the app closing and reopening, until the user asks for another change.",
+    request: wallpaperOrder,
+    response: wallpaperStateResponse,
+    async handler(
+      ctx,
+      args,
+    ): Promise<z.infer<typeof wallpaperStateResponse>> {
+      const db = ctx.db<typeof schema>();
+      const cur = await loadWallpaper(ctx);
+      const next = {
+        intro:
+          args.intro === null
+            ? cur.intro
+            : args.intro === "default"
+              ? null
+              : args.intro,
+        canvas:
+          args.canvas === null
+            ? cur.canvas
+            : args.canvas === "default"
+              ? null
+              : args.canvas,
+      };
+      const now = new Date();
+      await db
+        .insert(schema.wallpaperState)
+        .values({
+          id: 1,
+          introJson: next.intro ? JSON.stringify(next.intro) : null,
+          canvasJson: next.canvas ? JSON.stringify(next.canvas) : null,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.wallpaperState.id,
+          set: {
+            introJson: next.intro ? JSON.stringify(next.intro) : null,
+            canvasJson: next.canvas ? JSON.stringify(next.canvas) : null,
+            updatedAt: now,
+          },
+        });
+      ctx.invalidateQueries();
+      return next;
     },
   }),
 

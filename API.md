@@ -1,4 +1,4 @@
-# API — the 31 actions
+# API — the 34 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -121,6 +121,28 @@ in a real web search. Falls back to basic info when not identifiable.
 
 ```ts
 request = { imageBase64: string (100–4_000_000), mimeType: string }
+```
+
+### `reactToNoticed` → `reactResponse` · ephemeral
+
+Names a thing the camera just noticed (entered the feed or held up
+close) from its crop and returns the robot's one-line reaction. Trusts
+the crop over the on-device detector's label when they disagree; `name`
+is null when the crop honestly can't be named — the line admits it
+instead of guessing.
+
+```ts
+request = {
+  imageBase64: string (100–4_000_000), mimeType: string,
+  detectorLabel: string (≤60) | null,
+  reason: "entered" | "held-up",
+  facing?: "user" | "environment",
+}
+response = {
+  name: string (1–60) | null,
+  line: string (1–160),
+  face: "curious" | "excited" | "happy" | "silly" | "proud" | "calm",
+}
 ```
 
 ## Live loop
@@ -513,6 +535,38 @@ load.
 
 ```ts
 request = {}
+```
+
+## Wallpapers
+
+The intro and blank-canvas wallpapers. Each surface's saved config is
+`{ style, count, color, speed }` — style `wireframe` / `binary-rain` /
+`starfield` / `grid` / `motes` / `waves` / `none`, count 0–48, color a
+draw color or null (neon green), speed `still` / `slow` / `steady` /
+`fast` — or null while the surface is on its default (raining ones and
+zeros on the intro, a wireframe 3D space on the blank canvas). An
+instructed pass restyles a surface only when the user asks, via a
+`wallpaper` order on its response; the client persists it with
+`setWallpaper`.
+
+### `getWallpaper` → `{ intro, canvas }`
+
+```ts
+request = {}
+response = { intro: wallpaperSpec | null, canvas: wallpaperSpec | null }
+```
+
+### `setWallpaper` → `{ intro, canvas }` · persists to `wallpaper_state`
+
+Each surface takes a full config, `"default"` to clear it back to its
+default, or null to leave it as it stands.
+
+```ts
+request = {
+  intro: wallpaperSpec | "default" | null,
+  canvas: wallpaperSpec | "default" | null,
+}
+response = { intro: wallpaperSpec | null, canvas: wallpaperSpec | null }
 ```
 
 ## Dock

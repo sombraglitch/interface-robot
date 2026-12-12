@@ -98,6 +98,26 @@ export const canvasCreations = sqliteTable("canvas_creations", {
     .$defaultFn(() => new Date()),
 });
 
+// wallpaper_state: the customizable wallpapers — a single row
+// (id = 1) holding the agent-authored wallpaper config for each
+// of the app's two wallpaper surfaces, serialized as JSON (the
+// same { style, count, color, speed } shape the agent returns
+// in a pass's `wallpaper` order): intro_json for the boot-up
+// intro's backdrop, canvas_json for the blank canvas's. Null
+// on a surface = that surface's DEFAULT wallpaper (raining
+// ones and zeros on the intro, a wireframe 3D space on the
+// blank canvas) — the defaults play until the user asks the
+// agent to restyle a surface, and asking for the default back
+// clears the column to null again.
+export const wallpaperState = sqliteTable("wallpaper_state", {
+  id: integer("id").primaryKey(),
+  introJson: text("intro_json"),
+  canvasJson: text("canvas_json"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // dock_windows: the orb dock's saved windows — one row per window
 // the user put away into the slot machine. A window is a JSON
 // snapshot: its name, its three overlay code slots (HTML/CSS/JS)

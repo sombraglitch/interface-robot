@@ -40,6 +40,11 @@ import {
   type DetectedObject,
 } from "./objectdetect";
 import {
+  NoticeWatcher,
+  localReactionLine,
+  type NoticedThing,
+} from "./notice";
+import {
   BodyTracker,
   HAND_LINKS,
   LandmarkTracker,
@@ -828,6 +833,43 @@ function saveSectionSettings(mode: AnalysisMode, secs: number): void {
   }
 }
 
+// ---- React to the camera: the reaction foundation ----
+// Step 1 of the scanner build (Marco, 2026-12-11): when the
+// camera notices anything — a thing entering the feed or held
+// up to it — the avatar is prompted to react as part of its
+// avatar reaction: it turns toward the thing, shows a bubble
+// line, and names what it sees. No scanner app yet; noticing
+// and reacting is the foundation the scanner template and the
+// minimize-and-label tabs build on later. The noticing itself
+// lives in notice.ts (baseline scene, persistence, cooldowns,
+// held-up growth); the naming is the reactToNoticed pass
+// reading a crop of the thing. ON by default — the robot
+// noticing is the point — and the menu toggle (or "stop
+// reacting") turns it off; the choice persists on the device,
+// like the section settings above. Noticing is NOT tracking:
+// it draws no rectangles, starts no Live AI loop, and leaves
+// the tracking gate exactly as it stands — the watcher reads
+// the same detections the tracker would, quietly, and only
+// the robot's reaction shows.
+const REACT_SETTING_KEY = "interface-robot.react-to-camera.v1";
+
+function loadReactSetting(): boolean {
+  try {
+    return window.localStorage.getItem(REACT_SETTING_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function saveReactSetting(on: boolean): void {
+  try {
+    window.localStorage.setItem(REACT_SETTING_KEY, on ? "on" : "off");
+  } catch {
+    // Storage unavailable: the toggle still holds for this
+    // session, it just won't persist.
+  }
+}
+
 // The section's sound, measured on the device while the section
 // is captured: per-second loudness (RMS averages) and the share
 // of the sound's energy in the low / mid / high pitch bands.
@@ -955,6 +997,329 @@ function lockOnTitle(
   return base.includes(lab) ? base : `${base} · ${lab}`;
 }
 
+// ---- The wallpapers: intro + blank canvas ----
+// Two surfaces wear a wallpaper behind everything: the
+// boot-up intro's backdrop and the blank canvas (the stage
+// with no feed picture and no window up). Each has a default
+// set out of the box — raining ones and zeros on the intro, a
+// wireframe 3D space on the blank canvas — and the defaults
+// play until the USER asks the agent for a change. The agent
+// restyles a surface only on that ask, returning a `wallpaper`
+// order in its pass (the same JSON shape as the avatar's idle
+// field: style, count, color, speed); the client persists it
+// through setWallpaper, so the look survives reopening, and
+// "default" in an order clears a surface back to its default.
+// Nothing restyles a wallpaper automatically. The layer is a
+// plain canvas under the surface's own content, painted at
+// ~30fps, frozen on one frame when the speed is "still" or
+// the system asks for reduced motion.
+type WallpaperSpec = NonNullable<
+  ApiResponse<typeof api, "getWallpaper">["intro"]
+>;
+type WallpaperOrder = NonNullable<
+  ApiResponse<typeof api, "placeOverlay">["wallpaper"]
+>;
+const DEFAULT_INTRO_WALLPAPER: WallpaperSpec = {
+  style: "binary-rain",
+  count: 30,
+  color: null,
+  speed: "steady",
+};
+const DEFAULT_CANVAS_WALLPAPER: WallpaperSpec = {
+  style: "wireframe",
+  count: 18,
+  color: null,
+  speed: "slow",
+};
+const WALLPAPER_SPEED: Record<WallpaperSpec["speed"], number> = {
+  still: 0,
+  slow: 0.45,
+  steady: 1,
+  fast: 1.9,
+};
+
+function wallpaperRgba(hex: string, alpha: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** Paint one wallpaper frame. `t` is speed-scaled seconds. */
+function drawWallpaper(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  t: number,
+  spec: WallpaperSpec,
+): void {
+  const hex = spec.color ? DRAW_COLORS[spec.color] : DRAW_COLORS.green;
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  if (spec.style === "binary-rain") {
+    // Columns of falling ones and zeros, each with a bright
+    // head and a fading trail — the intro's default rain.
+    const cols = Math.max(
+      6,
+      Math.min(72, Math.round((spec.count * w) / 420)),
+    );
+    const colW = w / cols;
+    ctx.font = "600 14px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    for (let i = 0; i < cols; i++) {
+      const fall = 55 + particleRand(i, 11) * 90;
+      const headY =
+        ((particleRand(i, 12) * (h + 180) + t * fall) % (h + 180)) - 90;
+      const trail = 13 + Math.floor(particleRand(i, 13) * 13);
+      const dim = 0.5 + particleRand(i, 14) * 0.5;
+      for (let j = 0; j < trail; j++) {
+        // Wrapped, so a column leaving the bottom re-enters
+        // at the top with its trail behind it — the rain
+        // fills the whole screen instead of thinning out
+        // toward the bottom.
+        const raw = headY - j * 16;
+        const y = (((raw % (h + 32)) + h + 32) % (h + 32)) - 16;
+        const bit =
+          particleRand(i * 31 + j, Math.floor(t * 3) + 40) > 0.5
+            ? "1"
+            : "0";
+        ctx.fillStyle =
+          j === 0
+            ? wallpaperRgba("#eaffef", 0.92 * dim)
+            : wallpaperRgba(hex, 0.68 * dim * (1 - j / trail));
+        ctx.fillText(bit, i * colW + colW / 2, y);
+      }
+    }
+    return;
+  }
+  if (spec.style === "wireframe" || spec.style === "grid") {
+    // A wireframe 3D space: perspective grid planes and
+    // tunnel rings receding to a vanishing point, the rings
+    // drifting toward the viewer; the wireframe style adds
+    // floating wireframe cubes turning in the space, the
+    // grid style keeps only the floor under a horizon glow.
+    const cy = spec.style === "wireframe" ? h * 0.46 : h * 0.58;
+    const glow = ctx.createRadialGradient(
+      cx,
+      cy,
+      0,
+      cx,
+      cy,
+      Math.min(w, h) * 0.6,
+    );
+    glow.addColorStop(0, wallpaperRgba(hex, 0.15));
+    glow.addColorStop(1, wallpaperRgba(hex, 0));
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.lineWidth = 1;
+    const spokes = 7 + Math.round(spec.count / 3);
+    ctx.strokeStyle = wallpaperRgba(hex, 0.17);
+    ctx.beginPath();
+    for (let i = -spokes; i <= spokes; i++) {
+      const xEdge = cx + i * w * 0.16;
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(xEdge, h);
+      if (spec.style === "wireframe") {
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(xEdge, 0);
+      }
+    }
+    ctx.stroke();
+    // Rings / cross-lines travelling out of the vanishing
+    // point, spacing opening up as they near (perspective).
+    const rings = 8;
+    for (let k = 0; k < rings; k++) {
+      const p = (k / rings + t * 0.045) % 1;
+      const s = Math.pow(p, 2.1);
+      if (s < 0.004) continue;
+      ctx.strokeStyle = wallpaperRgba(hex, 0.05 + 0.3 * s);
+      if (spec.style === "wireframe") {
+        const halfW = w * 0.64 * s;
+        const halfH = h * 0.64 * s;
+        ctx.strokeRect(cx - halfW, cy - halfH, halfW * 2, halfH * 2);
+      } else {
+        const y = cy + (h - cy) * s;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = wallpaperRgba(hex, 0.28);
+    ctx.beginPath();
+    ctx.moveTo(0, cy);
+    ctx.lineTo(w, cy);
+    ctx.stroke();
+    if (spec.style === "wireframe") {
+      const cubes = 3 + Math.round(spec.count / 6);
+      for (let i = 0; i < cubes; i++) {
+        const size = 20 + particleRand(i, 21) * 44;
+        const x = particleRand(i, 22) * w;
+        const y =
+          particleRand(i, 23) * h +
+          Math.sin(t * 0.7 + i * 1.7) * 7;
+        const rot = t * (0.14 + particleRand(i, 24) * 0.22) + i;
+        const off = size * 0.38;
+        const corner = (dx: number, dy: number): [number, number] => [
+          x + dx * Math.cos(rot) - dy * Math.sin(rot),
+          y + dx * Math.sin(rot) + dy * Math.cos(rot),
+        ];
+        const half = size / 2;
+        const front: Array<[number, number]> = [
+          corner(-half, -half),
+          corner(half, -half),
+          corner(half, half),
+          corner(-half, half),
+        ];
+        const back = front.map(
+          ([px, py]): [number, number] => [px + off, py - off],
+        );
+        ctx.strokeStyle = wallpaperRgba(hex, 0.36);
+        ctx.beginPath();
+        for (const face of [front, back]) {
+          face.forEach(([px, py], idx) => {
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.closePath();
+        }
+        front.forEach(([px, py], idx) => {
+          const b = back[idx];
+          if (!b) return;
+          ctx.moveTo(px, py);
+          ctx.lineTo(b[0], b[1]);
+        });
+        ctx.stroke();
+      }
+    }
+    return;
+  }
+  if (spec.style === "starfield") {
+    const stars = 40 + spec.count * 5;
+    for (let i = 0; i < stars; i++) {
+      const x = particleRand(i, 31) * w;
+      const drift = 5 + particleRand(i, 32) * 22;
+      const y = (particleRand(i, 33) * h + t * drift) % h;
+      const r = 0.6 + particleRand(i, 34) * 1.7;
+      const tw =
+        0.25 +
+        0.65 *
+          Math.abs(Math.sin(t * (0.5 + particleRand(i, 35)) + i * 1.3));
+      ctx.fillStyle = wallpaperRgba(hex, tw);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      if (r > 2) {
+        ctx.strokeStyle = wallpaperRgba(hex, tw * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(x - r * 3, y);
+        ctx.lineTo(x + r * 3, y);
+        ctx.moveTo(x, y - r * 3);
+        ctx.lineTo(x, y + r * 3);
+        ctx.stroke();
+      }
+    }
+    return;
+  }
+  if (spec.style === "motes") {
+    const motes = Math.max(4, spec.count * 2);
+    ctx.shadowColor = hex;
+    ctx.shadowBlur = 9;
+    for (let i = 0; i < motes; i++) {
+      const rise = 9 + particleRand(i, 41) * 20;
+      const y = h - ((particleRand(i, 42) * h + t * rise) % (h + 30));
+      const x =
+        particleRand(i, 43) * w +
+        Math.sin(t * 0.6 + i * 2.1) * 14;
+      const r = 1.4 + particleRand(i, 44) * 2.8;
+      const a = 0.22 + particleRand(i, 45) * 0.5;
+      ctx.fillStyle = wallpaperRgba(hex, a);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    return;
+  }
+  if (spec.style === "waves") {
+    const lines = 4 + Math.round(spec.count / 4);
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < lines; i++) {
+      const baseY = (h * (i + 1)) / (lines + 1);
+      const amp = 12 + particleRand(i, 51) * 26;
+      const freq = 0.008 + particleRand(i, 52) * 0.01;
+      ctx.strokeStyle = wallpaperRgba(hex, 0.13 + 0.3 * (i / lines));
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 14) {
+        const y =
+          baseY +
+          Math.sin(x * freq + t * 1.4 + i * 1.15) * amp +
+          Math.sin(x * freq * 2.7 - t * 0.9 + i) * amp * 0.35;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+  // "none": the plain dark stage — nothing painted.
+}
+
+/** One surface's wallpaper layer: a canvas filling its
+ *  (positioned) parent, behind the surface's own content. */
+function WallpaperLayer({ spec }: { spec: WallpaperSpec }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const speed = WALLPAPER_SPEED[spec.speed];
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    let raf = 0;
+    let last = 0;
+    const start = performance.now();
+    const paint = (t: number) => {
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (w === 0 || h === 0) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.round(w * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawWallpaper(ctx, w, h, t, spec);
+    };
+    if (speed === 0 || reduced || spec.style === "none") {
+      // One settled frame (a mid-animation moment, so the
+      // still form reads as the style, not its first tick).
+      paint(12);
+      const ro = new ResizeObserver(() => paint(12));
+      ro.observe(canvas);
+      return () => ro.disconnect();
+    }
+    const frame = (now: number) => {
+      raf = window.requestAnimationFrame(frame);
+      if (now - last < 33) return;
+      last = now;
+      paint(((now - start) / 1000) * speed);
+    };
+    raf = window.requestAnimationFrame(frame);
+    return () => window.cancelAnimationFrame(raf);
+  }, [spec]);
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden
+      data-wallpaper={spec.style}
+      className="pointer-events-none absolute inset-0 h-full w-full"
+    />
+  );
+}
+
 // ---- Retro sound effects for the intro ----
 // Tiny 8-bit blips synthesized with Web Audio: square-wave notes
 // with a fast decay — the classic boot-up / power-up / coin
@@ -995,7 +1360,7 @@ function sfxNote(
 // robot booting up, saying hello, dancing through a few of its
 // tools, and then assembling its first little interface: boot
 // dots light (with a retro blip each), the robot wakes and
-// speaks its greeting through the voice slot — Muse's voice,
+// speaks its greeting through the voice slot — the configured text-to-speech voice,
 // like every other spoken reply — over a power-up jingle, then
 // it does a slight little dance while a timer, a game, and a
 // card pop in beside it, a chirp at each shift, showing off
@@ -1024,12 +1389,112 @@ const INTRO_TOOLS: ReadonlyArray<{
   { glyph: null, label: "I can build cards and screens!", spot: "right-4 top-5" },
 ];
 
+// The hover cone's rings, top to bottom: separate little
+// circles under the avatar, each smaller than the one above
+// it, sketching a wireframe cone they never connect into —
+// the classic cartoon hover. The top ring stays narrower
+// than the robot's torso, so the cone reads as coming out
+// of its bottom and tapering down from there. One table
+// for the cone's three
+// renderings, so the shape is the same everywhere it plays:
+// `rx`/`dy` place a ring in AvatarHoverField's 220 box
+// (dy from the form's field line), `width`/`top` in the
+// boot-up robot's div field, `htmlWidth`/`htmlBottom` (in %)
+// in the canvas piece's HTML field. `op` is the ring's peak
+// opacity — dimmer the further down the cone it sits. The
+// pulse that travels down the cone is overlay-cone-ring in
+// theme.css, staggered by ring index at each rendering.
+const CONE_RINGS: ReadonlyArray<{
+  rx: number;
+  dy: number;
+  op: number;
+  width: number;
+  top: number;
+  htmlWidth: number;
+  htmlBottom: number;
+}> = [
+  { rx: 27, dy: -7, op: 0.95, width: 54, top: 0, htmlWidth: 42, htmlBottom: 5.4 },
+  { rx: 21, dy: -2, op: 0.8, width: 42, top: 9, htmlWidth: 33, htmlBottom: 3.6 },
+  { rx: 15, dy: 3, op: 0.65, width: 30, top: 17, htmlWidth: 23, htmlBottom: 1.9 },
+  { rx: 9, dy: 8, op: 0.5, width: 18, top: 24, htmlWidth: 15, htmlBottom: 0.6 },
+];
+
+/** The default hover field as plain divs, for the boot-up
+ *  robot (the SVG avatars draw theirs in AvatarHoverField):
+ *  the cartoon hover cone — little unconnected rings
+ *  tapering smaller downward under it, soft motes drifting
+ *  over them and a breathing shadow beneath — so it floats
+ *  from the moment it wakes and settles onto its perch
+ *  already hovering. */
+function HoverParticles({ color }: { color: string }) {
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute left-1/2 top-full mt-1 h-9 w-[150px] -translate-x-1/2"
+    >
+      <div
+        className="ov-hover-shadow absolute left-1/2 top-2 h-2.5 w-24 -translate-x-1/2 rounded-full blur-[3px]"
+        style={{ background: color }}
+      />
+      {CONE_RINGS.map((ring, i) => (
+        <span
+          key={i}
+          className="ov-cone-ring absolute left-1/2 -translate-x-1/2 rounded-full"
+          style={
+            {
+              top: ring.top,
+              width: ring.width,
+              height: ring.width * 0.17,
+              border: `2px solid ${color}`,
+              opacity: ring.op,
+              animationDelay: `${-1.2 + i * 0.3}s`,
+              "--c-op": ring.op,
+            } as CSSProperties
+          }
+        />
+      ))}
+      {Array.from({ length: 12 }, (_, i) => {
+        const angle = (i / 12) * Math.PI * 2 + particleRand(i, 1) * 0.9;
+        const radius = 0.35 + particleRand(i, 2) * 0.65;
+        const dur = 2.6 + particleRand(i, 3) * 2.2;
+        const size = 3 + particleRand(i, 4) * 3.5;
+        return (
+          <span
+            key={i}
+            className="ov-particle absolute rounded-full"
+            style={
+              {
+                left: `${50 + Math.cos(angle) * 42 * radius}%`,
+                top: `${45 + Math.sin(angle) * 38 * radius}%`,
+                width: size,
+                height: size,
+                background: color,
+                boxShadow: `0 0 6px ${color}`,
+                animationDuration: `${dur}s`,
+                animationDelay: `${-particleRand(i, 5) * dur}s`,
+                "--p-dx": `${(particleRand(i, 6) - 0.5) * 16}px`,
+                "--p-rise": "15px",
+                "--p-op": 0.45 + particleRand(i, 7) * 0.5,
+              } as CSSProperties
+            }
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 function RobotIntro({
   onDone,
   voiceOn,
+  wallpaper,
 }: {
   onDone: () => void;
   voiceOn: boolean;
+  /** The intro's wallpaper (see WallpaperLayer): raining
+   *  ones and zeros by default, restyled only when the user
+   *  asked the agent to change it. */
+  wallpaper: WallpaperSpec;
 }) {
   const [phase, setPhase] = useState(0);
   const [leaving, setLeaving] = useState(false);
@@ -1133,7 +1598,7 @@ function RobotIntro({
   }, [finish, later]);
 
   // The greeting: spoken once, as the robot wakes, through the
-  // voice slot in Muse's voice. Silent on failure — before the
+  // voice slot in the configured text-to-speech voice. Silent on failure — before the
   // first tap the browser may still refuse autoplay, and the
   // same line is already up in the speech bubble.
   useEffect(() => {
@@ -1171,9 +1636,12 @@ function RobotIntro({
           finish();
         }
       }}
-      className="absolute inset-0 z-[26] flex cursor-pointer flex-col items-center justify-center bg-[var(--bg)] px-6 outline-none transition-opacity duration-300"
+      className="absolute inset-0 z-[26] flex cursor-pointer flex-col items-center justify-center overflow-hidden bg-[var(--bg)] px-6 outline-none transition-opacity duration-300"
       style={{ opacity: leaving ? 0 : 1 }}
     >
+      {/* The intro's wallpaper, behind the whole show. */}
+      <WallpaperLayer spec={wallpaper} />
+      <div className="relative z-10 flex flex-col items-center">
       {/* Speech bubble: appears when the robot wakes, and its
           line changes as the dance shows off each tool and when
           the pieces land. Keyed by phase so each new line pops
@@ -1272,17 +1740,18 @@ function RobotIntro({
 
         {/* The robot itself: antenna, ears, eyes, mouth, and a
             little body with a chest light — plain shapes in
-            the app's own neon-on-dark style. It bobs gently
-            once awake, and dances while it shows off its
-            tools. */}
+            the app's own neon-on-dark style. It hovers once
+            awake — the cone of tapering rings and drifting
+            motes under it, the default idle look — and dances while it shows
+            off its tools. */}
         <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-          <div className="intro-bot">
+          <div className="intro-bot relative">
             <div
               className={
                 dancing
                   ? "intro-dance flex flex-col items-center"
                   : awake
-                    ? "ov-bob flex flex-col items-center"
+                    ? "ov-hover flex flex-col items-center"
                     : "flex flex-col items-center"
               }
             >
@@ -1366,6 +1835,7 @@ function RobotIntro({
                 />
               </div>
             </div>
+            {awake && <HoverParticles color={line} />}
           </div>
         </div>
       </div>
@@ -1390,6 +1860,7 @@ function RobotIntro({
           Tap anywhere to settle in
         </p>
       )}
+      </div>
     </div>
   );
 }
@@ -1864,15 +2335,226 @@ function IntroBotFace({
   }
 }
 
+// ---- The hover: the avatar's idle field ----
+// The avatar floats: little particles drift underneath it on
+// its own field, over a soft shadow that breathes against
+// the bob, so it hangs in the air instead of standing on
+// nothing. The DEFAULT look is set out of the box — the
+// cartoon hover cone: soft motes over little unconnected
+// rings that get smaller as they go down, sketching a
+// wireframe cone under it (CONE_RINGS), in the avatar's own
+// color, a gentle hover — and it is what plays whenever the
+// agent leaves `idle` null. The agent customizes it when
+// the moment calls for a different field: on the whole
+// spec, or on a single state (that state's field while it
+// sits there, overriding the spec's). `resolveAvatarIdle`
+// is the one resolution every avatar surface shares — perch
+// robot, takeover, placed piece — so the idle look is the
+// same wherever the avatar appears.
+type AvatarIdle = NonNullable<AvatarSpec["idle"]>;
+const DEFAULT_AVATAR_IDLE: AvatarIdle = {
+  style: "cone",
+  count: 12,
+  color: null,
+  hover: "gentle",
+};
+function resolveAvatarIdle(
+  spec: AvatarSpec,
+  disp: AvatarStateDef | null | undefined,
+): AvatarIdle {
+  return disp?.idle ?? spec.idle ?? DEFAULT_AVATAR_IDLE;
+}
+// The hover feel as a motion class (theme.css): the at-rest
+// bob, in the flavor the idle config asks for.
+const AVATAR_HOVER_CLASS: Record<AvatarIdle["hover"], string> = {
+  gentle: "ov-hover",
+  floaty: "ov-hover-floaty",
+  bouncy: "ov-hover-bouncy",
+  still: "",
+};
+/** The motion class for an avatar surface: a state's own
+ *  motion, except "bob" — and the no-machine at-rest — wears
+ *  the hover instead, in the idle config's flavor. */
+function avatarMotionClass(
+  disp: AvatarStateDef | null | undefined,
+  idle: AvatarIdle,
+): string {
+  if (!disp || disp.motion === "bob") return AVATAR_HOVER_CLASS[idle.hover];
+  return AVATAR_MOTION_CLASS[disp.motion];
+}
+// Where each form's field sits: just under its lowest point
+// in the 220 box, so the particles read as underneath it.
+const AVATAR_FIELD_Y: Record<AvatarSpec["form"], number> = {
+  intro: 207,
+  robot: 182,
+  orb: 200,
+  blob: 198,
+  star: 194,
+  ghost: 188,
+  heart: 196,
+};
+// Deterministic pseudo-random per particle, so the field is
+// the same on every render (no jitter when a parent
+// re-renders) while still looking scattered.
+function particleRand(i: number, salt: number): number {
+  const v = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
+  return v - Math.floor(v);
+}
+
+/** The hover field itself, drawn inside AvatarFigure's SVG
+ *  under the form: the breathing shadow, the cone's tapering
+ *  rings or the ripple rings when the style asks for them,
+ *  and the drifting particles. */
+function AvatarHoverField({
+  form,
+  idle,
+  color,
+}: {
+  form: AvatarSpec["form"];
+  idle: AvatarIdle;
+  /** The avatar's own color, for when the config's is null. */
+  color: string;
+}) {
+  // No field at all for "none"; a zero count empties the
+  // particles — except on the cone, whose rings are the
+  // field itself, so cone at 0 is the bare cone.
+  if (idle.style === "none" || (idle.count === 0 && idle.style !== "cone"))
+    return null;
+  const pc = idle.color ? DRAW_COLORS[idle.color] : color;
+  const fy = AVATAR_FIELD_Y[form];
+  const particles = Array.from({ length: idle.count }, (_, i) => {
+    // Scattered on a shallow ellipse under the body, denser
+    // toward the middle where the field is strongest.
+    const angle = (i / idle.count) * Math.PI * 2 + particleRand(i, 1) * 0.9;
+    const radius = 0.35 + particleRand(i, 2) * 0.65;
+    const x = 110 + Math.cos(angle) * 78 * radius;
+    const y = fy + Math.sin(angle) * 7 * radius;
+    const dur = 2.6 + particleRand(i, 3) * 2.2;
+    return {
+      x,
+      y,
+      r: 2.8 + particleRand(i, 4) * 2.4,
+      dur,
+      delay: -particleRand(i, 5) * dur,
+      dx: (particleRand(i, 6) - 0.5) * 18,
+      rise: idle.style === "bubbles" ? 22 : 13,
+      op: 0.65 + particleRand(i, 7) * 0.35,
+    };
+  });
+  return (
+    <g aria-hidden>
+      <ellipse
+        cx={110}
+        cy={fy + 3}
+        rx={52}
+        ry={7}
+        fill={pc}
+        className="ov-hover-shadow"
+      />
+      {idle.style === "cone" &&
+        CONE_RINGS.map((ring, i) => (
+          <ellipse
+            key={i}
+            cx={110}
+            cy={fy + ring.dy}
+            rx={ring.rx}
+            ry={ring.rx * 0.16}
+            fill="none"
+            stroke={pc}
+            strokeWidth={2.2}
+            opacity={ring.op}
+            className="ov-cone-ring"
+            style={
+              {
+                animationDelay: `${-1.2 + i * 0.3}s`,
+                "--c-op": ring.op,
+              } as CSSProperties
+            }
+          />
+        ))}
+      {idle.style === "rings" &&
+        [0, 1, 2].map((i) => (
+          <ellipse
+            key={i}
+            cx={110}
+            cy={fy + 3}
+            rx={58}
+            ry={9}
+            fill="none"
+            stroke={pc}
+            strokeWidth={2}
+            className="ov-hover-ring"
+            style={{ animationDelay: `${-i * 0.93}s` }}
+          />
+        ))}
+      {particles.map((p, i) => {
+        const style = {
+          animationDuration: `${p.dur}s`,
+          animationDelay: `${p.delay}s`,
+          "--p-dx": `${p.dx}px`,
+          "--p-rise": `${p.rise}px`,
+          "--p-op": p.op,
+        } as CSSProperties;
+        if (idle.style === "sparks")
+          return (
+            <g key={i} transform={`translate(${p.x} ${p.y})`}>
+              <path
+                d="M0 -6 L1.7 -1.7 L6 0 L1.7 1.7 L0 6 L-1.7 1.7 L-6 0 L-1.7 -1.7 Z"
+                fill={pc}
+                className="ov-particle"
+                style={style}
+                transform={`scale(${0.65 + p.r / 4})`}
+              />
+            </g>
+          );
+        if (idle.style === "bubbles")
+          return (
+            <circle
+              key={i}
+              cx={p.x}
+              cy={p.y}
+              r={p.r + 1.6}
+              fill="none"
+              stroke={pc}
+              strokeWidth={1.6}
+              className="ov-particle"
+              style={style}
+            />
+          );
+        return (
+          <circle
+            key={i}
+            cx={p.x}
+            cy={p.y}
+            r={p.r}
+            fill={pc}
+            className="ov-particle"
+            style={style}
+          />
+        );
+      })}
+    </g>
+  );
+}
+
 // ---- The avatar itself, by form ----
 // One SVG per shape the agent can wear, filled with the chosen
-// coloration and glowing softly in it; the face rides on top.
-// The robot is a blocky robot glyph with its antenna. The
+// coloration and glowing softly in it; the face rides on top,
+// and the hover field drifts underneath it. The robot is a
+// blocky robot glyph with its antenna. The
 // intro form is the interface robot from the boot-up intro
 // itself — outlined head, ears, and a little body with a chest
 // light, drawn after the robot the intro shows — wearing its
 // face in its own coloration (see IntroBotFace).
-function AvatarFigure({ spec }: { spec: AvatarSpec }) {
+function AvatarFigure({
+  spec,
+  idle,
+}: {
+  spec: AvatarSpec;
+  /** The resolved hover field (see resolveAvatarIdle);
+   *  omitted = the spec's own, or the default look. */
+  idle?: AvatarIdle;
+}) {
   const c = DRAW_COLORS[spec.color];
   return (
     <svg
@@ -1881,6 +2563,11 @@ function AvatarFigure({ spec }: { spec: AvatarSpec }) {
       style={{ filter: `drop-shadow(0 0 28px ${c}59)` }}
       aria-hidden
     >
+      <AvatarHoverField
+        form={spec.form}
+        idle={idle ?? spec.idle ?? DEFAULT_AVATAR_IDLE}
+        color={c}
+      />
       {spec.form === "orb" && (
         <>
           <circle cx={110} cy={112} r={72} fill={c} />
@@ -2153,6 +2840,7 @@ const AVATAR_THINKING_STATE: AvatarStateDef = {
   face: "thinking",
   motion: "look",
   line: "…",
+  idle: null,
 };
 const AVATAR_EXTRA_SPOTS: Record<number, CSSProperties> = {
   0: { left: -108, top: 58 },
@@ -2541,6 +3229,47 @@ const AVATAR_FORM_NAMES: ReadonlyArray<AvatarSpec["form"]> = [
   "intro",
 ];
 
+const AVATAR_IDLE_STYLES: ReadonlyArray<AvatarIdle["style"]> = [
+  "cone",
+  "motes",
+  "sparks",
+  "rings",
+  "bubbles",
+  "none",
+];
+const AVATAR_HOVER_FEELS: ReadonlyArray<AvatarIdle["hover"]> = [
+  "gentle",
+  "floaty",
+  "bouncy",
+  "still",
+];
+
+/** A hover-field config off agent-authored JSON (a placed
+ *  piece's `data-avatar-idle`, or a machine state's `idle`),
+ *  validated field by field against the same limits the
+ *  server schema enforces; anything malformed parses to
+ *  null and the avatar wears the default field. */
+function parseAvatarIdle(v: unknown): AvatarIdle | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  if (
+    !AVATAR_IDLE_STYLES.includes(o.style as AvatarIdle["style"]) ||
+    typeof o.count !== "number" ||
+    !Number.isInteger(o.count) ||
+    o.count < 0 ||
+    o.count > 24 ||
+    !(o.color === null || (typeof o.color === "string" && o.color in DRAW_COLORS)) ||
+    !AVATAR_HOVER_FEELS.includes(o.hover as AvatarIdle["hover"])
+  )
+    return null;
+  return {
+    style: o.style as AvatarIdle["style"],
+    count: o.count,
+    color: o.color as AvatarIdle["color"],
+    hover: o.hover as AvatarIdle["hover"],
+  };
+}
+
 function parseAvatarMachine(raw: string | null): AvatarMachine | null {
   if (!raw) return null;
   let v: unknown;
@@ -2576,6 +3305,9 @@ function parseAvatarMachine(raw: string | null): AvatarMachine | null {
       face: s.face as AvatarStateDef["face"],
       motion: s.motion as AvatarStateDef["motion"],
       line: s.line as string | null,
+      // A state's own hover field; absent or malformed = the
+      // spec's field / the default look, never a broken piece.
+      idle: parseAvatarIdle(s.idle),
     });
   }
   const transitions: AvatarMachine["transitions"] = [];
@@ -2618,8 +3350,10 @@ function parseAvatarMachine(raw: string | null): AvatarMachine | null {
  *  HTML slot: `data-avatar` names the form (any takeover form),
  *  `data-avatar-color` its coloration, `data-avatar-mood` the
  *  face it wears at rest (and the mood its machine's mood
- *  transitions match against), and `data-avatar-machine` its
- *  optional programmed machine as JSON. A `data-intro-bot`
+ *  transitions match against), `data-avatar-machine` its
+ *  optional programmed machine as JSON, and
+ *  `data-avatar-idle` its optional hover field as JSON (the
+ *  particles underneath it; absent = the default field). A `data-intro-bot`
  *  placeholder carrying a machine resolves here too, as the
  *  intro form in its named coloration. Returns null when the
  *  element is not an avatar placeholder at all. */
@@ -2639,6 +3373,14 @@ function placedAvatarSpec(el: HTMLElement): AvatarSpec | null {
   const mood = AVATAR_FACE_NAMES.includes(moodAttr as AvatarSpec["mood"])
     ? (moodAttr as AvatarSpec["mood"])
     : "happy";
+  let idle: AvatarIdle | null = null;
+  try {
+    idle = parseAvatarIdle(
+      JSON.parse(el.getAttribute("data-avatar-idle") ?? "null"),
+    );
+  } catch {
+    idle = null;
+  }
   return {
     form,
     color,
@@ -2646,6 +3388,7 @@ function placedAvatarSpec(el: HTMLElement): AvatarSpec | null {
     bubbles: [],
     dodge: false,
     machine: parseAvatarMachine(el.getAttribute("data-avatar-machine")),
+    idle,
   };
 }
 
@@ -2690,7 +3433,8 @@ function PlacedAvatar({
   const noteTap = useTapBurst();
   const color = DRAW_COLORS[spec.color];
   const figureSpec: AvatarSpec = disp ? { ...spec, mood: disp.face } : spec;
-  const motionClass = disp ? AVATAR_MOTION_CLASS[disp.motion] : "ov-bob";
+  const idle = resolveAvatarIdle(spec, disp);
+  const motionClass = avatarMotionClass(disp, idle);
   const line = disp?.line ?? null;
   return (
     <div className="relative flex w-full flex-col items-center">
@@ -2732,7 +3476,7 @@ function PlacedAvatar({
         }}
         className={`${motionClass} block w-full cursor-pointer outline-none [&_svg]:h-auto [&_svg]:w-full`}
       >
-        <AvatarFigure spec={figureSpec} />
+        <AvatarFigure spec={figureSpec} idle={idle} />
       </button>
       {((machine && stateName) || thinking) && dispName && (
         <p className="mt-0.5 font-mono text-[10px] text-[var(--dim)]">
@@ -2797,33 +3541,43 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
   mood: "idle",
   bubbles: [],
   dodge: false,
+  // The default hover field, set out of the box: the hover
+  // cone — motes over the tapering rings — and a gentle
+  // hover (see DEFAULT_AVATAR_IDLE). The agent restyles it per
+  // appearance through its own specs; the perch keeps the
+  // default.
+  idle: null,
   machine: {
     start: "idle",
     states: [
-      { name: "idle", face: "idle", motion: "bob", line: null },
+      { name: "idle", face: "idle", motion: "bob", line: null, idle: null },
       {
         name: "wave",
         face: "happy",
         motion: "wave",
         line: "Hi! I'm right here — ask me to build something.",
+        idle: null,
       },
       {
         name: "drag",
         face: "curious",
         motion: "still",
         line: "Okay, okay — new spot! I live here now.",
+        idle: null,
       },
       {
         name: "dizzy",
         face: "dizzy",
         motion: "wobble",
         line: "Whoa… the room is spinning…",
+        idle: null,
       },
       {
         name: "angry",
         face: "angry",
         motion: "tremble",
         line: "Hey! Quit poking me — I'm moving!",
+        idle: null,
       },
       {
         // The thinking state: no transition leads here — the
@@ -2834,6 +3588,7 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
         face: "thinking",
         motion: "look",
         line: "…",
+        idle: null,
       },
     ],
     transitions: [
@@ -2866,6 +3621,27 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
  *  own spot instead of taking the stage — its avatar spec
  *  (the movement plan rides its machine), the intro line, and
  *  whether it drifts to a linger spot while it performs. */
+/** A camera-noticing reaction the perch robot is wearing
+ *  (the reaction foundation, see notice.ts): the thing's
+ *  screen-space center to turn toward, the bubble line, the
+ *  face, and whether the agent's naming pass is still in
+ *  flight ("noticed" — the instant local line) or has landed
+ *  ("named" — the agent's line, naming the thing). */
+type AvatarReaction = {
+  id: number;
+  line: string;
+  face: AvatarStateDef["face"];
+  /** The agent's name for the thing, once named. */
+  name: string | null;
+  /** The thing's center as stage fractions, mirror-corrected
+   *  for the selfie preview, so the robot turns the right
+   *  way on screen. */
+  center: { x: number; y: number };
+  phase: "noticed" | "named";
+  /** The naming pass is still out; the bubble holds longer. */
+  naming: boolean;
+};
+
 type IntroPerformance = {
   spec: AvatarSpec;
   line: string;
@@ -2940,6 +3716,8 @@ function IntroIdleBot({
   slowMerge = false,
   perform = null,
   thinking,
+  reaction = null,
+  onDismissReaction,
 }: {
   pinching: boolean;
   /** True while an avatar takeover is up: the perch robot has
@@ -2961,6 +3739,14 @@ function IntroIdleBot({
   /** True while the app works on the user's ask: the robot
    *  wears its thinking state (see useAvatarMachine). */
   thinking: boolean;
+  /** A camera-noticing reaction to wear (see AvatarReaction):
+   *  the robot turns toward the thing and says its line.
+   *  A performance or thinking outranks it. */
+  reaction?: AvatarReaction | null;
+  /** A tap on the robot while it is reacting dismisses the
+   *  reaction (the tap belongs to the reaction, not the
+   *  wave, while one is up). */
+  onDismissReaction?: () => void;
 }) {
   // A fresh figure (a fresh machine, at its idle start) for
   // every merge: bumping the generation as a takeover starts
@@ -3169,6 +3955,31 @@ function IntroIdleBot({
           pinching={pinching && !merged}
           thinking={thinking}
           perform={perform}
+          reaction={merged ? null : reaction}
+          look={
+            reaction
+              ? {
+                  // Turn toward the thing from wherever the
+                  // robot sits: its user spot / drift spot, or
+                  // the home perch (bottom-left) by default.
+                  x: Math.max(
+                    -1,
+                    Math.min(
+                      1,
+                      (reaction.center.x * 100 - (at?.x ?? 14)) / 45,
+                    ),
+                  ),
+                  y: Math.max(
+                    -1,
+                    Math.min(
+                      1,
+                      (reaction.center.y * 100 - (at?.y ?? 86)) / 45,
+                    ),
+                  ),
+                }
+              : null
+          }
+          onDismissReaction={onDismissReaction}
           bubbleAlign={at && at.x > 55 ? "right" : "left"}
           onDragStart={handleDragStart}
           onDragMove={handleDragMove}
@@ -3184,6 +3995,9 @@ function IntroIdleBotFigure({
   pinching,
   thinking,
   perform = null,
+  reaction = null,
+  look = null,
+  onDismissReaction,
   bubbleAlign,
   onDragStart,
   onDragMove,
@@ -3201,6 +4015,14 @@ function IntroIdleBotFigure({
    *  itself — the plan reaching its final state, a tap (the
    *  skip), or the hard cap — through `perform.onDone`. */
   perform?: IntroPerformance | null;
+  /** A camera-noticing reaction to wear over the idle
+   *  machine (see AvatarReaction), or null. */
+  reaction?: AvatarReaction | null;
+  /** Which way the noticed thing sits from the robot, each
+   *  axis -1..1 — the lean that turns it toward the thing. */
+  look?: { x: number; y: number } | null;
+  /** A tap while reacting dismisses the reaction. */
+  onDismissReaction?: () => void;
   /** Which edge the state's bubble line anchors to: the left
    *  at the home perch, the right once the robot sits on the
    *  stage's right half, so the bubble never spills off the
@@ -3222,11 +4044,32 @@ function IntroIdleBotFigure({
   const { machine, stateName, disp, dispName, fireTrigger } =
     useAvatarMachine(baseSpec, pinching, thinking);
   const color = DRAW_COLORS[baseSpec.color];
-  const figureSpec: AvatarSpec = disp
-    ? { ...baseSpec, mood: disp.face }
-    : baseSpec;
-  const motionClass = disp ? AVATAR_MOTION_CLASS[disp.motion] : "ov-bob";
-  const line = disp?.line ?? (perform ? perform.line : null);
+  // The noticing reaction rides over the idle machine the
+  // way thinking does — a display override, not a state: the
+  // machine underneath never moves, and when the reaction
+  // ends the robot is exactly where it was. A performance or
+  // thinking outranks it (the App also holds reactions back
+  // while either is up, so this is belt and braces).
+  const reacting = reaction != null && !perform && !thinking;
+  const figureSpec: AvatarSpec = reacting
+    ? { ...baseSpec, mood: reaction.face }
+    : disp
+      ? { ...baseSpec, mood: disp.face }
+      : baseSpec;
+  const idle = resolveAvatarIdle(baseSpec, disp);
+  const motionClass = reacting
+    ? reaction.phase === "named"
+      ? "ov-bounce"
+      : "ov-look"
+    : avatarMotionClass(disp, idle);
+  const line = reacting
+    ? reaction.line
+    : (disp?.line ?? (perform ? perform.line : null));
+  const shownName = reacting
+    ? reaction.name
+      ? `noticing · ${reaction.name}`
+      : "noticing"
+    : dispName;
   const noteTap = useTapBurst();
   const onHopRef = useRef(onHop);
   onHopRef.current = onHop;
@@ -3304,6 +4147,21 @@ function IntroIdleBotFigure({
             />
           </div>
         )}
+        {/* The lean: while reacting, the robot turns toward
+            the noticed thing — a tilt and a shift in the
+            thing's direction, eased, on a wrapper so the
+            state motion on the button itself keeps playing. */}
+        <div
+          className="w-full"
+          style={{
+            transform:
+              reacting && look && !drag.dragging
+                ? `translate(${look.x * 7}px, ${look.y * 4}px) rotate(${look.x * 8}deg)`
+                : undefined,
+            transition: "transform 450ms cubic-bezier(0.22, 1.2, 0.36, 1)",
+            transformOrigin: "50% 85%",
+          }}
+        >
         <button
           type="button"
           aria-label={
@@ -3311,9 +4169,11 @@ function IntroIdleBotFigure({
               ? perform.closing
                 ? "Interface robot giving its closing — tap it to wrap up"
                 : "Interface robot performing an intro — tap it to skip to the result"
-              : dispName
-                ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
-                : "Interface robot — tap it to say hi, drag it to move it"
+              : reacting
+                ? `Interface robot reacting — ${reaction.line} Tap it to dismiss the reaction, drag it to move it`
+                : dispName
+                  ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
+                  : "Interface robot — tap it to say hi, drag it to move it"
           }
           {...drag.dragHandlers}
           onClick={() => {
@@ -3324,6 +4184,13 @@ function IntroIdleBotFigure({
             // land, the same tap a stage intro takes.
             if (performRef.current) {
               performRef.current.onDone();
+              return;
+            }
+            // While reacting, a tap dismisses the reaction —
+            // the robot goes back to idling, no wave stacked
+            // under the reaction bubble.
+            if (reacting) {
+              onDismissReaction?.();
               return;
             }
             // A completed tap burst outranks the single tap:
@@ -3341,11 +4208,12 @@ function IntroIdleBotFigure({
             drag.dragging ? "cursor-grabbing" : "cursor-grab"
           }`}
         >
-          <AvatarFigure spec={figureSpec} />
+          <AvatarFigure spec={figureSpec} idle={idle} />
         </button>
-        {dispName && (
+        </div>
+        {shownName && (
           <p className="mt-0.5 font-mono text-[10px] text-[var(--dim)]">
-            {dispName}
+            {shownName}
           </p>
         )}
       </div>
@@ -3518,15 +4386,14 @@ function AvatarTakeover({
     : disp
       ? { ...spec, mood: disp.face }
       : spec;
+  const idle = resolveAvatarIdle(spec, disp);
   const motionClass = drag.dragging
     ? ""
     : reaction === "dizzy"
       ? "ov-wobble"
       : reaction === "angry"
         ? "ov-tremble"
-        : disp
-          ? AVATAR_MOTION_CLASS[disp.motion]
-          : "ov-bob";
+        : avatarMotionClass(disp, idle);
 
   const bubble = thinking
     ? (disp?.line ?? "…")
@@ -3659,7 +4526,7 @@ function AvatarTakeover({
               drag.dragging ? "cursor-grabbing" : "cursor-grab"
             }`}
           >
-            <AvatarFigure spec={figureSpec} />
+            <AvatarFigure spec={figureSpec} idle={idle} />
           </button>
           {/* Extra bubbles the agent added, popping in around
               the avatar one by one. They ride along when it
@@ -3719,7 +4586,8 @@ function AvatarTakeover({
 // HTML slot is a placeholder the slot runner fills with the
 // robot itself (see the hydration in the slot-runner effect) —
 // the same interface robot as the boot-up intro, awake and
-// bobbing, drawn with plain divs and spans like RobotIntro's,
+// hovering over its cone field, drawn with plain divs
+// and spans like RobotIntro's,
 // sized in % of the placeholder so it scales to whatever width
 // the agent gave the piece. The attribute's value names its
 // coloration (a DRAW_COLORS name; empty = home green). The
@@ -3732,8 +4600,45 @@ function AvatarTakeover({
 // the no-machine rendering, exactly as it has always been.
 function introBotHTML(hex: string): string {
   const raised = "#131c14";
+  // The default hover field under the robot: the hover cone
+  // — little unconnected rings tapering smaller downward,
+  // soft motes drifting over them, a breathing shadow
+  // beneath — the same idle look the perch robot wears, in
+  // plain spans. The robot hovers (overlay-hover) inside the
+  // top of a slightly taller box; the field lives in the
+  // strip below it, outside the bob, so the rings pulse and
+  // the particles drift on their own. A ring centers itself
+  // by its left edge (no translateX — the pulse animation
+  // owns the transform).
+  let field =
+    `<span style="position:absolute;left:50%;bottom:2%;width:62%;height:5%;transform:translateX(-50%);border-radius:50%;background:${hex};opacity:.28;filter:blur(3px);animation:overlay-hover-shadow 3.2s ease-in-out infinite"></span>`;
+  for (let i = 0; i < CONE_RINGS.length; i++) {
+    const ring = CONE_RINGS[i];
+    if (!ring) continue;
+    field +=
+      `<span style="position:absolute;left:${(50 - ring.htmlWidth / 2).toFixed(1)}%;bottom:${ring.htmlBottom}%;` +
+      `width:${ring.htmlWidth}%;aspect-ratio:6/1;border:2px solid ${hex};border-radius:50%;` +
+      `opacity:${ring.op};--c-op:${ring.op};` +
+      `animation:overlay-cone-ring 2.4s ease-in-out ${(-1.2 + i * 0.3).toFixed(1)}s infinite"></span>`;
+  }
+  for (let i = 0; i < 12; i++) {
+    const angle = (i / 12) * Math.PI * 2 + particleRand(i, 1) * 0.9;
+    const radius = 0.35 + particleRand(i, 2) * 0.65;
+    const dur = 2.6 + particleRand(i, 3) * 2.2;
+    const left = 50 + Math.cos(angle) * 40 * radius;
+    const bottom = 3.5 + Math.sin(angle) * 2.6 * radius;
+    const size = 2.2 + particleRand(i, 4) * 2.2;
+    field +=
+      `<span style="position:absolute;left:${left.toFixed(1)}%;bottom:${bottom.toFixed(1)}%;` +
+      `width:${size.toFixed(1)}%;aspect-ratio:1;border-radius:50%;background:${hex};` +
+      `box-shadow:0 0 6px ${hex};--p-dx:${((particleRand(i, 6) - 0.5) * 16).toFixed(1)}px;` +
+      `--p-rise:14px;--p-op:${(0.45 + particleRand(i, 7) * 0.5).toFixed(2)};` +
+      `animation:overlay-particle ${dur.toFixed(2)}s ease-in-out ${(-particleRand(i, 5) * dur).toFixed(2)}s infinite"></span>`;
+  }
   return (
-    `<div style="position:relative;width:100%;aspect-ratio:128/150;animation:overlay-bob 2.4s ease-in-out infinite">` +
+    `<div style="position:relative;width:100%;aspect-ratio:128/164">` +
+    field +
+    `<div style="position:absolute;left:0;right:0;top:0;height:91.5%;animation:overlay-hover 3.2s ease-in-out infinite">` +
     `<span style="position:absolute;left:50%;top:0;width:8.6%;aspect-ratio:1;transform:translateX(-50%);border-radius:50%;background:${hex};animation:track-pulse 1.6s ease-in-out infinite"></span>` +
     `<span style="position:absolute;left:50%;top:7%;width:2.4%;height:8.5%;transform:translateX(-50%);background:${hex}"></span>` +
     `<span style="position:absolute;left:0.5%;top:41%;width:4.7%;height:16%;border-radius:999px;background:${hex}"></span>` +
@@ -3748,7 +4653,7 @@ function introBotHTML(hex: string): string {
     `<div style="position:absolute;left:50%;top:76.5%;width:50%;height:23.5%;transform:translateX(-50%);box-sizing:border-box;border:3px solid ${hex};border-top:none;border-radius:0 0 16px 16px;background:${raised};display:flex;justify-content:center">` +
     `<span style="display:block;width:13%;aspect-ratio:1;margin-top:9%;border-radius:50%;background:${hex}"></span>` +
     `</div>` +
-    `</div>`
+    `</div></div>`
   );
 }
 
@@ -4440,6 +5345,55 @@ export function App() {
   // Session-only UI state, like the clipboard toggle above.
   const [autoLabelOn, setAutoLabelOn] = useState(true);
 
+  // ---- React to the camera (the reaction foundation) ----
+  // On by default, persisted on the device (see
+  // loadReactSetting): while the camera (or a picked video,
+  // the simulated feed) runs, the NoticeWatcher reads the
+  // merged detections and anything genuinely new — entering,
+  // or held up close — prompts the avatar to react: turn
+  // toward it, bubble line, name it. The reaction the perch
+  // robot is currently wearing lives here; the watcher and
+  // the busy/pending bookkeeping ride refs because the
+  // processing loop and the naming pass reach them from
+  // callbacks. Noticing draws no rectangles and starts no
+  // Live AI — the tracking gate is untouched either way.
+  const [reactOn, setReactOnState] = useState<boolean>(loadReactSetting);
+  const reactOnRef = useRef(reactOn);
+  reactOnRef.current = reactOn;
+  const [reaction, setReaction] = useState<AvatarReaction | null>(null);
+  const reactionRef = useRef<AvatarReaction | null>(null);
+  reactionRef.current = reaction;
+  const noticeWatcherRef = useRef<NoticeWatcher>(new NoticeWatcher());
+  // True while the avatar is otherwise occupied (intro still
+  // booting, a takeover or in-place performance up, an ask in
+  // flight): a noticed thing waits as pending instead of
+  // barging in, and drops if the moment passes. Updated each
+  // render beside thinkingLabel, where all its inputs live.
+  const reactionBusyRef = useRef(true);
+  const pendingNoticeRef = useRef<{
+    thing: NoticedThing;
+    at: number;
+  } | null>(null);
+  // The processing loop's door into the reaction engine,
+  // assigned beside the naming pass below (it needs the crop
+  // helper, which lives further down) — the same forward-ref
+  // pattern as applyTrackingOrder.
+  const noticedHandlerRef = useRef<(thing: NoticedThing) => void>(() => {});
+  const flushPendingNoticeRef = useRef<() => void>(() => {});
+  const setReactOn = useCallback((on: boolean) => {
+    reactOnRef.current = on;
+    setReactOnState(on);
+    saveReactSetting(on);
+    if (!on) {
+      // Off means off now: no reaction up, nothing pending,
+      // and the scene forgotten — turning it back on starts
+      // from a fresh baseline, not a backlog.
+      setReaction(null);
+      pendingNoticeRef.current = null;
+      noticeWatcherRef.current.reset();
+    }
+  }, []);
+
   // ---- Collapsed start controls ----
   // Once the agent has anything on the stage, the full-size start
   // buttons (Start camera / Selfie camera / Media) tuck away
@@ -4842,6 +5796,74 @@ export function App() {
   const [introDone, setIntroDone] = useState(false);
   const dismissIntro = useCallback(() => setIntroDone(true), []);
 
+  // ---- The wallpapers ----
+  // The intro's and the blank canvas's saved wallpaper configs
+  // (null per surface = that surface's default: raining ones
+  // and zeros on the intro, a wireframe 3D space on the blank
+  // canvas). Loaded on open so a restyle the user asked for in
+  // an earlier session is already up — the intro paints its
+  // default for the first beat only while this is in flight.
+  // The ONLY way these change is the user asking: an instructed
+  // pass returns a `wallpaper` order and applyWallpaperResult
+  // persists it through setWallpaper (optimistically, so the
+  // new look lands with the reply). No pass restyles a
+  // wallpaper on its own — the server drops the order from
+  // automatic and intro passes, and the guide forbids it
+  // everywhere the user didn't ask.
+  const wallpaperQuery = useQuery({
+    queryKey: ["wallpaper"],
+    queryFn: () => api.getWallpaper({}),
+  });
+  const introWallpaper =
+    wallpaperQuery.data?.intro ?? DEFAULT_INTRO_WALLPAPER;
+  const canvasWallpaper =
+    wallpaperQuery.data?.canvas ?? DEFAULT_CANVAS_WALLPAPER;
+  const setWallpaperMutation = useMutation({
+    mutationFn: (order: WallpaperOrder) => api.setWallpaper(order),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["wallpaper"], data);
+    },
+    onError: () => {
+      setNotice({
+        kind: "err",
+        text: "The new wallpaper is up for now, but saving it hit a snag — it may be back to the old one next time you open the app.",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["wallpaper"] });
+    },
+  });
+  const setWallpaperMutateRef = useRef(setWallpaperMutation.mutate);
+  setWallpaperMutateRef.current = setWallpaperMutation.mutate;
+  /** Carry out a pass's wallpaper order — present only when
+   *  the user asked for a wallpaper change. The optimistic
+   *  cache write puts the new look on screen with the reply;
+   *  setWallpaper makes it stick. */
+  const applyWallpaperResult = useCallback(
+    (data: { wallpaper?: WallpaperOrder | null }) => {
+      const order = data.wallpaper;
+      if (!order) return;
+      if (order.intro === null && order.canvas === null) return;
+      queryClient.setQueryData(
+        ["wallpaper"],
+        (cur: { intro: WallpaperSpec | null; canvas: WallpaperSpec | null } | undefined) => ({
+          intro:
+            order.intro === null
+              ? (cur?.intro ?? null)
+              : order.intro === "default"
+                ? null
+                : order.intro,
+          canvas:
+            order.canvas === null
+              ? (cur?.canvas ?? null)
+              : order.canvas === "default"
+                ? null
+                : order.canvas,
+        }),
+      );
+      setWallpaperMutateRef.current(order);
+    },
+    [queryClient],
+  );
+
   // ---- Zoom view: a big live crop that follows one track ----
   const [zoomId, setZoomId] = useState<number | null>(null);
   const zoomIdRef = useRef<number | null>(null);
@@ -5181,7 +6203,7 @@ export function App() {
   const liveFailRef = useRef(0);
   const lastLiveOkRef = useRef(0);
   // Spoken replies are ON by default: every answer, confirmation,
-  // and narration the app produces is read aloud in Muse's voice —
+  // and narration the app produces is read aloud in the configured text-to-speech voice —
   // no button to find first. The menu's Voice toggle (or "voice
   // off") is the only off switch. The ref mirrors the state for the
   // mutation callbacks that decide whether a landed result speaks.
@@ -7969,7 +8991,19 @@ export function App() {
     // tracking is not the object tracker — but detection never
     // does: no boxes found, no tracks kept, nothing drawn on
     // the feed. The feed just plays, clean.
-    if (!trackingOn) return;
+    //
+    // THE ONE EXCEPTION is noticing (the reaction foundation):
+    // while React is on and a moving feed runs, detection runs
+    // for the NoticeWatcher even with the gate shut — quietly.
+    // No rectangles, no tracks, no Live AI; the watcher reads
+    // the same merged detections and only a genuinely new
+    // thing ever surfaces, as the robot's reaction. A photo
+    // is never noticed (nothing enters a still), and the
+    // watcher-only loop ticks slower — noticing needs
+    // persistence, not frame rate.
+    const noticing =
+      reactOn && (source === "camera" || source === "video");
+    if (!trackingOn && !noticing) return;
 
     let cancelled = false;
     // The object detector is the tracker's primary source; it
@@ -7985,7 +9019,9 @@ export function App() {
         objErrorNoticeRef.current = true;
         setNotice({
           kind: "err",
-          text: "Object recognition couldn't load on this device — tracking keeps working on edge detection alone, so things still get boxes; they just won't come pre-labeled.",
+          text: trackingOnRef.current
+            ? "Object recognition couldn't load on this device — tracking keeps working on edge detection alone, so things still get boxes; they just won't come pre-labeled."
+            : "Object recognition couldn't load on this device — the robot keeps noticing on edge detection alone, so new things still get spotted; they just won't come pre-labeled.",
         });
       }
     });
@@ -8006,7 +9042,7 @@ export function App() {
         const nowMs = performance.now();
         if (
           objEngine.status === "ready" &&
-          nowMs - objDetectCacheRef.current.at >= 200
+          nowMs - objDetectCacheRef.current.at >= (trackingOn ? 200 : 300)
         ) {
           const found =
             source === "photo"
@@ -8032,8 +9068,23 @@ export function App() {
                 edgeBoxes,
               )
             : edgeBoxes;
-        const next = trackerRef.current.update(boxes);
-        setTracks([...next]);
+        if (trackingOn) {
+          const next = trackerRef.current.update(boxes);
+          setTracks([...next]);
+        }
+        // Noticing reads the same detections whether or not
+        // the rectangles are up: a new thing prompts the
+        // avatar's reaction (see the reaction engine beside
+        // the crop helper).
+        if (noticing) {
+          const thing = noticeWatcherRef.current.update(
+            boxes,
+            pw,
+            ph,
+            nowMs,
+          );
+          if (thing) noticedHandlerRef.current(thing);
+        }
         // Body tracking runs in its own loop below — the landmark
         // model reads the video element directly, not this
         // downscaled pixel buffer.
@@ -8042,12 +9093,12 @@ export function App() {
       }
     };
     tick();
-    const id = window.setInterval(tick, 110);
+    const id = window.setInterval(tick, trackingOn ? 110 : 250);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [running, source, srcSize, trackingOn]);
+  }, [running, source, srcSize, trackingOn, reactOn]);
 
   // ---- body landmark loop ----
   // The landmark engine reads the camera element (or the photo)
@@ -8936,6 +9987,158 @@ export function App() {
     return base64 ?? null;
   }, [source, srcSize]);
 
+  // ---- The reaction engine: noticed → react → name ----
+  // The watcher (notice.ts) decides WHAT is new; this is what
+  // happens next. The reaction is instant and local first —
+  // the robot turns toward the thing wearing the curious face
+  // and the bubble names what the detector named (or honestly
+  // asks about what it didn't) — and the agent is prompted at
+  // the same moment: reactToNoticed reads a crop of the thing
+  // and its line replaces the local one, naming the thing for
+  // real (a hex nut, not just "what's that?"), spoken when
+  // voice is on. The local line is never spoken over the
+  // naming pass; if the pass fails, the local line is spoken
+  // instead and stands as the honest reaction. A thing
+  // noticed while the avatar is occupied (takeover,
+  // performance, an ask in flight, intro still booting) waits
+  // as pending for a few seconds rather than barging in.
+  const reactMutation = useMutation({
+    mutationFn: async (vars: {
+      id: number;
+      imageBase64: string;
+      detectorLabel: string | null;
+      reason: NoticedThing["reason"];
+    }) =>
+      api.reactToNoticed({
+        imageBase64: vars.imageBase64,
+        mimeType: "image/jpeg",
+        detectorLabel: vars.detectorLabel,
+        reason: vars.reason,
+        ...(sourceRef.current === "camera"
+          ? { facing: facingRef.current }
+          : {}),
+      }),
+    onSuccess: (data, vars) => {
+      const cur = reactionRef.current;
+      if (!cur || cur.id !== vars.id) return;
+      // The moment passed while the pass was out (a takeover
+      // or an ask took the stage): drop the update rather
+      // than speak over the reply.
+      if (reactionBusyRef.current) {
+        setReaction(null);
+        return;
+      }
+      setReaction({
+        ...cur,
+        line: data.line,
+        face: data.face,
+        name: data.name,
+        phase: "named",
+        naming: false,
+      });
+      if (voiceOnRef.current) speakVoice(data.line);
+    },
+    onError: (_err, vars) => {
+      const cur = reactionRef.current;
+      if (!cur || cur.id !== vars.id) return;
+      // Naming failed: the instant local line stands, and is
+      // spoken now so the reaction still lands out loud. No
+      // error notice — the bubble already said what is known.
+      setReaction({ ...cur, naming: false });
+      if (voiceOnRef.current && !reactionBusyRef.current) {
+        speakVoice(cur.line);
+      }
+    },
+  });
+  const reactMutateRef = useRef(reactMutation.mutate);
+  reactMutateRef.current = reactMutation.mutate;
+
+  /** Show a noticed thing as the robot's reaction and prompt
+   *  the agent to name it. */
+  const showReaction = useCallback(
+    (thing: NoticedThing) => {
+      const crop = cropRegion(thing.box, 480);
+      const line = localReactionLine(
+        thing,
+        noticeWatcherRef.current.reactionCount,
+      );
+      setReaction({
+        id: thing.id,
+        line,
+        face: "curious",
+        name: thing.label ? thing.label.replace(/_/g, " ") : null,
+        // Mirror-correct for the selfie preview so the robot
+        // turns toward the thing as the user sees it.
+        center: {
+          x: mirrored ? 1 - thing.center.x : thing.center.x,
+          y: thing.center.y,
+        },
+        phase: "noticed",
+        naming: crop != null,
+      });
+      if (crop) {
+        reactMutateRef.current({
+          id: thing.id,
+          imageBase64: crop.base64,
+          detectorLabel: thing.label,
+          reason: thing.reason,
+        });
+      } else if (voiceOnRef.current) {
+        // No crop to name from: the local line is the whole
+        // reaction, spoken as it shows.
+        speakVoice(line);
+      }
+    },
+    [cropRegion, mirrored],
+  );
+
+  // The processing loop's door (see noticedHandlerRef): a
+  // thing was noticed. React now, or hold it as pending
+  // while the avatar is occupied.
+  noticedHandlerRef.current = (thing) => {
+    if (!reactOnRef.current) return;
+    if (reactionBusyRef.current || reactionRef.current) {
+      pendingNoticeRef.current = { thing, at: performance.now() };
+      return;
+    }
+    showReaction(thing);
+  };
+  // When the avatar frees up, a still-fresh pending notice
+  // gets its reaction; a stale one is dropped — reacting to
+  // something that left a while ago is not noticing.
+  flushPendingNoticeRef.current = () => {
+    const pending = pendingNoticeRef.current;
+    if (!pending) return;
+    if (reactionBusyRef.current || reactionRef.current) return;
+    pendingNoticeRef.current = null;
+    if (!reactOnRef.current) return;
+    if (performance.now() - pending.at > 8000) return;
+    showReaction(pending.thing);
+  };
+
+  // A new feed is a new scene: the watcher forgets the old
+  // one and re-baselines, and any reaction to the old scene
+  // ends. A lens flip is a new scene too.
+  useEffect(() => {
+    noticeWatcherRef.current.reset();
+    pendingNoticeRef.current = null;
+    setReaction(null);
+  }, [source, facing]);
+
+  // The reaction ends itself: the named line gets its beat,
+  // the local line holds while naming is out (capped), and
+  // then the robot settles back to idle.
+  useEffect(() => {
+    if (!reaction) return;
+    const ms =
+      reaction.phase === "named" ? 6500 : reaction.naming ? 12000 : 5500;
+    const id = reaction.id;
+    const t = window.setTimeout(() => {
+      if (reactionRef.current?.id === id) setReaction(null);
+    }, ms);
+    return () => window.clearTimeout(t);
+  }, [reaction]);
+
   // Rasterize the HTML overlay root (#ov-root) into a canvas, in
   // IMAGE space (unmirrored), so it composites onto the raw camera
   // frame in the same coordinates the agent authors in. The root
@@ -9466,6 +10669,9 @@ export function App() {
       // set, a note written, the weather checked, a video
       // loaded into the player).
       applyLibraryResult(data);
+      // And a wallpaper restyle, when the user asked for one
+      // (the server nulls the order on automatic passes).
+      applyWallpaperResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -9859,6 +11065,10 @@ export function App() {
         // set, a note written, the weather checked, a video
         // loaded into the player).
         applyLibraryResult(data);
+        // And a wallpaper restyle, when the user asked for
+        // one — it lands with the job, behind the intro like
+        // everything else the job carries.
+        applyWallpaperResult(data);
         // Work the plan: end the chain, or run its next step.
         if (chain && !camChain) {
           if (chainDone) {
@@ -11763,6 +12973,31 @@ export function App() {
       return;
     }
 
+    // React to the camera on/off (the reaction foundation):
+    // "stop reacting" / "reactions off" puts the noticing
+    // away; "react on" / "start reacting" brings it back. The
+    // menu's React toggle does the same on tap, and the
+    // choice persists on the device either way.
+    if (
+      /\b(react|reactions?)\s+(on|off)\b/.test(t) ||
+      /\b(stop|start|quit)\s+reacting\b/.test(t) ||
+      /\bdon'?t react\b/.test(t) ||
+      /\breact to (the camera|things|stuff)\b/.test(t)
+    ) {
+      const off =
+        /\boff\b/.test(t) ||
+        /\b(stop|quit)\s+reacting\b/.test(t) ||
+        /\bdon'?t react\b/.test(t);
+      setReactOn(!off);
+      setNotice({
+        kind: "ok",
+        text: off
+          ? "Reacting off — the robot won't react to things the camera sees. Say “react on” to bring it back."
+          : "Reacting on — hold something up to the camera and the robot will notice it and name it.",
+      });
+      return;
+    }
+
     // Hand occlusion on/off: the tracked hand passes in front of
     // world cards and clips; the user's tools stay on top either
     // way. "Hand behind the cards" turns it back off.
@@ -12730,6 +13965,20 @@ export function App() {
   // decides only whether the chip ALSO needs to appear.
   const avatarThinking = thinkingLabel != null && introDone;
 
+  // The reaction foundation's busy gate: the robot does not
+  // react over a takeover, an in-place performance, an ask in
+  // flight, or its own boot-up — a noticed thing waits as
+  // pending (see the reaction engine) and flushes here the
+  // moment the avatar is free again.
+  reactionBusyRef.current =
+    !introDone ||
+    avatarShow != null ||
+    closingShow != null ||
+    thinkingLabel != null;
+  useEffect(() => {
+    flushPendingNoticeRef.current();
+  }, [introDone, avatarShow, closingShow, thinkingLabel, reaction]);
+
   // Fully minimized — the default, clean state: the deck is down
   // AND the transcript is hidden (or empty). The bottom is the
   // chat bar alone, notices and info lines stay out of the stack
@@ -12856,6 +14105,18 @@ export function App() {
         onPointerCancelCapture={onStagePointerCancel}
         onWheel={onStageWheel}
       >
+        {/* The blank canvas's wallpaper: a wireframe 3D space
+            by default, restyled only when the user asks the
+            agent to change it. It shows only while the canvas
+            is actually blank — no feed picture (camera off, or
+            mirror mode hiding it) and no window up — behind
+            everything else on the stage, so the perch robot,
+            chips, and dock sit over it. A window opening or
+            the camera coming on covers it, exactly like a
+            desktop wallpaper. */}
+        {!overlayLive && (source === "none" || feedHiddenActive) && (
+          <WallpaperLayer spec={canvasWallpaper} />
+        )}
         {/* Feed wrapper: the camera feed, the tracking canvases,
             the hand-occlusion layer, and the label/pin cards.
             NEVER transformed — the feed stays put at full size
@@ -14423,7 +15684,7 @@ export function App() {
           </div>
         )}
         {/* Intro animation: the interface robot boots up,
-            greets in Muse's voice, dances through its tools,
+            greets in the configured text-to-speech voice, dances through its tools,
             and assembles its first interface over the stage,
             once per session when the app opens. Last child of
             the stage so it paints over everything else here; a
@@ -14447,7 +15708,11 @@ export function App() {
             perform prop below) and the reply's held work lands
             as the performance ends. */}
         {!introDone && (
-          <RobotIntro onDone={dismissIntro} voiceOn={voiceOn} />
+          <RobotIntro
+            onDone={dismissIntro}
+            voiceOn={voiceOn}
+            wallpaper={introWallpaper}
+          />
         )}
         {introDone && (
           <IntroIdleBot
@@ -14488,6 +15753,8 @@ export function App() {
                   : null
             }
             thinking={thinkingLabel != null}
+            reaction={reaction}
+            onDismissReaction={() => setReaction(null)}
           />
         )}
         {/* Avatar takeover: when a reply lands with an avatar,
@@ -15682,6 +16949,28 @@ export function App() {
                 }
               >
                 {autoLabelOn ? "Auto label · on" : "Auto label"}
+              </button>
+              <button
+                type="button"
+                aria-pressed={reactOn}
+                aria-label="Toggle the robot reacting to things the camera notices"
+                onClick={() => {
+                  const next = !reactOnRef.current;
+                  setReactOn(next);
+                  setNotice({
+                    kind: "ok",
+                    text: next
+                      ? "Reacting on — hold something up to the camera and the robot will notice it and name it."
+                      : "Reacting off — the robot won't react to things the camera sees. Say “react on” or flip this back to turn it on.",
+                  });
+                }}
+                className={
+                  reactOn
+                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
+                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
+                }
+              >
+                {reactOn ? "React · on" : "React"}
               </button>
             </div>
             {/* Section analysis settings — the toggle also

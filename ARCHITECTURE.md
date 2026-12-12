@@ -26,7 +26,7 @@ contract the standalone server implements.
 │ server/src/schema.ts   Drizzle tables (7)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0009      migrations (SQLite dialect)                           │
+│ drizzle/0001–0010      migrations (SQLite dialect)                           │
 │ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -121,11 +121,13 @@ Grouped by what they touch. Full request/response schemas:
 | Grid interfaces | `saveInterface`, `listInterfaces`, `deleteInterface` |
 | Canvas memory | `getCanvasMemory`, `saveCanvasMemory`, `clearCanvasMemory`, `repairSavedScripts` |
 | Tab strip | `getCanvasTabs`, `saveCanvasTabs` |
+| Wallpapers | `getWallpaper`, `setWallpaper` |
+| Reaction | `reactToNoticed` |
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
 
-Eleven actions have the agent's inference at their core (`askAboutRegion`,
+Thirteen actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
-`identifyItem`, `webSearch`, `chatReply`). Their prompts live in
+`identifyItem`, `webSearch`, `chatReply`, `quickReply`, `reactToNoticed`). Their prompts live in
 `server/src/actions.ts` and carry the agent's charter and instruction sets —
 they port as text; only the *caller* (`ctx.inference.complete`) changes.
 
@@ -142,11 +144,11 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0009` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0010` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
-`canvas_tabs` table).
+`canvas_tabs` table; 0010 adds the `wallpaper_state` table).
 
 | Table | Purpose |
 |---|---|

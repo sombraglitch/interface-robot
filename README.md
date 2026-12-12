@@ -15,11 +15,11 @@ drive this app.
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 31 actions, and provider-configurable
+> standalone Bun server serving all 34 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
-> The smoke test passes 40/40 checks against the stub agent (see
+> The smoke test passes 48/48 checks against the stub agent (see
 > [Verify it works](#verify-it-works)). The dock's tool library now
 > opens by swipe: swipe up on the displayed orb flips it into the tool
 > (displayed only — tap the tool to open the library), the mode is a
@@ -109,6 +109,22 @@ time, never a fixed script.
   with follow-up questions answered from those frames. YouTube/Vimeo links
   can't be analyzed (no stills from an embed); audio files are played, not
   listened to — the app reports length and format instead of pretending.
+- **Reactive avatar** — with the camera on, the robot notices anything
+  genuinely new entering the feed or held up close, turns toward it, and
+  reacts in its speech bubble, naming what it sees (spoken aloud when
+  voice is on). It learns the standing scene first, so furniture doesn't
+  set it off; the menu's React toggle (on by default) and "stop reacting"
+  / "react on" control it. The robot hovers on a customizable idle field —
+  by default four little unconnected rings tapering smaller downward in a
+  wireframe cone from its bottom, motes drifting over them — and the agent
+  can restyle the field (cone / motes / sparks / rings / bubbles / none,
+  count, color, hover feel) per appearance or per state through the same
+  JSON as its state machine.
+- **Wallpapers** — the boot-up intro rains ones and zeros and the blank
+  canvas wears a wireframe 3D space, by default. Ask the robot to restyle
+  either one ("change the wallpaper to a cyan starfield", "put it back to
+  default") and the new look is saved server-side; nothing restyles a
+  wallpaper on its own — your ask is the only trigger.
 - **Targeting** — lock onto up to three things; Terminator-style lock-on
   plates ride the tracked thing itself.
 - **Voice** — replies are spoken aloud; voice input via the browser's speech
@@ -146,7 +162,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 31 actions over HTTP, no keys needed.
+# Stub mode: all 34 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -154,11 +170,11 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 7 tables exist
+- [x] Migrations replay on an empty database; all 8 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 31 actions.
-- [x] Smoke test: 40/40 checks pass against the stub agent — dock
+      the client + the 34 actions.
+- [x] Smoke test: 48/48 checks pass against the stub agent — dock
       save/update/list/delete round-trips, canvas memory round-trip with
       dock link, tab strip save/get round-trip, interface save/list/delete, all 11 AI actions return
       schema-valid stub responses, history/capture round-trips, script
@@ -187,7 +203,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0009 + meta/_journal.json
+├── drizzle/             # migrations 0001–0010 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -214,7 +230,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 31 actions, request/response schemas.
+- [API.md](API.md) — all 34 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
