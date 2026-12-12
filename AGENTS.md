@@ -10,7 +10,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 31 actions, same prompts and schemas. The harness adapter is the
+same 34 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
@@ -28,7 +28,7 @@ bun run build          # client bundle -> client/dist/
 bun run start          # serves client + POST /actions on $PORT (default 3000)
 bun run dev            # build + start
 bun run typecheck      # client + server
-bun run migrate        # replay drizzle/0001-0009 (also runs on start)
+bun run migrate        # replay drizzle/0001-0010 (also runs on start)
 ```
 
 Smoke test (stub agent, no keys needed):
@@ -44,7 +44,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 31 actions.
+for the contracts and `API.md` for the 34 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -118,9 +118,26 @@ and timers never torn down on a switch — so switching tabs changes
 only which window is displayed. The draggable edge and shrunk overlay
 tabs are next layers, not this build.
 
+## Reaction, wallpapers, hover idle (added 2026-12-11)
+
+- **Reaction foundation (step 1):** `client/src/notice.ts` (pure
+  watcher over the merged detections) + the `reactToNoticed` action.
+  Camera on + React on (default) → genuinely new things get noticed,
+  the perch robot turns and reacts in its bubble, naming what it sees.
+  Baseline scene learning, flicker/camera-swing suppression, cooldowns.
+  No scanner app yet.
+- **Wallpapers:** `getWallpaper` / `setWallpaper`, `wallpaper_state`
+  table (migration 0010). Intro default raining ones and zeros, blank
+  canvas default wireframe 3D space; defaults stay until the user asks
+  for a change — a pass's `wallpaper` order is the only restyle path.
+- **Hover idle field:** the avatar spec/state `idle` field
+  (`{ style, count, color, hover }`, default the Jetsons cone of
+  unconnected tapering rings) and `data-avatar-idle` on placed pieces.
+  Null = default look.
+
 ## Don't break
 
-- The 31 action names and their zod request/response schemas.
+- The 34 action names and their zod request/response schemas.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that

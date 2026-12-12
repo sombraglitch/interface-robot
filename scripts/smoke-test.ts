@@ -1,4 +1,4 @@
-// Smoke test: exercises all 31 actions over HTTP against a running
+// Smoke test: exercises all 34 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
@@ -128,6 +128,7 @@ const AI_ACTIONS = [
   "analyzeSection",
   "analyzeMedia",
   "identifyItem",
+  "reactToNoticed",
   "drawFrame",
   "placeOverlay",
   "webSearch",
@@ -279,6 +280,24 @@ async function main(): Promise<void> {
   }
   await expectOk("listHistory", { limit: 30 });
   await expectOk("listCaptures", { limit: 60 });
+
+  // --- Wallpaper round-trip (defaults -> restyle -> default) ---
+  const wp0 = await expectOk("getWallpaper", {});
+  if (wp0) {
+    record("getWallpaper", wp0.intro === null && wp0.canvas === null, "both surfaces on their defaults");
+  }
+  const wp1 = await expectOk("setWallpaper", {
+    intro: null,
+    canvas: { style: "starfield", count: 20, color: "cyan", speed: "slow" },
+  });
+  if (wp1) {
+    const c = wp1.canvas as { style?: string } | null;
+    record("setWallpaper", c?.style === "starfield", "canvas restyled, intro untouched");
+  }
+  const wp2 = await expectOk("setWallpaper", { intro: null, canvas: "default" });
+  if (wp2) {
+    record("setWallpaper-default", wp2.canvas === null, "canvas back to its default");
+  }
 
   // --- Script repair (runs on the stored slots) ---
   await expectOk("repairSavedScripts", {});

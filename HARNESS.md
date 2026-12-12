@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 31 actions, the same prompts and
+one codebase: the same client, the same 34 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -68,7 +68,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `quickReply`, `chatReply` — 12 of the 31 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply` — 13 of the 34 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -110,13 +110,13 @@ web_search(query: string, opts?: { timeout_secs?: number })
 ### 3. `db` — Drizzle ORM
 
 ```ts
-db: Drizzle instance over the 7 tables in server/src/schema.ts
+db: Drizzle instance over the 8 tables in server/src/schema.ts
     (region_questions, captures, saved_interfaces,
      canvas_state, canvas_creations, dock_windows, canvas_tabs)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0009` replay as-is
+  database. Migrations `drizzle/0001–0010` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
@@ -165,7 +165,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 31 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 34 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -428,9 +428,44 @@ replaces the running tracker and clears its layer. The legacy
 `tracking: "on" / "off"` order still means Objects / off. Tracker choice
 is session UI state — no DB migration, no persisted data.
 
+### Reaction foundation — `reactToNoticed` (step 1)
+
+With the camera on, the client watches the merged detections
+(`client/src/notice.ts`, pure) for anything genuinely new — entering
+the feed or held up close — learns the standing scene as a baseline,
+ignores flicker and camera swings, and paces itself with cooldowns.
+On a notice, the perch robot turns toward the thing and
+`reactToNoticed` names it from a crop, returning the reaction line and
+face for its speech bubble. Noticing draws no rectangles and does not
+touch tracking or the Live AI loop. The menu's React toggle (on by
+default, persisted on device) and "stop reacting" / "react on" control
+it. No scanner app yet — that is the next layer on this noticing event.
+
+### Wallpapers — `getWallpaper` / `setWallpaper`
+
+The boot-up intro (default: raining ones and zeros) and the blank
+canvas (default: a wireframe 3D space) each wear a customizable
+wallpaper, `{ style, count, color, speed }`, stored in
+`wallpaper_state` (migration 0010; null = that surface's default).
+Defaults stay until the user asks for a change: only then does an
+instructed pass return a `wallpaper` order, which the client persists
+through `setWallpaper`. No automatic restyling.
+
+### Hover idle field — the avatar `idle` field
+
+The robot hovers over a customizable idle field: by default the
+cartoon cone — four unconnected rings tapering smaller downward from
+its bottom, narrower than its torso, motes drifting over them, a soft
+pulse traveling down. The agent restyles it through the avatar spec's
+or a state-machine state's `idle` field (`{ style, count, color,
+hover }` — cone / motes / sparks / rings / bubbles / none), or a
+`data-avatar-idle` attribute on a canvas-placed piece. Null anywhere
+is the default look. Client-only rendering; no schema change beyond
+the pass fields.
+
 ## What a harness must NOT change
 
-- The 31 action names or their zod request/response schemas.
+- The 34 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

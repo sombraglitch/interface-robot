@@ -543,6 +543,27 @@ export const FIELDS = {
       "name": "mimeType"
     }
   },
+  "reactToNoticed": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "detectorLabel": {
+      "name": "detectorLabel",
+      "maxLength": 60
+    },
+    "reason": {
+      "name": "reason"
+    },
+    "facing": {
+      "name": "facing"
+    }
+  },
   "drawFrame": {
     "imageBase64": {
       "name": "imageBase64",
@@ -2384,6 +2405,15 @@ export const FIELDS = {
     }
   },
   "clearCanvasMemory": {},
+  "getWallpaper": {},
+  "setWallpaper": {
+    "intro": {
+      "name": "intro"
+    },
+    "canvas": {
+      "name": "canvas"
+    }
+  },
   "getCanvasTabs": {},
   "saveCanvasTabs": {
     "tabs": {

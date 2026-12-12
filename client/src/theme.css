@@ -241,6 +241,84 @@
 .intro-boot-dot { animation: intro-boot-dot 300ms ease-out both; }
 .intro-eyes { animation: intro-blink 3.4s ease-in-out infinite; }
 
+/* The avatar's hover: its at-rest bob is a float, not a
+   bounce — a slow rise and settle with a whisper of tilt,
+   particles drifting on the field underneath it (see
+   AvatarFigure). The agent picks the feel through the
+   spec's/state's `idle.hover`: gentle (default), floaty
+   (slow, high, drifting sideways), bouncy (springy), still
+   (no class at all). The field's shadow breathes against
+   the bob — wider and fainter as the avatar rises. */
+@keyframes overlay-hover {
+  0%, 100% { transform: translateY(3px) rotate(-0.6deg); }
+  50% { transform: translateY(-7px) rotate(0.6deg); }
+}
+@keyframes overlay-hover-floaty {
+  0%, 100% { transform: translate(-3px, 5px) rotate(-1.2deg); }
+  50% { transform: translate(3px, -12px) rotate(1.2deg); }
+}
+@keyframes overlay-hover-bouncy {
+  0%, 100% { transform: translateY(4px) scale(1.02, 0.97); }
+  35% { transform: translateY(-11px) scale(0.98, 1.03); }
+  55% { transform: translateY(-7px) scale(1, 1); }
+  75% { transform: translateY(-10px) scale(0.99, 1.02); }
+}
+/* One particle of the hover field: born under the avatar,
+   drifting up and sideways as it fades. --p-dx / --p-rise /
+   --p-op are set per particle inline. */
+@keyframes overlay-particle {
+  0% { opacity: 0; transform: translate(0, 5px) scale(0.55); }
+  22% { opacity: var(--p-op, 0.85); }
+  70% { opacity: var(--p-op, 0.85); }
+  100% {
+    opacity: 0;
+    transform: translate(var(--p-dx, 0px), calc(-1 * var(--p-rise, 16px)))
+      scale(1.15);
+  }
+}
+/* A ripple ring on the field, spreading out from under the
+   avatar and fading. SVG ellipses scale about their own
+   center via transform-box. */
+@keyframes overlay-hover-ring {
+  0% { opacity: 0.55; transform: scale(0.45); }
+  100% { opacity: 0; transform: scale(1.18); }
+}
+/* One ring of the hover cone: separate little circles under
+   the avatar, each smaller than the one above it, together
+   sketching a wireframe cone they never connect into — the
+   classic cartoon hover. The rings hold their places and
+   breathe: a soft pulse of brightness and size travels down
+   the cone (staggered delays, top ring first), like thrust
+   easing out underneath. --c-op is the ring's own peak
+   opacity, dimmer the further down the cone it sits. */
+@keyframes overlay-cone-ring {
+  0%, 100% { opacity: calc(var(--c-op, 0.8) * 0.5); transform: scale(1); }
+  50% { opacity: var(--c-op, 0.8); transform: translateY(1.5px) scale(1.05); }
+}
+@keyframes overlay-hover-shadow {
+  0%, 100% { opacity: 0.2; transform: scaleX(1); }
+  50% { opacity: 0.1; transform: scaleX(0.78); }
+}
+.ov-hover { animation: overlay-hover 3.2s ease-in-out infinite; }
+.ov-hover-floaty { animation: overlay-hover-floaty 5.2s ease-in-out infinite; }
+.ov-hover-bouncy { animation: overlay-hover-bouncy 1.7s ease-in-out infinite; }
+.ov-particle { animation: overlay-particle 3.4s ease-in-out infinite; }
+.ov-hover-ring {
+  animation: overlay-hover-ring 2.8s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ov-cone-ring {
+  animation: overlay-cone-ring 2.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ov-hover-shadow {
+  animation: overlay-hover-shadow 3.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 .ov-bob { animation: overlay-bob 2.4s ease-in-out infinite; }
 .ov-spin { animation: overlay-spin 7s linear infinite; }
 .ov-pulse { animation: overlay-pulse 1.8s ease-in-out infinite; }
@@ -263,6 +341,7 @@
 @media (prefers-reduced-motion: reduce) {
   .pin-card { animation: none; }
   .ov-bob, .ov-spin, .ov-pulse, .ov-sway, .ov-blink, .ov-pop, .ov-drift, .ov-bounce, .ov-dance, .ov-wave, .ov-wobble, .ov-tremble, .ov-look { animation: none; }
+  .ov-hover, .ov-hover-floaty, .ov-hover-bouncy, .ov-particle, .ov-hover-ring, .ov-hover-shadow, .ov-cone-ring { animation: none; }
   .intro-bot, .intro-piece, .intro-frame, .intro-boot-dot, .intro-eyes, .intro-dance { animation: none; }
   .avatar-in { animation: none; }
 }
