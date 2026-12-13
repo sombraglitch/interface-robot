@@ -360,6 +360,23 @@ async function main(): Promise<void> {
     "TTS_API_KEY",
   );
 
+  // --- History caps: an over-long remembered turn is trimmed for
+  // the prompt, never rejected (the 1200-character lockout fix).
+  // A 2500-char remembered answer + 600-char question must not
+  // fail request validation (400); stub answers, no-keys fails
+  // honestly on the missing key instead. ---
+  const longHistory = await call("chatReply", {
+    message: "That's complicated",
+    history: [
+      { question: "q".repeat(600), answer: "a".repeat(2500) },
+    ],
+  });
+  record(
+    "history-trim",
+    longHistory.status !== 400,
+    `HTTP ${longHistory.status} (not a validation rejection)`,
+  );
+
   // --- Error paths ---
   const unknown = await call("noSuchAction", {});
   record(

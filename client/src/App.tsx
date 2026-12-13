@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
@@ -15,6 +16,12 @@ import { toCanvas as domToCanvas } from "html-to-image";
 import { FIELDS } from "./generated-field-props";
 import { api, type ApiResponse } from "./api";
 import { RobotMap } from "./robotmap";
+import {
+  CONTROL_REGISTRY,
+  MENU_TABS,
+  type ControlDef,
+  type MenuTabId,
+} from "./registry";
 import {
   LIBRARY_APPS,
   type ChainScript,
@@ -937,7 +944,8 @@ type SourceKind = "none" | "camera" | "photo" | "video";
 
 // ---- Web Speech API (voice input) — minimal structural types; the
 // API is prefixed in some browsers and absent in others, so support
-// is detected at runtime and the mic button degrades gracefully. ----
+// is detected at runtime and tap-avatar-to-talk degrades gracefully
+// (a notice, and typed commands in the input bar still work). ----
 interface SRAlternative {
   transcript: string;
 }
@@ -3786,21 +3794,24 @@ function PlacedAvatar({
 // running a small built-in state machine through the same
 // shared runtime the takeovers and placed pieces use
 // (useAvatarMachine). It sits in `idle` — the at-rest face, a
-// gentle bob — and tapping it gets its attention: the
-// machine's tap trigger moves it to `wave`, where it tips
-// side to side wearing the happy face and says its bubble
-// line, then a 3-second timer settles it back to idle. A hand
-// pinch in front of the camera gets its attention the same
-// way. Tapping it NEVER dismisses it — it lives on the stage
-// now, there is no view to go back to, so the tap belongs to
-// the machine, not to a tap-to-go-back. The tap calls
-// fireTrigger directly rather than tryTapMove: the tap-move
-// cap guards takeovers, where a tap must eventually dismiss,
-// and this machine can never trap anyone — every state
-// returns to idle on its timer — so the robot keeps answering
-// taps for the whole session. Session-only, like the intro
-// itself: a fresh app open boots the intro again, and the
-// robot settles onto its perch again.
+// gentle bob, captioned "tap to talk" — and tapping it is
+// how the user talks to it: the tap starts (or stops) voice
+// input, the microphone living on the avatar instead of in
+// the input bar (tap-avatar-to-talk). While it listens it
+// wears the listening look — curious face, a pulse, rings
+// spreading from it, a mic badge, a "Listening…" bubble —
+// and the words land in the input bar at the bottom as they
+// are heard, exactly where typed words go. A hand pinch in
+// front of the camera still gets its attention the old way:
+// the machine's pinch trigger moves it to `wave`, where it
+// tips side to side wearing the happy face and says its
+// bubble line, then a 3-second timer settles it back to
+// idle; a tap whose mic cannot start (unsupported browser)
+// waves the same way, so the tap is always answered.
+// Tapping it NEVER dismisses it — it lives on the stage
+// now, there is no view to go back to. Session-only, like
+// the intro itself: a fresh app open boots the intro again,
+// and the robot settles onto its perch again.
 //
 // PLAYFUL AND PHYSICAL: the robot can also be grabbed. A
 // drag (useAvatarDrag) moves the whole perch wrapper — the
@@ -3846,7 +3857,7 @@ const INTRO_IDLE_SPEC: AvatarSpec = {
         name: "wave",
         face: "happy",
         motion: "wave",
-        line: "Hi! I'm right here — ask me to build something.",
+        line: "Hi! I'm right here — tap me and talk.",
         idle: null,
       },
       {
@@ -4056,6 +4067,8 @@ function IntroIdleBot({
   slowMerge = false,
   perform = null,
   thinking,
+  listening = false,
+  onTapToTalk,
   reaction = null,
   onDismissReaction,
 }: {
@@ -4079,6 +4092,14 @@ function IntroIdleBot({
   /** True while the app works on the user's ask: the robot
    *  wears its thinking state (see useAvatarMachine). */
   thinking: boolean;
+  /** True while voice input is accepting audio: the robot
+   *  wears its listening look (see IntroIdleBotFigure). */
+  listening?: boolean;
+  /** A plain tap on the robot toggles voice input — the
+   *  microphone lives on the avatar. Returns true when the
+   *  mic is now on (started), false when it stopped or
+   *  could not start. */
+  onTapToTalk: () => boolean;
   /** A camera-noticing reaction to wear (see AvatarReaction):
    *  the robot turns toward the thing and says its line.
    *  A performance or thinking outranks it. */
@@ -4294,6 +4315,8 @@ function IntroIdleBot({
           key={gen}
           pinching={pinching && !merged}
           thinking={thinking}
+          listening={listening && !merged}
+          onTapToTalk={onTapToTalk}
           perform={perform}
           reaction={merged ? null : reaction}
           look={
@@ -4334,6 +4357,8 @@ function IntroIdleBot({
 function IntroIdleBotFigure({
   pinching,
   thinking,
+  listening = false,
+  onTapToTalk,
   perform = null,
   reaction = null,
   look = null,
@@ -4348,6 +4373,17 @@ function IntroIdleBotFigure({
   /** True while the app works on the user's ask: the robot
    *  wears its machine's thinking state. */
   thinking: boolean;
+  /** True while voice input is accepting audio (tap the
+   *  robot to talk): the listening look rides over the
+   *  machine the way thinking and reacting do — curious
+   *  face, a pulse, spreading rings, a mic badge, and the
+   *  "Listening…" bubble — so it is plain at a glance that
+   *  the avatar is the microphone and it is on. It clears
+   *  the moment listening stops. A performance or thinking
+   *  outranks it. */
+  listening?: boolean;
+  /** Toggle voice input; true when the mic is now on. */
+  onTapToTalk: () => boolean;
   /** An in-place intro performance to run instead of idling
    *  (see IntroIdleBot): while set, the figure wears the
    *  performance's spec and runs ITS movement plan, says the
@@ -4390,26 +4426,38 @@ function IntroIdleBotFigure({
   // ends the robot is exactly where it was. A performance or
   // thinking outranks it (the App also holds reactions back
   // while either is up, so this is belt and braces).
-  const reacting = reaction != null && !perform && !thinking;
-  const figureSpec: AvatarSpec = reacting
-    ? { ...baseSpec, mood: reaction.face }
-    : disp
-      ? { ...baseSpec, mood: disp.face }
-      : baseSpec;
+  const listeningNow = listening && !perform && !thinking;
+  const reacting =
+    reaction != null && !perform && !thinking && !listeningNow;
+  const figureSpec: AvatarSpec = listeningNow
+    ? { ...baseSpec, mood: "curious" }
+    : reacting
+      ? { ...baseSpec, mood: reaction.face }
+      : disp
+        ? { ...baseSpec, mood: disp.face }
+        : baseSpec;
   const idle = resolveAvatarIdle(baseSpec, disp);
-  const motionClass = reacting
-    ? reaction.phase === "named"
-      ? "ov-bounce"
-      : "ov-look"
-    : avatarMotionClass(disp, idle);
-  const line = reacting
-    ? reaction.line
-    : (disp?.line ?? (perform ? perform.line : null));
-  const shownName = reacting
-    ? reaction.name
-      ? `noticing · ${reaction.name}`
-      : "noticing"
-    : dispName;
+  const motionClass = listeningNow
+    ? "ov-pulse"
+    : reacting
+      ? reaction.phase === "named"
+        ? "ov-bounce"
+        : "ov-look"
+      : avatarMotionClass(disp, idle);
+  const line = listeningNow
+    ? "Listening… say something. Tap me to stop."
+    : reacting
+      ? reaction.line
+      : (disp?.line ?? (perform ? perform.line : null));
+  const shownName = listeningNow
+    ? "listening"
+    : reacting
+      ? reaction.name
+        ? `noticing · ${reaction.name}`
+        : "noticing"
+      : dispName === "idle" && !perform
+        ? "tap to talk"
+        : dispName;
   const noteTap = useTapBurst();
   const onHopRef = useRef(onHop);
   onHopRef.current = onHop;
@@ -4492,7 +4540,7 @@ function IntroIdleBotFigure({
             thing's direction, eased, on a wrapper so the
             state motion on the button itself keeps playing. */}
         <div
-          className="w-full"
+          className="relative w-full"
           style={{
             transform:
               reacting && look && !drag.dragging
@@ -4502,8 +4550,19 @@ function IntroIdleBotFigure({
             transformOrigin: "50% 85%",
           }}
         >
+        {/* The listening rings: sound-wave rings spreading
+            from the robot while it accepts audio, so the
+            listening state reads across the room. Purely
+            visual — taps pass through to the robot. */}
+        {listeningNow && (
+          <>
+            <span aria-hidden className="listening-ring" />
+            <span aria-hidden className="listening-ring listening-ring-late" />
+          </>
+        )}
         <button
           type="button"
+          aria-pressed={listening}
           aria-label={
             perform
               ? perform.closing
@@ -4511,11 +4570,13 @@ function IntroIdleBotFigure({
                 : perform.host
                   ? "Interface robot hosting a look — tap it to dismiss the reaction"
                   : "Interface robot performing an intro — tap it to skip to the result"
-              : reacting
-                ? `Interface robot reacting — ${reaction.line} Tap it to dismiss the reaction, drag it to move it`
-                : dispName
-                  ? `Interface robot, ${dispName} — tap it to say hi, drag it to move it`
-                  : "Interface robot — tap it to say hi, drag it to move it"
+              : listening
+                ? "Interface robot listening — tap it to stop listening, drag it to move it"
+                : reacting
+                  ? `Interface robot reacting — ${reaction.line} Tap it to talk, drag it to move it`
+                  : dispName
+                    ? `Interface robot, ${dispName} — tap it to talk, drag it to move it`
+                    : "Interface robot — tap it to talk, drag it to move it"
           }
           {...drag.dragHandlers}
           onClick={() => {
@@ -4528,23 +4589,28 @@ function IntroIdleBotFigure({
               performRef.current.onDone();
               return;
             }
-            // While reacting, a tap dismisses the reaction —
-            // the robot goes back to idling, no wave stacked
-            // under the reaction bubble.
-            if (reacting) {
-              onDismissReaction?.();
-              return;
-            }
             // A completed tap burst outranks the single tap:
-            // the robot has been poked too many times.
+            // the robot has been poked too many times. The
+            // mic goes off with it — an angry robot is not
+            // taking dictation.
             if (noteTap()) {
+              if (listening) onTapToTalk();
               fireTrigger("tapFrenzy");
               return;
             }
-            // The machine gets the tap: idle → wave. A tap it
-            // does not claim (already waving) leaves the robot
-            // exactly as it is — a tap here never dismisses.
-            fireTrigger("tap");
+            // The plain tap is the talk button: the
+            // microphone lives on the avatar, so the tap
+            // starts accepting audio (the words show in the
+            // input bar below) and the next tap stops. A
+            // reaction in progress gives way to the talk.
+            if (reacting) onDismissReaction?.();
+            const started = onTapToTalk();
+            // A mic that could not start (unsupported
+            // browser) still answers the tap: the wave,
+            // beside the notice that explains. A stop
+            // needs no answer — the listening look clearing
+            // is the answer.
+            if (!started && !listening) fireTrigger("tap");
           }}
           className={`${shownMotion} block w-full touch-none select-none outline-none [&_svg]:h-auto [&_svg]:w-full ${
             drag.dragging ? "cursor-grabbing" : "cursor-grab"
@@ -4552,9 +4618,39 @@ function IntroIdleBotFigure({
         >
           <AvatarFigure spec={figureSpec} idle={idle} />
         </button>
+        {/* The mic badge, attached to the avatar while it
+            listens — the microphone's new home, worn where
+            it now lives. */}
+        {listeningNow && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute -right-1 top-[56%] flex h-7 w-7 items-center justify-center rounded-full bg-[var(--danger)] text-black shadow-lg"
+            style={{ animation: "track-pulse 1.2s ease-in-out infinite" }}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <path d="M12 19v3" />
+            </svg>
+          </span>
+        )}
         </div>
         {shownName && (
-          <p className="mt-0.5 font-mono text-[10px] text-[var(--dim)]">
+          <p
+            className={`mt-0.5 font-mono text-[10px] ${
+              listeningNow
+                ? "font-bold text-[var(--accent)]"
+                : "text-[var(--dim)]"
+            }`}
+          >
             {shownName}
           </p>
         )}
@@ -5392,6 +5488,227 @@ function TabOverlay({
   );
 }
 
+// ---- The four-tab menu sheet's row pieces ----
+// The sheet renders from the control registry (registry.ts):
+// one home per control, grouped under Controls / Camera /
+// Windows / Settings. These are its building blocks — a
+// grouped-list row with the label and its current state on the
+// left and the control on the right. A row whose availability
+// rule isn't met stays visible, dimmed, with the reason where
+// its state line would be: nothing hides until the camera is
+// on (the owner's call, 2026-12-13).
+
+function MenuRowShell({
+  label,
+  sub,
+  reason,
+  children,
+}: {
+  label: string;
+  sub?: string;
+  /** Why this control can't work right now; replaces the sub
+   *  line and dims the row. Null/undefined = available. */
+  reason?: string | null;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      className={`flex items-center gap-3 px-3 py-2.5 ${
+        reason ? "opacity-55" : ""
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium leading-snug">{label}</p>
+        {reason ? (
+          <p className="mt-0.5 text-xs leading-snug text-[var(--pin)]">
+            {reason}
+          </p>
+        ) : sub ? (
+          <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+            {sub}
+          </p>
+        ) : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/** The sheet's on/off switch: a pill that says its state. */
+function MenuSwitch({
+  label,
+  on,
+  disabled,
+  onToggle,
+}: {
+  label: string;
+  on: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onToggle}
+      className={`flex h-8 w-[3.4rem] shrink-0 items-center rounded-full border px-1 transition-colors disabled:opacity-60 ${
+        on
+          ? "justify-end border-[var(--accent)] bg-[var(--accent-dim)]"
+          : "justify-start border-[var(--border)] bg-[var(--bg)]"
+      }`}
+    >
+      <span
+        aria-hidden
+        className={`flex h-6 w-6 items-center justify-center rounded-full font-mono text-[9px] font-bold ${
+          on
+            ? "bg-[var(--accent)] text-black"
+            : "bg-[var(--surface-raised)] text-[var(--dim)]"
+        }`}
+      >
+        {on ? "ON" : "OFF"}
+      </span>
+    </button>
+  );
+}
+
+/** A navigation row: the whole row is the button, with an
+ *  optional count and a chevron. */
+function MenuNavRow({
+  label,
+  sub,
+  count,
+  onOpen,
+}: {
+  label: string;
+  sub?: string;
+  count?: number;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onOpen}
+      className="flex w-full items-center gap-3 px-3 py-2.5 text-left"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium leading-snug">
+          {label}
+        </span>
+        {sub ? (
+          <span className="mt-0.5 block text-xs leading-snug text-[var(--dim)]">
+            {sub}
+          </span>
+        ) : null}
+      </span>
+      {count != null && count > 0 ? (
+        <span className="shrink-0 rounded-full border border-[var(--accent-dim)] px-2 py-0.5 font-mono text-xs font-bold text-[var(--accent)]">
+          {count}
+        </span>
+      ) : null}
+      <span aria-hidden className="shrink-0 text-base text-[var(--dim)]">
+        ›
+      </span>
+    </button>
+  );
+}
+
+/** An action row: label/state left, one button right. */
+function MenuActionRow({
+  label,
+  sub,
+  reason,
+  buttonLabel,
+  buttonAriaLabel,
+  danger,
+  onAction,
+}: {
+  label: string;
+  sub?: string;
+  reason?: string | null;
+  buttonLabel: string;
+  buttonAriaLabel?: string;
+  danger?: boolean;
+  onAction: () => void;
+}) {
+  return (
+    <MenuRowShell label={label} sub={sub} reason={reason}>
+      <button
+        type="button"
+        aria-label={buttonAriaLabel ?? label}
+        disabled={!!reason}
+        onClick={onAction}
+        className={`shrink-0 rounded-lg border px-3 py-1.5 text-sm font-medium disabled:opacity-60 ${
+          danger
+            ? "border-[var(--danger)] text-[var(--danger)]"
+            : "border-[var(--border)] bg-[var(--bg)]"
+        }`}
+      >
+        {buttonLabel}
+      </button>
+    </MenuRowShell>
+  );
+}
+
+/** A segmented selector row (tracker, dock form): the label
+ *  above, the choices as one segmented bar below. */
+function MenuSegmentedRow<T extends string>({
+  label,
+  sub,
+  reason,
+  options,
+  value,
+  onPick,
+}: {
+  label: string;
+  sub?: string;
+  reason?: string | null;
+  options: { value: T; label: string }[];
+  value: T;
+  onPick: (value: T) => void;
+}) {
+  return (
+    <div className={`px-3 py-2.5 ${reason ? "opacity-55" : ""}`}>
+      <p className="text-sm font-medium leading-snug">{label}</p>
+      {reason ? (
+        <p className="mt-0.5 text-xs leading-snug text-[var(--pin)]">
+          {reason}
+        </p>
+      ) : sub ? (
+        <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+          {sub}
+        </p>
+      ) : null}
+      <div
+        role="group"
+        aria-label={label}
+        className="mt-2 flex overflow-hidden rounded-lg border border-[var(--border)]"
+      >
+        {options.map((opt) => (
+          <button
+            key={opt.value}
+            type="button"
+            aria-pressed={value === opt.value}
+            aria-label={`${label}: ${opt.label}`}
+            disabled={!!reason}
+            onClick={() => onPick(opt.value)}
+            className={`min-w-0 flex-1 px-1 py-2 text-[13px] disabled:opacity-60 ${
+              value === opt.value
+                ? "bg-[var(--accent)] font-bold text-black"
+                : "bg-[var(--bg)] text-[var(--dim)]"
+            }`}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function App() {
   const queryClient = useQueryClient();
 
@@ -5727,12 +6044,22 @@ export function App() {
   const [deckOpen, setDeckOpen] = useState(false);
 
   // ---- App menu ----
-  // The one menu button beside the chat box opens a sheet that
-  // holds everything the old header strip and panel bars held:
-  // the camera status line, Live AI, Voice, Saved, History, and
-  // the Panels / Transcript toggles. Closed, the sheet is gone
-  // and the screen is clean again — canvas + chat bar only.
+  // The one menu button beside the chat box opens the sheet:
+  // status line on top, then the four tabs (Controls / Camera /
+  // Windows / Settings) rendered from the control registry
+  // (registry.ts) — one home per control, unavailable controls
+  // greyed with their reason instead of hidden. The stage chips
+  // and the camera dropdown are shortcuts onto the same
+  // controls. Closed, the sheet is gone and the screen is clean
+  // again — canvas + chat bar only. The open tab is remembered
+  // for the session, so the sheet reopens where it was left.
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuTab, setMenuTab] = useState<MenuTabId>("controls");
+  // The Windows tab's Advanced collapsible (code slots, canvas
+  // memory, targeting JSON) and the Settings reset's two-tap
+  // confirm arm.
+  const [menuAdvancedOpen, setMenuAdvancedOpen] = useState(false);
+  const [resetArmed, setResetArmed] = useState(false);
 
   // ---- Canvas clipboard (native long-press menu) ----
   // Off by default on the canvas: holding a key or button on a
@@ -14732,7 +15059,7 @@ export function App() {
       setTranscriptHidden(true);
       setNotice({
         kind: "ok",
-        text: "Transcript hidden — open the menu beside the chat box and tap Transcript, or say “show transcript”, to bring it back.",
+        text: "Transcript hidden — Menu → Controls brings it back, or say “show transcript”.",
       });
       return;
     }
@@ -14885,7 +15212,7 @@ export function App() {
       setTranscriptHidden(true);
       setNotice({
         kind: "ok",
-        text: "Panels hidden — the transcript hides too, and the screen is just the canvas and the chat bar. Open the menu beside the chat box, or say “show panels”, to bring everything back.",
+        text: "Panels hidden — the transcript hides too, and the screen is just the canvas and the chat bar. Menu → Controls brings them back, or say “show panels”.",
       });
       return;
     }
@@ -15128,7 +15455,7 @@ export function App() {
         kind: "ok",
         text: toFrame
           ? "Frame analysis — the agent reads the feed one frame at a time again."
-          : `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecsRef.current}-second sections, sound included, instead of single frames. The camera chip's menu holds the toggle; the length timer is in the menu beside the chat box.`,
+          : `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecsRef.current}-second sections, sound included, instead of single frames. The camera chip's menu holds the toggle too; the length timer is in Menu → Settings.`,
       });
       return;
     }
@@ -15596,19 +15923,32 @@ export function App() {
   };
 
   // ---- voice input (Web Speech API) ----
-  const toggleMic = () => {
+  // The microphone lives on the avatar: tapping the perch
+  // robot starts accepting audio, tapping it again stops.
+  // The input bar at the bottom just displays the words as
+  // they are heard (interim results ride `question`), and a
+  // final result runs through the same command interpreter
+  // typed words take. Returns true when the mic is now on,
+  // false when it stopped or could not start — the robot
+  // waves on a failed start so the tap is still answered.
+  const toggleMic = (): boolean => {
     if (listening) {
-      recognitionRef.current?.stop();
+      // Detach first: a stopped recognition's late events
+      // (a trailing final, its onend) must not run a command
+      // the user just cancelled or switch a fresh listen off.
+      const rec = recognitionRef.current;
+      recognitionRef.current = null;
+      rec?.stop();
       setListening(false);
-      return;
+      return false;
     }
     const Ctor = getSRCtor();
     if (!Ctor) {
       setNotice({
         kind: "err",
-        text: "Voice input isn't supported in this browser — type your command in the chat bar instead.",
+        text: "Voice input isn't supported in this browser — type your command in the input bar instead.",
       });
-      return;
+      return false;
     }
     try {
       const rec = new Ctor();
@@ -15616,6 +15956,7 @@ export function App() {
       rec.continuous = false;
       rec.interimResults = true;
       rec.onresult = (e) => {
+        if (recognitionRef.current !== rec) return;
         let interim = "";
         let finalText = "";
         for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -15633,6 +15974,8 @@ export function App() {
         }
       };
       rec.onerror = (e) => {
+        if (recognitionRef.current !== rec) return;
+        recognitionRef.current = null;
         setListening(false);
         if (e.error === "not-allowed" || e.error === "service-not-allowed") {
           setNotice({
@@ -15656,16 +15999,26 @@ export function App() {
           });
         }
       };
-      rec.onend = () => setListening(false);
+      rec.onend = () => {
+        if (recognitionRef.current !== rec) return;
+        recognitionRef.current = null;
+        setListening(false);
+      };
       recognitionRef.current = rec;
+      // Barge-in: the robot stops talking when the user
+      // starts, so it never transcribes its own voice.
+      stopVoice();
       rec.start();
       setListening(true);
+      return true;
     } catch {
+      recognitionRef.current = null;
       setListening(false);
       setNotice({
         kind: "err",
         text: "Voice input couldn't start — type your command instead.",
       });
+      return false;
     }
   };
 
@@ -15774,10 +16127,19 @@ export function App() {
     avatarShow != null ||
     closingShow != null ||
     lookHostShow != null ||
-    thinkingLabel != null;
+    thinkingLabel != null ||
+    listening;
   useEffect(() => {
     flushPendingNoticeRef.current();
-  }, [introDone, avatarShow, closingShow, lookHostShow, thinkingLabel, reaction]);
+  }, [
+    introDone,
+    avatarShow,
+    closingShow,
+    lookHostShow,
+    thinkingLabel,
+    listening,
+    reaction,
+  ]);
 
   // Fully minimized — the default, clean state: the deck is down
   // AND the transcript is hidden (or empty). The bottom is the
@@ -15847,6 +16209,981 @@ export function App() {
           top: `${camSpot.y}%`,
           transform: "translate(-50%, -50%)",
         };
+
+  // ---- The four-tab menu: registry-driven rows ----
+  // The sheet renders CONTROL_REGISTRY (registry.ts): the tab
+  // decides where a control lives, the availability rule
+  // decides whether it can work right now, and this switch
+  // supplies each control's live state and handler. A control
+  // whose rule isn't met renders greyed with its reason —
+  // visible, never hidden — so the sheet is the complete map
+  // even with the camera off.
+  const menuReason = (def: ControlDef): string | null => {
+    switch (def.availability) {
+      case "live-camera":
+        return source === "camera" ? null : "Needs the live camera";
+      case "feed":
+        return source !== "none"
+          ? null
+          : "Needs a feed — turn the camera on or pick Media";
+      case "video-source":
+        return source === "video"
+          ? null
+          : "Needs a video feed — pick one under Media";
+      case "media-source":
+        return source === "video" || source === "photo"
+          ? null
+          : "Only while a photo or video feed is up";
+      default:
+        return null;
+    }
+  };
+
+  const wallpaperStyleLabel = (spec: WallpaperSpec): string =>
+    ({
+      "binary-rain": "Binary rain",
+      wireframe: "Wireframe space",
+      starfield: "Starfield",
+      grid: "Perspective grid",
+      motes: "Glowing motes",
+      waves: "Flowing waves",
+      none: "None — plain stage",
+    })[spec.style];
+
+  // Ask-the-robot wallpaper restyle: prefill the ask bar and
+  // hand it focus, so the request is one edit + send away —
+  // the agent restyles only on the user's ask, as always.
+  const askWallpaperRestyle = (surface: "intro" | "canvas") => {
+    setMenuOpen(false);
+    setQuestion(
+      surface === "intro"
+        ? "Change the intro wallpaper to "
+        : "Change the canvas wallpaper to ",
+    );
+    requestAnimationFrame(() => {
+      document.getElementById("chat-question")?.focus();
+    });
+  };
+
+  const resetAllSettings = () => {
+    setVoice(true);
+    setChatAudio(false);
+    setReactOn(true);
+    setAutoLabelOn(true);
+    setHandOcclusion(true);
+    setCanvasClipboardOn(false);
+    setAnalysisMode("frame");
+    setSectionSecs(SECTION_DEFAULT_SECS);
+    setThreshold(DEFAULT_DETECT.threshold);
+    const home = { dock: null, camera: null, chat: null };
+    setChipSpots(home);
+    saveChipSpots(home);
+    setDockMode("windows");
+    applyWallpaperResult({ wallpaper: { intro: "default", canvas: "default" } });
+    setResetArmed(false);
+    setNotice({
+      kind: "ok",
+      text: "Settings reset to defaults. Saved windows, captures, history, and the canvas are untouched.",
+    });
+  };
+
+  const renderMenuControl = (def: ControlDef): ReactNode => {
+    const reason = menuReason(def);
+    const saved = def.persisted ? "Saved" : "This session only";
+    switch (def.id) {
+      // ---- Controls ----
+      case "live-ai":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              liveMode
+                ? "Watching — offers next steps as it sees scenarios"
+                : "Off — the agent only looks when you ask"
+            }
+          >
+            <MenuSwitch
+              label="Toggle live AI analysis of the feed"
+              on={liveMode}
+              onToggle={toggleLive}
+            />
+          </MenuRowShell>
+        );
+      case "tracker":
+        return (
+          <MenuSegmentedRow
+            label={def.label}
+            sub={`One at a time · now ${TRACKER_INFO[activeTracker].label}. The stage chip cycles them too.`}
+            reason={reason}
+            options={TRACKER_CYCLE.map((id) => ({
+              value: id,
+              label: TRACKER_INFO[id].label,
+            }))}
+            value={activeTracker}
+            onPick={(id) => setActiveTracker(id)}
+          />
+        );
+      case "panels":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub="Inspector: selection, zoom, targeting, drawings"
+          >
+            <MenuSwitch
+              label="Show or hide the control panels"
+              on={deckOpen}
+              onToggle={() => setDeckOpen((o) => !o)}
+            />
+          </MenuRowShell>
+        );
+      case "transcript":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              chatLog.length === 0
+                ? "No exchanges yet"
+                : `${chatLog.length} ${chatLog.length === 1 ? "exchange" : "exchanges"} this session`
+            }
+          >
+            <MenuSwitch
+              label="Show or hide the chat transcript"
+              on={!transcriptHidden}
+              onToggle={() => setTranscriptHidden((h) => !h)}
+            />
+          </MenuRowShell>
+        );
+
+      // ---- Camera ----
+      case "camera-power":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              source === "camera"
+                ? feedHidden
+                  ? "On · feed hidden (mirror mode)"
+                  : "On · live"
+                : source === "video"
+                  ? "A video feed is up — turning this off clears it"
+                  : source === "photo"
+                    ? "A photo feed is up — turning this off clears it"
+                    : "Off · chat, canvas, and voice stay live"
+            }
+          >
+            <MenuSwitch
+              label={
+                source !== "none"
+                  ? "Camera is on — turn the camera off"
+                  : "Camera is off — turn the camera on"
+              }
+              on={source !== "none"}
+              onToggle={() => {
+                if (source !== "none") {
+                  stopCamera();
+                  setNotice({
+                    kind: "ok",
+                    text: "Camera off — back to the plain canvas. The chat stays live, and the camera chip is still here when you want eyes again.",
+                  });
+                } else {
+                  void startCamera({ keepChat: true });
+                }
+              }}
+            />
+          </MenuRowShell>
+        );
+      case "selfie-flip": {
+        const mediaUp = source === "video" || source === "photo";
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              source === "camera"
+                ? facing === "user"
+                  ? "Front camera is live"
+                  : "Rear camera is live"
+                : "Starts the front camera"
+            }
+            reason={
+              mediaUp
+                ? "A media feed is up — go back to the live camera first"
+                : null
+            }
+          >
+            <MenuSwitch
+              label={
+                source === "camera"
+                  ? facing === "user"
+                    ? "Selfie camera is on — switch to the rear camera"
+                    : "Switch to the selfie (front) camera"
+                  : "Start the selfie (front) camera"
+              }
+              on={source === "camera" && facing === "user"}
+              disabled={mediaUp}
+              onToggle={() => {
+                if (source === "camera") {
+                  setFacingAndRestart(
+                    facing === "user" ? "environment" : "user",
+                    true,
+                  );
+                } else {
+                  setFacingAndRestart("user", true);
+                }
+              }}
+            />
+          </MenuRowShell>
+        );
+      }
+      case "look":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub={
+              looking
+                ? "Looking now — feed hidden"
+                : "Robot looks without showing the feed, shows its recreation"
+            }
+            buttonLabel={looking ? "Looking…" : "Look"}
+            buttonAriaLabel="Look — the robot looks without showing the camera feed and shows you its recreation of what it sees"
+            onAction={() => {
+              setMenuOpen(false);
+              performLookRef.current?.({
+                reason: "asked",
+                instruction:
+                  "Take a look around and show me what you see.",
+                wantSpeak: voiceOnRef.current,
+              });
+            }}
+          />
+        );
+      case "media":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub="Pick a photo or video — analyzed like a feed"
+            buttonLabel="Pick"
+            buttonAriaLabel="Open the file picker to choose a photo or a video to analyze as the feed"
+            onAction={() => {
+              setMenuOpen(false);
+              mediaInputRef.current?.click();
+            }}
+          />
+        );
+      case "pause-resume":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={running ? "Feed is live" : "Feed is paused"}
+            reason={reason}
+          >
+            <MenuSwitch
+              label={running ? "Pause the feed" : "Resume the feed"}
+              on={!running && source !== "none"}
+              disabled={!!reason}
+              onToggle={toggleRunning}
+            />
+          </MenuRowShell>
+        );
+      case "flashlight":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={torchOn ? "On" : "Phone torch, while the camera runs"}
+            reason={reason}
+          >
+            <MenuSwitch
+              label={torchOn ? "Turn the flashlight off" : "Turn the flashlight on"}
+              on={torchOn}
+              disabled={!!reason}
+              onToggle={() => void setTorch(!torchOn)}
+            />
+          </MenuRowShell>
+        );
+      case "hide-feed":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              feedHidden
+                ? "Hidden — camera still sees, stage shows only the canvas"
+                : "Mirror mode: no mirror loop when casting to a TV"
+            }
+            reason={reason}
+          >
+            <MenuSwitch
+              label={
+                feedHidden
+                  ? "Show the camera feed on the stage"
+                  : "Hide the camera feed — mirror mode: the camera keeps running, the stage shows only the canvas"
+              }
+              on={feedHidden}
+              disabled={!!reason}
+              onToggle={() => applyFeedHidden(!feedHidden)}
+            />
+          </MenuRowShell>
+        );
+      case "restart-camera":
+        return (
+          <MenuActionRow
+            label={source === "camera" ? def.label : "Use camera"}
+            sub={
+              source === "camera"
+                ? "Restarts the live stream if it gets stuck"
+                : "Leaves the media feed for the real camera"
+            }
+            reason={reason}
+            buttonLabel="Restart"
+            buttonAriaLabel={
+              source === "camera"
+                ? "Restart the camera"
+                : "Switch to the live camera"
+            }
+            onAction={() => void startCamera()}
+          />
+        );
+      case "live-camera-return":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub="Leaves the picked photo/video for the real camera"
+            reason={reason}
+            buttonLabel="Live"
+            buttonAriaLabel="Switch back to the live camera"
+            onAction={() => void startCamera({ keepChat: true })}
+          />
+        );
+      case "restart-video":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub="Replays the picked video from the beginning"
+            reason={reason}
+            buttonLabel="Restart"
+            buttonAriaLabel="Restart the simulated video from the beginning"
+            onAction={restartSimulated}
+          />
+        );
+
+      // ---- Windows ----
+      case "window-dock":
+        return (
+          <MenuNavRow
+            label={def.label}
+            sub={
+              dockWindows.length === 0
+                ? "No saved windows yet — pinch a window small to save one"
+                : "Saved windows, in the orb machine"
+            }
+            count={dockWindows.length}
+            onOpen={() => {
+              setMenuOpen(false);
+              openDock();
+            }}
+          />
+        );
+      case "tool-library":
+        return (
+          <MenuNavRow
+            label={def.label}
+            sub="Calculator, Notes, Timer, Weather, Media — and windows you filed"
+            count={libraryWindows.length}
+            onOpen={() => {
+              setMenuOpen(false);
+              openLibrary();
+            }}
+          />
+        );
+      case "saved-captures":
+        return (
+          <MenuNavRow
+            label={def.label}
+            sub={
+              captureCount === 0
+                ? "Stills you told the robot to capture and save"
+                : "Stills the robot captured and saved"
+            }
+            count={captureCount}
+            onOpen={() => {
+              setMenuOpen(false);
+              setShowCaptures(true);
+            }}
+          />
+        );
+      case "history":
+        return (
+          <MenuNavRow
+            label={def.label}
+            sub="Past questions, with delete per entry"
+            onOpen={() => {
+              setMenuOpen(false);
+              setShowHistory(true);
+            }}
+          />
+        );
+      case "new-tab":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub={`${tabs.length} ${tabs.length === 1 ? "window" : "windows"} open — background tabs keep running`}
+            buttonLabel="Open"
+            buttonAriaLabel="Open a new tab"
+            onAction={() => {
+              setMenuOpen(false);
+              openNewTab();
+            }}
+          />
+        );
+      case "clear-overlay": {
+        const hasWindow = !!(slots.html || slots.css || slots.js);
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub={
+              hasWindow
+                ? "Closes the window on the canvas (saved copies stay in the dock)"
+                : "Nothing on the canvas right now"
+            }
+            reason={hasWindow ? null : "The canvas is already clear"}
+            buttonLabel="Clear"
+            buttonAriaLabel="Clear the overlay — close the window on the canvas"
+            danger
+            onAction={() => {
+              if (!closeActiveTab()) {
+                explicitEmptySaveRef.current = true;
+                setSlots(EMPTY_SLOTS);
+              }
+            }}
+          />
+        );
+      }
+      case "overlay-code":
+        return (
+          <div className="px-3 py-2.5">
+            <p className="text-sm font-medium leading-snug">{def.label}</p>
+            <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+              The overlay is real code in three slots — HTML pieces,
+              CSS looks, JS behavior. Edits apply as you type. · {saved}
+            </p>
+            {ovError && (
+              <p className="mt-1.5 text-[11px] leading-snug text-[var(--danger)]">
+                The overlay script hit a snag: {ovError}
+              </p>
+            )}
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs font-semibold">
+                View / edit the slots (HTML {slots.html.length} · CSS{" "}
+                {slots.css.length} · JS {slots.js.length} chars)
+              </summary>
+              <div className="mt-2 flex flex-col gap-2">
+                <label className="block">
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
+                    HTML slot
+                  </span>
+                  <textarea
+                    aria-label="Overlay HTML slot"
+                    value={slots.html}
+                    onChange={(ev) =>
+                      setSlots((s) => ({ ...s, html: ev.target.value }))
+                    }
+                    rows={5}
+                    spellCheck={false}
+                    placeholder="<div>…</div>"
+                    className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
+                    CSS slot
+                  </span>
+                  <textarea
+                    aria-label="Overlay CSS slot"
+                    value={slots.css}
+                    onChange={(ev) =>
+                      setSlots((s) => ({ ...s, css: ev.target.value }))
+                    }
+                    rows={5}
+                    spellCheck={false}
+                    placeholder="#ov-root .card { … }"
+                    className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
+                  />
+                </label>
+                <label className="block">
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
+                    JS slot
+                  </span>
+                  <textarea
+                    aria-label="Overlay JS slot"
+                    value={slots.js}
+                    onChange={(ev) =>
+                      setSlots((s) => ({ ...s, js: ev.target.value }))
+                    }
+                    rows={5}
+                    spellCheck={false}
+                    placeholder="// runs with `root` and `api` in scope"
+                    className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
+                  />
+                </label>
+              </div>
+            </details>
+          </div>
+        );
+      case "canvas-memory":
+        return (
+          <div className="px-3 py-2.5">
+            <p className="text-sm font-medium leading-snug">{def.label}</p>
+            <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+              What the robot has built on this canvas — it remembers
+              making it across sessions. · {saved}
+            </p>
+            {creations.length === 0 ? (
+              <p className="mt-1.5 text-xs leading-snug text-[var(--dim)]">
+                Nothing built yet — ask the robot to put something on
+                the screen and it lands here.
+              </p>
+            ) : (
+              <>
+                <ul className="mt-1.5 flex flex-col gap-1">
+                  {creations.slice(0, 6).map((c) => (
+                    <li
+                      key={c.id}
+                      className="text-[11px] leading-snug text-[var(--text)]"
+                    >
+                      <span className="text-[var(--dim)]">
+                        {new Date(c.createdAt).toLocaleString([], {
+                          month: "short",
+                          day: "numeric",
+                          hour: "numeric",
+                          minute: "2-digit",
+                        })}
+                        {" · "}
+                      </span>
+                      {c.summary}
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => clearMemoryRef.current()}
+                  className="mt-2 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
+                >
+                  Forget my canvas memory
+                </button>
+              </>
+            )}
+          </div>
+        );
+      case "targeting-config":
+        return (
+          <div className="px-3 py-2.5">
+            <p className="text-sm font-medium leading-snug">{def.label}</p>
+            <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+              {targeting.active
+                ? `Targeting is on — ${targeting.targets.length} lock-on${targeting.targets.length === 1 ? "" : "s"}. The live list is in Panels.`
+                : "Targeting is off — ask the robot to track something and its instruction set lands here."}
+            </p>
+            <details className="mt-2">
+              <summary className="cursor-pointer font-mono text-[11px] text-[var(--dim)]">
+                Targeting config (JSON) — the agent&apos;s instruction
+                set for the tracker
+              </summary>
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-[10px] leading-relaxed text-[var(--dim)]">
+                {JSON.stringify(targeting, null, 1)}
+              </pre>
+            </details>
+          </div>
+        );
+
+      // ---- Settings ----
+      case "voice-canvas":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`Answers on the canvas are spoken aloud · ${saved}`}
+          >
+            <MenuSwitch
+              label="Toggle spoken replies on the canvas (voice)"
+              on={voiceOn}
+              onToggle={toggleVoice}
+            />
+          </MenuRowShell>
+        );
+      case "voice-chat":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`Chat-mode replies are spoken as they land · ${saved}`}
+          >
+            <MenuSwitch
+              label="Toggle automatic voice replies in chat mode"
+              on={chatAudioOn}
+              onToggle={() => setChatAudio(!chatAudioOn)}
+            />
+          </MenuRowShell>
+        );
+      case "react":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`Robot notices and names things the camera sees · ${saved}`}
+          >
+            <MenuSwitch
+              label="Toggle the robot reacting to things the camera notices"
+              on={reactOn}
+              onToggle={() => {
+                const next = !reactOnRef.current;
+                setReactOn(next);
+                setNotice({
+                  kind: "ok",
+                  text: next
+                    ? "Reacting on — hold something up to the camera and the robot will notice it and name it. With the feed hidden it gets curious and takes a look on its own."
+                    : "Reacting off — the robot won't react to things the camera sees. Say “react on” or flip this back to turn it on.",
+                });
+              }}
+            />
+          </MenuRowShell>
+        );
+      case "auto-label":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`Detector labels on targeting lock-on plates · ${saved}`}
+          >
+            <MenuSwitch
+              label="Toggle the detector's auto labels on the targeting lock-ons"
+              on={autoLabelOn}
+              onToggle={() => setAutoLabelOn((on) => !on)}
+            />
+          </MenuRowShell>
+        );
+      case "hand-occlusion":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`Your tracked hand passes in front of overlays · ${saved}`}
+          >
+            <MenuSwitch
+              label={
+                handOcclusion
+                  ? "Turn hand occlusion off"
+                  : "Turn hand occlusion on"
+              }
+              on={handOcclusion}
+              onToggle={() => setHandOcclusion((v) => !v)}
+            />
+          </MenuRowShell>
+        );
+      case "canvas-clipboard":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`The phone's select / copy / paste menu on the canvas · ${saved}`}
+          >
+            <MenuSwitch
+              label="Toggle the phone's clipboard menu on the canvas"
+              on={canvasClipboardOn}
+              onToggle={() => setCanvasClipboardOn((on) => !on)}
+            />
+          </MenuRowShell>
+        );
+      case "sections":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              analysisMode === "sections"
+                ? `Live AI reads ${sectionSecs}-second sections, sound included · ${saved}`
+                : `Live AI reads single frames · ${saved}`
+            }
+          >
+            <MenuSwitch
+              label={
+                analysisMode === "sections"
+                  ? "Section analysis is on — switch back to single-frame analysis"
+                  : "Turn on section analysis — the agent reads the feed in recorded sections instead of single frames"
+              }
+              on={analysisMode === "sections"}
+              onToggle={() => {
+                const next =
+                  analysisMode === "sections" ? "frame" : "sections";
+                setAnalysisMode(next);
+                setNotice({
+                  kind: "ok",
+                  text:
+                    next === "sections"
+                      ? `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecs}-second sections, sound included, instead of single frames.`
+                      : "Frame analysis — the agent reads the feed one frame at a time again.",
+                });
+              }}
+            />
+          </MenuRowShell>
+        );
+      case "section-length":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`How long each section runs, ${SECTION_MIN_SECS}–${SECTION_MAX_SECS}s · ${saved}`}
+          >
+            <span className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Shorten the section length by one second"
+                disabled={sectionSecs <= SECTION_MIN_SECS}
+                onClick={() => setSectionSecs(sectionSecs - 1)}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-base font-semibold disabled:opacity-35"
+              >
+                −
+              </button>
+              <span
+                role="img"
+                aria-label={`Section length timer — set to ${sectionSecs} seconds`}
+                className="relative h-11 w-11 shrink-0"
+              >
+                <svg viewBox="0 0 96 96" className="h-11 w-11" aria-hidden>
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="42"
+                    fill="var(--bg)"
+                    stroke="var(--border)"
+                    strokeWidth="4"
+                  />
+                  <circle
+                    cx="48"
+                    cy="48"
+                    r="42"
+                    fill="none"
+                    stroke="var(--accent)"
+                    strokeWidth="7"
+                    strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 42}
+                    strokeDashoffset={
+                      2 * Math.PI * 42 * (1 - sectionSecs / SECTION_MAX_SECS)
+                    }
+                    transform="rotate(-90 48 48)"
+                  />
+                  <line
+                    x1="48"
+                    y1="48"
+                    x2={
+                      48 +
+                      27 *
+                        Math.sin(
+                          (sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI,
+                        )
+                    }
+                    y2={
+                      48 -
+                      27 *
+                        Math.cos(
+                          (sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI,
+                        )
+                    }
+                    stroke="var(--accent)"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="48" cy="48" r="5" fill="var(--accent)" />
+                </svg>
+                <span className="pointer-events-none absolute inset-x-0 bottom-[3px] text-center font-mono text-[10px] font-bold leading-none">
+                  {sectionSecs}s
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label="Lengthen the section length by one second"
+                disabled={sectionSecs >= SECTION_MAX_SECS}
+                onClick={() => setSectionSecs(sectionSecs + 1)}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-base font-semibold disabled:opacity-35"
+              >
+                +
+              </button>
+            </span>
+          </MenuRowShell>
+        );
+      case "edge-threshold":
+        return (
+          <div className="px-3 py-2.5">
+            <div className="flex items-center gap-3">
+              <label
+                htmlFor="menu-edge-threshold"
+                className="min-w-0 flex-1 text-sm font-medium leading-snug"
+              >
+                {def.label}
+                <span className="mt-0.5 block text-xs font-normal leading-snug text-[var(--dim)]">
+                  Lower finds more boxes; higher keeps only strong
+                  outlines · {saved}
+                </span>
+              </label>
+              <span className="w-8 shrink-0 text-right font-mono text-xs text-[var(--dim)]">
+                {threshold}
+              </span>
+            </div>
+            <input
+              id="menu-edge-threshold"
+              type="range"
+              min={30}
+              max={140}
+              step={5}
+              value={threshold}
+              onChange={(e) => setThreshold(Number(e.target.value))}
+              aria-label="Edge detection threshold"
+              className="mt-2 w-full accent-[var(--accent)]"
+            />
+          </div>
+        );
+      case "wallpaper-intro":
+      case "wallpaper-canvas": {
+        const surface = def.id === "wallpaper-intro" ? "intro" : "canvas";
+        const spec =
+          surface === "intro" ? introWallpaper : canvasWallpaper;
+        const isDefault =
+          (surface === "intro"
+            ? wallpaperQuery.data?.intro
+            : wallpaperQuery.data?.canvas) == null;
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`${wallpaperStyleLabel(spec)}${isDefault ? " · default" : ""} · ${saved}`}
+          >
+            <span className="flex shrink-0 gap-1.5">
+              <button
+                type="button"
+                aria-label={`Ask the robot to restyle the ${surface} wallpaper`}
+                onClick={() => askWallpaperRestyle(surface)}
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[13px] font-medium"
+              >
+                Ask robot
+              </button>
+              <button
+                type="button"
+                aria-label={`Reset the ${surface} wallpaper to its default`}
+                disabled={isDefault}
+                onClick={() =>
+                  applyWallpaperResult({
+                    wallpaper:
+                      surface === "intro"
+                        ? { intro: "default", canvas: null }
+                        : { intro: null, canvas: "default" },
+                  })
+                }
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[13px] font-medium disabled:opacity-40"
+              >
+                Reset
+              </button>
+            </span>
+          </MenuRowShell>
+        );
+      }
+      case "dock-opens-as":
+        return (
+          <MenuSegmentedRow
+            label={def.label}
+            sub={`The dock's form when raised — swipe up on it to flip · ${saved}`}
+            options={[
+              { value: "windows", label: "Windows (orb)" },
+              { value: "library", label: "Library (tool)" },
+            ]}
+            value={dockMode}
+            onPick={(mode) => setDockMode(mode)}
+          />
+        );
+      case "chip-positions-reset": {
+        const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat);
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub={
+              moved
+                ? "Dock, camera, and chat chips go back to their home spots"
+                : "Chips are at their home spots — drag them anywhere"
+            }
+            reason={moved ? null : "Nothing to reset"}
+            buttonLabel="Reset"
+            buttonAriaLabel="Reset the dock, camera, and chat chip positions"
+            onAction={() => {
+              const home = { dock: null, camera: null, chat: null };
+              setChipSpots(home);
+              saveChipSpots(home);
+              setNotice({
+                kind: "ok",
+                text: "Chips are back at their home spots. Drag any of them to move it again.",
+              });
+            }}
+          />
+        );
+      }
+      case "reset-all-settings":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub="Defaults for everything above — saved windows, captures, and canvas stay"
+            buttonLabel={resetArmed ? "Tap again to reset" : "Reset"}
+            buttonAriaLabel={
+              resetArmed
+                ? "Confirm resetting all settings to defaults"
+                : "Reset all settings to defaults"
+            }
+            danger
+            onAction={() => {
+              if (resetArmed) {
+                resetAllSettings();
+              } else {
+                setResetArmed(true);
+              }
+            }}
+          />
+        );
+      case "how-it-works":
+        return (
+          <div className="px-3 py-2.5">
+            <details>
+              <summary className="cursor-pointer text-sm font-medium">
+                {def.label}
+                <span className="mt-0.5 block text-xs font-normal leading-snug text-[var(--dim)]">
+                  Voice commands and gestures, in short
+                </span>
+              </summary>
+              <div className="mt-2 flex flex-col gap-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                <p>
+                  <span className="font-semibold text-[var(--text)]">Talk or type:</span>{" "}
+                  “Look at this” · “What is that?” · “Zoom into rectangle
+                  one” · “Capture that and save it” · “Draw a circle
+                  around rectangle one” · “Put a timer on the screen” ·
+                  “Clear overlays”
+                </p>
+                <p>
+                  <span className="font-semibold text-[var(--text)]">Camera:</span>{" "}
+                  “Camera off” · “Selfie camera” · “Flashlight on” ·
+                  “Hide the camera feed” · “Media” · “Live camera” ·
+                  “Section analysis” · “Frame mode”
+                </p>
+                <p>
+                  <span className="font-semibold text-[var(--text)]">Windows:</span>{" "}
+                  “New tab” · “Next tab” · “Close tab” — background tabs
+                  keep running. Pinch a window small to save it into the
+                  dock; swipe up on the orb to flip it to the tool
+                  library.
+                </p>
+                <p>
+                  <span className="font-semibold text-[var(--text)]">Stage:</span>{" "}
+                  tap the robot to talk; drag the dock, camera, and chat
+                  chips anywhere; pinch to zoom the overlay (never the
+                  feed). The chat chip always brings you back to chat —
+                  the wiring map lives there.
+                </p>
+                <p>
+                  <span className="font-semibold text-[var(--text)]">Live AI:</span>{" "}
+                  while it watches, a scenario it spots becomes an offer
+                  card — Put it up / No thanks. Offered, never forced.
+                </p>
+              </div>
+            </details>
+          </div>
+        );
+      default:
+        return null;
+    }
+  };
 
   // ---- render ----
   return (
@@ -17705,9 +19042,10 @@ export function App() {
             When the intro ends, the robot STAYS: the idle
             avatar (IntroIdleBot) takes its perch at the stage's
             bottom-left and runs its state machine for the rest
-            of the session — tapping it there gets its attention
-            (idle → wave, with its bubble line), never dismisses
-            it. While the app works on an ask it wears its
+            of the session — tapping it there is how the user
+            talks to it (tap-avatar-to-talk: the microphone
+            lives on the avatar, the words show in the input
+            bar below), never dismisses it. While the app works on an ask it wears its
             thinking state on the perch (and the Thinking chip
             stays away — the chip is only the fallback for when
             no avatar is on screen). While a takeover is up
@@ -17773,6 +19111,8 @@ export function App() {
                     : null
             }
             thinking={thinkingLabel != null}
+            listening={listening}
+            onTapToTalk={toggleMic}
             reaction={reaction}
             onDismissReaction={() => setReaction(null)}
           />
@@ -18181,26 +19521,10 @@ export function App() {
                     Trackers · one at a time · now: {TRACKER_INFO[activeTracker].label}
                   </p>
                   <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
-                    Tap the tracker toggle on the stage to keep cycling through them, tap one here to jump straight to it, or ask the agent — it activates one at a time too (“body tracking”, “hand tracking”, “object tracking”, “next tracker”). Body is the new one: a full-body pose skeleton for form, drift, and set completion.
+                    {TRACKER_INFO[activeTracker].blurb} Change it in
+                    Menu → Controls, tap the stage chip to cycle, or ask
+                    the agent (“body tracking”, “next tracker”).
                   </p>
-                  <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Choose the active tracker">
-                    {TRACKER_CYCLE.map((id) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={activeTracker === id}
-                        aria-label={`Activate the ${TRACKER_INFO[id].label} tracker`}
-                        onClick={() => setActiveTracker(id)}
-                        className={
-                          activeTracker === id
-                            ? "rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-black"
-                            : "rounded-full border border-[var(--border)] px-3 py-1.5 text-xs"
-                        }
-                      >
-                        {TRACKER_INFO[id].icon} {TRACKER_INFO[id].label}
-                      </button>
-                    ))}
-                  </div>
                   {activeTracker === "body" && (
                     <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">
                       {poseStatus === "loading"
@@ -18298,15 +19622,10 @@ export function App() {
                           );
                         })}
                       </ul>
-                      <details className="mt-2">
-                        <summary className="cursor-pointer font-mono text-[11px] text-[var(--dim)]">
-                          Targeting config (JSON) — the agent&apos;s
-                          instruction set for the tracker
-                        </summary>
-                        <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-lg bg-black/30 p-2 font-mono text-[10px] leading-relaxed text-[var(--dim)]">
-                          {JSON.stringify(targeting, null, 1)}
-                        </pre>
-                      </details>
+                      <p className="mt-2 font-mono text-[11px] text-[var(--dim)]">
+                        The targeting config JSON lives in Menu →
+                        Windows → Advanced.
+                      </p>
                     </>
                   ) : trackingOn ? (
                     <p className="mt-1.5 text-xs text-[var(--dim)]">
@@ -18403,7 +19722,7 @@ export function App() {
                         Hand occlusion:{" "}
                         {handOcclusion
                           ? "on — your hand passes in front of the overlay layer and the cards stuck to the room."
-                          : "off — say “hand occlusion on” or use the Hand occlusion button below."}
+                          : "off — say “hand occlusion on” or flip it in Menu → Settings."}
                       </p>
                     )}
                     {drawings.length === 0 ? (
@@ -18474,318 +19793,91 @@ export function App() {
                         ))}
                       </ul>
                     )}
-                    <div className="mt-3">
-                      <p className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
-                        Overlay code · HTML / CSS / JS slots
-                      </p>
-                      <p className="mt-1 text-[11px] leading-snug text-[var(--dim)]">
-                        The overlay is real code in three slots: HTML
-                        for the pieces, CSS for how they look, and
-                        JavaScript that runs against the live DOM —
-                        it reads the tracked rectangles and your hands
-                        and moves pieces as things move. I can rewrite
-                        a slot whole or patch one small piece of it.
-                        You can edit the code too — it applies as you
-                        type.
-                      </p>
-                      {ovError && (
-                        <p className="mt-1.5 text-[11px] leading-snug text-[var(--danger)]">
-                          The overlay script hit a snag: {ovError}
-                        </p>
-                      )}
-                      <div className="mt-3">
-                        <p className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
-                          Canvas memory · what I've built
-                        </p>
-                        <p className="mt-1 text-[11px] leading-snug text-[var(--dim)]">
-                          I keep a record of what I create on this
-                          canvas, and the canvas itself is saved —
-                          reopen the app and my work is still here,
-                          and I remember making it. On every pass I
-                          also get a snapshot of the rendered
-                          overlay, so I can see how my pieces
-                          actually look, not just the code.
-                        </p>
-                        {creations.length === 0 ? (
-                          <p className="mt-1.5 text-[11px] leading-snug text-[var(--dim)]">
-                            Nothing built yet — ask me to put
-                            something on the screen and it lands here.
-                          </p>
-                        ) : (
-                          <>
-                            <ul className="mt-1.5 flex flex-col gap-1">
-                              {creations.slice(0, 6).map((c) => (
-                                <li
-                                  key={c.id}
-                                  className="text-[11px] leading-snug text-[var(--text)]"
-                                >
-                                  <span className="text-[var(--dim)]">
-                                    {new Date(
-                                      c.createdAt,
-                                    ).toLocaleString([], {
-                                      month: "short",
-                                      day: "numeric",
-                                      hour: "numeric",
-                                      minute: "2-digit",
-                                    })}
-                                    {" · "}
-                                  </span>
-                                  {c.summary}
-                                </li>
-                              ))}
-                            </ul>
-                            <button
-                              type="button"
-                              onClick={() => clearMemoryRef.current()}
-                              className="mt-2 rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
-                            >
-                              Forget my canvas memory
-                            </button>
-                          </>
-                        )}
-                      </div>
-                      <details className="mt-2">
-                        <summary className="cursor-pointer text-xs font-semibold text-[var(--text)]">
-                          View / edit the slots (HTML {slots.html.length}{" "}
-                          · CSS {slots.css.length} · JS {slots.js.length}{" "}
-                          chars)
-                        </summary>
-                        <div className="mt-2 flex flex-col gap-2">
-                          <label className="block">
-                            <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
-                              HTML slot
-                            </span>
-                            <textarea
-                              aria-label="Overlay HTML slot"
-                              value={slots.html}
-                              onChange={(ev) =>
-                                setSlots((s) => ({
-                                  ...s,
-                                  html: ev.target.value,
-                                }))
-                              }
-                              rows={5}
-                              spellCheck={false}
-                              placeholder="<div>…</div>"
-                              className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
-                              CSS slot
-                            </span>
-                            <textarea
-                              aria-label="Overlay CSS slot"
-                              value={slots.css}
-                              onChange={(ev) =>
-                                setSlots((s) => ({
-                                  ...s,
-                                  css: ev.target.value,
-                                }))
-                              }
-                              rows={5}
-                              spellCheck={false}
-                              placeholder="#ov-root .card { … }"
-                              className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
-                            />
-                          </label>
-                          <label className="block">
-                            <span className="font-mono text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
-                              JS slot
-                            </span>
-                            <textarea
-                              aria-label="Overlay JS slot"
-                              value={slots.js}
-                              onChange={(ev) =>
-                                setSlots((s) => ({
-                                  ...s,
-                                  js: ev.target.value,
-                                }))
-                              }
-                              rows={5}
-                              spellCheck={false}
-                              placeholder="// runs with `root` and `api` in scope"
-                              className="mt-1 block w-full rounded-lg border border-[var(--border)] bg-[rgba(6,10,7,0.7)] p-2 font-mono text-[11px] leading-snug text-[var(--text)] outline-none"
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              // Clearing the overlay closes the
-                              // current tab — another open tab
-                              // takes the canvas when there is
-                              // one; otherwise the plain clear.
-                              if (!closeActiveTab()) {
-                                explicitEmptySaveRef.current = true;
-                                setSlots(EMPTY_SLOTS);
-                              }
-                            }}
-                            className="self-start rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
-                          >
-                            Clear overlay
-                          </button>
-                        </div>
-                      </details>
-                    </div>
+                    <p className="mt-3 text-[11px] leading-snug text-[var(--dim)]">
+                      Overlay code slots and canvas memory live in
+                      Menu → Windows → Advanced.
+                    </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleRunning}
-                    className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-black"
-                  >
-                    {running ? "Pause" : "Resume"}
-                  </button>
-                  {source === "camera" && (
-                    <button
-                      type="button"
-                      onClick={() => flipCamera()}
-                      aria-label={
-                        facing === "user"
-                          ? "Switch to the rear camera"
-                          : "Switch to the selfie (front) camera"
-                      }
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                    >
-                      {facing === "user" ? "Rear camera" : "Selfie camera"}
-                    </button>
-                  )}
-                  {source === "camera" && (
-                    <button
-                      type="button"
-                      onClick={() => void setTorch(!torchOn)}
-                      aria-label={
-                        torchOn
-                          ? "Turn the flashlight off"
-                          : "Turn the flashlight on"
-                      }
-                      aria-pressed={torchOn}
-                      className={
-                        torchOn
-                          ? "rounded-lg border border-[var(--pin)] px-3 py-2 text-sm font-semibold text-[var(--pin)]"
-                          : "rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                      }
-                    >
-                      {torchOn ? "Flashlight on" : "Flashlight"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setHandOcclusion((v) => !v)}
-                    aria-label={
-                      handOcclusion
-                        ? "Turn hand occlusion off"
-                        : "Turn hand occlusion on"
-                    }
-                    aria-pressed={handOcclusion}
-                    className={
-                      handOcclusion
-                        ? "rounded-lg border border-[var(--pin)] px-3 py-2 text-sm font-semibold text-[var(--pin)]"
-                        : "rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                    }
-                  >
-                    {handOcclusion ? "Hand occlusion on" : "Hand occlusion"}
-                  </button>
-                  {source === "camera" && (
-                    <button
-                      type="button"
-                      onClick={() => applyFeedHidden(!feedHidden)}
-                      aria-label={
-                        feedHidden
-                          ? "Show the camera feed on the stage"
-                          : "Hide the camera feed — mirror mode: the camera keeps running, the stage shows only the canvas"
-                      }
-                      aria-pressed={feedHidden}
-                      className={
-                        feedHidden
-                          ? "rounded-lg border border-[var(--pin)] px-3 py-2 text-sm font-semibold text-[var(--pin)]"
-                          : "rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                      }
-                    >
-                      {feedHidden ? "Feed hidden" : "Hide feed"}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void startCamera()}
-                    className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                  >
-                    {source === "camera" ? "Restart camera" : "Use camera"}
-                  </button>
-                  {source === "camera" && (
-                    <button
-                      type="button"
-                      onClick={stopCamera}
-                      aria-label="Turn the camera off — the chat, canvas, and voice stay live"
-                      className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                    >
-                      Camera off
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => mediaInputRef.current?.click()}
-                    aria-label="Open the file picker to choose a photo or a video to analyze as the feed"
-                    className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                  >
-                    Media
-                  </button>
-                  {source === "video" && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void startCamera({ keepChat: true })}
-                        aria-label="Switch back to the live camera"
-                        className="rounded-lg border border-[var(--pin)] px-3 py-2 text-sm font-semibold text-[var(--pin)]"
-                      >
-                        Live camera
-                      </button>
-                      <button
-                        type="button"
-                        onClick={restartSimulated}
-                        aria-label="Restart the simulated video from the beginning"
-                        className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm"
-                      >
-                        Restart video
-                      </button>
-                    </>
-                  )}
-                  <p className="ml-auto hidden font-mono text-xs text-[var(--dim)] sm:block">
-                    Tap a rectangle to select it
-                  </p>
-                </div>
-                <div className="mt-3 flex items-center gap-3">
-                  <label
-                    htmlFor="edge-threshold"
-                    className="shrink-0 font-mono text-xs uppercase tracking-wide text-[var(--dim)]"
-                  >
-                    Edge threshold
-                  </label>
-                  <input
-                    id="edge-threshold"
-                    type="range"
-                    min={30}
-                    max={140}
-                    step={5}
-                    value={threshold}
-                    onChange={(e) => setThreshold(Number(e.target.value))}
-                    aria-label="Edge detection threshold"
-                    className="min-w-0 flex-1 accent-[var(--accent)]"
-                  />
-                  <span className="w-8 text-right font-mono text-xs text-[var(--dim)]">
-                    {threshold}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “Look at this” / “Scan this” / “What do you see?” / “Take a picture” (the LOOK action — the robot uses the camera WITHOUT showing you the feed: it hides the picture, wakes the camera hidden first if it was off, snaps one still, saves it, and shows you its recreation of what it saw as a window, photograph included when it fits; the window docks like any other, and the camera chip menu holds the same Look eye. While the feed is hidden the robot is your eyes — if something new catches its attention it gets curious, looks on its own, and reacts however it decides), “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Background tabs keep running while you work in another one — start a timer in one tab, switch away, and it keeps counting down (and beeps on time) behind the window you're using. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”. Tabs can also work autonomously in a chain: say “Set a timer for 10 seconds and write it in Notes when it finishes” and the agent delegates the little task to the Timer tab — it counts down as a small widget in the corner, and when it finishes one camera photo is snapped in that moment as evidence, the Timer minimizes itself into the strip, and Notes opens on its own and writes the result down with the proof photo pinned above the pad; note and image arrive together like a notification (“here's the proof”), the photo saves into storage behind the pin, and tapping the pin's link on the note minimizes it into that row or brings it back up. If the camera is off the app tries to start it for the photo, and if no photo can be taken the note honestly says so. Nobody carries the message. The Timer card's “When done → Notes + proof” toggle arms the same chain by hand, and “Cancel the chain” calls it off."}
+                <p className="font-mono text-[11px] leading-snug text-[var(--dim)]">
+                  Camera controls — pause, selfie, flashlight, hide
+                  feed, Media — live in Menu → Camera. Edge threshold
+                  and the rest of the preferences live in Menu →
+                  Settings. Tap a rectangle to select it.
                 </p>
               </>
             ) : (
-              <p className="py-1 text-center text-sm text-[var(--dim)]">
-                Camera&apos;s off — tracking is paused, but the chat below
-                is live: ask the agent anything, have it build on the
-                canvas, hear it speak, or say “turn the camera on”.
-              </p>
+              <div className="py-1">
+                <p className="font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent)]">
+                  Camera off · canvas &amp; windows
+                </p>
+                <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+                  Tracking is paused, but the chat below is live: ask
+                  the agent anything, have it build on the canvas, hear
+                  it speak, or say “turn the camera on”.
+                </p>
+                <ul className="mt-2 flex flex-col gap-1 text-xs leading-snug">
+                  <li>
+                    <span className="text-[var(--dim)]">On the canvas: </span>
+                    {slots.html || slots.css || slots.js
+                      ? (tabs.find((t) => t.id === activeTabId)?.name ??
+                        "a window the agent built")
+                      : "blank — ask the robot to build something"}
+                  </li>
+                  <li>
+                    <span className="text-[var(--dim)]">Open windows: </span>
+                    {tabs.length === 0
+                      ? "none"
+                      : tabs
+                          .map(
+                            (t) =>
+                              `${t.name}${t.id === activeTabId ? " (up)" : ""}`,
+                          )
+                          .join(" · ")}
+                  </li>
+                  <li>
+                    <span className="text-[var(--dim)]">Saved: </span>
+                    {dockWindows.length} window
+                    {dockWindows.length === 1 ? "" : "s"} in the dock ·{" "}
+                    {libraryWindows.length} in the library ·{" "}
+                    {captureCount} capture{captureCount === 1 ? "" : "s"}
+                  </li>
+                  <li>
+                    <span className="text-[var(--dim)]">Canvas memory: </span>
+                    {creations.length === 0
+                      ? "nothing built yet"
+                      : `${creations.length} thing${creations.length === 1 ? "" : "s"} built — Menu → Windows → Advanced`}
+                  </li>
+                </ul>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    aria-label="Open the orb dock"
+                    onClick={openDock}
+                    className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
+                  >
+                    Window dock
+                    {dockWindows.length > 0
+                      ? ` (${dockWindows.length})`
+                      : ""}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Open the general-purpose library in the dock"
+                    onClick={openLibrary}
+                    className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
+                  >
+                    Tool library
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Open a new tab"
+                    onClick={openNewTab}
+                    className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
+                  >
+                    New tab
+                  </button>
+                </div>
+              </div>
             )}
           </div>
           ))}
@@ -18794,18 +19886,21 @@ export function App() {
 
       {/* Chat bar — questions and voice commands attach to a rectangle.
           This bar is the whole bottom in the clean layout: the menu
-          button on its left opens the sheet with every other control
-          (status, Live AI, Voice, Saved, History, Panels,
-          Transcript), and closing the sheet returns the screen to
+          button on its left opens the four-tab sheet (Controls /
+          Camera / Windows / Settings, rendered from the control
+          registry), and closing the sheet returns the screen to
           just this bar and the canvas. No transcript bar, no info
           lines, no working-line row — the Thinking state floats
           over the stage instead. */}
       <div className="z-20 border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe">
-        {/* App menu sheet: everything that used to live in the
-            header strip and the panel bars, behind the one menu
-            button in the chat row. Status line on top, then the
-            controls. Closing it (the ×, the menu button again, or
-            picking Saved / History) returns the screen to the
+        {/* App menu sheet — the four-tab menu (Option A,
+            the owner's pick, 2026-12-13), rendered from the control
+            registry: status line on top, then Controls / Camera
+            / Windows / Settings, one home per control.
+            Unavailable controls stay visible, greyed with their
+            reason. The stage chips and the camera dropdown are
+            shortcuts onto the same controls. Closing it (the ×
+            or the menu button again) returns the screen to the
             canvas and the chat bar alone. */}
         {menuOpen && (
           <div className="border-b border-[var(--border)] pb-3 pt-2">
@@ -18855,321 +19950,83 @@ export function App() {
                 ×
               </button>
             </div>
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                aria-pressed={liveMode}
-                aria-label="Toggle live AI analysis of the feed"
-                onClick={toggleLive}
-                className={
-                  liveMode
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {liveMode ? "Live AI · on" : "Live AI"}
-              </button>
-              <button
-                type="button"
-                aria-label={`Active tracker: ${TRACKER_INFO[activeTracker].label} — tap to switch to the next tracker`}
-                onClick={cycleTracker}
-                className={
-                  activeTracker !== "off"
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {`Tracker · ${TRACKER_INFO[activeTracker].label}`}
-              </button>
-              <button
-                type="button"
-                aria-pressed={voiceOn}
-                aria-label="Toggle spoken replies (voice)"
-                onClick={toggleVoice}
-                className={
-                  voiceOn
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {voiceOn ? "Voice · on" : "Voice"}
-              </button>
-              <button
-                type="button"
-                aria-label="Open saved captures"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setShowCaptures(true);
-                }}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-              >
-                Saved{captureCount > 0 ? ` (${captureCount})` : ""}
-              </button>
-              <button
-                type="button"
-                aria-label="Open question history"
-                onClick={() => {
-                  setMenuOpen(false);
-                  setShowHistory(true);
-                }}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-              >
-                History
-              </button>
-              <button
-                type="button"
-                aria-expanded={deckOpen}
-                aria-label="Show or hide the control panels"
-                onClick={() => setDeckOpen((o) => !o)}
-                className={
-                  deckOpen
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {deckOpen ? "Panels · on" : "Panels"}
-              </button>
-              <button
-                type="button"
-                aria-expanded={!transcriptHidden}
-                aria-label="Show or hide the chat transcript"
-                onClick={() => setTranscriptHidden((h) => !h)}
-                className={
-                  !transcriptHidden
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {transcriptHidden
-                  ? "Transcript"
-                  : "Transcript · on"}
-                {chatLog.length > 0 ? ` (${chatLog.length})` : ""}
-              </button>
-              <button
-                type="button"
-                aria-label="Open the orb dock"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openDock();
-                }}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-              >
-                Window dock
-                {dockWindows.length > 0
-                  ? ` (${dockWindows.length})`
-                  : ""}
-              </button>
-              <button
-                type="button"
-                aria-label="Open the general-purpose library in the dock"
-                onClick={() => {
-                  setMenuOpen(false);
-                  openLibrary();
-                }}
-                className="rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-              >
-                Tool library
-              </button>
-              <button
-                type="button"
-                aria-pressed={canvasClipboardOn}
-                aria-label="Toggle the phone's clipboard menu on the canvas"
-                onClick={() => setCanvasClipboardOn((on) => !on)}
-                className={
-                  canvasClipboardOn
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {canvasClipboardOn
-                  ? "Canvas clipboard · on"
-                  : "Canvas clipboard"}
-              </button>
-              <button
-                type="button"
-                aria-pressed={autoLabelOn}
-                aria-label="Toggle the detector's auto labels on the targeting lock-ons"
-                onClick={() => setAutoLabelOn((on) => !on)}
-                className={
-                  autoLabelOn
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {autoLabelOn ? "Auto label · on" : "Auto label"}
-              </button>
-              <button
-                type="button"
-                aria-pressed={reactOn}
-                aria-label="Toggle the robot reacting to things the camera notices"
-                onClick={() => {
-                  const next = !reactOnRef.current;
-                  setReactOn(next);
-                  setNotice({
-                    kind: "ok",
-                    text: next
-                      ? "Reacting on — hold something up to the camera and the robot will notice it and name it. With the feed hidden it gets curious and takes a look on its own."
-                      : "Reacting off — the robot won't react to things the camera sees. Say “react on” or flip this back to turn it on.",
-                  });
-                }}
-                className={
-                  reactOn
-                    ? "rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                    : "rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
-                }
-              >
-                {reactOn ? "React · on" : "React"}
-              </button>
-            </div>
-            {/* Section analysis settings — the toggle also
-                lives in the camera chip's menu, but the length
-                timer lives HERE only (the user's call,
-                2026-12-10: the chip dropdown stays minimal).
-                The timer is a clock: the set length shows
-                inside it, the ring and hand sweep that share
-                of a 15-second face, and the − / + steppers
-                beside it set the length. 10 seconds by
-                default, 15 at most; both settings persist on
-                the device. */}
-            <div className="mt-3 flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs uppercase tracking-wide text-[var(--dim)]">
-                  Sections
-                </span>
+            <div
+              role="tablist"
+              aria-label="Menu sections"
+              className="mt-2.5 flex overflow-hidden rounded-xl border border-[var(--border)]"
+            >
+              {MENU_TABS.map((tab) => (
                 <button
+                  key={tab.id}
                   type="button"
-                  aria-pressed={analysisMode === "sections"}
-                  aria-label={
-                    analysisMode === "sections"
-                      ? "Section analysis is on — switch back to single-frame analysis"
-                      : "Turn on section analysis — the agent reads the feed in recorded sections instead of single frames"
-                  }
+                  role="tab"
+                  aria-selected={menuTab === tab.id}
+                  aria-label={`${tab.label} tab`}
                   onClick={() => {
-                    const next =
-                      analysisMode === "sections" ? "frame" : "sections";
-                    setAnalysisMode(next);
-                    setNotice({
-                      kind: "ok",
-                      text:
-                        next === "sections"
-                          ? `Section analysis on — while Live AI watches, it reads the feed in ${sectionSecs}-second sections, sound included, instead of single frames.`
-                          : "Frame analysis — the agent reads the feed one frame at a time again.",
-                    });
+                    setMenuTab(tab.id);
+                    setResetArmed(false);
                   }}
-                  className={
-                    analysisMode === "sections"
-                      ? "ml-auto rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-semibold text-black"
-                      : "ml-auto rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold"
-                  }
+                  className={`min-w-0 flex-1 px-1 py-2.5 text-[13px] ${
+                    menuTab === tab.id
+                      ? "bg-[var(--accent)] font-bold text-black"
+                      : "bg-[var(--surface-raised)] text-[var(--dim)]"
+                  }`}
                 >
-                  {analysisMode === "sections"
-                    ? "Sections · on"
-                    : "Sections · off"}
+                  {tab.label}
                 </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs leading-snug text-[var(--dim)]">
+              {MENU_TABS.find((t) => t.id === menuTab)?.hint}
+            </p>
+            <div className="mt-2 max-h-[56dvh] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]">
+              <div className="divide-y divide-[var(--border)]">
+                {CONTROL_REGISTRY.filter(
+                  (def) => def.tab === menuTab && !def.advanced,
+                ).map((def) => (
+                  <div key={def.id}>{renderMenuControl(def)}</div>
+                ))}
               </div>
-              {analysisMode === "sections" && (
-                <div className="flex items-center justify-center gap-5 py-1">
+              {menuTab === "windows" && (
+                <div className="border-t border-[var(--border)]">
                   <button
                     type="button"
-                    aria-label="Shorten the section length by one second"
-                    disabled={sectionSecs <= SECTION_MIN_SECS}
-                    onClick={() => setSectionSecs(sectionSecs - 1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] text-lg font-semibold disabled:opacity-35"
+                    aria-expanded={menuAdvancedOpen}
+                    aria-label="Toggle advanced window controls"
+                    onClick={() => setMenuAdvancedOpen((o) => !o)}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
                   >
-                    −
-                  </button>
-                  <div
-                    role="img"
-                    aria-label={`Section length timer — set to ${sectionSecs} seconds`}
-                    className="relative h-24 w-24 shrink-0"
-                  >
-                    <svg
-                      viewBox="0 0 96 96"
-                      className="h-24 w-24"
-                      aria-hidden
-                    >
-                      <circle
-                        cx="48"
-                        cy="48"
-                        r="42"
-                        fill="var(--surface)"
-                        stroke="var(--border)"
-                        strokeWidth="3"
-                      />
-                      <circle
-                        cx="48"
-                        cy="48"
-                        r="42"
-                        fill="none"
-                        stroke="var(--accent)"
-                        strokeWidth="5"
-                        strokeLinecap="round"
-                        strokeDasharray={2 * Math.PI * 42}
-                        strokeDashoffset={
-                          2 * Math.PI * 42 *
-                          (1 - sectionSecs / SECTION_MAX_SECS)
-                        }
-                        transform="rotate(-90 48 48)"
-                      />
-                      {Array.from({ length: 12 }, (_, i) => {
-                        const a = (i * Math.PI) / 6;
-                        const inner = i % 3 === 0 ? 33 : 36;
-                        return (
-                          <line
-                            key={i}
-                            x1={48 + inner * Math.sin(a)}
-                            y1={48 - inner * Math.cos(a)}
-                            x2={48 + 39 * Math.sin(a)}
-                            y2={48 - 39 * Math.cos(a)}
-                            stroke="var(--dim)"
-                            strokeWidth={i % 3 === 0 ? 2.4 : 1.4}
-                            strokeLinecap="round"
-                          />
-                        );
-                      })}
-                      <line
-                        x1="48"
-                        y1="48"
-                        x2={
-                          48 +
-                          27 * Math.sin((sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI)
-                        }
-                        y2={
-                          48 -
-                          27 * Math.cos((sectionSecs / SECTION_MAX_SECS) * 2 * Math.PI)
-                        }
-                        stroke="var(--accent)"
-                        strokeWidth="3.4"
-                        strokeLinecap="round"
-                      />
-                      <circle cx="48" cy="48" r="3.4" fill="var(--accent)" />
-                    </svg>
-                    <span className="pointer-events-none absolute inset-x-0 bottom-[13px] text-center font-mono text-base font-bold leading-none">
-                      {sectionSecs}s
+                    <span className="flex-1 text-sm font-medium">
+                      Advanced
                     </span>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Lengthen the section length by one second"
-                    disabled={sectionSecs >= SECTION_MAX_SECS}
-                    onClick={() => setSectionSecs(sectionSecs + 1)}
-                    className="flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] text-lg font-semibold disabled:opacity-35"
-                  >
-                    +
+                    <span className="text-xs text-[var(--dim)]">
+                      Code slots · canvas memory · targeting JSON
+                    </span>
+                    <span
+                      aria-hidden
+                      className="text-base text-[var(--dim)]"
+                      style={{
+                        transform: menuAdvancedOpen
+                          ? "rotate(90deg)"
+                          : undefined,
+                        transition: "transform 160ms ease",
+                      }}
+                    >
+                      ›
+                    </span>
                   </button>
+                  {menuAdvancedOpen && (
+                    <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+                      {CONTROL_REGISTRY.filter(
+                        (def) => def.tab === "windows" && def.advanced,
+                      ).map((def) => (
+                        <div key={def.id}>{renderMenuControl(def)}</div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-              <p className="text-[11px] leading-snug text-[var(--dim)]">
-                {analysisMode === "sections"
-                  ? "Reads the feed in sections, sound included — not single frames."
-                  : "Reads one frame at a time. Sections read chunks of the feed instead."}
-              </p>
             </div>
-            <p className="mt-2.5 text-xs leading-snug text-[var(--dim)]">
-              Tip: the dock chip, the camera chip, and the chat
-              chip can be dragged anywhere on the stage — they
-              stay where you put them.
-            </p>
           </div>
         )}
         {chatLog.length > 0 && !fullyMinimized && (
@@ -19353,39 +20210,6 @@ export function App() {
               )}
             </svg>
           </button>
-          <button
-            type="button"
-            aria-label={
-              listening ? "Stop voice input" : "Start voice input"
-            }
-            aria-pressed={listening}
-            onClick={toggleMic}
-            className={
-              listening
-                ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--danger)] text-black"
-                : "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-[var(--accent)]"
-            }
-            style={
-              listening
-                ? { animation: "track-pulse 1.2s ease-in-out infinite" }
-                : undefined
-            }
-          >
-            <svg
-              aria-hidden
-              viewBox="0 0 24 24"
-              className="h-5 w-5"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <path d="M12 19v3" />
-            </svg>
-          </button>
           <label htmlFor="chat-question" className="sr-only">
             {selectedTrack
               ? `Ask about highlighted rectangle ${tracks.indexOf(selectedTrack) + 1}, or give a command`
@@ -19407,15 +20231,19 @@ export function App() {
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
             placeholder={
-              source === "none"
-                ? "Ask anything — camera's off, chat still works…"
-                : listening
-                  ? "Listening… say a command"
+              listening
+                ? "Listening… say a command"
+                : source === "none"
+                  ? "Ask anything — camera's off, chat still works…"
                   : selectedTrack
                     ? `Ask about rectangle ${tracks.indexOf(selectedTrack) + 1}, or give a command…`
                     : "Say “zoom into rectangle one”…"
             }
-            className="chat-clipboard-always min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)] disabled:opacity-50"
+            className={`chat-clipboard-always min-w-0 flex-1 rounded-full border bg-[var(--bg)] px-4 py-2.5 text-sm outline-none focus:border-[var(--accent)] disabled:opacity-50 ${
+              listening
+                ? "border-[var(--danger)]"
+                : "border-[var(--border)]"
+            }`}
           />
           <button
             type="submit"

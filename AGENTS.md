@@ -95,7 +95,7 @@ follow-ups from session history; embeds can't be analyzed and audio
 is played, not listened to (no speech-to-text anywhere in this app).
 Section analysis (2026-12-10): the Live AI loop's second mode,
 `analyzeSection` — the camera chip's menu holds the toggle; the length
-is set on a clock timer in the app menu beside the chat box (10s default,
+is set on a clock timer in the menu's Settings tab (10s default,
 15 max); sound arrives as measured
 loudness/pitch only, never heard or transcribed. Each section ends on a
 named LAST FRAME (final still at the section's end, tracks snapshotted
@@ -172,6 +172,20 @@ they mean (`showMap` / `mapFocus` on `chatReply`).
   tools, usually a recreation window. The avatar hosts both ends
   (reaction at the start, closing seal on landing), guaranteed by the
   foundation. It never wakes a sleeping camera unasked.
+
+## Menu registry + tap-to-talk (added 2026-12-13)
+
+The hamburger sheet is a four-tab menu (Controls / Camera / Windows /
+Settings) rendered from the plain-data control registry in
+`client/src/registry.ts` — one home per control, availability as a
+greyed-with-reason rule instead of disappearance, protected entries
+(chat chip, menu button, camera off) that no arrangement may remove.
+Panels is a contextual inspector. Voice input is tap-avatar-to-talk
+(the perch robot is the microphone, visible listening state; no mic
+button in the input bar). Conversation-history caps
+(`conversationTurn`: question 1000, answer 2000) trim instead of
+reject — never lower them below what the app itself produces, or one
+long answer locks the chat (the 1200-character lockout).
 
 ## Don't break
 
