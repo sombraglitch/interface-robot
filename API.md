@@ -14,7 +14,10 @@ At most 3 tracked rectangles and 3 targeting targets, everywhere.
 ## Shared types
 
 ```ts
-conversationTurn = { question: string (1–500), answer: string (1–1200) }
+conversationTurn = { question: string (1–1000), answer: string (1–2000) }
+                   // history is memory, not input to police: caps cover
+                   // everything the app itself produces, and anything
+                   // longer is trimmed for the prompt, never rejected
 gridBox          = { x, y, w, h: number (0–1000) }
 gridHand         = gridBox & { fingertips?: [{x, y}] (≤5), pinching?: boolean }
 drawShape        = "rect" | "ellipse" | "circle" | "cube" | "line" | "arrow" | "point" | "label"

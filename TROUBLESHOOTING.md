@@ -46,7 +46,7 @@ were inspected; the user's thumb is the real test.
   in this app (inference rejects audio input; no STT CLI or local
   model), so never wire a fake transcription path.
 - Section analysis is the Live AI loop's second mode (clock chip in the
-  camera chip's drop-down + clock timer in the app menu beside the chat box,
+  camera chip's drop-down + clock timer in the menu's Settings tab,
   10s default / 15 max; settings persist on the device). Sections run on the camera and picked
   videos; a photo keeps the frame loop. The section's sound is
   measurements only (per-second loudness, low/mid/high pitch shares)
@@ -96,6 +96,28 @@ too.
   an edit, Reset in the map's JSON panel restores the extracted
   originals. The stored document is private owner data (`map_doc`);
   a fresh clone seeds the extracted map on first chat open.
+
+## Menu, tap-to-talk, and history caps (added 2026-12-13)
+
+- **"Where did the mic button go?"** — onto the robot. Tap the perch
+  avatar to start/stop voice input; it shows a listening state (rings,
+  mic badge, bubble) while accepting audio, words display in the input
+  bar, and the command runs when final. A blocked mic or unsupported
+  browser shows a notice instead. Chat mode never had a mic; it stays
+  typed.
+- **A control looks greyed out** — that's the registry working: the
+  four-tab menu (Controls / Camera / Windows / Settings) shows every
+  control in its one home, greyed with a one-line reason ("Needs the
+  live camera") when it can't work right now, instead of hiding it
+  until the camera is on. Panels is an inspector now, not a second
+  menu.
+- **"Answer: Must be 1200 characters or fewer"** — fixed 2026-12-13.
+  The failing cap was the conversation history re-sent with each
+  message, not the reply: one long answer poisoned the session and
+  every later message (and Retry) was rejected. History caps now cover
+  everything the app produces (question 1000, answer 2000) and
+  anything longer is trimmed for the prompt instead of rejected, so
+  history can never lock a conversation again.
 
 ## The standalone server works; live agent behavior needs keys
 

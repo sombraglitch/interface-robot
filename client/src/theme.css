@@ -410,6 +410,25 @@
   border-radius: 4px;
 }
 
+/* Tap-avatar-to-talk: while the perch robot accepts audio,
+   sound-wave rings spread from it — the listening state made
+   visible on the avatar itself. Two rings, half a cycle
+   apart; the mic badge and bubble ride in App.tsx. */
+@keyframes listening-ring {
+  0% { opacity: 0.85; transform: scale(0.82); }
+  70% { opacity: 0.25; }
+  100% { opacity: 0; transform: scale(1.18); }
+}
+.listening-ring {
+  position: absolute;
+  inset: 4% 0;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: listening-ring 1.8s ease-out infinite;
+}
+.listening-ring-late { animation-delay: 0.9s; }
+
 /* Wiring map focus: pieces the chat answer is talking about
    breathe with a soft halo while they are lit, so the eye lands
    on them as the reply lands. The halo color rides --map-glow,
@@ -428,5 +447,6 @@
   .avatar-in { animation: none; }
   .chain-minimize, .chain-handoff, .proof-notify { animation: none; }
   .map-focus-lit { animation: none; }
+  .listening-ring { animation: none; opacity: 0.5; }
   .look-scan-line { animation: none; opacity: 0.35; top: 46%; }
 }

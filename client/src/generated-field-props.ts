@@ -21,14 +21,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     }
   },
@@ -108,14 +104,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     }
   },
@@ -137,14 +129,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     },
     "facing": {
@@ -169,14 +157,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     },
     "facing": {
@@ -210,14 +194,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     },
     "audioFacts": {
@@ -1790,14 +1770,10 @@ export const FIELDS = {
     },
     "history": {
       "question": {
-        "name": "question",
-        "minLength": 1,
-        "maxLength": 500
+        "name": "question"
       },
       "answer": {
-        "name": "answer",
-        "minLength": 1,
-        "maxLength": 1200
+        "name": "answer"
       }
     },
     "instruction": {

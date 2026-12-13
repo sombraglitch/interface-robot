@@ -37,7 +37,7 @@ drive this app.
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
-> The smoke test passes 60/60 checks against the stub agent (see
+> The smoke test passes 61/61 checks against the stub agent (see
 > [Verify it works](#verify-it-works)). The dock's tool library now
 > opens by swipe: swipe up on the displayed orb flips it into the tool
 > (displayed only — tap the tool to open the library), the mode is a
@@ -49,7 +49,7 @@ drive this app.
 > opened video and answers questions about it — audio files it plays
 > but cannot listen to yet. Section analysis is in too: the Live AI
 > loop can read recorded sections of the feed (10 seconds by default,
-> 15 at most, set by a clock timer in the app menu beside the chat box)
+> 15 at most, set by a clock timer in the menu's Settings tab)
 > instead of
 > single frames, with the section's sound folded in as measurements
 > the device took — never a claim to hear or transcribe. The tab strip
@@ -77,8 +77,8 @@ drive this app.
   has two modes,
   switched by the clock chip in the camera chip's drop-down: single frames (the
   original), or sections — recorded stretches of the feed (10 seconds by
-  default, 15 at most, set by a clock timer in the app menu beside the
-  chat box) that the agent reads as
+  default, 15 at most, set by a clock timer in the menu's Settings
+  tab) that the agent reads as
   what *happened* across the stretch, with the section's sound folded in
   as measured loudness and pitch character, never a claim to hear.
 - **Ask about anything** — tap a rectangle and ask, or ask about the whole
@@ -175,9 +175,18 @@ time, never a fixed script.
   wallpaper on its own — your ask is the only trigger.
 - **Targeting** — lock onto up to three things; Terminator-style lock-on
   plates ride the tracked thing itself.
-- **Voice** — replies are spoken aloud; voice input via the browser's speech
-  recognition. Chat mode is a separate page: read-only toward the
+- **Voice** — replies are spoken aloud; tap the robot to talk (the
+  avatar is the microphone — it shows a listening state while it accepts
+  audio, your words display in the input bar, and the command runs when
+  final). Chat mode is a separate page: read-only toward the
   canvas, and home of the wiring map (above).
+- **Menu** — a four-tab sheet (Controls / Camera / Windows / Settings)
+  rendered from a plain-data control registry (`client/src/registry.ts`):
+  every control has one home, unavailable controls stay visible greyed
+  with their reason instead of hiding until the camera is on, and the
+  stage chips are shortcuts onto the same entries. The registry is the
+  clean default a future JSON arrangement layer rearranges; protected
+  entries (chat chip, menu button, camera off) can never be removed.
 - **Hands and face** — on-device hand/face landmarks; overlays can ride a
   face or a hand; pinch to grab and move pieces.
 
@@ -223,7 +232,7 @@ On a fresh clone with no Muse access:
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
       the client + the 41 actions.
-- [x] Smoke test: 60/60 checks pass against the stub agent (58/58 with
+- [x] Smoke test: 61/61 checks pass against the stub agent (59/59 with
       no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
       dock link, tab strip save/get round-trip, interface save/list/delete,

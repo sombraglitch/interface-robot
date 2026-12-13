@@ -12,6 +12,7 @@ contract the standalone server implements.
 │ React 19 app — client/src/                                                  │
 │  App.tsx        stage, chips, dock, tabs, chains, look, chat, avatar       │
 │  robotmap.tsx   the wiring-map diagram in chat mode (the ledger UI)         │
+│  registry.ts    the control registry — every menu control as plain data     │
 │  library.ts     the five library apps (Calculator/Notes/Timer/Weather/Media)│
 │  notice.ts      the noticing watcher (reaction + curiosity)                 │
 │  tracker.ts     Sobel edge detection + connected components (fallback)      │
@@ -61,11 +62,24 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   narrates, labels, and offers the next step. Two analysis modes,
   switched by the clock chip in the camera chip's drop-down: single frames
   (`analyzeFrame`, the original) or recorded sections (`analyzeSection`)
-  — 10 seconds by default, 15 at most, clock timer in the app menu
-  beside the chat box; the
+  — 10 seconds by default, 15 at most, clock timer in the menu's
+  Settings tab; the
   section's sound is folded in as measured loudness and pitch-band
   shares, never heard or transcribed. Sections run on the camera and
   picked videos; a photo keeps the frame loop.
+- **Menu + control registry** — the hamburger sheet is four tabs
+  (Controls / Camera / Windows / Settings) rendered from
+  `client/src/registry.ts`, where every control is one plain-data entry
+  { id, label, tab, kind, availability rule, shortcut surfaces,
+  protected flag }. One home per control; stage chips and the camera
+  dropdown are shortcuts; unavailable controls stay visible, greyed
+  with their reason, instead of existing only while the camera is on.
+  Protected entries (chat chip, menu button, camera off) are the
+  guardrail a future JSON arrangement layer must honor — the registry
+  is the clean default it rearranges. Panels is a contextual inspector
+  (selection, zoom, targeting, drawings), not a second menu. Voice
+  input is tap-avatar-to-talk: the perch robot is the microphone, with
+  a visible listening state; there is no mic button in the input bar.
 - **Media analysis** — Media (the library's media app) analyzes an
   opened file only when asked: `analyzeMedia` reads a photo or samples
   frames across a video, with follow-up questions answered from session

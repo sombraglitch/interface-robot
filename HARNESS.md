@@ -366,7 +366,7 @@ The loop's analysis comes in two modes, switched by a toggle in the
 camera chip's menu: single frames (`analyzeFrame`, the original) or
 sections. In sections mode the client records a stretch of the feed —
 10 seconds by default, 15 at most, 3 at minimum, set by a clock timer
-in the app menu beside the chat box — samples four stills in order
+in the menu's Settings tab — samples four stills in order
 across it, captures one final still at the section's very end (the
 LAST FRAME, named outright with the second it was taken at), snapshots
 the tracked rectangles in that same moment so their positions are
@@ -422,9 +422,9 @@ on-device:
   `bodyParts.pose` on the authoring passes, so form, drift, and set
   completion read them.
 
-The user cycles them by tapping the on-stage tracker toggle at the
-bottom-left (Off → Objects → Hands → Body → Off); the same cycle lives in
-the app menu, a Trackers panel in the deck, and voice/text commands
+The user cycles them by tapping the on-stage tracker chip at the
+bottom-left (Off → Objects → Hands → Body → Off); the canonical explicit
+selector lives in the menu's Controls tab, and voice/text commands
 ("next tracker", "body tracking", "hand tracking", "object tracking").
 The agent activates one at a time through the `tracker` field of its
 passes (`analyzeResponse`, `drawResponse`); every pass is told which

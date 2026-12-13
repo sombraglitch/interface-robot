@@ -3059,7 +3059,7 @@ function trackingLines(
 // together with the config as it currently stands.
 const TARGETING_GUIDE =
   "THE TARGETING SYSTEM — THE TRACKER IS YOUR TOOL, AND YOU AIM IT: the tracker under this app runs an on-device object detector first — it finds whole objects and names the ones it knows, and each rectangle's line says what it recognized the thing as when it did ('recognized as \"car\"') — with an edge detector as the fallback for anything outside its classes, so other rectangles arrive anonymous. Either way the targeting system is yours to work: it is NOT always on, and it does nothing until you aim it. You decide when to turn it on, what it tracks — one thing or several things at once — and you customize it through a JSON TARGETING CONFIG, an instruction set in the same shape as the orb dock's windows: { active: true/false, targets: [{ key, title, detail, color, trackId }] }. A target's `key` is your short id for it ('car', 'dog', 'face'); its `title` is its LOCK-ON TITLE (below); its `detail` is your private recognition note — what this thing looks like, its colors, its rough size and place — the notes you re-find it by; its `color` is the lock-on's color (green, amber, cyan, magenta, red, white); its `trackId` is the tracked rectangle holding that thing RIGHT NOW, or null while the target is still searching for it. You change the system by returning the `targeting` field: null leaves it exactly as it stands (the common case); a full state replaces it whole. Turning it on is never silent — say what you are locking onto in the narration, and in the voice slot when the ask was spoken. " +
-  "LOCK-ON TITLES — THE TITLE GOES ON THE THING: when a target is locked, the app draws its title ON the tracked thing itself — a Terminator-style lock-on plate riding its rectangle, corner brackets in the target's color, tied to the thing, not a caption about the scene and not one of your drawings. Write titles the way a targeting computer names what it has recognized: SHORT, SPECIFIC, ALL CAPS reads best. Name the specific thing when its identity is genuinely recognizable ('TOYOTA CAMRY', 'MAN IN RED JACKET', 'BLACK LABRADOR'); on the selfie camera the user themselves is 'YOU' or 'YOUR HAND', as fits. When the specific identity is not genuinely readable, be precise-but-generic ('RED SEDAN', 'DELIVERY VAN') — never invent a specific identity for a lock-on title: a wrong title on a thing is worse than a generic one. The per-rectangle label cards are a DIFFERENT system — your descriptions of whatever the rectangles hold — and they keep working exactly as before; lock-on titles belong only to targets you chose to track. AUTO LABEL: the app itself appends the detector's own label to the plate when the user has auto-label on (their hamburger-menu setting, on by default) and the detector named the thing — a plate can read 'RED SEDAN · CAR', your title plus the detector's word, read live off the track. Write the title for the thing itself and let the app add the detector's word; with auto-label off, the plate wears your title alone. " +
+  "LOCK-ON TITLES — THE TITLE GOES ON THE THING: when a target is locked, the app draws its title ON the tracked thing itself — a Terminator-style lock-on plate riding its rectangle, corner brackets in the target's color, tied to the thing, not a caption about the scene and not one of your drawings. Write titles the way a targeting computer names what it has recognized: SHORT, SPECIFIC, ALL CAPS reads best. Name the specific thing when its identity is genuinely recognizable ('TOYOTA CAMRY', 'MAN IN RED JACKET', 'BLACK LABRADOR'); on the selfie camera the user themselves is 'YOU' or 'YOUR HAND', as fits. When the specific identity is not genuinely readable, be precise-but-generic ('RED SEDAN', 'DELIVERY VAN') — never invent a specific identity for a lock-on title: a wrong title on a thing is worse than a generic one. The per-rectangle label cards are a DIFFERENT system — your descriptions of whatever the rectangles hold — and they keep working exactly as before; lock-on titles belong only to targets you chose to track. AUTO LABEL: the app itself appends the detector's own label to the plate when the user has auto-label on (their Menu → Settings toggle, on by default) and the detector named the thing — a plate can read 'RED SEDAN · CAR', your title plus the detector's word, read live off the track. Write the title for the thing itself and let the app add the detector's word; with auto-label off, the plate wears your title alone. " +
   "AIMING AND KEEPING THE LOCK: bind each target to the trackId of the rectangle that holds that thing right now. Tracks churn — a rectangle can die and respawn under a new id while the thing is still standing there — and a rectangle's detector label is a strong hint about what it holds, not proof (the detector only knows its trained classes and can misname a thing), so on EVERY pass while targeting is active, re-bind each target by matching its `detail` against what you see now (what the thing is, its colors, its rough position and size — the label agreeing is a good sign) and return the full state with the corrected trackIds: that re-binding is what keeps the title glued to the thing. A target whose thing has left the frame stays in the config with trackId null — searching — and re-locks by itself when the thing comes back; drop a target only when the thing is clearly gone for good, or the user has moved on, or they ask. When the last target goes, return { active: false, targets: [] }. Up to THREE targets at once — and fewer is usually right: lock onto only what you have a real reason to track, one or two deliberate locks over a screen full of them. Aiming the targeting system also means tracking is on: when you activate targeting, return tracking: 'on' alongside it (the app switches the tracker on with the aim if it was off), and when you switch targeting off because the watching is done, tracking: 'off' puts the whole tracker away with it. " +
   "WHEN IT TURNS ON: when the user asks you to track, lock onto, follow, or target something — one thing or several ('track both dogs' is two targets) — that ask is an activation order: build the config for what they named, bind what you can see now (a target you cannot find yet enters with trackId null, searching, and the narration says so honestly), and confirm the lock in the narration ('Locked onto the red sedan — its title is on it.'). 'Stop tracking' or 'targeting off' returns { active: false, targets: [] }. On your own initiative, activate only rarely — when one clear thing plainly deserves sustained tracking (the pet the user keeps asking about, the delivery van they are waiting on) — and announce it in the narration when you do. Otherwise leave the system as it stands: most passes return targeting=null.";
 
@@ -3680,9 +3680,31 @@ async function loadGuides(ctx: Ctx): Promise<GuideSet> {
 // the conversation is gone and the next session starts fresh.
 // (The canvas memory — saved slots + build log — is separate and
 // still persists; only the conversation is session-scoped.)
+// A history turn is MEMORY, not user input to police: its caps
+// must cover everything the app itself can put in a transcript
+// (a chat-mode reply runs to 1500 chars, a quick-lane answer to
+// 2000, a chat-mode question to 1000, and a canvas chain report
+// has no fixed cap at all). The old caps (500 / 1200) sat BELOW
+// those producers, so one long answer poisoned the session:
+// every later message re-sent that exchange as history, request
+// validation rejected it ("Answer: Must be 1200 characters or
+// fewer"), and retrying re-sent the same history and failed the
+// same way — the chat was dead until the session ended. So the
+// caps now cover the producers, and anything longer is TRIMMED
+// for the prompt instead of rejected: the full text stays in
+// the client's transcript, the model just remembers the gist's
+// opening, marked with an ellipsis. History can never lock a
+// conversation again, whatever produced the turn.
+const HISTORY_QUESTION_CAP = 1000;
+const HISTORY_ANSWER_CAP = 2000;
+const trimForHistory = (cap: number) => (text: string) =>
+  text.length <= cap ? text : `${text.slice(0, cap - 1)}…`;
 const conversationTurn = z.object({
-  question: z.string().min(1).max(500),
-  answer: z.string().min(1).max(1200),
+  question: z
+    .string()
+    .min(1)
+    .transform(trimForHistory(HISTORY_QUESTION_CAP)),
+  answer: z.string().min(1).transform(trimForHistory(HISTORY_ANSWER_CAP)),
 });
 
 /** Prompt lines handing the model the conversation so far, with
@@ -3768,7 +3790,7 @@ async function finishAskWithLookup(
 export const Actions = {
   speakReply: defineAction({
     description:
-      "Synthesizes reply text into spoken audio in the app's configured text-to-speech voice (MP3, base64-encoded) so the app can play the reply aloud instead of using the device's speech-synthesis voice.",
+      "Synthesizes reply text into spoken audio in Muse's own default voice (MP3, base64-encoded) so the app can play the reply aloud instead of using the device's speech-synthesis voice.",
     request: z.object({
       // The exact words to speak: a short answer or confirmation.
       text: z.string().trim().min(1).max(1500),
@@ -3800,7 +3822,7 @@ export const Actions = {
       // document when he has one (his edits are the truth), else
       // the extracted seed in memory. Answering writes nothing.
       const map = await robotMapForChat(ctx);
-      const guides = guideSetFromMap(map, ctx.runtime);
+      const guides = guideSetFromMap(map);
       const reply = await ctx.inference.complete(
         [
           ...guides.line("pass-chat", "ins-chat"),
