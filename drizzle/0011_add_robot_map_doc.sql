@@ -1,0 +1,6 @@
+CREATE TABLE map_doc (
+  id INTEGER PRIMARY KEY,
+  json TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);

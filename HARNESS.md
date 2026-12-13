@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 34 actions, the same prompts and
+one codebase: the same client, the same 41 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -34,10 +34,12 @@ the harness-provided wording for the platform paragraph and the voice
 (`platformParagraph` + `voice`). Standalone supplies the
 standalone-server wording; the Muse adapter
 (`server/src/adapters/muse-reference.ts`) supplies the Space wording.
-The shared prompt code in `server/src/actions.ts` composes the
-`chatReply` prompt from `ctx.runtime` and falls back to the Space
-wording when it is absent, so the Space keeps its wording even before
-it adopts the seam — the next Space sync ports the composition as-is.
+The chat instruction set's text lives in the wiring-map document (the
+instruction ledger, below); when a pass loads it, the shared code in
+`server/src/actions.ts` substitutes `ctx.runtime`'s platform paragraph
+and voice into that text, and falls back to the guide's own Space
+wording when no runtime description is present, so the Space keeps its
+wording even before it adopts the seam.
 
 ## The seam: five functions (plus the runtime description)
 
@@ -68,7 +70,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `quickReply`, `chatReply` — 13 of the 34 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply`, `reactToNoticed` — 13 of the 41 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -110,13 +112,14 @@ web_search(query: string, opts?: { timeout_secs?: number })
 ### 3. `db` — Drizzle ORM
 
 ```ts
-db: Drizzle instance over the 8 tables in server/src/schema.ts
+db: Drizzle instance over the 9 tables in server/src/schema.ts
     (region_questions, captures, saved_interfaces,
-     canvas_state, canvas_creations, dock_windows, canvas_tabs)
+     canvas_state, canvas_creations, dock_windows, canvas_tabs,
+     wallpaper_state, map_doc)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0010` replay as-is
+  database. Migrations `drizzle/0001–0011` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
@@ -135,7 +138,8 @@ blobs.list(prefix?: string): Promise<BlobMetadata[]>
 
 - **What it is:** keyed storage for crops, scene frames, and capture
   images. Only the key (`image_blob_key`) is stored in SQL.
-- **Used by:** `askAboutRegion`, `askAboutScene`, `saveCapture`.
+- **Used by:** `askAboutRegion`, `askAboutScene`, `saveCapture`,
+  `saveProofCapture`, `saveLookCapture`.
 - **Standalone:** a local filesystem directory
   (`server/src/blobs.ts`, `./data/blobs/<key>`), served at
   `GET /blobs/*`. S3-compatible storage can replace it behind the same
@@ -165,7 +169,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 34 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 41 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -197,7 +201,8 @@ it. Any harness speaking the seam works. To connect OpenCode:
    `{action, args}` (see [API.md](API.md)), e.g.
    `curl -s localhost:3000/actions -H 'content-type: application/json' \
      -d '{"action":"listDockWindows","args":{"limit":60}}'`.
-   Slots, dock windows, and targeting config are JSON the harness reads
+   Slots, dock windows, targeting config, and the wiring-map /
+   instruction-ledger document are JSON the harness reads
    and writes through those actions (or directly in the SQLite DB).
 5. Verify with the smoke test: `IR_STUB_AGENT=1 bun
    ./scripts/smoke-test.ts http://localhost:3000` (see
@@ -439,7 +444,8 @@ On a notice, the perch robot turns toward the thing and
 face for its speech bubble. Noticing draws no rectangles and does not
 touch tracking or the Live AI loop. The menu's React toggle (on by
 default, persisted on device) and "stop reacting" / "react on" control
-it. No scanner app yet — that is the next layer on this noticing event.
+it. The look action (below) is built on this noticing event — the
+scanning concept's foundation: see without showing the feed.
 
 ### Wallpapers — `getWallpaper` / `setWallpaper`
 
@@ -463,9 +469,72 @@ hover }` — cone / motes / sparks / rings / bubbles / none), or a
 is the default look. Client-only rendering; no schema change beyond
 the pass fields.
 
+### Autonomous tab chains — agent-scripted JSON, deterministic execution
+
+The agent delegates a little job to a tab and the tabs hand the result
+between themselves with nobody carrying the message. The agent scripts
+the chain ahead of time in JSON — purpose, steps, which camera takes
+the proof photo, the exact note line, the spoken done-line — and the
+deterministic foundation in the client executes exactly what was
+scripted: the chain stays the same every time, only the metadata
+changes. Baseline: "set a timer" → the Timer opens as a small corner
+widget (and keeps counting in a background tab), minimizes into the
+tab strip with a badge when it finishes, snaps one camera photo as
+proof (`saveProofCapture`), and Notes opens and writes the result
+with the proof pinned under it — note and image delivered together
+like a notification. A manual Timer toggle / voice run uses the same
+default script. "Cancel the chain" calls it off. Chains live in
+client memory: closing the app mid-countdown ends the delegation. No
+new pass runs between the steps — plumbing deterministic, outcome
+agent-determined from the script.
+
+### The look action — see without showing
+
+The camera is a sense, not a display. On request ("look at this" /
+"scan the room" / "take a picture", or the Look eye in the camera
+menu), out of curiosity (the noticing watcher while the feed is
+hidden), or when a feed-less pass orders it (`camera: "look"`), the
+client wakes the camera hidden, snaps and saves one still
+(`saveLookCapture`), and the agent reacts however it decides with its
+existing tools — usually a recreation window of the scene with the
+photograph embedded by reference, so the window docks and restores
+with the picture intact. It never wakes a sleeping camera unasked; a
+camera that woke only for a look sleeps again afterward, and one
+already running stays hidden until the user asks for the feed back.
+The avatar hosts both ends — a small reaction while it looks and a
+closing seal when the recreation lands — guaranteed by the
+foundation, with the movement optional/configurable: it is the
+avatar's expression channel, never a big show that slows the look.
+
+### The wiring map — the instruction ledger (the core)
+
+Chat mode holds a diagram of the robot's brain (`client/src/robotmap.tsx`):
+instruction sets, brain passes, senses, library tools, foundation
+pieces, and storage tables as nodes, their composition as wires —
+65 pieces extracted one-to-one from the source
+(`server/src/robotMapSeed.ts` is the seed and reset point). The stored
+document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
+/ `resetMap`) IS the instruction ledger: every instruction piece —
+and every library tool, whose instructions are a set of their own —
+carries its actual guide text in the document, and the wires from a
+piece into a brain pass decide which passes receive it. Each pass
+loads its guides through `loadGuides()` in `server/src/actions.ts`,
+so editing the diagram or its JSON in chat — rewriting a piece's
+text, rewiring it into another pass, clearing its text, deleting it,
+adding a brand-new piece and wiring it in — changes what the robot
+runs on the very next pass. The `*_GUIDE` constants in `actions.ts`
+are the built-in defaults a never-written piece falls back to; Reset
+in the JSON panel restores the extracted originals. Chat answers
+about how the robot works return `showMap` / `mapFocus` on
+`chatReply`, and the client opens the diagram over the conversation
+lighting the pieces the answer is about. For a harness, this document
+is the deepest seam: reading and writing it (through the map actions
+or the SQLite row) rewires the agent itself — treat edits with the
+same care as prompt changes, because that is what they are.
+
 ## What a harness must NOT change
 
-- The 34 action names or their zod request/response schemas.
+- The 41 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

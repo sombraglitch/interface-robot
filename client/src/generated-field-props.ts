@@ -32,6 +32,73 @@ export const FIELDS = {
       }
     }
   },
+  "getMap": {},
+  "seedMap": {},
+  "saveMap": {
+    "map": {
+      "version": {
+        "name": "version",
+        "type": "number",
+        "step": 1,
+        "min": 1,
+        "max": 99
+      },
+      "nodes": {
+        "id": {
+          "name": "id",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "label": {
+          "name": "label",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "name": "kind"
+        },
+        "detail": {
+          "name": "detail",
+          "maxLength": 1200
+        },
+        "text": {
+          "name": "text",
+          "maxLength": 20000
+        },
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any",
+          "min": -4000,
+          "max": 8000
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any",
+          "min": -4000,
+          "max": 8000
+        }
+      },
+      "edges": {
+        "from": {
+          "name": "from",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "to": {
+          "name": "to",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "label": {
+          "name": "label",
+          "maxLength": 60
+        }
+      }
+    }
+  },
+  "resetMap": {},
   "quickReply": {
     "message": {
       "name": "message",
@@ -1766,6 +1833,24 @@ export const FIELDS = {
     },
     "detailHint": {
       "name": "detailHint"
+    },
+    "look": {
+      "reason": {
+        "name": "reason"
+      },
+      "triggerLabel": {
+        "name": "triggerLabel",
+        "maxLength": 60
+      },
+      "triggerReason": {
+        "name": "triggerReason"
+      },
+      "captureId": {
+        "name": "captureId",
+        "type": "number",
+        "step": 1,
+        "min": 1
+      }
     }
   },
   "webSearch": {
@@ -2324,6 +2409,72 @@ export const FIELDS = {
     },
     "mimeType": {
       "name": "mimeType"
+    }
+  },
+  "saveProofCapture": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "label": {
+      "name": "label",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "note": {
+      "name": "note",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 500
+    }
+  },
+  "saveLookCapture": {
+    "imageBase64": {
+      "name": "imageBase64",
+      "minLength": 100,
+      "required": true,
+      "maxLength": 4000000
+    },
+    "mimeType": {
+      "name": "mimeType"
+    },
+    "label": {
+      "name": "label",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "note": {
+      "name": "note",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 500
+    }
+  },
+  "updateCaptureLabel": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    },
+    "label": {
+      "name": "label",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "note": {
+      "name": "note",
+      "minLength": 1,
+      "maxLength": 500
     }
   },
   "listCaptures": {

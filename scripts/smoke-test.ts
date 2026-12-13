@@ -1,4 +1,4 @@
-// Smoke test: exercises all 34 actions over HTTP against a running
+// Smoke test: exercises all 41 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
@@ -297,6 +297,57 @@ async function main(): Promise<void> {
   const wp2 = await expectOk("setWallpaper", { intro: null, canvas: "default" });
   if (wp2) {
     record("setWallpaper-default", wp2.canvas === null, "canvas back to its default");
+  }
+
+  // --- Wiring map round-trip (the instruction ledger) ---
+  await expectOk("getMap", {});
+  const seeded = await expectOk("seedMap", {});
+  const seededMap = seeded?.map as
+    | { nodes?: Array<{ id: string; text?: string }>; edges?: unknown[] }
+    | null
+    | undefined;
+  if (seededMap?.nodes) {
+    record(
+      "seedMap-nodes",
+      seededMap.nodes.length >= 60 && (seededMap.edges?.length ?? 0) >= 80,
+      `${seededMap.nodes.length} pieces, ${seededMap.edges?.length ?? 0} wires`,
+    );
+    const chatPiece = seededMap.nodes.find((n) => n.id === "ins-chat");
+    record(
+      "seedMap-guide-text",
+      typeof chatPiece?.text === "string" && chatPiece.text.length > 100,
+      "instruction pieces carry their actual guide text",
+    );
+    const savedMap = await expectOk("saveMap", { map: seededMap });
+    record(
+      "saveMap-roundtrip",
+      savedMap !== null &&
+        ((savedMap.map as { nodes?: unknown[] } | null)?.nodes?.length ??
+          0) === seededMap.nodes.length,
+      "edited document saves and reads back",
+    );
+  }
+  await expectOk("resetMap", {});
+
+  // --- Look / proof captures (no inference; stored stills) ---
+  const lookCap = await expectOk(
+    "saveLookCapture",
+    payloadFor("saveLookCapture"),
+  );
+  const proofCap = await expectOk(
+    "saveProofCapture",
+    payloadFor("saveProofCapture"),
+  );
+  const capId =
+    typeof lookCap?.id === "number" ? (lookCap.id as number) : undefined;
+  if (capId !== undefined) {
+    await expectOk("updateCaptureLabel", { id: capId, label: "smoke look" });
+    await expectOk("deleteCapture", { id: capId });
+  }
+  const proofId =
+    typeof proofCap?.id === "number" ? (proofCap.id as number) : undefined;
+  if (proofId !== undefined) {
+    await expectOk("deleteCapture", { id: proofId });
   }
 
   // --- Script repair (runs on the stored slots) ---
