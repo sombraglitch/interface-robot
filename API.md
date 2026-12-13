@@ -1,4 +1,4 @@
-# API — the 34 actions
+# API — the 41 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -20,7 +20,34 @@ gridHand         = gridBox & { fingertips?: [{x, y}] (≤5), pinching?: boolean 
 drawShape        = "rect" | "ellipse" | "circle" | "cube" | "line" | "arrow" | "point" | "label"
 drawColor        = "green" | "amber" | "cyan" | "magenta" | "red" | "white"
 cameraAction     = "none" | "on" | "off" | "selfie" | "rear"
-                 | "flashOn" | "flashOff" | "hideFeed" | "showFeed"
+                 | "flashOn" | "flashOff" | "hideFeed" | "showFeed" | "look"
+lookContext      = { reason: "asked" | "curious" | "agent",
+                     triggerLabel?: string (≤60) | null,
+                     triggerReason?: "entered" | "held-up" | null,
+                     captureId: int | null }   // the saved look still
+chainScript      = { version?: 1, purpose?: string (≤200),
+                     steps: chainStep[] (1–6) }
+chainStep        = { app: "timer" | "camera" | "notes" | "notify",
+                     op: string (≤40), seconds?: number,
+                     text?: string (≤500),
+                     camera?: "selfie" | "rear" | "current" | "off" }
+robotMapNode     = { id: string (1–64), label: string (1–80),
+                     kind: "instruction" | "pass" | "tool" | "sense"
+                         | "foundation" | "storage",
+                     detail: string (≤1200, default ""),
+                     text?: string (≤20000),  // the piece's ACTUAL
+                       // instruction text; missing = built-in
+                       // default, empty = switched off
+                     x: number (-4000–8000), y: number (-4000–8000) }
+robotMapEdge     = { from: string (1–64), to: string (1–64),
+                     label?: string (≤60) }
+robotMap         = { version: int (1–99, default 1),
+                     nodes: robotMapNode[] (≤400),
+                     edges: robotMapEdge[] (≤900) }
+                     // validated: unique node ids, every edge
+                     // endpoint exists
+robotMapResponse = { map: robotMap | null, version: number,
+                     updatedAt: string | null }
 trackingOrder    = "on" | "off"
 trackerId        = "off" | "objects" | "hands" | "body"
 gridPose         = gridBox & { joints?: { nose, leftShoulder, rightShoulder, leftElbow,
@@ -289,7 +316,14 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
             instruction: string (1–300),
             followUp?: boolean,
             chainStep?: int (2–8), chainTotal?: int (2–8),
-            chainOriginal?: string (1–300), chainIntro?: boolean }
+            chainOriginal?: string (1–300), chainIntro?: boolean,
+            detailHint?: boolean,   // detailed-question hint (tier two)
+            look?: lookContext }    // this pass IS a look: the image
+                                    // is the still it snapped, feed
+                                    // never shown; a feed-less pass
+                                    // may instead order camera: "look"
+                                    // and the client follows up with
+                                    // the still attached
 ```
 
 ### Library channel · on `drawFrame` / `placeOverlay` responses
@@ -303,7 +337,12 @@ it never rebuilds a library app in the slots.
 libraryOpenId: string | null   // app id to open by name ("open the calculator")
 libraryAction: { appId: string, op: string,
                  expression?: string, text?: string,
-                 seconds?: number, url?: string } | null
+                 seconds?: number, url?: string,
+                 chain?: chainScript,        // agent-scripted
+                   // autonomous tab chain (timer → proof → note)
+                 chainTo?: string, chainText?: string } | null
+                   // chainTo/chainText: legacy shorthand, expanded
+                   // into a chainScript server-side
 ```
 
 | App id | Ops |
@@ -351,15 +390,72 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 
 ## Chat
 
-### `chatReply` → `chatReplyResponse` · read-only, nothing persisted
+### `chatReply` → `chatReplyResponse` · read-only toward the canvas, nothing persisted
 
-Answers one message in chat mode — the separate plain chat page. Read-only:
-answers questions about the app and the platform; cannot see the camera,
-draw, or change anything. History is per-session (client-held, sent per
-call).
+Answers one message in chat mode — the separate plain chat page, and
+home of the wiring map. Read-only toward the canvas: answers questions
+about the app and the platform; cannot see the camera, draw, or change
+anything there. What it CAN do is show itself: it reads the stored
+wiring-map document, and when the talk turns to how the robot works it
+returns `showMap` with the node ids its answer is about, so the client
+opens the diagram in chat and lights those pieces and their wires
+while the reply explains them. Ids are filtered server-side to pieces
+that exist in the stored map; `mapFocusLabels` is filled in by the
+handler (never written by the model) for the reply's "Show on the map"
+button. History is per-session (client-held, sent per call).
 
 ```ts
-request = { message: string (1–1000), history: conversationTurn[] (≤8, default []) }
+request  = { message: string (1–1000), history: conversationTurn[] (≤8, default []) }
+response = { reply: string (1–1500), showMap: boolean,
+             mapFocus: string[] (≤6, each 1–64),
+             mapFocusLabels: string[] (≤6, each ≤80) }
+```
+
+## Wiring map (the instruction ledger)
+
+The diagram in chat mode and the raw JSON editor read and write one
+document in the `map_doc` table. That document IS the robot's
+instruction ledger: instruction pieces carry their actual guide text
+(`text` on the node; missing = the built-in default, empty = switched
+off) and instruction→pass wires decide which brain passes receive
+each guide. Every pass loads its guides from this document, so a
+`saveMap` edit changes what the robot runs on the next pass.
+
+### `getMap` → `robotMapResponse`
+
+Returns the stored wiring-map document (nodes, edges, positions, guide
+texts) with its save version. `map` is null until first seeded.
+
+```ts
+request = {}
+```
+
+### `seedMap` → `robotMapResponse` · persists to `map_doc` (insert-once)
+
+Loads the extracted wiring map into chat mode, only when no map exists
+yet; never overwrites edits. The chat page calls it on first open.
+
+```ts
+request = {}
+```
+
+### `saveMap` → `robotMapResponse` · persists to `map_doc`
+
+Saves an edited wiring-map document after validating it (unique node
+ids, every edge endpoint exists, size caps). Diagram edits and raw
+JSON edits both land here — and go live on the next pass.
+
+```ts
+request = { map: robotMap }
+```
+
+### `resetMap` → `robotMapResponse` · persists to `map_doc`
+
+Replaces the stored map with the originally extracted map — original
+instruction texts and wiring included — discarding edits.
+
+```ts
+request = {}
 ```
 
 ### `speakReply` → `speechResponse` · ephemeral
@@ -421,9 +517,44 @@ inference, stores the image as a blob, records it in the captures list.
 request = { imageBase64: string (100–4_000_000), mimeType: string }
 ```
 
+### `saveProofCapture` → `captureResponse` · persists to `captures` + blobs
+
+Saves a chain's proof photo — the still snapped the moment a chained
+timer finished — with no vision-labeling pass, so the note-and-proof
+notification is never held up waiting on one.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            label: string (1–80), note: string (1–500) }
+```
+
+### `saveLookCapture` → `captureResponse` · persists to `captures` + blobs
+
+Saves the still the robot snapped on a look — asked or curious — with
+no vision-labeling pass (the look pass itself reads the still). The
+returned id is how a window embeds the photograph by reference
+(`<img data-look-photo="id">`), so the picture rides in the window's
+slots and survives docking and reopening.
+
+```ts
+request = { imageBase64: string (100–4_000_000), mimeType: string,
+            label: string (1–80), note: string (1–500) }
+```
+
+### `updateCaptureLabel` → `okResponse`
+
+Renames one saved capture after the fact — the look pass lands knowing
+what the still actually shows, so the client writes the robot's own
+naming back onto the look photo.
+
+```ts
+request = { id: int+, label: string (1–80), note?: string (1–500) }
+```
+
 ### `listCaptures` → `captureListResponse`
 
-Lists saved stills, newest first.
+Lists saved stills, newest first: captures from tracked rectangles,
+chain proof photos, and the pictures the robot took on its looks.
 
 ```ts
 request = { limit: int+ (≤100, default 60) }

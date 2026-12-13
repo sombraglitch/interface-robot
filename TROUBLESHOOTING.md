@@ -1,7 +1,8 @@
 # Troubleshooting
 
-Known gaps and failure modes in this repo, as of the 2026-12-10
-standalone-server build (Phases 2–4). If a Phase 5 step needed a
+Known gaps and failure modes in this repo, as of the 2026-12-12
+wiring-map / instruction-ledger build (standalone server: Phases 2–4,
+2026-12-10). If a Phase 5 step needed a
 workaround, it goes here the same day — the docs are part of "done",
 not an afterthought.
 
@@ -73,6 +74,29 @@ The draggable edge and shrunk overlay tabs are
 next layers, not this build. Wiping the canvas memory forgets the tabs
 too.
 
+## Chains, the look action, and the wiring map (added 2026-12-11/12)
+
+- **Chains live in client memory.** An autonomous tab chain (Timer →
+  proof photo → Notes) is a JSON script the agent writes ahead of
+  time, executed by the client foundation. Closing the app
+  mid-countdown ends the delegation — there is no server-side chain
+  state to resume from. If no proof photo can be taken (camera off and
+  can't wake, a picked photo/video feed), the note says so honestly
+  instead of faking proof.
+- **The look never shows the feed.** If a look seems to do nothing,
+  check the camera permission first: the robot wakes the camera
+  hidden, and a denied permission means no still and an honest
+  no-photo reaction. It never wakes a sleeping camera unasked —
+  curiosity looks only happen while the camera is already running
+  with the feed hidden.
+- **Map edits are live.** Editing an instruction piece's text or its
+  wires in chat changes what the robot runs on the next pass — that is
+  the design, not a bug. A piece with cleared text is switched off; a
+  deleted piece is gone. If the robot starts behaving strangely after
+  an edit, Reset in the map's JSON panel restores the extracted
+  originals. The stored document is private owner data (`map_doc`);
+  a fresh clone seeds the extracted map on first chat open.
+
 ## The standalone server works; live agent behavior needs keys
 
 Phases 2–4 are done: local SQLite via Drizzle + libsql, filesystem
@@ -95,14 +119,18 @@ honestly — check the model first, then the schema.
 
 ## The `chatReply` prompt is harness-aware
 
-The system prompt in `server/src/actions.ts` used to describe the app
-as running inside a Muse Space. It is now composed from the harness:
-the seam (`server/src/seam.ts`) supplies a runtime description
-(`platformParagraph` + `voice`) — the standalone server wording here,
-the Space wording in `server/src/adapters/muse-reference.ts` — and
-`chatReply` falls back to the Space wording when no runtime
-description is present, so the prompt stays one-to-one across
-harnesses. The dock (swipe up on the displayed orb to flip it into
+The chat instruction set's text lives in the wiring-map document now
+(the instruction ledger), and its built-in default describes the app
+as running inside a Muse Space. As a pass loads the guide, the seam's
+runtime description (`platformParagraph` + `voice`, from
+`server/src/seam.ts`) is substituted in — the standalone server
+wording here, the Space wording in
+`server/src/adapters/muse-reference.ts` — and with no runtime
+description present the guide's own Space wording stands, so the
+prompt stays one-to-one across harnesses. If the owner edits the chat
+piece's text in the map, his text is what runs; the substitution only
+rewrites the platform paragraph and the voice phrase when they are
+present in the text. The dock (swipe up on the displayed orb to flip it into
 the tool, tap to open the library — no permanent tool card) and the
 camera chip's drop-down (a row of icon chips) are described as they
 currently are. `speakReply`'s description says "the app's configured
@@ -169,10 +197,11 @@ the search returned nothing — check the search API key first.
 ## Live data isn't in the repo
 
 `app.db` and `blobs/` were deliberately left out (private owner data). A
-fresh clone starts with an empty canvas, an empty dock, and an empty build
-log. That is by design, not a missing file. If the owner wants the seed
-export (canvas memory, 5 dock windows, build log, stored images), it is a
-separate step — see the migration plan.
+fresh clone starts with an empty canvas, an empty dock, an empty build
+log, and no stored wiring map (the extracted seed loads on first chat
+open). That is by design, not a missing file. If the owner wants the seed
+export (canvas memory, dock windows, build log, stored images, his
+edited map document), it is a separate step — see the migration plan.
 
 ## `icon.webp` is missing
 
@@ -184,11 +213,13 @@ depends on it to run.
 ## Stale numbers in the plan
 
 The migration plan's inventory counted "35 snapshot source files"; the
-on-disk source set is 33 files (31 code/config + `AGENTS.md` +
-`DATA-PLAN.md`). The difference is build-generated files
+on-disk source set at export time was 33 files (31 code/config +
+`AGENTS.md` + `DATA-PLAN.md`). The difference is build-generated files
 (`server/.generated/privileged.contract.ts`, `.tsbuildinfo` files) and the
-`.xmds-icon` marker — correctly excluded, not source. `App.tsx` is 12,522
-lines in the export (the plan's 12,444 was the inspection snapshot count).
+`.xmds-icon` marker — correctly excluded, not source. Those counts are
+history now: the app has grown since (chains, look, wiring map), and
+`App.tsx` alone is roughly twenty thousand lines. Current counts live
+in README.md / ARCHITECTURE.md.
 
 ## Port already in use
 

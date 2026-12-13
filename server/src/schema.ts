@@ -132,6 +132,28 @@ export const wallpaperState = sqliteTable("wallpaper_state", {
 // or "library" — the general-purpose library, dropped on the
 // tool (the orb's tool form); library-filed windows ride the
 // library feed beside the built-in apps.
+// map_doc: the wiring map that lives in chat mode — a single
+// row (id = 1) holding the whole diagram as one JSON document
+// ({ version, nodes, edges, positions }): every instruction
+// set, brain pass, sense, tool, foundation piece and storage
+// table, and how they connect. The JSON is the source of truth
+// the owner edits — in the diagram (drag, rename, connect) or raw
+// in the JSON panel, both inside chat. Since 2026-12-12 it is
+// also the robot's instruction ledger: instruction pieces
+// (and library tools) carry their actual guide text in the
+// document and every brain pass loads its guides from here,
+// so editing the map edits what the robot runs. Seeded once
+// from the extracted robot map (robotMapSeed.ts); never
+// overwritten by seeding after that.
+export const mapDoc = sqliteTable("map_doc", {
+  id: integer("id").primaryKey(),
+  json: text("json").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const dockWindows = sqliteTable("dock_windows", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),

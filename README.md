@@ -14,12 +14,30 @@ drive this app.
 
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
+> The core, as of 2026-12-12, is the **wiring map**: a diagram of the
+> robot's own brain — every instruction set, brain pass, sense, library
+> tool, foundation piece, and storage table, and how they connect —
+> living inside chat mode. It is not a picture of the robot; it is the
+> robot's **instruction ledger**. Each instruction piece carries its
+> actual guide text in the map's JSON document, and the wires from an
+> instruction set into a brain pass decide which passes receive it.
+> Edit a piece's text, rewire it, delete it, or add a new one in the
+> diagram (or in the raw JSON underneath), and the robot runs the
+> edited version on the very next pass. Ask the robot how it works and
+> it pulls the diagram up and lights the pieces its answer is about.
+> Around that core: autonomous tab chains (a Timer that finishes,
+> minimizes itself, and hands its result — with a proof photo — to
+> Notes, scripted ahead of time by the agent in JSON), and the look
+> action (the camera as a hidden sense: the robot captures a still on
+> request or out of curiosity and builds its recreation of the scene
+> instead of showing you the feed).
+>
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 34 actions, and provider-configurable
+> standalone Bun server serving all 41 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
-> The smoke test passes 48/48 checks against the stub agent (see
+> The smoke test passes 60/60 checks against the stub agent (see
 > [Verify it works](#verify-it-works)). The dock's tool library now
 > opens by swipe: swipe up on the displayed orb flips it into the tool
 > (displayed only — tap the tool to open the library), the mode is a
@@ -90,6 +108,36 @@ time, never a fixed script.
   reopens — one window displayed at a time, and every open tab stays
   mounted and running in the background (switching back finds its
   window exactly as left, mid-countdown included).
+- **Wiring map (the instruction ledger)** — chat mode holds a diagram
+  of the robot's whole brain: 65 pieces (instruction sets, brain
+  passes, senses, library tools, foundation, storage) and their wires,
+  extracted one-to-one from the source. Ask "how do you work?" and the
+  robot opens the diagram over the conversation and lights the pieces
+  its answer is about; tap any piece to read what it does and what it
+  connects to, or ask about that piece. The map is live: instruction
+  pieces carry their actual guide text and their wires decide which
+  brain passes receive them, so editing the diagram — or the JSON
+  document underneath it — changes what the robot actually runs.
+  Reset in the JSON panel restores the extracted originals.
+- **Autonomous tab chains** — the agent delegates a little job to a
+  tab and the tabs hand the result between themselves: set a timer and
+  the Timer shrinks to a corner widget, counts down (in the background
+  if you switch away), minimizes into the tab strip when it finishes,
+  and Notes opens and writes the result — with a camera proof photo
+  pinned to the note, delivered together like a notification. The
+  agent scripts the chain ahead of time in JSON (purpose, steps, proof
+  camera, the exact note line, the spoken done-line); the deterministic
+  foundation executes exactly what was scripted.
+- **Look action** — the camera as a sense, not a display. Say "look at
+  this", "scan the room", or "take a picture" (or tap the Look eye in
+  the camera menu) and the robot wakes the camera hidden, snaps and
+  saves one still, and reacts however it decides with its tools —
+  usually building a recreation window of what it saw, laid out in
+  space, with the photograph riding inside it, dockable like any other
+  window. With the feed hidden it also gets curious on its own when
+  the watcher notices something; it never wakes a sleeping camera
+  unasked. The avatar hosts the look at both ends — a small reaction
+  while it looks, a closing line when the recreation lands.
 - **Tool library** — the dock's second list: five built-in general-purpose
   apps (Calculator, Notes, Timer, Weather, Media) as overlay
   windows. Swipe up on the displayed orb and it flips into the tool
@@ -128,7 +176,8 @@ time, never a fixed script.
 - **Targeting** — lock onto up to three things; Terminator-style lock-on
   plates ride the tracked thing itself.
 - **Voice** — replies are spoken aloud; voice input via the browser's speech
-  recognition. Chat mode is a separate read-only page.
+  recognition. Chat mode is a separate page: read-only toward the
+  canvas, and home of the wiring map (above).
 - **Hands and face** — on-device hand/face landmarks; overlays can ride a
   face or a hand; pinch to grab and move pieces.
 
@@ -151,7 +200,7 @@ cd interface-robot
 bun install
 cp .env.example .env   # fill in keys for live agent behavior (optional for smoke tests)
 bun run build          # builds the client bundle -> client/dist/
-bun run start          # serves the client + the 30 server actions on :3000
+bun run start          # serves the client + the 41 server actions on :3000
 ```
 
 Then open http://localhost:3000 in a browser, allow the camera, and ask it
@@ -162,7 +211,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 34 actions over HTTP, no keys needed.
+# Stub mode: all 41 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -170,13 +219,16 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 8 tables exist
+- [x] Migrations replay on an empty database; all 9 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 34 actions.
-- [x] Smoke test: 48/48 checks pass against the stub agent — dock
+      the client + the 41 actions.
+- [x] Smoke test: 60/60 checks pass against the stub agent (58/58 with
+      no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
-      dock link, tab strip save/get round-trip, interface save/list/delete, all 11 AI actions return
+      dock link, tab strip save/get round-trip, interface save/list/delete,
+      wiring-map seed/save/reset round-trip with guide text present,
+      look/proof capture round-trips, all 13 AI actions return
       schema-valid stub responses, history/capture round-trips, script
       repair, honest missing-key errors, 404 for unknown actions, 400
       for invalid args.
@@ -195,7 +247,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── README.md            # this file — what it is, quickstart, smoke test
 ├── ARCHITECTURE.md      # client/server, actions, DB, slots/dock/targeting
 ├── HARNESS.md           # the harness seam contract + wiring a harness
-├── API.md               # the 30-action reference (from the zod schemas)
+├── API.md               # the 41-action reference (from the zod schemas)
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
 ├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
 ├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
@@ -203,7 +255,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0010 + meta/_journal.json
+├── drizzle/             # migrations 0001–0011 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -213,8 +265,8 @@ server-side boxes are checked; the live boxes are yours.
 
 ## What's not in this repo (and why)
 
-- **`app.db` + `blobs/`** — the live data (canvas memory, 5 dock windows,
-  build log, stored crops/captures). Deliberately private: the code is
+- **`app.db` + `blobs/`** — the live data (canvas memory, dock windows,
+  build log, stored crops/captures, the edited wiring-map document). Deliberately private: the code is
   public, the owner's saved windows are not. The repo starts empty; the
   Space remains the live home until cutover. See the migration plan for the
   optional seed export.
@@ -230,7 +282,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 34 actions, request/response schemas.
+- [API.md](API.md) — all 41 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 

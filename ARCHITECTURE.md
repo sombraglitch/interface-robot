@@ -10,10 +10,14 @@ contract the standalone server implements.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, dock, chat bar, deck, avatar, intro, zoom    │
+│  App.tsx        stage, chips, dock, tabs, chains, look, chat, avatar       │
+│  robotmap.tsx   the wiring-map diagram in chat mode (the ledger UI)         │
+│  library.ts     the five library apps (Calculator/Notes/Timer/Weather/Media)│
+│  notice.ts      the noticing watcher (reaction + curiosity)                 │
 │  tracker.ts     Sobel edge detection + connected components (fallback)      │
 │  objectdetect.ts MediaPipe ObjectDetector (EfficientDet-Lite0, COCO)        │
 │  pose.ts        MediaPipe HandLandmarker + FaceLandmarker                   │
+│  bodypose.ts    MediaPipe PoseLandmarker (body tracker)                     │
 │  voice.ts       browser SpeechRecognition input                             │
 │  grid3d.ts      three.js 3D marker grid (parked, not deleted)               │
 │  markers.ts     marker anchors                                              │
@@ -22,11 +26,11 @@ contract the standalone server implements.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  30 actions, zod request/response schemas, prompts    │
-│ server/src/schema.ts   Drizzle tables (7)                                    │
+│ server/src/actions.ts  41 actions, zod schemas, guide defaults, ledger     │
+│ server/src/schema.ts   Drizzle tables (9)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0010      migrations (SQLite dialect)                           │
+│ drizzle/0001–0011      migrations (SQLite dialect)                           │
 │ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -34,7 +38,7 @@ contract the standalone server implements.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 30 actions, their
+shape change to an action breaks the client build.** The 41 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -78,7 +82,8 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   (crossed out while off), the sections clock chip with the set length
   inside it, the selfie face chip, and the Media button (native
   picker for a photo or video, treated as the feed). Chat chip opens chat
-  mode, a separate read-only page.
+  mode, a separate page — read-only toward the canvas, and home of the
+  wiring map (below).
 - **Orb dock** — tap the side chip to open the slot machine; scroll saved
   windows sideways; tap to restore; drag a window card into the glowing orb
   to save; pinching a window small turns it into its icon. Restored windows
@@ -99,12 +104,47 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   is held underneath, landing as the intro ends (tap to skip).
 - **Pinch zoom** — overlay-only, 0.25×–4×, pan at scale ≠ 1, decoupled from
   feed/tracking/hand layers. Browser page pinch is suppressed.
-- **Voice** — replies synthesized (server-side, `speakReply`) in Muse's
-  default voice; input via browser SpeechRecognition. Voice on by default
+- **Autonomous tab chains** — a delegation registry in the client: the
+  agent scripts a chain in JSON (purpose, steps, proof camera, exact
+  note line, spoken done-line) and the deterministic foundation
+  executes it. The baseline chain: Timer runs as a corner widget (and
+  keeps counting in a background tab), minimizes into the tab strip
+  when it finishes, snaps a proof photo, and Notes opens and writes
+  the result with the proof pinned — note and image delivered together
+  like a notification. "Cancel the chain" calls it off; chains live in
+  memory, so closing the app mid-countdown ends the delegation.
+- **Look action** — the camera as a hidden sense. On request ("look at
+  this" / "scan the room" / "take a picture", or the Look eye in the
+  camera menu) or out of curiosity (the noticing watcher, feed
+  hidden), the robot wakes the camera without showing the feed, snaps
+  and saves one still (`saveLookCapture`), and reacts with its
+  existing tools — usually a recreation window of the scene with the
+  photograph embedded by reference, dockable and restorable with the
+  picture intact. A camera that woke only for a look sleeps again
+  after; the avatar hosts both ends (small reaction at the start,
+  closing seal when the recreation lands, foundation-guaranteed).
+- **Wiring map / instruction ledger** — chat mode holds a diagram of
+  the robot's brain (`client/src/robotmap.tsx`): instruction sets,
+  brain passes, senses, library tools, foundation pieces, and storage
+  tables as nodes, their composition as wires. This is the core of the
+  app as of 2026-12-12: the stored map document (`map_doc` table) IS
+  the instruction ledger. Every instruction piece carries its actual
+  guide text in the document; the wires from a piece into a brain pass
+  decide which passes receive it. Each pass loads its guides from the
+  document (`loadGuides` in `server/src/actions.ts`), so editing the
+  diagram or its JSON in chat — rewriting text, rewiring, deleting,
+  adding a new piece — changes what the robot runs on the next pass.
+  The `*_GUIDE` constants in `actions.ts` are the built-in defaults a
+  never-written piece falls back to; the seed
+  (`server/src/robotMapSeed.ts`, extracted one-to-one from the source)
+  is the reset point. Chat answers about how the robot works light up
+  the pieces they mean (`showMap` / `mapFocus` on `chatReply`).
+- **Voice** — replies synthesized (server-side, `speakReply`) in the app's
+  configured text-to-speech voice; input via browser SpeechRecognition. Voice on by default
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 30 actions
+## Server: the 41 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -115,9 +155,10 @@ Grouped by what they touch. Full request/response schemas:
 | Live loop | `analyzeFrame`, `analyzeSection` |
 | Media analysis | `analyzeMedia` |
 | Authoring | `drawFrame`, `placeOverlay`, `webSearch` |
-| Chat | `chatReply`, `speakReply` |
+| Chat | `chatReply`, `quickReply`, `speakReply` |
+| Wiring map | `getMap`, `seedMap`, `saveMap`, `resetMap` |
 | History | `listHistory`, `deleteHistoryEntry` |
-| Captures | `saveCapture`, `listCaptures`, `deleteCapture` |
+| Captures | `saveCapture`, `saveProofCapture`, `saveLookCapture`, `updateCaptureLabel`, `listCaptures`, `deleteCapture` |
 | Grid interfaces | `saveInterface`, `listInterfaces`, `deleteInterface` |
 | Canvas memory | `getCanvasMemory`, `saveCanvasMemory`, `clearCanvasMemory`, `repairSavedScripts` |
 | Tab strip | `getCanvasTabs`, `saveCanvasTabs` |
@@ -127,9 +168,10 @@ Grouped by what they touch. Full request/response schemas:
 
 Thirteen actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
-`identifyItem`, `webSearch`, `chatReply`, `quickReply`, `reactToNoticed`). Their prompts live in
-`server/src/actions.ts` and carry the agent's charter and instruction sets —
-they port as text; only the *caller* (`ctx.inference.complete`) changes.
+`identifyItem`, `webSearch`, `chatReply`, `quickReply`, `reactToNoticed`). Their instruction
+sets live in the wiring-map document (the ledger, above) with built-in
+defaults in `server/src/actions.ts`; only the *caller*
+(`ctx.inference.complete`) changes between harnesses.
 
 Two request patterns to know:
 
@@ -140,15 +182,19 @@ Two request patterns to know:
 - **Chains** — one request can carry several steps. The first pass completes
   step one and returns the rest in `chainSteps`; the client runs each as its
   own pass. A camera-order pass (turn camera on / flip lens) auto-follows-up
-  with the frame attached. A plan never ends on a setup step.
+  with the frame attached. A plan never ends on a setup step. Autonomous
+  tab chains (above) are the client-side counterpart: a JSON script the
+  agent writes ahead of time, executed by the deterministic foundation
+  across tabs with no pass in between.
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0010` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0011` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
-`canvas_tabs` table; 0010 adds the `wallpaper_state` table).
+`canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
+the `map_doc` table).
 
 | Table | Purpose |
 |---|---|
@@ -159,6 +205,8 @@ dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 | `canvas_creations` | Build log: one row per thing created/changed (newest 30 returned by `getCanvasMemory`; newest 10 ride along in passes) |
 | `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim, `list` (`"windows"` \| `"library"`) |
 | `canvas_tabs` | Tab strip: single row (id=1): `tabs_json` (every open tab — id, name, slots, dock link, library app id), `active_tab_id` |
+| `wallpaper_state` | Customizable wallpapers: intro + blank-canvas specs |
+| `map_doc` | The wiring-map / instruction-ledger document: single row, the JSON the chat-mode diagram edits — instruction texts and wires included |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
 Conversation memory is per-session only, held by the client and sent per
@@ -177,6 +225,14 @@ harness-agnostic:
   trackId}]}` (max 3 targets). The agent activates and aims the tracker
   through this JSON; passes re-bind targets to live tracks.
 - **Avatar machines** — JSON state machines (`start`, `states`, `transitions`).
+- **The instruction ledger** — the wiring-map document itself:
+  `{nodes: [{id, label, kind, detail, text?}], edges: [{from, to, label?}]}`
+  in `map_doc`. Instruction nodes carry their guide text; instruction→pass
+  wires decide delivery. This is the deepest JSON seam: a harness that
+  reads and writes this document rewires the agent itself.
+- **Chain scripts** — the agent's pre-written JSON for an autonomous tab
+  chain (purpose, steps, proof camera, note line, spoken line), executed
+  by the deterministic foundation.
 
 A harness reads and writes these shapes; the app owns the prompts and the
 schemas. See [HARNESS.md](HARNESS.md).
@@ -187,7 +243,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 30 actions at the same paths/shapes,
+  a small HTTP server exposing the same 41 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

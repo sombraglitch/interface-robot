@@ -37,6 +37,41 @@ export interface LibraryAppDef {
   slots: LibrarySlots;
 }
 
+/** One step of a chain script (see ChainScript): which part of
+ *  the foundation does it, and the metadata that step needs.
+ *  The steps the foundation knows how to execute, in order:
+ *  timer/start (seconds), camera/proof (camera: which lens
+ *  snaps the evidence — 'selfie', 'rear', 'current' for
+ *  whichever is live, 'off' for no photo), notes/append (text:
+ *  the exact line to write down), notify/show (text: the line
+ *  spoken when the job lands). */
+export interface ChainStep {
+  app: "timer" | "camera" | "notes" | "notify";
+  op: string;
+  seconds?: number;
+  text?: string;
+  camera?: "selfie" | "rear" | "current" | "off";
+}
+
+/** The JSON controls layer for chains: a predetermined chain
+ *  the agent scripts AHEAD of time — the steps and the metadata
+ *  (the purpose, what to write, the proof photo and which
+ *  camera takes it) written in JSON before anything runs. The
+ *  deterministic foundation then executes exactly what was
+ *  scripted: the chain is the same every time, only the
+ *  metadata changes. The agent directs, the foundation
+ *  delivers. */
+export interface ChainScript {
+  /** Script format version; a script written without one is
+   *  version 1, and normalization stamps it in. */
+  version?: 1;
+  /** What the job is for, in the user's terms ("the eggs",
+   *  "workout set 3") — shown on the timer while it runs and
+   *  carried into the note and the proof's storage label. */
+  purpose?: string;
+  steps: ChainStep[];
+}
+
 /** An action the agent (or the client) hands to a library app's
  *  exec surface. Fields are per-app: the calculator reads
  *  `expression`, notes reads `text`, the timer reads `seconds`,
@@ -48,6 +83,33 @@ export interface LibraryAction {
   text?: string;
   seconds?: number;
   url?: string;
+  /** Autonomous tab chain delegation: when this app's little
+   *  task completes, it minimizes itself and hands its result
+   *  to the named app's tab — nobody carries the message. The
+   *  first chain is timer -> notes: the countdown finishes,
+   *  the Timer tab shrinks into the strip, Notes comes forward
+   *  and writes the result down (chainText, in the user's own
+   *  words, when they gave words to write). */
+  chainTo?: string;
+  chainText?: string;
+  /** The chain script (see ChainScript): the whole predetermined
+   *  chain in JSON, written by the agent before anything runs.
+   *  When present it is the direction the foundation executes —
+   *  purpose, proof camera, the exact note line, the spoken
+   *  done-line. chainTo/chainText remain as the legacy shorthand
+   *  the foundation expands into a default script. */
+  chain?: ChainScript;
+  /** Proof pinning (the chain handoff's evidence step): the
+   *  Notes app's appendProof / updateProof ops carry the proof
+   *  photo taken the moment the chained timer finished —
+   *  proofUrl is the image (a data URL at first, swapped for
+   *  its stored-captures URL once the save lands), proofId
+   *  ties the pin to that save, proofCaption names it
+   *  ("here's the proof — rear camera, 11:58 PM"). */
+  proofUrl?: string;
+  proofId?: string;
+  proofCaption?: string;
+  proofStored?: boolean;
 }
 
 // Shared shell styling every app repeats in its own CSS slot
@@ -188,6 +250,7 @@ show();
 
 const NOTES_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="notes">
 <div class="lib-head"><span class="lib-glyph">📝</span><span class="lib-title">Notes</span><span class="lib-sub">Library</span></div>
+<div id="notes-proof" hidden></div>
 <textarea id="notes-ta" rows="9" placeholder="Type a note — it saves on this phone as you write. Or ask me: “take a note: …”"></textarea>
 <div class="notes-row">
 <button type="button" class="lib-btn" id="notes-new">New note</button>
@@ -203,12 +266,31 @@ const NOTES_CSS =
     "#ov-root #notes-ta{width:100%;box-sizing:border-box;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:15px;line-height:1.5;padding:10px;resize:vertical;min-height:150px}",
     "#ov-root .notes-row{display:flex;gap:8px;margin-top:10px}",
     "#ov-root .notes-row .lib-btn{flex:1}",
+    // The pinned proof: the evidence photo the chain snapped
+    // when the timer finished, pinned above the pad it belongs
+    // to. The header row is the standing "here's the proof"
+    // link — tap it and the photo minimizes into that row
+    // (the photo itself lives in storage); tap again to bring
+    // it back up beside the note.
+    "#ov-root #notes-proof{margin-bottom:10px;border:1px solid rgba(255,176,46,0.55);border-radius:14px;background:rgba(255,176,46,0.07);padding:8px}",
+    "#ov-root .notes-proof-head{display:flex;align-items:center;gap:8px;width:100%;box-sizing:border-box;background:none;border:none;color:#ffb02e;font-size:13px;font-weight:800;text-align:left;cursor:pointer;padding:4px 2px;min-height:36px}",
+    "#ov-root .notes-proof-head .np-chev{margin-left:auto;font-size:15px}",
+    "#ov-root .notes-proof-img{display:block;width:100%;max-height:240px;object-fit:cover;border-radius:10px;margin-top:4px}",
+    "#ov-root .notes-proof-cap{font-size:12px;line-height:1.45;color:#e8f5e9;margin:7px 2px 0}",
+    "#ov-root .notes-proof-note{font-size:12px;line-height:1.45;color:#8fa896;margin:3px 2px 0}",
+    "#ov-root .notes-proof-thumbs{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}",
+    "#ov-root .notes-proof-thumb{width:46px;height:46px;object-fit:cover;border-radius:8px;border:2px solid transparent;cursor:pointer;padding:0;background:none}",
+    "#ov-root .notes-proof-thumb.np-on{border-color:#ffb02e}",
+    "#ov-root .notes-proof-unpin{margin-left:auto;background:none;border:none;color:#8fa896;font-size:12px;font-weight:700;cursor:pointer;min-height:36px;padding:4px 2px}",
   ].join("\n");
 
 const NOTES_JS = `
 var ta = root.querySelector('#notes-ta');
 var status = root.querySelector('#notes-status');
+var proofBox = root.querySelector('#notes-proof');
 var KEY = 'ir-library-notes-v1';
+var PROOF_KEY = 'ir-library-notes-proofs-v1';
+var PROOF_OPEN_KEY = 'ir-library-notes-proof-open-v1';
 try { ta.value = localStorage.getItem(KEY) || ''; } catch (e) {}
 function save() {
   try { localStorage.setItem(KEY, ta.value); status.textContent = 'Saved on this phone'; }
@@ -220,28 +302,188 @@ ta.addEventListener('input', function () {
   if (pending) clearTimeout(pending);
   pending = setTimeout(save, 400);
 });
+// ---- Pinned proof photos ----
+// The chain's evidence step: when the chained timer finishes,
+// the host snaps one camera photo and pins it here, above the
+// pad, beside the note it proves. The pin list persists on the
+// phone (newest first, six kept); the photo itself is saved to
+// storage by the host, and the pin's URL swaps from the instant
+// data URL to the stored copy when that save lands. The header
+// row is the standing "here's the proof" link: tapping it
+// minimizes the photo into the row, tapping again brings it
+// back up. Unpin removes the pin only — the stored photo stays
+// in the Saved captures.
+var proofs = [];
+try {
+  var rawProofs = JSON.parse(localStorage.getItem(PROOF_KEY) || '[]');
+  if (Array.isArray(rawProofs)) {
+    proofs = rawProofs.filter(function (x) { return x && typeof x.url === 'string' && x.url; }).slice(0, 6);
+  }
+} catch (e) { proofs = []; }
+var proofOpen = true;
+try { proofOpen = localStorage.getItem(PROOF_OPEN_KEY) !== '0'; } catch (e) {}
+var selectedProofId = proofs.length ? proofs[0].id : null;
+function saveProofs() {
+  try { localStorage.setItem(PROOF_KEY, JSON.stringify(proofs)); return true; }
+  catch (e) {
+    // A data-URL pin can outgrow the phone's storage before its
+    // stored copy lands: keep the newest pin and retry once.
+    try {
+      proofs = proofs.slice(0, 1);
+      localStorage.setItem(PROOF_KEY, JSON.stringify(proofs));
+      return true;
+    } catch (e2) { return false; }
+  }
+}
+function selectedProof() {
+  for (var i = 0; i < proofs.length; i++) {
+    if (proofs[i].id === selectedProofId) return proofs[i];
+  }
+  return proofs[0] || null;
+}
+function renderProofs() {
+  proofBox.innerHTML = '';
+  if (!proofs.length) { proofBox.hidden = true; return; }
+  proofBox.hidden = false;
+  var sel = selectedProof();
+  if (!sel) { proofBox.hidden = true; return; }
+  selectedProofId = sel.id;
+  var head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'notes-proof-head';
+  head.setAttribute('aria-expanded', proofOpen ? 'true' : 'false');
+  head.setAttribute('aria-label', proofOpen ? 'Minimize the pinned proof photo' : 'Show the pinned proof photo');
+  var headText = document.createElement('span');
+  headText.textContent = '📸 Here\\'s the proof — pinned to your note';
+  var chev = document.createElement('span');
+  chev.className = 'np-chev';
+  chev.textContent = proofOpen ? '▾' : '▸';
+  head.appendChild(headText);
+  head.appendChild(chev);
+  head.addEventListener('click', function () {
+    proofOpen = !proofOpen;
+    try { localStorage.setItem(PROOF_OPEN_KEY, proofOpen ? '1' : '0'); } catch (e) {}
+    renderProofs();
+  });
+  proofBox.appendChild(head);
+  if (proofOpen) {
+    var img = document.createElement('img');
+    img.className = 'notes-proof-img';
+    img.src = sel.url;
+    img.alt = sel.caption || 'Proof photo pinned to this note';
+    proofBox.appendChild(img);
+    if (sel.caption) {
+      var cap = document.createElement('p');
+      cap.className = 'notes-proof-cap';
+      cap.textContent = sel.caption + (sel.stored ? ' · saved in storage' : '');
+      proofBox.appendChild(cap);
+    }
+    if (sel.note) {
+      var noteEl = document.createElement('p');
+      noteEl.className = 'notes-proof-note';
+      noteEl.textContent = sel.note;
+      proofBox.appendChild(noteEl);
+    }
+  }
+  var row = document.createElement('div');
+  row.className = 'notes-proof-thumbs';
+  proofs.forEach(function (pr) {
+    var th = document.createElement('img');
+    th.className = 'notes-proof-thumb' + (pr.id === sel.id ? ' np-on' : '');
+    th.src = pr.url;
+    th.alt = pr.caption || 'Pinned proof photo';
+    th.title = pr.caption || 'Pinned proof photo';
+    th.addEventListener('click', function () {
+      selectedProofId = pr.id;
+      proofOpen = true;
+      try { localStorage.setItem(PROOF_OPEN_KEY, '1'); } catch (e) {}
+      renderProofs();
+    });
+    row.appendChild(th);
+  });
+  var unpin = document.createElement('button');
+  unpin.type = 'button';
+  unpin.className = 'notes-proof-unpin';
+  unpin.textContent = 'Unpin';
+  unpin.setAttribute('aria-label', 'Unpin this proof photo from Notes');
+  unpin.addEventListener('click', function () {
+    proofs = proofs.filter(function (pr) { return pr.id !== sel.id; });
+    selectedProofId = proofs.length ? proofs[0].id : null;
+    saveProofs();
+    renderProofs();
+    status.textContent = 'Proof unpinned — the photo stays in Saved captures';
+  });
+  row.appendChild(unpin);
+  proofBox.appendChild(row);
+}
+function appendText(text) {
+  ta.value = (ta.value ? ta.value.replace(/\\s+$/, '') + '\\n' : '') + text + '\\n';
+  save();
+}
 root.querySelector('#notes-new').addEventListener('click', function () {
   var stamp = new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   ta.value = (ta.value ? ta.value.replace(/\\s+$/, '') + '\\n\\n' : '') + '— ' + stamp + ' —\\n';
   save(); ta.focus();
 });
 root.querySelector('#notes-clear').addEventListener('click', function () {
-  ta.value = ''; save(); status.textContent = 'Cleared — saved on this phone';
+  ta.value = ''; proofs = []; selectedProofId = null;
+  save(); saveProofs(); renderProofs();
+  status.textContent = 'Cleared — saved on this phone';
 });
 root.__lib = {
   id: 'notes',
+  v: 3,
   exec: function (a) {
+    if (a.op === 'appendProof' && a.text) {
+      appendText(a.text);
+      if (a.proofUrl) {
+        var pin = {
+          id: a.proofId || ('proof-' + Date.now()),
+          url: a.proofUrl,
+          caption: a.proofCaption || 'Proof photo',
+          note: a.text,
+          at: Date.now(),
+          stored: !!a.proofStored
+        };
+        proofs = [pin].concat(proofs.filter(function (pr) { return pr.id !== pin.id; })).slice(0, 6);
+        selectedProofId = pin.id;
+        proofOpen = true;
+        try { localStorage.setItem(PROOF_OPEN_KEY, '1'); } catch (e) {}
+        saveProofs();
+        renderProofs();
+        status.textContent = 'Note written — proof photo pinned above it';
+        return 'Added to your notes with the proof photo pinned: ' + a.text;
+      }
+      return 'Added to your notes: ' + a.text;
+    }
+    if (a.op === 'updateProof' && a.proofId && a.proofUrl) {
+      var hit = false;
+      proofs = proofs.map(function (pr) {
+        if (pr.id !== a.proofId) return pr;
+        hit = true;
+        return { id: pr.id, url: a.proofUrl, caption: pr.caption, note: pr.note, at: pr.at, stored: true };
+      });
+      if (hit) { saveProofs(); renderProofs(); }
+      return hit ? 'Proof photo saved in storage and pinned to your note.' : 'Notes is open.';
+    }
     if ((a.op === 'append' || a.op === 'note') && a.text) {
-      ta.value = (ta.value ? ta.value.replace(/\\s+$/, '') + '\\n' : '') + a.text + '\\n';
-      save();
+      appendText(a.text);
       return 'Added to your notes: ' + a.text;
     }
     if (a.op === 'replace' && a.text != null) { ta.value = a.text; save(); return 'Your notes now say: ' + a.text; }
-    if (a.op === 'clear') { ta.value = ''; save(); return 'Notes cleared.'; }
-    if (a.op === 'read') { return ta.value.trim() ? 'Your notes say: ' + ta.value.trim().slice(0, 300) : 'Your notes are empty.'; }
+    if (a.op === 'clear') {
+      ta.value = ''; proofs = []; selectedProofId = null;
+      save(); saveProofs(); renderProofs();
+      return 'Notes cleared.';
+    }
+    if (a.op === 'read') {
+      var pinLine = proofs.length ? ' 📸 ' + proofs.length + ' proof photo' + (proofs.length === 1 ? '' : 's') + ' pinned above the pad.' : '';
+      return ta.value.trim() ? 'Your notes say: ' + ta.value.trim().slice(0, 300) + pinLine : 'Your notes are empty.' + pinLine;
+    }
     return 'Notes is open.';
   }
 };
+renderProofs();
 `.trim();
 
 const TIMER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="timer">
@@ -253,6 +495,7 @@ const TIMER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="ti
 <div id="tm-disp">05:00</div>
 <div class="tm-barwrap"><div id="tm-bar"></div></div>
 <div class="tm-chips" id="tm-chips">
+<button type="button" class="lib-btn tm-chip" data-sec="10">10s</button>
 <button type="button" class="lib-btn tm-chip" data-min="1">1m</button>
 <button type="button" class="lib-btn tm-chip" data-min="5">5m</button>
 <button type="button" class="lib-btn tm-chip" data-min="10">10m</button>
@@ -260,16 +503,23 @@ const TIMER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="ti
 <button type="button" class="lib-btn tm-chip" data-min="20">20m</button>
 <button type="button" class="lib-btn tm-chip" data-min="30">30m</button>
 </div>
-<div class="tm-row">
+<div class="tm-row tm-custom">
 <input id="tm-min" type="number" min="1" max="999" placeholder="Minutes" aria-label="Custom minutes" />
 <button type="button" class="lib-btn" id="tm-set">Set</button>
 </div>
-<div class="tm-row">
+<div class="tm-row tm-controls">
 <button type="button" class="lib-btn lib-btn-acc" id="tm-start">Start</button>
 <button type="button" class="lib-btn" id="tm-pause">Pause</button>
 <button type="button" class="lib-btn" id="tm-reset">Reset</button>
 </div>
-<p class="lib-status" id="tm-state">Ready — or ask me: “set a timer for 5 minutes”.</p>
+<div class="tm-row tm-chain-row">
+<button type="button" class="lib-btn tm-chain" id="tm-chain" aria-pressed="false">📝📸 When done → Notes + proof</button>
+</div>
+<div class="tm-row tm-widget-row">
+<button type="button" class="lib-btn" id="tm-wpause">Pause</button>
+<button type="button" class="lib-btn" id="tm-expand" aria-label="Expand the timer">⤢</button>
+</div>
+<p class="lib-status" id="tm-state">Ready — or ask me: “set a timer for 5 minutes”. Arm “When done → Notes + proof” and this tab hands its result to Notes by itself when the countdown finishes — with one camera photo snapped at that moment and pinned to the note as proof.</p>
 </div></div>`;
 
 const TIMER_CSS =
@@ -288,6 +538,26 @@ const TIMER_CSS =
     "#ov-root .tm-row{display:flex;gap:8px;margin-top:8px}",
     "#ov-root .tm-row .lib-btn{flex:1}",
     "#ov-root #tm-min{flex:1;min-width:0;background:#060a07;border:1px solid #1e2b20;border-radius:12px;color:#e8f5e9;font-size:15px;padding:10px}",
+    "#ov-root .tm-chain{font-size:13px;min-height:40px;color:#8fa896}",
+    "#ov-root .tm-chain.tm-armed{border-color:#ffb02e;color:#ffb02e;background:rgba(255,176,46,0.08)}",
+    // Widget mode: while it runs, the timer is a small
+    // overlay in the corner, not a full-screen card — counting
+    // down does not need the whole screen. The full card is
+    // for setting it up; Start shrinks it, finishing (or the
+    // expand button) brings the card back.
+    "#ov-root .lib-wrap.tm-widget-wrap{align-items:flex-start;justify-content:flex-end;padding:12px}",
+    "#ov-root .lib-card.tm-widget{width:198px;padding:10px 12px;border-radius:16px}",
+    "#ov-root .tm-widget .lib-head{margin-bottom:2px}",
+    "#ov-root .tm-widget .lib-glyph{font-size:18px}",
+    "#ov-root .tm-widget .lib-title{font-size:13px}",
+    "#ov-root .tm-widget .lib-sub{display:none}",
+    "#ov-root .tm-widget #tm-disp{font-size:36px;padding:2px 0 0}",
+    "#ov-root .tm-widget .tm-tabs,#ov-root .tm-widget .tm-chips,#ov-root .tm-widget .tm-custom,#ov-root .tm-widget .tm-controls,#ov-root .tm-widget .tm-chain-row{display:none}",
+    "#ov-root .tm-widget-row{display:none}",
+    "#ov-root .tm-widget .tm-widget-row{display:flex}",
+    "#ov-root .tm-widget-row .lib-btn{min-height:36px;font-size:13px;padding:6px 8px}",
+    "#ov-root #tm-expand{flex:0 0 44px}",
+    "#ov-root .tm-widget .lib-status{font-size:11px;margin-top:6px;min-height:0}",
   ].join("\n");
 
 const TIMER_JS = `
@@ -301,6 +571,51 @@ var elapsed = 0;
 var running = false;
 var endAt = 0;
 var startStamp = 0;
+// The autonomous-chain arm: while on, finishing hands the
+// result to Notes (the host registered the delegation; this
+// flag is the card's own showing of it). The host arms it
+// through exec when the agent delegates; the toggle below
+// arms it by hand. Either way the finish reports through
+// api.taskDone and the host runs the minimize + handoff.
+var chainArmed = false;
+// The chain script's metadata, as the card shows it while the
+// job runs: the purpose the agent scripted ahead of time, and
+// whether the script calls for a proof photo. The host holds
+// the script itself and executes it; this is only its showing.
+var chainPurpose = '';
+var chainProof = true;
+var chainBtn = root.querySelector('#tm-chain');
+function renderChain() {
+  chainBtn.classList.toggle('tm-armed', chainArmed);
+  chainBtn.setAttribute('aria-pressed', chainArmed ? 'true' : 'false');
+  chainBtn.textContent = chainArmed
+    ? (chainProof ? '📝📸 → Notes + proof when done · armed' : '📝 → Notes when done · armed')
+    : '📝📸 When done → Notes + proof';
+}
+var wrapEl = root.querySelector('.lib-wrap');
+var cardEl = root.querySelector('.lib-card');
+var wpauseBtn = root.querySelector('#tm-wpause');
+var widgetManualOff = false;
+function setWidget(on) {
+  wrapEl.classList.toggle('tm-widget-wrap', !!on);
+  cardEl.classList.toggle('tm-widget', !!on);
+}
+function renderWidgetBtn() {
+  wpauseBtn.textContent = running ? 'Pause' : (mode === 'down' && remain < total && remain > 0 ? 'Resume' : 'Start');
+}
+function armChain(on, quiet) {
+  chainArmed = !!on;
+  if (!chainArmed) { chainPurpose = ''; chainProof = true; }
+  renderChain();
+  // An armed chain is a delegated task: the tab gets out of
+  // the way into its widget form while it works.
+  if (chainArmed && !widgetManualOff) setWidget(true);
+  if (!quiet) {
+    stateEl.textContent = chainArmed
+      ? 'Chain armed — when the countdown finishes, this tab minimizes itself, one camera photo is snapped as proof, and Notes writes it down with the photo pinned to the note.'
+      : 'Chain off — the timer will just finish here.';
+  }
+}
 function fmt(s) {
   s = Math.max(0, Math.ceil(s));
   var m = Math.floor(s / 60);
@@ -326,20 +641,46 @@ function beep() {
 function finish() {
   running = false;
   disp.classList.add('lib-done');
-  stateEl.textContent = 'TIME! Tap Reset to go again.';
   beep();
+  // Report the completed little task to the host, armed or
+  // not: the host holds the delegation registry and runs the
+  // chain (minimize this tab, hand the result to Notes) only
+  // when a chain was actually delegated to this tab.
+  var wasArmed = chainArmed;
+  var hadProof = chainProof;
+  if (wasArmed) { chainArmed = false; chainPurpose = ''; chainProof = true; renderChain(); }
+  // No chain: finishing brings the full card back so TIME!
+  // gets its moment. With a chain, the tab stays small — the
+  // host is about to minimize it into the strip anyway.
+  if (!wasArmed) { widgetManualOff = false; setWidget(false); }
+  renderWidgetBtn();
+  stateEl.textContent = wasArmed
+    ? (hadProof ? 'TIME! Snapping the proof photo and handing off to Notes…' : 'TIME! Handing off to Notes…')
+    : 'TIME! Tap Reset to go again.';
+  if (api && api.taskDone) {
+    api.taskDone({ appId: 'timer', kind: 'countdown', seconds: total });
+  }
 }
+var tickRemain = 300;
+var tickElapsed = 0;
 function start() {
   disp.classList.remove('lib-done');
-  if (mode === 'down') { if (remain <= 0) remain = total; endAt = Date.now() + remain * 1000; }
-  else { startStamp = Date.now() - elapsed * 1000; }
+  if (mode === 'down') { if (remain <= 0) remain = total; endAt = Date.now() + remain * 1000; tickRemain = remain; }
+  else { startStamp = Date.now() - elapsed * 1000; tickElapsed = elapsed; }
   running = true;
   stateEl.textContent = mode === 'down' ? 'Counting down…' : 'Stopwatch running…';
+  // Running = widget: shrink into the corner and let the
+  // canvas (or the next tab) have the screen.
+  if (!widgetManualOff) setWidget(true);
+  renderWidgetBtn();
   render();
 }
-function pause() { running = false; stateEl.textContent = 'Paused.'; render(); }
+function pause() { running = false; stateEl.textContent = 'Paused.'; renderWidgetBtn(); render(); }
 function reset() {
   running = false;
+  widgetManualOff = false;
+  setWidget(false);
+  renderWidgetBtn();
   disp.classList.remove('lib-done');
   if (mode === 'down') remain = total; else elapsed = 0;
   stateEl.textContent = 'Ready.';
@@ -358,8 +699,18 @@ function setSeconds(s) {
 api.every(200, function () {
   if (!running) return;
   var now = Date.now();
-  if (mode === 'down') { remain = (endAt - now) / 1000; if (remain <= 0) { remain = 0; render(); finish(); return; } }
-  else { elapsed = (now - startStamp) / 1000; }
+  // Wall clock first (a throttled background interval still
+  // finishes on time), with the tick count as a backup clock:
+  // whichever says less time remains wins, so a frozen or
+  // jumped clock can never strand the countdown.
+  if (mode === 'down') {
+    tickRemain -= 0.2;
+    remain = Math.min((endAt - now) / 1000, tickRemain);
+    if (remain <= 0) { remain = 0; render(); finish(); return; }
+  } else {
+    tickElapsed += 0.2;
+    elapsed = Math.max((now - startStamp) / 1000, tickElapsed);
+  }
   render();
 });
 root.querySelectorAll('.tm-tab').forEach(function (t) {
@@ -374,7 +725,22 @@ root.querySelectorAll('.tm-tab').forEach(function (t) {
   });
 });
 root.querySelectorAll('.tm-chip').forEach(function (c) {
-  c.addEventListener('click', function () { setSeconds(parseInt(c.getAttribute('data-min'), 10) * 60); stateEl.textContent = 'Set for ' + c.getAttribute('data-min') + ' minutes.'; });
+  c.addEventListener('click', function () {
+    if (c.getAttribute('data-sec')) { setSeconds(parseInt(c.getAttribute('data-sec'), 10)); stateEl.textContent = 'Set for ' + c.getAttribute('data-sec') + ' seconds.'; }
+    else { setSeconds(parseInt(c.getAttribute('data-min'), 10) * 60); stateEl.textContent = 'Set for ' + c.getAttribute('data-min') + ' minutes.'; }
+  });
+});
+wpauseBtn.addEventListener('click', function () { if (running) pause(); else start(); });
+root.querySelector('#tm-expand').addEventListener('click', function () {
+  widgetManualOff = true;
+  setWidget(false);
+});
+chainBtn.addEventListener('click', function () {
+  armChain(!chainArmed);
+  // Register (or withdraw) the delegation with the host: the
+  // host owns the chain registry, the minimize, and Notes.
+  if (chainArmed && api && api.armChain) api.armChain({ sourceAppId: 'timer', targetAppId: 'notes' });
+  if (!chainArmed && api && api.disarmChain) api.disarmChain({ sourceAppId: 'timer' });
 });
 root.querySelector('#tm-set').addEventListener('click', function () {
   var v = parseFloat(root.querySelector('#tm-min').value);
@@ -385,15 +751,44 @@ root.querySelector('#tm-pause').addEventListener('click', pause);
 root.querySelector('#tm-reset').addEventListener('click', reset);
 root.__lib = {
   id: 'timer',
+  v: 4,
   exec: function (a) {
+    if (a.op === 'armChain') { widgetManualOff = false; armChain(true); return 'Chain armed — Notes writes it down with a proof photo pinned when the timer finishes.'; }
+    if (a.op === 'disarmChain') { armChain(false); return 'Chain off.'; }
     if ((a.op === 'start' || a.op === 'set') && a.seconds && a.seconds > 0) {
+      // A start the agent delegated always runs as the widget,
+      // even if the card was expanded by hand earlier — the
+      // manual-expand override is for that one look, not a
+      // standing preference against the widget.
+      if (a.op === 'start') widgetManualOff = false;
       setSeconds(a.seconds);
-      if (a.op === 'start') { start(); return 'Timer set for ' + fmt(total) + ' and running.'; }
+      // A delegated chain rides the start: the card shows the
+      // arm the host registered, so the handoff is visible
+      // before it happens, not a surprise after. When the start
+      // carries the agent's chain script, the card also shows
+      // what was scripted — the purpose, and whether a proof
+      // photo is part of the job.
+      if (a.chainTo === 'notes' || a.chain) {
+        chainPurpose = (a.chain && a.chain.purpose) || '';
+        var proofStep = a.chain && a.chain.steps
+          ? a.chain.steps.filter(function (s) { return s.app === 'camera'; })[0]
+          : null;
+        chainProof = !a.chain || (!!proofStep && proofStep.camera !== 'off');
+        armChain(true, true);
+      }
+      if (a.op === 'start') {
+        start();
+        if (chainArmed) {
+          stateEl.textContent = 'Counting down' + (chainPurpose ? ' — ' + chainPurpose : '') + '… → Notes' + (chainProof ? ' + proof photo' : '') + ' when done.';
+        }
+        return 'Timer set for ' + fmt(total) + ' and running.' + (chainArmed ? ' When it finishes, this tab minimizes itself' + (chainProof ? ', a camera photo is snapped as proof, and Notes writes it down with the photo pinned.' : ' and Notes writes it down.') : '');
+      }
       stateEl.textContent = 'Set for ' + fmt(total) + '.';
       return 'Timer set for ' + fmt(total) + '.';
     }
     if (a.op === 'start') { start(); return 'Timer started.'; }
     if (a.op === 'stopwatch') {
+      widgetManualOff = false;
       mode = 'up'; elapsed = 0;
       root.querySelectorAll('.tm-tab').forEach(function (t) { t.classList.toggle('tm-on', t.getAttribute('data-mode') === 'up'); });
       root.querySelector('#tm-chips').style.display = 'none';
@@ -406,6 +801,8 @@ root.__lib = {
     return 'The timer is open.';
   }
 };
+renderChain();
+renderWidgetBtn();
 render();
 `.trim();
 
@@ -456,7 +853,7 @@ var CODES = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤️'], 2: ['Partl
 function codeInfo(c) { return CODES[c] || ['—', '🌡️']; }
 function load() {
   condEl.textContent = 'Loading the live weather…';
-  fetch('https://api.open-meteo.com/v1/forecast?latitude=36.1867&longitude=-94.1288&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FChicago&forecast_days=4')
+  fetch('https://api.open-meteo.com/v1/forecast?latitude=36.19&longitude=-94.13&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FChicago&forecast_days=4')
     .then(function (r) { if (!r.ok) throw new Error('bad response'); return r.json(); })
     .then(function (d) {
       var c = d.current;
@@ -900,7 +1297,7 @@ export const LIBRARY_APPS: LibraryAppDef[] = [
     name: "Notes",
     blurb: "Built in · tap to open",
     agentOps:
-      "append / note (text: the note to add — it lands in the user's notes, which persist on the phone), replace (text: the notes' whole new content), read (hear what the notes currently say), clear",
+      "append / note (text: the note to add — it lands in the user's notes, which persist on the phone), replace (text: the notes' whole new content), read (hear what the notes currently say, proof pins included), clear. A proof photo pinned by the timer chain shows above the pad under a “here's the proof” link — the user can minimize it into that row or unpin it; you never pin or unpin by hand",
     slots: { html: NOTES_HTML, css: NOTES_CSS, js: NOTES_JS },
   },
   {
@@ -911,7 +1308,7 @@ export const LIBRARY_APPS: LibraryAppDef[] = [
     name: "Timer",
     blurb: "Built in · tap to open",
     agentOps:
-      "start (seconds: countdown length — sets it and starts it running), set (seconds: set without starting), stopwatch (start a count-up stopwatch), pause, reset, read (hear the time showing)",
+      "start (seconds: countdown length — sets it and starts it running; add a chain script to delegate the autonomous chain — you script the predetermined chain in JSON ahead of time: { version: 1, purpose, steps: [timer/start, camera/proof (camera: 'selfie' | 'rear' | 'current' | 'off'), notes/append (text: the exact line to write), notify/show (text: the spoken done-line)] } — and the foundation executes exactly that when the countdown finishes: the Timer tab minimizes itself, the scripted camera snaps the proof photo, Notes writes the scripted line with the photo pinned, note + photo delivered together like a notification), set (seconds: set without starting), stopwatch (start a count-up stopwatch), pause, reset, read (hear the time showing), armChain / disarmChain (arm or withdraw the Notes + proof handoff on the showing timer)",
     slots: { html: TIMER_HTML, css: TIMER_CSS, js: TIMER_JS },
   },
   {

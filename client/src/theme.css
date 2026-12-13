@@ -37,6 +37,18 @@
   --pin: #ffb02e;
   --danger: #ff6b5e;
   --radius: 12px;
+  /* Wiring map (in chat mode): the diagram's stage, wires, and
+     one neon per piece kind — the palette it wore as its own
+     Space, tuned to this app's night canvas. */
+  --panel: #0a111d;
+  --stage: #060a12;
+  --wire: #2a4258;
+  --kind-instruction: #ff4fd8;
+  --kind-pass: #2bff88;
+  --kind-tool: #ffb02e;
+  --kind-sense: #38d6ff;
+  --kind-foundation: #a78bfa;
+  --kind-storage: #94a8b5;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-raised);
   --space-muted: var(--dim);
@@ -338,10 +350,83 @@
   transform-style: preserve-3d;
 }
 
+/* Autonomous tab chain: the worker tab minimizing itself —
+   its card shrinks down toward the tab strip and fades as it
+   lands in its tab; then the handoff packet pops in low over
+   the stage, naming where the result went. */
+@keyframes chain-minimize {
+  0% { opacity: 0; transform: translateY(-18px) scale(1.06); }
+  18% { opacity: 1; transform: translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateY(42vh) scale(0.16); }
+}
+/* The note-and-proof notification: drops in from the top of
+   the stage like a phone notification when a chained timer's
+   handoff lands — note and proof photo together. */
+@keyframes proof-notify-in {
+  0% { opacity: 0; transform: translateY(-18px) scale(0.97); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.proof-notify { animation: proof-notify-in 380ms cubic-bezier(0.22, 1.2, 0.36, 1) both; }
+
+@keyframes chain-handoff {
+  0% { opacity: 0; transform: translateY(14px) scale(0.85); }
+  55% { opacity: 1; transform: translateY(0) scale(1.05); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.chain-minimize { animation: chain-minimize 760ms cubic-bezier(0.5, 0, 0.8, 0.4) both; }
+.chain-handoff { animation: chain-handoff 420ms cubic-bezier(0.22, 1.2, 0.36, 1) both; }
+
+/* The look action's scan sweep: while the robot looks — feed
+   hidden, one still being taken and read — a soft green scan
+   line crosses the blank stage between scanner corner
+   brackets. The visible sign of seeing, in place of the raw
+   picture. */
+@keyframes look-scan {
+  0% { top: -12%; opacity: 0; }
+  12% { opacity: 1; }
+  50% { top: 46%; }
+  88% { opacity: 1; }
+  100% { top: 104%; opacity: 0; }
+}
+.look-scan-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 72px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(61, 255, 115, 0.10) 55%,
+    rgba(61, 255, 115, 0.55) 92%,
+    rgba(61, 255, 115, 0.9)
+  );
+  animation: look-scan 2.6s ease-in-out infinite;
+}
+.look-corner {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-color: rgba(61, 255, 115, 0.75);
+  border-radius: 4px;
+}
+
+/* Wiring map focus: pieces the chat answer is talking about
+   breathe with a soft halo while they are lit, so the eye lands
+   on them as the reply lands. The halo color rides --map-glow,
+   set per piece from its kind color. */
+@keyframes map-focus-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px var(--bg), 0 0 14px var(--map-glow, var(--accent)); }
+  50% { box-shadow: 0 0 0 2px var(--bg), 0 0 30px var(--map-glow, var(--accent)); }
+}
+.map-focus-lit { animation: map-focus-pulse 1.6s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .pin-card { animation: none; }
   .ov-bob, .ov-spin, .ov-pulse, .ov-sway, .ov-blink, .ov-pop, .ov-drift, .ov-bounce, .ov-dance, .ov-wave, .ov-wobble, .ov-tremble, .ov-look { animation: none; }
   .ov-hover, .ov-hover-floaty, .ov-hover-bouncy, .ov-particle, .ov-hover-ring, .ov-hover-shadow, .ov-cone-ring { animation: none; }
   .intro-bot, .intro-piece, .intro-frame, .intro-boot-dot, .intro-eyes, .intro-dance { animation: none; }
   .avatar-in { animation: none; }
+  .chain-minimize, .chain-handoff, .proof-notify { animation: none; }
+  .map-focus-lit { animation: none; }
+  .look-scan-line { animation: none; opacity: 0.35; top: 46%; }
 }

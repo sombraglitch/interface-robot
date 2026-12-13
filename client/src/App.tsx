@@ -14,8 +14,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toCanvas as domToCanvas } from "html-to-image";
 import { FIELDS } from "./generated-field-props";
 import { api, type ApiResponse } from "./api";
+import { RobotMap } from "./robotmap";
 import {
   LIBRARY_APPS,
+  type ChainScript,
   type LibraryAction,
   type LibraryAppDef,
 } from "./library";
@@ -368,6 +370,81 @@ interface SlotEdit {
 
 const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 
+// ---- The look action: see without showing ----
+// The first step of the scanning concept (the owner, 2026-12-12):
+// the robot takes a picture on request, or analyzes its
+// surroundings when it is curious, and handles the image like
+// overlay HTML — it can live in a window and be saved into the
+// dock. The feed itself is never displayed for a look: raw
+// video decreases the magic, so the robot recreates what it saw
+// and reacts on its own, however it decides, with the tools it
+// already has. The deterministic foundation (performLook in
+// App): hide the feed — waking the camera hidden first when it
+// was off — snap one still, save it to captures storage, and
+// run the placement pass over that still with the look context
+// attached; the agent's whole toolbox is the reaction. The
+// still rides inside a window BY REFERENCE: the agent writes
+// <img data-look-photo> (no src, no id), the app stamps the
+// saved still's captures id into the piece as the build lands,
+// and TabOverlay hydrates the picture from captures storage
+// every time the window mounts — so the window, photograph and
+// all, docks, restores, and survives reopening exactly like any
+// other window, without a multi-hundred-KB data URL ever
+// entering the slots (or the agent's prompts).
+type LookReason = "asked" | "curious" | "agent";
+
+interface LookRequest {
+  reason: LookReason;
+  /** The words the look pass works from: the user's own ask, or
+   *  the app's record of the curiosity / the agent's order. */
+  instruction: string;
+  /** Lens to look through; omitted = whichever lens stands. */
+  facing?: "user" | "environment";
+  /** What stirred a curious look (the watcher's label / how). */
+  triggerLabel?: string | null;
+  triggerReason?: "entered" | "held-up" | null;
+  /** Transcript entry to settle with the reaction, when the ask
+   *  landed in the transcript (camera off / agent-ordered). */
+  entryId?: number;
+  /** Speak the reaction when it lands. */
+  wantSpeak?: boolean;
+  /** The look continues an ask already holding the busy flag
+   *  (the agent ordered it mid-ask): don't refuse it as a
+   *  second ask, and don't re-arm speech/entry — they ride in
+   *  the fields above. */
+  continuation?: boolean;
+  /** Chain-step context when the look completes a chain step. */
+  chainStep?: {
+    chainId: number;
+    index: number;
+    total: number;
+    original: string;
+    introOpened?: boolean;
+  };
+}
+
+/** Stamp a look still's captures id into the photo pieces the
+ *  agent wrote for it (<img data-look-photo> with no value), so
+ *  the slots carry the reference and the picture hydrates from
+ *  storage wherever the window goes. Pieces already stamped
+ *  with an id (earlier looks) are left exactly as they stand.
+ *  With no saved still (the save failed), the unstamped pieces
+ *  come out — a photo piece with nothing to show is not left
+ *  standing as a broken image. */
+function stampLookPhoto(html: string, captureId: number | null): string {
+  if (!html.includes("data-look-photo")) return html;
+  if (captureId == null) {
+    return html.replace(
+      /<img\b[^>]*\bdata-look-photo(?:\s*=\s*(?:""|'')|\s*(?=[\s/>]))[^>]*>/gi,
+      "",
+    );
+  }
+  return html.replace(
+    /(\bdata-look-photo)(?:\s*=\s*(?:""|'')|(?=[\s/>]))/gi,
+    `$1="${captureId}"`,
+  );
+}
+
 // ---- The tab strip: open windows as tabs ----
 // The canvas used to hold ONE window: opening another (a saved
 // window from the dock, an app from the library) replaced it,
@@ -388,8 +465,10 @@ const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 // a switch, so a countdown started in one tab keeps counting
 // while the user works in another — and beeps on time even
 // from the background. A tab's code stops only when the tab
-// closes. Shrunk overlay tabs are a later layer on top of
-// this strip.
+// closes. On top of this strip sits the autonomous chain
+// layer (see TabChain below): a tab that finishes a delegated
+// task minimizes itself into this strip and hands its result
+// to the next tab.
 interface CanvasTab {
   id: string;
   name: string;
@@ -401,6 +480,218 @@ interface CanvasTab {
   /** The library app this tab is, when it was opened from the
    *  general-purpose library. */
   libraryId: string | null;
+}
+
+// ---- Autonomous tab chains: delegated little tasks ----
+// The agent (or the user, by hand) delegates a little task to
+// a tab and names where the result goes next. The tab does
+// its task on its own — background tabs keep running — and
+// when it completes, it reports through api.taskDone, the
+// host MINIMIZES it (the window shrinks down into its tab in
+// the strip) and hands the result to the next tab, which
+// comes forward and does its part. Nobody carries the message
+// in between: that handoff is the whole mechanism, and every
+// later chain is this same move with different tabs.
+//
+// THE JSON CONTROLS LAYER: a chain is a predetermined job the
+// agent scripts AHEAD of time — the steps and the metadata
+// (the purpose, what to write, the proof photo and which
+// camera takes it) in JSON (ChainScript, library.ts), written
+// before anything runs. This host is the deterministic
+// foundation: it executes exactly what was scripted. The user
+// just tells the agent "set a timer, I'm about to do this or
+// that" and the note and the image happen automatically — the
+// chain stays the same every time, only the metadata changes.
+// The agent directs, the foundation delivers.
+//
+// The first chain, the baseline: Timer -> proof -> Notes ->
+// notify. The agent delegates with a libraryAction
+// { appId: 'timer', op: 'start', seconds, chain: <script> };
+// the server validates the script before it reaches here, and
+// normalizeChainScript below checks it again before it is
+// registered — a script the foundation cannot execute is
+// never a promise. The user can arm the same chain by hand
+// (the Timer card's "When done → Notes + proof" toggle, or by
+// voice: "set a timer for 10 seconds and write it in notes
+// when it finishes") — those paths write the DEFAULT script
+// (current camera, no purpose) and run through the identical
+// execution. Scripting a proof lens directs it ahead of time:
+// a live camera on the other lens flips as the timer starts,
+// a camera that is off wakes on the scripted lens for the
+// snap. The countdown finishes and, in the same moment, ONE
+// photo is snapped as evidence (a picked photo/video feed is
+// never hijacked for it; if no photo can be taken the note
+// says so honestly). The Timer tab minimizes itself, Notes
+// comes forward and writes the scripted line down with the
+// proof photo pinned above the pad, and note + image are
+// delivered together like a notification — "here's the
+// proof" — while the photo saves into captures storage
+// behind the pin. (Both cameras, and picking the shot that
+// matches the request, are the later step this sets up.)
+// One chain per source app (re-delegating replaces it);
+// closing the source tab or saying "cancel the chain"
+// withdraws it. Chains live in memory only — a countdown
+// itself does not survive the app closing, so neither does
+// its delegation.
+interface TabChain {
+  id: string;
+  sourceAppId: string;
+  targetAppId: string;
+  /** The script this chain executes, exactly as written
+   *  before anything ran. */
+  script: ChainScript;
+}
+
+/** The default script: what the foundation runs when nobody
+ *  wrote metadata — the manual toggle, the local voice
+ *  command, the legacy chainTo shorthand. Same steps every
+ *  time; the metadata is what a script adds. */
+function defaultChainScript(opts: {
+  /** Omitted when arming by hand: the length is whatever the
+   *  Timer card is showing, and the finish report carries it. */
+  seconds?: number;
+  purpose?: string | null;
+  noteText?: string | null;
+}): ChainScript {
+  return {
+    version: 1,
+    ...(opts.purpose ? { purpose: opts.purpose } : {}),
+    steps: [
+      {
+        app: "timer",
+        op: "start",
+        ...(opts.seconds ? { seconds: opts.seconds } : {}),
+      },
+      { app: "camera", op: "proof", camera: "current" },
+      {
+        app: "notes",
+        op: "append",
+        ...(opts.noteText ? { text: opts.noteText } : {}),
+      },
+      { app: "notify", op: "show" },
+    ],
+  };
+}
+
+/** Check a script against the steps the foundation knows and
+ *  rebuild it in canonical order — the client-side twin of the
+ *  server's cleanChainScript, so a script is verified at
+ *  registration no matter which path carried it in. Null when
+ *  the foundation cannot execute it as written. */
+function normalizeChainScript(
+  raw: ChainScript | undefined,
+  fallbackSeconds: number | undefined,
+): ChainScript | null {
+  if (!raw || !Array.isArray(raw.steps)) return null;
+  const timer = raw.steps.find((s) => s.app === "timer");
+  const notes = raw.steps.find((s) => s.app === "notes");
+  const proof = raw.steps.find((s) => s.app === "camera");
+  const notify = raw.steps.find((s) => s.app === "notify");
+  const known = raw.steps.every(
+    (s) =>
+      (s.app === "timer" && s.op === "start") ||
+      (s.app === "camera" && s.op === "proof") ||
+      (s.app === "notes" && s.op === "append") ||
+      (s.app === "notify" && s.op === "show"),
+  );
+  const secondsRaw = timer?.seconds ?? fallbackSeconds;
+  const seconds =
+    typeof secondsRaw === "number" && isFinite(secondsRaw) && secondsRaw > 0
+      ? Math.min(Math.round(secondsRaw), 359_999)
+      : null;
+  if (!known || !timer || !notes || seconds == null) return null;
+  const purpose = raw.purpose?.trim().slice(0, 200);
+  const noteText = notes.text?.trim().slice(0, 500);
+  const notifyText = notify?.text?.trim().slice(0, 300);
+  return {
+    version: 1,
+    ...(purpose ? { purpose } : {}),
+    steps: [
+      { app: "timer", op: "start", seconds },
+      ...(proof
+        ? [
+            {
+              app: "camera" as const,
+              op: "proof",
+              camera: proof.camera ?? ("current" as const),
+            },
+          ]
+        : []),
+      {
+        app: "notes",
+        op: "append",
+        ...(noteText ? { text: noteText } : {}),
+      },
+      ...(notify
+        ? [
+            {
+              app: "notify" as const,
+              op: "show",
+              ...(notifyText ? { text: notifyText } : {}),
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** The scripted proof camera, or null when the script calls
+ *  for no photo (no camera step, or camera: 'off') — the
+ *  foundation then takes none and says nothing about proof. */
+function scriptProofCamera(
+  script: ChainScript,
+): "selfie" | "rear" | "current" | null {
+  const proof = script.steps.find((s) => s.app === "camera");
+  if (!proof || proof.camera === "off") return null;
+  return proof.camera ?? "current";
+}
+
+/** What a tab reports when its little task completes
+ *  (api.taskDone): which app finished, what kind of task, and
+ *  the result facts the handoff line is composed from. */
+interface TaskDoneReport {
+  appId: string;
+  kind: string;
+  seconds?: number;
+}
+
+/** The chain's evidence: one camera photo snapped the moment
+ *  the chained timer finished, pinned to the note it proves. */
+interface ChainProofPhoto {
+  id: string;
+  dataUrl: string;
+  base64: string;
+  /** Which camera took it, in the user's words. */
+  facingLabel: string;
+  /** When it was actually snapped, in the user's clock words. */
+  capturedClock: string;
+  /** True only when the live camera gave the frame in the
+   *  finish moment itself; a woken/warming camera's shot is
+   *  honestly captioned as right after, at its real time. */
+  atFinish: boolean;
+}
+
+/** The note-and-proof delivery: a notification card carrying
+ *  what was written down and the proof photo beside it, shown
+ *  the moment the handoff lands. It minimizes on its own
+ *  (or by tap) into the pin on the note — the photo itself
+ *  lives in captures storage once `stored` lands. */
+interface ProofNotice {
+  id: string;
+  noteLine: string;
+  /** The scripted purpose, when the chain carried one. */
+  purpose: string | null;
+  /** Whether the script called for a proof photo at all —
+   *  a script with no proof step delivers a plain note
+   *  notification, with nothing said about a photo. */
+  proofScripted: boolean;
+  proofUrl: string | null;
+  proofCaption: string | null;
+  stored: "saving" | "stored" | "local" | "none";
+  /** Why there is no proof photo, when one was scripted
+   *  and there isn't one. */
+  noProofReason: string | null;
+  notesLanded: boolean;
 }
 
 // ---- The orb dock: windows as JSON, the orb as the dock ----
@@ -1360,7 +1651,7 @@ function sfxNote(
 // robot booting up, saying hello, dancing through a few of its
 // tools, and then assembling its first little interface: boot
 // dots light (with a retro blip each), the robot wakes and
-// speaks its greeting through the voice slot — the configured text-to-speech voice,
+// speaks its greeting through the voice slot — Muse's voice,
 // like every other spoken reply — over a power-up jingle, then
 // it does a slight little dance while a timer, a game, and a
 // card pop in beside it, a chirp at each shift, showing off
@@ -1598,7 +1889,7 @@ function RobotIntro({
   }, [finish, later]);
 
   // The greeting: spoken once, as the robot wakes, through the
-  // voice slot in the configured text-to-speech voice. Silent on failure — before the
+  // voice slot in Muse's voice. Silent on failure — before the
   // first tap the browser may still refuse autoplay, and the
   // same line is already up in the speech bubble.
   useEffect(() => {
@@ -3651,8 +3942,57 @@ type IntroPerformance = {
    *  its intro: same in-place machinery, different tap label —
    *  there is no result left to skip to. */
   closing?: boolean;
+  /** True when this performance is a LOOK's opening host beat
+   *  (the robot reacting in place while it looks, see
+   *  lookHostSpec): same in-place machinery, but a tap only
+   *  dismisses the reaction — the look itself carries on. */
+  host?: boolean;
   onDone: () => void;
 };
+
+/** The look's opening host beat, played by the foundation:
+ *  while the robot looks (feed hidden, still snapping, pass
+ *  running), the perch robot reacts IN PLACE — curious face,
+ *  the slow look-around motion, its line in the bubble — so
+ *  the avatar is visibly the one doing the looking, not an
+ *  idle bystander the window later appears next to. The
+ *  machine carries its own `thinking` state wearing the same
+ *  look, because the runtime displays that state while the
+ *  pass is in flight (see useAvatarMachine): the host beat
+ *  and the thinking beat are one and the same reaction. It
+ *  holds nothing back and ends when the look lands (the
+ *  closing seals it), when tapped away, or at the
+ *  performance hard cap. Bubble only, never spoken: the
+ *  spoken word is the closing's, when there is something
+ *  seen to present. The movement is deliberately small and
+ *  configurable (the closing plan is the agent's to shape);
+ *  the reaction itself is not decoration — it is the
+ *  avatar's expression channel, the necessary way it shows
+ *  what looking did to it, so the beat always happens. */
+function lookHostSpec(line: string): AvatarSpec {
+  const state = {
+    face: "curious" as const,
+    motion: "look" as const,
+    line,
+    idle: null,
+  };
+  return {
+    form: "intro",
+    color: "green",
+    mood: "curious",
+    bubbles: [],
+    dodge: false,
+    idle: null,
+    machine: {
+      start: "peek",
+      states: [
+        { name: "peek", ...state },
+        { name: "thinking", ...state },
+      ],
+      transitions: [],
+    },
+  };
+}
 
 // ---- The perch robot merges into a takeover ----
 // When the agent takes the stage in person (AvatarTakeover),
@@ -4168,7 +4508,9 @@ function IntroIdleBotFigure({
             perform
               ? perform.closing
                 ? "Interface robot giving its closing — tap it to wrap up"
-                : "Interface robot performing an intro — tap it to skip to the result"
+                : perform.host
+                  ? "Interface robot hosting a look — tap it to dismiss the reaction"
+                  : "Interface robot performing an intro — tap it to skip to the result"
               : reacting
                 ? `Interface robot reacting — ${reaction.line} Tap it to dismiss the reaction, drag it to move it`
                 : dispName
@@ -4695,9 +5037,16 @@ function TabOverlay({
   onError,
   onRunCleanup,
   onSayClick,
+  onTaskDone,
+  onArmChain,
+  onDisarmChain,
+  lookPhotos,
 }: {
   tabId: string;
   slots: OverlaySlots;
+  /** Saved look stills by captures id → image URL: the pictures
+   *  this window's data-look-photo pieces hydrate from. */
+  lookPhotos: ReadonlyMap<number, string>;
   active: boolean;
   mirrored: boolean;
   /** The active window pinched down to its dock icon: the
@@ -4721,6 +5070,13 @@ function TabOverlay({
   onError: (tabId: string, message: string | null) => void;
   onRunCleanup: (root: HTMLDivElement) => void;
   onSayClick: (ev: ReactMouseEvent<HTMLDivElement>) => void;
+  /** A tab reporting its little task complete (the autonomous
+   *  chain's trigger — see TabChain). */
+  onTaskDone: (tabId: string, report: TaskDoneReport) => void;
+  /** A tab arming / withdrawing its own chain by hand (the
+   *  Timer card's "When done → Notes + proof" toggle). */
+  onArmChain: (tabId: string, sourceAppId: string, targetAppId: string) => void;
+  onDisarmChain: (tabId: string, sourceAppId: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
@@ -4854,6 +5210,29 @@ function TabOverlay({
         speakVoice(String(text ?? ""));
       },
       stopSpeak: () => stopVoice(),
+      // Autonomous tab chains: a tab whose little task just
+      // completed reports it here, with the result facts. The
+      // host holds the delegation registry — if a chain was
+      // delegated to this tab, the host minimizes it into the
+      // strip and hands the result to the next tab; with no
+      // chain delegated, the report is a no-op and the tab
+      // simply finished, as tabs always have.
+      taskDone: (report: TaskDoneReport) => {
+        if (report && typeof report.appId === "string") {
+          onTaskDone(tabId, report);
+        }
+      },
+      // Arming a chain from inside the tab (the Timer card's
+      // toggle): the host registers the delegation so the
+      // finish above can find it.
+      armChain: (a: { sourceAppId?: string; targetAppId?: string }) => {
+        if (a?.sourceAppId && a?.targetAppId) {
+          onArmChain(tabId, a.sourceAppId, a.targetAppId);
+        }
+      },
+      disarmChain: (a: { sourceAppId?: string }) => {
+        if (a?.sourceAppId) onDisarmChain(tabId, a.sourceAppId);
+      },
       // A script that throws reports here instead of failing
       // silently; the deck's code panel shows the message for
       // whichever tab is displayed.
@@ -4914,7 +5293,40 @@ function TabOverlay({
     analyzeMedia,
     onError,
     onRunCleanup,
+    onTaskDone,
+    onArmChain,
+    onDisarmChain,
   ]);
+
+  // Look photos (declared after the slot runner so it runs on
+  // the fresh markup): a window may carry a photograph the robot took
+  // on a look, written into the HTML slot by reference —
+  // <img data-look-photo="12">, the captures id, no src. The app
+  // hydrates the picture from captures storage here, the same
+  // way it hydrates an avatar placeholder, so the window docks
+  // and restores with its photograph and the slots never carry
+  // image bytes. Runs whenever the markup or the photo map
+  // changes (a still saved a moment ago resolves the piece the
+  // look pass just built; a dock restore resolves once captures
+  // load). A piece whose still is gone (deleted from Saved)
+  // hides itself instead of standing as a broken image; its alt
+  // text stays in the markup for the agent to read.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    root
+      .querySelectorAll<HTMLImageElement>("img[data-look-photo]")
+      .forEach((img) => {
+        const id = Number(img.getAttribute("data-look-photo"));
+        const url = Number.isFinite(id) ? lookPhotos.get(id) : undefined;
+        if (url) {
+          if (img.getAttribute("src") !== url) img.setAttribute("src", url);
+          img.style.removeProperty("display");
+        } else if (!img.getAttribute("src")) {
+          img.style.display = "none";
+        }
+      });
+  }, [slots.html, lookPhotos]);
 
   return (
     <>
@@ -5380,6 +5792,29 @@ export function App() {
   // pattern as applyTrackingOrder.
   const noticedHandlerRef = useRef<(thing: NoticedThing) => void>(() => {});
   const flushPendingNoticeRef = useRef<() => void>(() => {});
+
+  // ---- The look action (see LookRequest above) ----
+  // True from the moment a look starts (feed hiding, camera
+  // waking) until its reaction lands: the stage wears the scan
+  // sweep and the working line reads "Looking…" while it is up.
+  const [looking, setLooking] = useState(false);
+  // performLook's forward handle: the camera-order executor and
+  // the reaction engine reach it before its definition (it
+  // needs the placement mutation, far below) — the same
+  // forward-ref pattern as startCameraRef.
+  const performLookRef = useRef<((req: LookRequest) => void) | null>(null);
+  // Autonomous looks (curiosity, an agent order from a drawing
+  // pass) are paced: at most one per this window, so a busy
+  // scene never turns into a look storm. Asked looks are the
+  // user's call and are never paced.
+  const lastAutonomousLookRef = useRef(0);
+  // Look stills saved this session, id → image URL, merged over
+  // the captures query so a window the look pass just built
+  // hydrates its photograph immediately, before the query
+  // refetch lands.
+  const [freshLookPhotos, setFreshLookPhotos] = useState<
+    ReadonlyMap<number, string>
+  >(new Map());
   const setReactOn = useCallback((on: boolean) => {
     reactOnRef.current = on;
     setReactOnState(on);
@@ -5411,9 +5846,14 @@ export function App() {
   // renders over it (the canvas page stays mounted underneath,
   // camera and all, so switching back lands exactly where the
   // user left it): a plain, scrollable chat with its own
-  // instruction set (the chatReply action), read-only — it
-  // answers questions about the app and the platform and has
-  // no connection to the canvas side yet. Its history is
+  // instruction set (the chatReply action), read-only toward
+  // the canvas — it answers questions about the app and the
+  // platform and has no connection to the canvas side yet.
+  // What it holds is the robot's wiring map (robotmap.tsx),
+  // built into chat 2026-12-12 after first shipping as its own
+  // Space: ask how the robot works and the reply opens the
+  // diagram docked over the conversation, lighting the pieces
+  // the answer is about. Its history is
   // session-only state below: never persisted, so every
   // session starts fresh and nothing builds up. Plain
   // component state; switching pages touches nothing else.
@@ -5579,7 +6019,27 @@ export function App() {
     status: "pending" | "answered" | "failed";
     answer?: string;
     error?: string;
+    // The wiring-map channel: when the answer lit pieces on the
+    // diagram, the entry keeps their ids + labels so its
+    // "Show on the map" button can re-light exactly those.
+    showMap?: boolean;
+    mapFocus?: string[];
+    mapFocusLabels?: string[];
   };
+  // The wiring map docked in the chat page: open or not,
+  // expanded over the messages or sharing the page with them,
+  // and the pieces the latest answer lit (nonce bumps per
+  // lighting so the same pieces can be re-centered).
+  const [chatMapOpen, setChatMapOpen] = useState(false);
+  const [chatMapExpanded, setChatMapExpanded] = useState(false);
+  const [chatMapFocus, setChatMapFocus] = useState<{
+    ids: string[];
+    nonce: number;
+  }>({ ids: [], nonce: 0 });
+  const lightChatMap = useCallback((ids: string[]) => {
+    setChatMapFocus((f) => ({ ids, nonce: f.nonce + 1 }));
+    setChatMapOpen(true);
+  }, []);
   const [pageChat, setPageChat] = useState<PageChatEntry[]>([]);
   const [pageChatInput, setPageChatInput] = useState("");
   const [pageChatError, setPageChatError] = useState<string | null>(
@@ -5590,7 +6050,7 @@ export function App() {
   const pageChatScrollRef = useRef<HTMLDivElement | null>(null);
   // Automatic audio responses for the chat page: its own
   // toggle, separate from the canvas Voice toggle. On, every
-  // reply is spoken aloud in the configured text-to-speech voice (the same
+  // reply is spoken aloud in Muse's default voice (the same
   // speakReply voice slot the canvas uses) as it lands, along
   // with the text; off, replies are text only. Off by default —
   // the toggle sits in the chat page's header. Session-only.
@@ -5613,7 +6073,7 @@ export function App() {
   useEffect(() => {
     const el = pageChatScrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [pageChat, page]);
+  }, [pageChat, page, chatMapOpen, chatMapExpanded]);
 
   const settlePageChatEntry = (
     id: number,
@@ -5638,9 +6098,16 @@ export function App() {
         status: "answered",
         answer: data.reply,
         error: undefined,
+        showMap: data.showMap,
+        mapFocus: data.mapFocus,
+        mapFocusLabels: data.mapFocusLabels,
       });
-      // The automatic audio response: spoken in the configured
-      // text-to-speech voice along with the text, when the chat
+      // The answer is about the robot's workings: the diagram
+      // opens over the conversation and lights its pieces as
+      // the reply lands (the text stays readable below it).
+      if (data.showMap) lightChatMap(data.mapFocus);
+      // The automatic audio response: spoken in Muse's
+      // default voice along with the text, when the chat
       // page's toggle is on.
       if (chatAudioOnRef.current) speakVoice(data.reply);
     },
@@ -5671,6 +6138,10 @@ export function App() {
       return false;
     }
     setPageChatError(null);
+    // Asking for the map by name opens it right away — the
+    // deterministic half — while the reply (which lights the
+    // pieces it means) is still coming.
+    if (/\b(map|diagram|wiring)\b/i.test(text)) setChatMapOpen(true);
     pageChatBusyRef.current = true;
     // The session's answered exchanges so far are the memory
     // this reply builds on (the retried entry excluded — its
@@ -6160,6 +6631,21 @@ export function App() {
     spec: AvatarSpec;
     line: string;
   } | null>(null);
+  // ---- The look's opening host beat ----
+  // While a look runs, the perch robot performs the small
+  // in-place reaction in lookHostSpec — curious, looking
+  // around, "let me look" in its bubble — the intro half of
+  // hosting the look; the closing above is its seal when the
+  // recreation lands. Foundation-played, like the scan sweep:
+  // it happens on every look, asked, curious, or ordered, so
+  // the avatar is never just sitting idle while a window
+  // appears beside it. Cleared when the look lands or fails
+  // (the closing or the honest word takes over), or tapped
+  // away — dismissing the reaction never cancels the look.
+  const [lookHostShow, setLookHostShow] = useState<{
+    spec: AvatarSpec;
+    line: string;
+  } | null>(null);
   // ---- The show response's held reveal ----
   // The intro and the job are two separate tasks. When a
   // placement reply carries an intro, that pass IS only the
@@ -6203,7 +6689,7 @@ export function App() {
   const liveFailRef = useRef(0);
   const lastLiveOkRef = useRef(0);
   // Spoken replies are ON by default: every answer, confirmation,
-  // and narration the app produces is read aloud in the configured text-to-speech voice —
+  // and narration the app produces is read aloud in Muse's voice —
   // no button to find first. The menu's Voice toggle (or "voice
   // off") is the only off switch. The ref mirrors the state for the
   // mutation callbacks that decide whether a landed result speaks.
@@ -6348,8 +6834,9 @@ export function App() {
     // chain (its one-per-ask budget).
     followUpUsed: boolean;
     // True when the chain OPENED with a show response's intro
-    // (the plan's first task was the greeting): its steps run
-    // with chainIntro set, and when the job completes, the
+    // (the plan's first task was the greeting) or a look's
+    // opening reaction played inside it: its steps run with
+    // chainIntro set, and when the job completes, the
     // completing pass's closing is performed in place — the
     // avatar answering once more to close the loop.
     introOpened?: boolean;
@@ -6605,6 +7092,19 @@ export function App() {
     queryKey: ["captures"],
     queryFn: () => api.listCaptures({ limit: 60 }),
   });
+
+  // Every saved still by id → image URL, for hydrating the
+  // data-look-photo pieces windows carry (see TabOverlay). The
+  // session's fresh look stills merge over the query so a just-
+  // built window shows its photograph at once.
+  const lookPhotos = useMemo<ReadonlyMap<number, string>>(() => {
+    const map = new Map<number, string>();
+    for (const e of captures.data?.entries ?? []) {
+      if (e.imageUrl) map.set(e.id, e.imageUrl);
+    }
+    for (const [id, url] of freshLookPhotos) map.set(id, url);
+    return map;
+  }, [captures.data, freshLookPhotos]);
 
   // ---- Canvas memory wiring ----
   // Load the agent's saved canvas (slots + build log) once. The
@@ -7736,6 +8236,106 @@ export function App() {
     [restoreDockWindow, saveWindowToDock],
   );
 
+  // ---- Autonomous tab chains: the delegation registry ----
+  // Chains the agent (or the user) delegated and that are
+  // still working (see TabChain). State, not just a ref: the
+  // tab strip badges an armed tab ("→📝") so the delegation
+  // is visible while it runs, and the handoff animation state
+  // rides beside it. Apps open and close on their own as the
+  // chain needs them: the worker tab opens when delegated
+  // (and shrinks to a widget while it works — the Timer's own
+  // doing), the receiving tab opens only when the result is
+  // ready, and the worker minimizes into the strip as it
+  // hands off.
+  const [pendingChains, setPendingChains] = useState<TabChain[]>([]);
+  const pendingChainsRef = useRef<TabChain[]>(pendingChains);
+  pendingChainsRef.current = pendingChains;
+  const chainIdSeqRef = useRef(0);
+  /** The minimize-and-handoff moment on stage: the worker's
+   *  card shrinking down into its tab, then the packet chip
+   *  naming where the result went. */
+  const [chainAnim, setChainAnim] = useState<{
+    phase: "minimizing" | "handoff";
+    sourceName: string;
+    sourceGlyph: string;
+    targetName: string;
+    targetGlyph: string;
+  } | null>(null);
+  /** The tab that just handed off — its strip tab flashes a
+   *  ✓ so the eye can follow where the worker went. */
+  const [chainDoneTabId, setChainDoneTabId] = useState<string | null>(null);
+  /** The note-and-proof notification (see ProofNotice): up
+   *  the moment a chained timer's handoff lands, gone by tap
+   *  or on its own timer — either way it minimizes into the
+   *  pin on the note, never taking the proof with it. */
+  const [proofNotice, setProofNotice] = useState<ProofNotice | null>(null);
+  const proofNoticeTimerRef = useRef<number | null>(null);
+  const dismissProofNotice = useCallback(() => {
+    if (proofNoticeTimerRef.current != null) {
+      window.clearTimeout(proofNoticeTimerRef.current);
+      proofNoticeTimerRef.current = null;
+    }
+    setProofNotice(null);
+  }, []);
+  const showProofNotice = useCallback(
+    (notice: ProofNotice) => {
+      if (proofNoticeTimerRef.current != null) {
+        window.clearTimeout(proofNoticeTimerRef.current);
+      }
+      setProofNotice(notice);
+      // Notification manners: it stays long enough to read and
+      // look at the proof, then minimizes itself into the pin
+      // on the note.
+      proofNoticeTimerRef.current = window.setTimeout(() => {
+        proofNoticeTimerRef.current = null;
+        setProofNotice((cur) => (cur?.id === notice.id ? null : cur));
+      }, 15_000);
+    },
+    [],
+  );
+  /** startCamera, forward-referenced: the chain handoff (above
+   *  startCamera's definition) may need to wake the camera for
+   *  the proof photo when the chained timer finishes. */
+  const startCameraRef = useRef<
+    ((opts?: { keepChat?: boolean }) => Promise<void>) | null
+  >(null);
+  /** Direct the scripted proof lens, forward-referenced the
+   *  same way: when a script names 'selfie' or 'rear', the
+   *  lens is set ahead of time — a live camera on the other
+   *  lens flips as the timer starts, a camera that is off is
+   *  pointed at the scripted lens so the wake-up snap at the
+   *  finish uses it. A picked photo/video feed is never
+   *  hijacked. */
+  const prepareProofCameraRef = useRef<
+    ((camera: "selfie" | "rear" | "current") => void) | null
+  >(null);
+
+  const registerChain = useCallback((chain: Omit<TabChain, "id">) => {
+    chainIdSeqRef.current += 1;
+    const full: TabChain = {
+      ...chain,
+      id: `chain-${Date.now().toString(36)}-${chainIdSeqRef.current}`,
+    };
+    // One chain per source app: re-delegating replaces it.
+    setPendingChains((prev) => [
+      ...prev.filter((c) => c.sourceAppId !== chain.sourceAppId),
+      full,
+    ]);
+    return full;
+  }, []);
+
+  const disarmChain = useCallback((sourceAppId: string): boolean => {
+    const had = pendingChainsRef.current.some(
+      (c) => c.sourceAppId === sourceAppId,
+    );
+    if (had) {
+      setPendingChains((prev) =>
+        prev.filter((c) => c.sourceAppId !== sourceAppId),
+      );
+    }
+    return had;
+  }, []);
+
   /** Open a library app onto the canvas: its slots go up
    *  exactly like a restored dock window, but a library app is
    *  built in — it is never linked to a dock row, so any dock
@@ -7746,7 +8346,7 @@ export function App() {
    *  would wipe what the user is doing in it (a note half-typed,
    *  a timer mid-count). */
   const openLibraryApp = useCallback(
-    (app: LibraryApp): boolean => {
+    (app: LibraryApp, opts?: { quiet?: boolean }): boolean => {
       const live = (
         ovRootRef.current as unknown as {
           __lib?: { id: string };
@@ -7754,10 +8354,12 @@ export function App() {
       )?.__lib;
       if (live && live.id === app.id) {
         closeDock();
-        setNotice({
-          kind: "ok",
-          text: `“${app.name}” is already open on the canvas.`,
-        });
+        if (!opts?.quiet) {
+          setNotice({
+            kind: "ok",
+            text: `“${app.name}” is already open on the canvas.`,
+          });
+        }
         return true;
       }
       // Tabs first: the app may already be open in a tab —
@@ -7778,20 +8380,24 @@ export function App() {
       }
       if (viaTabs === "active") {
         closeDock();
-        setNotice({
-          kind: "ok",
-          text: `“${app.name}” is already open on the canvas.`,
-        });
+        if (!opts?.quiet) {
+          setNotice({
+            kind: "ok",
+            text: `“${app.name}” is already open on the canvas.`,
+          });
+        }
         return true;
       }
       if (viaTabs === "switched") {
         closeDock();
-        setNotice({
-          kind: "ok",
-          text: `“${app.name}” was already open in a tab — switched to it.`,
-        });
-        if (voiceOnRef.current) {
-          speakVoice(`${app.name} is on the canvas.`);
+        if (!opts?.quiet) {
+          setNotice({
+            kind: "ok",
+            text: `“${app.name}” was already open in a tab — switched to it.`,
+          });
+          if (voiceOnRef.current) {
+            speakVoice(`${app.name} is on the canvas.`);
+          }
         }
         return true;
       }
@@ -7810,12 +8416,14 @@ export function App() {
         );
       }
       closeDock();
-      setNotice({
-        kind: "ok",
-        text: `“${app.name}” is on the canvas — it's yours to use, and I can run it for you too.`,
-      });
-      if (voiceOnRef.current) {
-        speakVoice(`${app.name} is on the canvas.`);
+      if (!opts?.quiet) {
+        setNotice({
+          kind: "ok",
+          text: `“${app.name}” is on the canvas — it's yours to use, and I can run it for you too.`,
+        });
+        if (voiceOnRef.current) {
+          speakVoice(`${app.name} is on the canvas.`);
+        }
       }
       return true;
     },
@@ -7830,40 +8438,137 @@ export function App() {
    *  so this retries briefly while its script runs; the exec's
    *  own returned line becomes the notice (and is spoken when
    *  the ask was spoken — the caller handles that through the
-   *  pass's voice slot; here the notice is the record). If no
-   *  matching app surface shows up, the failure is said plainly
-   *  instead of pretending the action landed. */
-  const execLibraryAction = useCallback((action: LibraryAction) => {
-    const attempt = (left: number) => {
-      const rootEl = ovRootRef.current as unknown as {
-        __lib?: {
-          id: string;
-          exec: (a: LibraryAction) => string;
-        };
-      } | null;
-      const lib = rootEl?.__lib;
-      if (lib && lib.id === action.appId) {
-        try {
-          const line = lib.exec(action);
-          if (line) setNotice({ kind: "ok", text: line });
-        } catch {
+   *  pass's voice slot; here the notice is the record). The
+   *  displayed tab's root is tried first, then every other
+   *  open tab's — a chain handoff works a background tab the
+   *  same way. expectV waits for a chain-capable build of the
+   *  app (a tab restored from before the chain existed gets
+   *  refreshed to the current built-in slots first — see
+   *  refreshLibraryTab — and the exec must not land on the
+   *  old script in between). If no matching app surface shows
+   *  up, the failure is said plainly instead of pretending
+   *  the action landed. */
+  const execLibraryAction = useCallback(
+    (
+      action: LibraryAction,
+      opts?: {
+        quiet?: boolean;
+        expectV?: number;
+        onDone?: (line: string) => void;
+        onFail?: () => void;
+      },
+    ) => {
+      const attempt = (left: number) => {
+        const roots = [
+          ovRootRef.current,
+          ...[...ovRootsRef.current.values()].filter(
+            (r) => r !== ovRootRef.current,
+          ),
+        ];
+        for (const rootEl of roots) {
+          const lib = (
+            rootEl as unknown as {
+              __lib?: {
+                id: string;
+                v?: number;
+                exec: (a: LibraryAction) => string;
+              };
+            } | null
+          )?.__lib;
+          if (
+            lib &&
+            lib.id === action.appId &&
+            (opts?.expectV == null || (lib.v ?? 1) >= opts.expectV)
+          ) {
+            try {
+              const line = lib.exec(action);
+              if (line && !opts?.quiet) {
+                setNotice({ kind: "ok", text: line });
+              }
+              opts?.onDone?.(line ?? "");
+            } catch {
+              if (!opts?.quiet) {
+                setNotice({
+                  kind: "err",
+                  text: "That app hit a snag carrying out the action — it's still open; try again.",
+                });
+              }
+              opts?.onFail?.();
+            }
+            return;
+          }
+        }
+        if (left > 0) {
+          window.setTimeout(() => attempt(left - 1), 160);
+          return;
+        }
+        if (!opts?.quiet) {
           setNotice({
             kind: "err",
-            text: "That app hit a snag carrying out the action — it's still open; try again.",
+            text: "That library app didn't come up, so the action didn't land. Open it from the tool library and try again.",
           });
         }
+        opts?.onFail?.();
+      };
+      attempt(12);
+    },
+    [],
+  );
+
+  /** Bring a chain-pair app's tab up to the current built-in
+   *  slots. Library tabs persist their slots, so a Timer or
+   *  Notes tab opened before the chain existed would restore
+   *  with the old script — no widget, no taskDone, no toggle.
+   *  Operating the app through a chain (a delegated start, the
+   *  handoff append) refreshes its tab to the current slots
+   *  first; the exec then waits for the new build (expectV).
+   *  Only the chain pair refreshes this way, and only on an
+   *  operation that supersedes the tab's state anyway (a new
+   *  countdown; a note append — Notes' text lives in
+   *  localStorage and rides through). A plain open never
+   *  refreshes: looking at a running timer must not reset it. */
+  const refreshLibraryTab = useCallback((app: LibraryApp) => {
+    if (app.id !== "timer" && app.id !== "notes") return;
+    const tab = tabsRef.current.find((t) => t.libraryId === app.id);
+    if (tab) {
+      const cur =
+        tab.id === activeTabIdRef.current ? slotsRef.current : tab.slots;
+      if (
+        cur.html === app.slots.html &&
+        cur.css === app.slots.css &&
+        cur.js === app.slots.js
+      ) {
         return;
       }
-      if (left > 0) {
-        window.setTimeout(() => attempt(left - 1), 160);
-        return;
+      // Sync the refs in the same breath: the very next move
+      // is usually opening this tab (the delegation, the
+      // handoff), and the open reads tabsRef — a state-only
+      // update would lose that race and switch to the stale
+      // slots, leaving the exec waiting on a build that never
+      // lands.
+      const nextTabs = tabsRef.current.map((t) =>
+        t.id === tab.id ? { ...t, slots: app.slots } : t,
+      );
+      tabsRef.current = nextTabs;
+      setTabs(nextTabs);
+      if (tab.id === activeTabIdRef.current) {
+        slotsRef.current = app.slots;
+        setSlots(app.slots);
       }
-      setNotice({
-        kind: "err",
-        text: "That library app didn't come up, so the action didn't land. Open it from the tool library and try again.",
-      });
-    };
-    attempt(12);
+      return;
+    }
+    // No tab tracks it, but the untracked canvas window IS
+    // this app (restored from canvas memory): refresh in place.
+    const cur = slotsRef.current;
+    if (
+      cur.html.includes(`data-lib-app="${app.id}"`) &&
+      (cur.html !== app.slots.html ||
+        cur.css !== app.slots.css ||
+        cur.js !== app.slots.js)
+    ) {
+      slotsRef.current = app.slots;
+      setSlots(app.slots);
+    }
   }, []);
 
   /** Carry out a pass's library answers: opening a library app
@@ -7872,7 +8577,12 @@ export function App() {
    *  (libraryAction — calculate this, set the timer, write this
    *  note, check the weather, play this video). An action opens
    *  its app first when the app isn't the live one, then the
-   *  action is handed to the app's own control surface. */
+   *  action is handed to the app's own control surface. An
+   *  action carrying a chain script is a DELEGATION: the
+   *  script is registered before the task starts, so the
+   *  finish — in this tab or a background one — finds it and
+   *  the foundation executes it exactly as written, with
+   *  nobody carrying the message. */
   const applyLibraryResult = useCallback(
     (data: {
       libraryOpenId?: string | null;
@@ -7882,6 +8592,80 @@ export function App() {
         const action = data.libraryAction;
         const app = LIBRARY_APPS.find((a) => a.id === action.appId);
         if (!app) return;
+        // The chain delegation, when the pass made one: the
+        // agent scripted the predetermined chain in JSON ahead
+        // of time (action.chain), and the foundation registers
+        // exactly that script — verified here again, so only a
+        // script it can execute becomes a promise. The legacy
+        // chainTo shorthand expands into the default script.
+        // Anything else is dropped from the action rather than
+        // registered. The scripted proof lens is directed now,
+        // ahead of the countdown, so the finish-moment snap is
+        // already on the right camera.
+        let execAction = action;
+        if (action.appId === "timer" && (action.chain || action.chainTo)) {
+          const script =
+            normalizeChainScript(action.chain, action.seconds) ??
+            (action.chainTo === "notes" && action.seconds
+              ? defaultChainScript({
+                  seconds: action.seconds,
+                  noteText: action.chainText?.trim()
+                    ? `⏱️ Timer done — ${action.chainText.trim().replace(/\.+$/, "")}.`
+                    : null,
+                })
+              : null);
+          if (script) {
+            registerChain({
+              sourceAppId: "timer",
+              targetAppId: "notes",
+              script,
+            });
+            const proofCamera = scriptProofCamera(script);
+            if (proofCamera) {
+              prepareProofCameraRef.current?.(proofCamera);
+            }
+            const scriptSeconds = script.steps.find(
+              (st) => st.app === "timer",
+            )?.seconds;
+            execAction = {
+              ...action,
+              ...(scriptSeconds != null
+                ? { seconds: scriptSeconds }
+                : {}),
+              chain: script,
+              chainTo: "notes",
+              chainText: undefined,
+            };
+          } else {
+            execAction = {
+              ...action,
+              chain: undefined,
+              chainTo: undefined,
+              chainText: undefined,
+            };
+          }
+        } else if (action.chain || action.chainTo) {
+          execAction = {
+            ...action,
+            chain: undefined,
+            chainTo: undefined,
+            chainText: undefined,
+          };
+        }
+        // A delegated (or any operated) chain-pair task runs
+        // on the current built-in code, never a stale restore.
+        const chainPairOp =
+          (app.id === "timer" &&
+            (action.op === "start" ||
+              action.op === "set" ||
+              action.op === "stopwatch" ||
+              action.op === "armChain")) ||
+          (app.id === "notes" &&
+            (action.op === "append" ||
+              action.op === "note" ||
+              action.op === "replace" ||
+              action.op === "clear"));
+        if (chainPairOp) refreshLibraryTab(app);
         const live = (
           ovRootRef.current as unknown as {
             __lib?: { id: string };
@@ -7890,7 +8674,9 @@ export function App() {
         if (!live || live.id !== action.appId) {
           openLibraryAppRef.current(app);
         }
-        execLibraryAction(action);
+        execLibraryAction(execAction, {
+          ...(chainPairOp ? { expectV: app.id === "timer" ? 4 : 3 } : {}),
+        });
         return;
       }
       if (data.libraryOpenId) {
@@ -7898,7 +8684,7 @@ export function App() {
         if (app) openLibraryAppRef.current(app);
       }
     },
-    [execLibraryAction],
+    [execLibraryAction, registerChain, refreshLibraryTab],
   );
 
   /** Erase the window from its icon: the × on the pinched-small
@@ -8193,6 +8979,9 @@ export function App() {
     (id: string) => {
       const tab = tabsRef.current.find((t) => t.id === id);
       if (!tab) return;
+      // Closing the worker tab withdraws its delegation —
+      // a closed tab cannot finish or hand off.
+      if (tab.libraryId) disarmChain(tab.libraryId);
       if (id === activeTabIdRef.current) {
         closeActiveTab();
       } else {
@@ -8204,7 +8993,7 @@ export function App() {
         text: `Closed “${tab.name}”.`,
       });
     },
-    [closeActiveTab],
+    [closeActiveTab, disarmChain],
   );
 
   /** The strip's + button: a fresh blank tab. The current
@@ -8248,6 +9037,7 @@ export function App() {
     activeTabIdRef.current = null;
     setActiveTabId(null);
     tabMruRef.current = [];
+    setPendingChains([]);
   }, []);
 
   // Fill in the forward handle the dock / library code calls.
@@ -8390,6 +9180,428 @@ export function App() {
     }, 900);
     return () => window.clearTimeout(t);
   }, [tabs, activeTabId]);
+
+  // ---- The chain handoff: proof, minimize, transfer ----
+  /** Snap the chain's evidence: one still off the LIVE camera,
+   *  exactly as it stands this moment. A picked photo/video
+   *  feed is not evidence and is never photographed as if it
+   *  were; no live frame, no photo (the caller says so). The
+   *  selfie camera's shot is flipped to match the mirrored
+   *  preview the user was looking at. */
+  const captureProofPhoto = useCallback(
+    (
+      atFinish = false,
+      expectedFacing?: "user" | "environment",
+    ): ChainProofPhoto | null => {
+      if (sourceRef.current !== "camera") return null;
+      // The script named a lens: a frame off the other one is
+      // not the proof that was scripted, so it doesn't count.
+      if (expectedFacing && facingRef.current !== expectedFacing) {
+        return null;
+      }
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || video.videoWidth === 0) {
+        return null;
+      }
+      const scale = Math.min(1, 1024 / video.videoWidth);
+      const out = document.createElement("canvas");
+      out.width = Math.max(8, Math.round(video.videoWidth * scale));
+      out.height = Math.max(8, Math.round(video.videoHeight * scale));
+      const octx = out.getContext("2d");
+      if (!octx) return null;
+      try {
+        if (facingRef.current === "user") {
+          octx.translate(out.width, 0);
+          octx.scale(-1, 1);
+        }
+        octx.drawImage(video, 0, 0, out.width, out.height);
+      } catch {
+        return null;
+      }
+      const dataUrl = out.toDataURL("image/jpeg", 0.82);
+      const base64 = dataUrl.split(",")[1];
+      if (!base64) return null;
+      return {
+        id: `proof-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 8)}`,
+        dataUrl,
+        base64,
+          facingLabel: facingRef.current === "user" ? "selfie" : "rear",
+          capturedClock: new Date().toLocaleTimeString(undefined, {
+            hour: "numeric",
+            minute: "2-digit",
+          }),
+          atFinish,
+      };
+    },
+    [],
+  );
+
+  /** Get the proof photo for a finished chain, or the honest
+   *  reason there isn't one — executing the script's camera
+   *  step exactly: 'current' snaps whichever lens is live;
+   *  'selfie'/'rear' snap that lens (directed ahead of time
+   *  when the chain was registered, so it is normally already
+   *  live; if the user flipped mid-countdown, the foundation
+   *  flips back and the shot is captioned honestly as right
+   *  after). Live camera: snapped in the same moment the
+   *  timer finished. Camera off: the chain wakes it on the
+   *  scripted lens (arming the chain asked for the photo) and
+   *  waits a few seconds for a real frame. A picked
+   *  photo/video feed is never hijacked — the note records
+   *  that no proof was taken, and why. */
+  const obtainProofPhoto = useCallback(
+    async (
+      camera: "selfie" | "rear" | "current",
+    ): Promise<{
+      photo: ChainProofPhoto | null;
+      reason: string | null;
+    }> => {
+      const expectedFacing =
+        camera === "selfie"
+          ? ("user" as const)
+          : camera === "rear"
+            ? ("environment" as const)
+            : undefined;
+      const immediate = captureProofPhoto(true, expectedFacing);
+      if (immediate) return { photo: immediate, reason: null };
+      if (sourceRef.current === "photo" || sourceRef.current === "video") {
+        return {
+          photo: null,
+          reason: `the camera wasn't live — a picked ${sourceRef.current} was the feed`,
+        };
+      }
+      if (sourceRef.current === "camera") {
+        // Live but no usable frame yet: warming up, or on the
+        // other lens from the one scripted — direct it and
+        // give it a beat.
+        prepareProofCameraRef.current?.(camera);
+        for (let i = 0; i < 18; i++) {
+          await new Promise((r) => window.setTimeout(r, 200));
+          const shot = captureProofPhoto(false, expectedFacing);
+          if (shot) return { photo: shot, reason: null };
+          if (camErrorRef.current) break;
+        }
+        return { photo: null, reason: "the camera never gave a frame" };
+      }
+      // Camera off: point it at the scripted lens, wake it
+      // for the proof, chat kept.
+      prepareProofCameraRef.current?.(camera);
+      void startCameraRef.current?.({ keepChat: true });
+      for (let i = 0; i < 18; i++) {
+        await new Promise((r) => window.setTimeout(r, 200));
+        const shot = captureProofPhoto(false, expectedFacing);
+        if (shot) return { photo: shot, reason: null };
+        if (camErrorRef.current) break;
+      }
+      return {
+        photo: null,
+        reason: "the camera was off and couldn't be started for the photo",
+      };
+    },
+    [captureProofPhoto],
+  );
+
+  // A tab reported its little task complete (api.taskDone).
+  // With no chain delegated to it, nothing happens — the tab
+  // just finished, as tabs always have. With a chain, the
+  // evidence is snapped in the same moment, the worker
+  // MINIMIZES ITSELF (its card shrinks down into its tab in
+  // the strip, ✓-badged, exactly where a minimized window
+  // belongs), the receiving tab opens on its own — it was not
+  // opened before it was needed — and the result lands in it
+  // with the proof photo pinned to the note. Note and image
+  // display at once, delivered like a notification, while the
+  // photo saves into captures storage behind the pin. Nobody
+  // carried the message: the registry held the delegation,
+  // the report carried the result, this is the transfer.
+  const handleTaskDone = useCallback(
+    (tabId: string, report: TaskDoneReport) => {
+      const chain = pendingChainsRef.current.find(
+        (c) => c.sourceAppId === report.appId,
+      );
+      if (!chain) return;
+      // The delegation is spent the moment it fires — a
+      // second report can never hand off twice.
+      setPendingChains((prev) => prev.filter((c) => c.id !== chain.id));
+      const sourceApp = LIBRARY_APPS.find((a) => a.id === chain.sourceAppId);
+      const targetApp = LIBRARY_APPS.find((a) => a.id === chain.targetAppId);
+      if (!sourceApp || !targetApp) return;
+      // Execute the script exactly as written. Evidence
+      // first, in the finish moment itself — before the
+      // minimize beat, before Notes opens — but only when the
+      // script calls for a proof photo; a script with no
+      // camera step (or camera: 'off') takes none. (If the
+      // camera has to wake, this runs alongside the minimize.)
+      const script = chain.script;
+      const proofCamera = scriptProofCamera(script);
+      const proofPromise: Promise<{
+        photo: ChainProofPhoto | null;
+        reason: string | null;
+      }> = proofCamera
+        ? obtainProofPhoto(proofCamera)
+        : Promise.resolve({ photo: null, reason: null });
+      const sourceTab =
+        tabsRef.current.find((t) => t.id === tabId) ??
+        tabsRef.current.find((t) => t.libraryId === chain.sourceAppId);
+      const wasActive =
+        sourceTab != null && sourceTab.id === activeTabIdRef.current;
+      if (sourceTab) setChainDoneTabId(sourceTab.id);
+      setChainAnim({
+        phase: wasActive ? "minimizing" : "handoff",
+        sourceName: sourceApp.name,
+        sourceGlyph: sourceApp.glyph,
+        targetName: targetApp.name,
+        targetGlyph: targetApp.glyph,
+      });
+      // What the receiving tab writes down is the script's
+      // notes step, exactly as written ahead of time. Only a
+      // script that left the line blank gets the foundation's
+      // own result line, composed from the purpose and the
+      // completed task's facts.
+      const secs = Math.max(1, Math.round(report.seconds ?? 0));
+      const dur =
+        secs < 60
+          ? `${secs} second${secs === 1 ? "" : "s"}`
+          : secs % 60 === 0
+            ? `${secs / 60} minute${secs === 60 ? "" : "s"}`
+            : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+      const clock = new Date().toLocaleTimeString(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+      });
+      const scriptedNote = script.steps.find(
+        (st) => st.app === "notes",
+      )?.text;
+      const noteLine =
+        scriptedNote ??
+        (script.purpose
+          ? `⏱️ Timer done (${dur}) — ${script.purpose.replace(/\.+$/, "")}.`
+          : `⏱️ Timer finished — ${dur} countdown done at ${clock}.`);
+      const handoff = async () => {
+        // The worker gets its minimize beat while the proof
+        // photo is taken; whichever takes longer sets the pace,
+        // and the note is never stranded waiting on a camera
+        // (obtainProofPhoto caps its own wait).
+        const [{ photo, reason }] = await Promise.all([
+          proofPromise,
+          new Promise((r) =>
+            window.setTimeout(r, wasActive ? 760 : 480),
+          ),
+        ]);
+        const proofCaption = photo
+          ? photo.atFinish
+            ? `Here's the proof — ${photo.facingLabel} camera, snapped the moment the timer finished (${photo.capturedClock})`
+            : `Here's the proof — ${photo.facingLabel} camera, snapped at ${photo.capturedClock}, right after the timer finished (the camera had to wake or flip to the scripted lens)`
+          : null;
+        // The scripted line, plus the foundation's evidence
+        // record under it — only when a proof was scripted.
+        // A script with no camera step writes its line alone.
+        const fullNote = photo
+          ? photo.atFinish
+            ? `${noteLine}\n📸 Proof pinned above — snapped the moment the timer finished (${photo.facingLabel} camera, ${photo.capturedClock}).`
+            : `${noteLine}\n📸 Proof pinned above — snapped at ${photo.capturedClock}, right after the timer finished (${photo.facingLabel} camera had to wake or flip).`
+          : proofCamera
+            ? `${noteLine}\n📸 No proof photo — ${reason ?? "no camera frame was available"}.`
+            : noteLine;
+        setChainAnim({
+          phase: "handoff",
+          sourceName: sourceApp.name,
+          sourceGlyph: sourceApp.glyph,
+          targetName: targetApp.name,
+          targetGlyph: targetApp.glyph,
+        });
+        // Notes opens now, because now is when it is needed —
+        // refreshed to the current built-in first if its tab
+        // predates the proof pin, quiet because the
+        // notification below is the announcement.
+        refreshLibraryTab(targetApp);
+        openLibraryAppRef.current(targetApp, { quiet: true });
+        const deliver = (notesLanded: boolean) => {
+          // Note and image at once, like a notification.
+          showProofNotice({
+            id: photo?.id ?? `proof-none-${Date.now().toString(36)}`,
+            noteLine,
+            purpose: script.purpose ?? null,
+            proofScripted: proofCamera != null,
+            proofUrl: photo?.dataUrl ?? null,
+            proofCaption,
+            stored: photo ? "saving" : "none",
+            noProofReason: photo ? null : reason,
+            notesLanded,
+          });
+          if (voiceOnRef.current) {
+            // The notify step's line, exactly as scripted —
+            // unless a scripted proof couldn't be taken, which
+            // is said plainly instead of dressed up.
+            const scriptedSay = script.steps.find(
+              (st) => st.app === "notify",
+            )?.text;
+            speakVoice(
+              proofCamera && !photo
+                ? `Timer's done, boss — ${targetApp.name} wrote it down. No proof photo this time.`
+                : (scriptedSay ??
+                  (photo
+                    ? `Timer's done, boss — ${targetApp.name} wrote it down, and here's the proof.`
+                    : `Timer's done, boss — ${targetApp.name} wrote it down.`)),
+            );
+          }
+          if (!notesLanded) {
+            setNotice({
+              kind: "err",
+              text: `The timer finished, but ${targetApp.name} didn't come up to write it down. Open ${targetApp.name} from the tool library — the result was: “${noteLine}”`,
+            });
+          }
+        };
+        execLibraryAction(
+          {
+            appId: targetApp.id,
+            op: "appendProof",
+            text: fullNote,
+            ...(photo
+              ? {
+                  proofUrl: photo.dataUrl,
+                  proofId: photo.id,
+                  proofCaption: proofCaption ?? undefined,
+                }
+              : {}),
+          },
+          {
+            quiet: true,
+            expectV: 3,
+            onDone: () => deliver(true),
+            onFail: () => deliver(false),
+          },
+        );
+        // The photo minimizes into storage behind the pin: the
+        // notification and the pin already show it from the
+        // instant data URL; when the save lands, the pin swaps
+        // to the stored copy (and the Saved captures gallery
+        // holds it under the note it proves). A failed save
+        // leaves the pin holding the photo itself — said
+        // plainly on the notification, never silently dropped.
+        if (photo) {
+          api
+            .saveProofCapture({
+              imageBase64: photo.base64,
+              mimeType: "image/jpeg",
+              label: script.purpose
+                ? `Timer proof — ${script.purpose}`.slice(0, 80)
+                : "Timer proof",
+              note: fullNote.slice(0, 500),
+            })
+            .then((saved) => {
+              void queryClient.invalidateQueries({
+                queryKey: ["captures"],
+              });
+              if (saved.imageUrl) {
+                execLibraryAction(
+                  {
+                    appId: targetApp.id,
+                    op: "updateProof",
+                    proofId: photo.id,
+                    proofUrl: saved.imageUrl,
+                    proofStored: true,
+                  },
+                  { quiet: true, expectV: 3 },
+                );
+              }
+              setProofNotice((cur) =>
+                cur?.id === photo.id
+                  ? { ...cur, stored: "stored" }
+                  : cur,
+              );
+            })
+            .catch(() => {
+              setProofNotice((cur) =>
+                cur?.id === photo.id ? { ...cur, stored: "local" } : cur,
+              );
+            });
+        }
+        window.setTimeout(() => setChainAnim(null), 1400);
+        window.setTimeout(() => setChainDoneTabId(null), 3200);
+      };
+      void handoff();
+    },
+    [
+      execLibraryAction,
+      refreshLibraryTab,
+      obtainProofPhoto,
+      showProofNotice,
+      queryClient,
+    ],
+  );
+
+  /** A tab arming its own chain by hand (the Timer card's
+   *  toggle): register the default script and say so. The tab
+   *  already shrank itself to its widget; the strip badges it. */
+  const handleArmChain = useCallback(
+    (_tabId: string, sourceAppId: string, targetAppId: string) => {
+      if (sourceAppId !== "timer" || targetAppId !== "notes") return;
+      registerChain({
+        sourceAppId,
+        targetAppId,
+        script: defaultChainScript({}),
+      });
+      setNotice({
+        kind: "ok",
+        text: "⏱️→📝📸 Chain armed — when the countdown finishes, the Timer minimizes itself, one camera photo is snapped as proof, and Notes writes it down with the photo pinned to the note.",
+      });
+      // A Timer tab restored from before the proof step still
+      // wears the old toggle ("When done → Notes") that never
+      // mentioned a photo. Arming is the moment to bring it up
+      // to the current card — unless a countdown is already
+      // running in it, which a refresh would reset; then the
+      // notice above is the disclosure, before any photo, and
+      // "cancel the chain" calls it off.
+      const timerApp = LIBRARY_APPS.find((a) => a.id === "timer");
+      const tab = tabsRef.current.find((t) => t.libraryId === "timer");
+      const cur =
+        tab && tab.id === activeTabIdRef.current
+          ? slotsRef.current
+          : tab?.slots;
+      const stale =
+        timerApp != null &&
+        cur != null &&
+        (cur.html !== timerApp.slots.html ||
+          cur.css !== timerApp.slots.css ||
+          cur.js !== timerApp.slots.js);
+      if (timerApp && stale) {
+        execLibraryAction(
+          { appId: "timer", op: "read" },
+          {
+            quiet: true,
+            onDone: (line) => {
+              if (line.includes("is running")) return;
+              refreshLibraryTab(timerApp);
+              execLibraryAction(
+                { appId: "timer", op: "armChain" },
+                { quiet: true, expectV: 4 },
+              );
+              setNotice({
+                kind: "ok",
+                text: "⏱️→📝📸 Chain armed — and the Timer card is updated to the proof version: when the countdown finishes, one camera photo is snapped as proof and Notes writes it down with the photo pinned. Set your time and start it.",
+              });
+            },
+          },
+        );
+      }
+    },
+    [registerChain, execLibraryAction, refreshLibraryTab],
+  );
+
+  const handleDisarmChain = useCallback(
+    (_tabId: string, sourceAppId: string) => {
+      if (disarmChain(sourceAppId)) {
+        setNotice({
+          kind: "ok",
+          text: "Chain off — the timer will just finish in its own tab.",
+        });
+      }
+    },
+    [disarmChain],
+  );
 
   // The shrunken window card's own drag: it rides the finger
   // (pointer capture on the card), and letting go over the orb
@@ -8610,6 +9822,7 @@ export function App() {
     },
     [stopStream, resetScene],
   );
+  startCameraRef.current = startCamera;
 
   // Switch between the rear and selfie (front) cameras. Setting the
   // ref before restarting matters: startCamera reads the facing from
@@ -8622,6 +9835,29 @@ export function App() {
     },
     [startCamera],
   );
+
+  // Direct a chain script's proof lens (see
+  // prepareProofCameraRef): 'current' leaves the camera
+  // exactly as it stands; 'selfie'/'rear' point it ahead of
+  // time — flipping a live camera now, while the timer starts,
+  // so the finish-moment snap is already on the right lens,
+  // or just setting the facing while the camera is off so the
+  // wake-up snap uses it. A picked photo/video feed is the
+  // user's chosen picture and is never hijacked for a script.
+  prepareProofCameraRef.current = (camera) => {
+    if (camera === "current") return;
+    if (sourceRef.current === "photo" || sourceRef.current === "video") {
+      return;
+    }
+    const target: Facing = camera === "selfie" ? "user" : "environment";
+    if (facingRef.current === target) return;
+    if (sourceRef.current === "camera") {
+      setFacingAndRestart(target, true);
+    } else {
+      facingRef.current = target;
+      setFacing(target);
+    }
+  };
 
   const flipCamera = useCallback(
     (keepChat = false) => {
@@ -8799,6 +10035,18 @@ export function App() {
         applyFeedHidden(true);
       } else if (action === "showFeed") {
         applyFeedHidden(false);
+      } else if (action === "look") {
+        // The agent ordered a look from a pass that carries no
+        // ask of its own (a drawing pass): the foundation hides
+        // the feed, snaps, saves, and the look pass reacts.
+        // Placement asks order looks through the look chain in
+        // placeMutation instead, so the original words ride
+        // along; this generic door is for the rest.
+        performLookRef.current?.({
+          reason: "agent",
+          instruction:
+            "You decided to take a look at your surroundings. React to what you see, however you decide.",
+        });
       }
     },
     [startCamera, stopCamera, setFacingAndRestart, setTorch, applyFeedHidden],
@@ -10054,7 +11302,14 @@ export function App() {
   reactMutateRef.current = reactMutation.mutate;
 
   /** Show a noticed thing as the robot's reaction and prompt
-   *  the agent to name it. */
+   *  the agent to name it. When the feed is HIDDEN the robot is
+   *  the eyes — the user cannot see what it noticed — so
+   *  curiosity goes further: it takes a LOOK (still snapped and
+   *  saved, feed never shown) and reacts however it decides,
+   *  window and all. That look replaces the naming pass; the
+   *  instant local bubble still shows first, turning toward
+   *  the thing. With the feed showing, the user sees the thing
+   *  themselves and the bubble reaction is the whole of it. */
   const showReaction = useCallback(
     (thing: NoticedThing) => {
       const crop = cropRegion(thing.box, 480);
@@ -10062,6 +11317,11 @@ export function App() {
         thing,
         noticeWatcherRef.current.reactionCount,
       );
+      const curiousLook =
+        sourceRef.current === "camera" &&
+        feedHiddenRef.current &&
+        !placeBusyRef.current &&
+        Date.now() - lastAutonomousLookRef.current >= 30_000;
       setReaction({
         id: thing.id,
         line,
@@ -10074,9 +11334,18 @@ export function App() {
           y: thing.center.y,
         },
         phase: "noticed",
-        naming: crop != null,
+        naming: !curiousLook && crop != null,
       });
-      if (crop) {
+      if (curiousLook) {
+        performLookRef.current?.({
+          reason: "curious",
+          instruction: thing.label
+            ? `You got curious: a ${thing.label.replace(/_/g, " ")} ${thing.reason === "held-up" ? "was held up close to you" : "just entered your view"}. Take your look and react however you decide.`
+            : `You got curious: something you can't name yet ${thing.reason === "held-up" ? "was held up close to you" : "just entered your view"}. Take your look and react however you decide.`,
+          triggerLabel: thing.label,
+          triggerReason: thing.reason,
+        });
+      } else if (crop) {
         reactMutateRef.current({
           id: thing.id,
           imageBase64: crop.base64,
@@ -10130,14 +11399,21 @@ export function App() {
   // then the robot settles back to idle.
   useEffect(() => {
     if (!reaction) return;
-    const ms =
-      reaction.phase === "named" ? 6500 : reaction.naming ? 12000 : 5500;
+    // While a curiosity look is out, the bubble holds — the
+    // robot is still looking at the thing it turned toward.
+    const ms = looking
+      ? 30000
+      : reaction.phase === "named"
+        ? 6500
+        : reaction.naming
+          ? 12000
+          : 5500;
     const id = reaction.id;
     const t = window.setTimeout(() => {
       if (reactionRef.current?.id === id) setReaction(null);
     }, ms);
     return () => window.clearTimeout(t);
-  }, [reaction]);
+  }, [reaction, looking]);
 
   // Rasterize the HTML overlay root (#ov-root) into a canvas, in
   // IMAGE space (unmirrored), so it composites onto the raw camera
@@ -10768,14 +12044,31 @@ export function App() {
         original: string;
         introOpened?: boolean;
       };
+      // Set when this pass IS a look (see performLook): the
+      // still the robot snapped, already saved, rides as the
+      // pass image — the raw frame, never the composite, and
+      // never shown to the user. wokeCamera says the foundation
+      // woke a sleeping camera for this look, so the landing
+      // puts it back to sleep unless the agent orders otherwise.
+      look?: {
+        reason: LookReason;
+        triggerLabel: string | null;
+        triggerReason: "entered" | "held-up" | null;
+        captureId: number | null;
+        imageBase64: string;
+        wokeCamera: boolean;
+      };
     }) => {
       // The hybrid: with no feed there is no frame to capture —
       // the pass runs feed-less, on the words, the conversation,
       // the slots, and the build log alone. With a feed, a failed
       // capture is still an error, exactly as before.
-      const base64 =
-        sourceRef.current === "none" ? null : await captureComposite();
-      if (sourceRef.current !== "none" && !base64) {
+      const base64 = vars.look
+        ? vars.look.imageBase64
+        : sourceRef.current === "none"
+          ? null
+          : await captureComposite();
+      if (!vars.look && sourceRef.current !== "none" && !base64) {
         throw new Error("Couldn't capture a frame from the feed.");
       }
       placeChatRef.current = vars.entryId != null;
@@ -10798,6 +12091,16 @@ export function App() {
         facing:
           sourceRef.current === "camera" ? facingRef.current : undefined,
         instruction: vars.instruction,
+        ...(vars.look
+          ? {
+              look: {
+                reason: vars.look.reason,
+                triggerLabel: vars.look.triggerLabel,
+                triggerReason: vars.look.triggerReason,
+                captureId: vars.look.captureId,
+              },
+            }
+          : {}),
         ...(vars.followUp ? { followUp: true } : {}),
         ...(vars.detailHint ? { detailHint: true } : {}),
         ...(vars.chainStep
@@ -10817,6 +12120,9 @@ export function App() {
       // this reply is processed — held work always precedes
       // newer work.
       flushHeldReveal();
+      // The look landed: its opening host reaction gives way
+      // to the closing that seals it (below).
+      if (vars.look) setLookHostShow(null);
       setNarration(data.narration);
       // The tracking gate: the pass may have ordered tracking
       // switched on (a look / track ask while the gate was off)
@@ -10878,11 +12184,22 @@ export function App() {
         viewWillChange &&
         !vars.followUp &&
         !(liveChain?.followUpUsed ?? false);
+      // The agent ordered a LOOK instead of answering blind:
+      // this pass is the setup ("taking a look…"), the look
+      // pass that follows — feed hidden, still snapped — is the
+      // answer, exactly like the camera follow-up chain. A look
+      // pass never orders another look (the server normalizes
+      // it too), and inside a general chain the look spends the
+      // same one-follow-up budget.
+      const lookChain =
+        data.camera === "look" &&
+        !vars.look &&
+        !(liveChain?.followUpUsed ?? false);
       // Whether this ask's reply should speak — captured now,
       // before the speech block below consumes the flag, so the
       // follow-up pass can be armed with the same choice.
       const wantSpeak = speakResultRef.current;
-      if (camChain) followUpChainRef.current = true;
+      if (camChain || lookChain) followUpChainRef.current = true;
       // A placement landing settles any showing offer — most
       // often it IS the accepted offer's tool arriving.
       applyOffer(null);
@@ -10903,6 +12220,7 @@ export function App() {
         !vars.chainStep &&
         !staleChainStep &&
         !camChain &&
+        !lookChain &&
         !data.stepFailed
           ? data.intro
           : null;
@@ -10929,7 +12247,16 @@ export function App() {
       // completeLanding, when the intro ends.
       const applyBuild = () => {
         const prevSlots = slotsRef.current;
-        const nextSlots = applySlotEdits(prevSlots, data.slots);
+        const applied = applySlotEdits(prevSlots, data.slots);
+        // Stamp this look's still into the photo pieces the
+        // agent wrote for it, so the slots carry the reference
+        // and the window keeps its photograph through docking
+        // and reopening. On any other pass an unstamped piece
+        // has no still behind it and comes out.
+        const nextSlots = {
+          ...applied,
+          html: stampLookPhoto(applied.html, vars.look?.captureId ?? null),
+        };
         const marksChanged =
           JSON.stringify(data.annotations) !==
           JSON.stringify(drawingsRef.current);
@@ -10944,17 +12271,31 @@ export function App() {
           persistSlots(nextSlots, data.narration);
         }
       };
-      // Will this landing close an intro-opened job? The
-      // completing pass of such a job carries a closing (the
-      // handler gated it to exactly that pass): when the chain
-      // ends here, the robot performs the closing in place and
-      // speaks ITS line — so the voice slot, if the agent
-      // wrote one anyway, does not also speak over it.
+      // Will this landing be sealed by a closing? The
+      // completing pass of a host-opened job — or a look
+      // landing — carries one (the handler gated it to
+      // exactly those passes): the robot performs it in
+      // place and speaks ITS line, so the voice slot, if the
+      // agent wrote one anyway, does not also speak over it.
+      // A closing seals this landing when the job ends here:
+      // an intro-opened (or look-opened) chain on its final
+      // step, or a look completing its ask in this pass. The
+      // server gates the closing to exactly those landings
+      // and supplies a small one when the agent forgot, so
+      // its presence is the signal — this guard only keeps
+      // it from sealing a job that is still continuing (a
+      // look that handed back steps seals at the chain's
+      // end instead) or speaking over a takeover.
+      const jobContinues =
+        camChain ||
+        lookChain ||
+        (liveChain != null && liveChain.remaining.length > 0) ||
+        (!vars.chainStep && data.chainSteps.length > 0);
       const closingPlanned =
-        liveChain?.introOpened === true &&
         data.closing != null &&
-        liveChain.remaining.length === 0 &&
-        !camChain &&
+        !data.avatar &&
+        !staleChainStep &&
+        !jobContinues &&
         !data.stepFailed;
       if (speakResultRef.current) {
         speakResultRef.current = false;
@@ -10987,6 +12328,7 @@ export function App() {
       if (
         !vars.chainStep &&
         !camChain &&
+        !lookChain &&
         !staleChainStep &&
         !data.stepFailed &&
         data.chainSteps.length > 0 &&
@@ -11002,10 +12344,15 @@ export function App() {
           reports: [data.narration],
           wantSpeak,
           followUpUsed: vars.followUp === true,
-          introOpened: intro != null,
+          // A chain a look opened counts as host-opened, like
+          // an intro-opened one: the opening reaction played
+          // while it looked, so the chain's final step owes
+          // the closing seal (chainIntro carries that to the
+          // server, which gates and, if needed, supplies it).
+          introOpened: intro != null || vars.look != null,
         };
         placeChainRef.current = chain;
-      } else if (chain && !camChain) {
+      } else if (chain && !camChain && !lookChain) {
         // A chain step — or its camera follow-up, landing as
         // the same step — just finished: record its report.
         // (When the follow-up is firing FOR this step, the step
@@ -11021,8 +12368,10 @@ export function App() {
       const chainDone =
         chain != null &&
         !camChain &&
+        !lookChain &&
         (data.stepFailed || chain.remaining.length === 0);
-      const continues = camChain || (chain != null && !chainDone);
+      const continues =
+        camChain || lookChain || (chain != null && !chainDone);
       // ---- Completing the landing ----
       // Everything that makes this reply's work VISIBLE and
       // moves its chain on: the build itself, the transcript's
@@ -11069,29 +12418,37 @@ export function App() {
         // one — it lands with the job, behind the intro like
         // everything else the job carries.
         applyWallpaperResult(data);
+        // The closing beat: the avatar responds once more —
+        // the completing pass's closing, performed in place
+        // by the perch robot as the build sits on screen, its
+        // line spoken — sealing the loop the intro (or the
+        // look's opening reaction) opened. The handler gated
+        // the closing to exactly the landings that owe one
+        // and supplies a small one when the agent forgot, so
+        // the seal is guaranteed; a failed step carries none.
+        const performClosing = () => {
+          if (!data.closing || data.stepFailed || data.avatar) return;
+          setClosingShow({
+            spec: data.closing.avatar,
+            line: data.closing.line,
+          });
+          if (wantSpeak && voiceOnRef.current) {
+            speakVoice(data.closing.line);
+          }
+        };
         // Work the plan: end the chain, or run its next step.
-        if (chain && !camChain) {
+        if (chain && !camChain && !lookChain) {
           if (chainDone) {
-            // The closing beat: when the job that just ended
-            // was opened by an intro, the avatar responds once
-            // more — the completing pass's closing, performed
-            // in place by the perch robot as the build sits on
-            // screen, its line spoken — closing the loop the
-            // intro opened. (The handler gated the closing to
-            // exactly this pass; a failed step carries none.)
-            if (chain.introOpened && data.closing && !data.stepFailed) {
-              setClosingShow({
-                spec: data.closing.avatar,
-                line: data.closing.line,
-              });
-              if (wantSpeak && voiceOnRef.current) {
-                speakVoice(data.closing.line);
-              }
-            }
+            performClosing();
             endChain();
           } else {
             runChainStepRef.current?.();
           }
+        } else if (!chain && vars.look && !continues) {
+          // A look that completed its ask in this one pass:
+          // no chain to end, but the host still seals what
+          // it saw as the recreation lands.
+          performClosing();
         }
       };
       // The agent may have ordered the camera worked with this
@@ -11106,7 +12463,24 @@ export function App() {
       // never rides a pass whose camera order changes the view
       // — camChain excluded it above — so this never waits on
       // the show.)
-      if (data.camera !== "none") {
+      if (lookChain) {
+        if (chain) {
+          chain.followUpUsed = true;
+          // The look's opening reaction is about to play
+          // inside this chain, so the chain counts as
+          // host-opened from here: its final step owes the
+          // closing seal even when no intro opened it.
+          chain.introOpened = true;
+        }
+        performLookRef.current?.({
+          reason: "agent",
+          instruction: vars.instruction,
+          ...(vars.entryId != null ? { entryId: vars.entryId } : {}),
+          wantSpeak,
+          ...(vars.chainStep ? { chainStep: vars.chainStep } : {}),
+          continuation: true,
+        });
+      } else if (data.camera !== "none") {
         if (camChain) {
           if (chain) chain.followUpUsed = true;
           runFollowUpRef.current?.({
@@ -11142,10 +12516,60 @@ export function App() {
       } else {
         completeLanding();
       }
+      // A look just landed: the scan sweep ends, the saved
+      // still takes the robot's own naming of the scene (it was
+      // stored under a generic label before the pass read it),
+      // and a camera that only woke for this look goes back to
+      // sleep — unless the agent ordered the camera kept
+      // working, left an offer standing, or switched tracking
+      // on, any of which means the watching continues hidden.
+      if (vars.look) {
+        setLooking(false);
+        if (vars.look.captureId != null) {
+          const label =
+            data.narration.length > 60
+              ? `${data.narration.slice(0, 57).trimEnd()}…`
+              : data.narration;
+          void api
+            .updateCaptureLabel({ id: vars.look.captureId, label })
+            .then(() =>
+              queryClient.invalidateQueries({ queryKey: ["captures"] }),
+            )
+            .catch(() => undefined);
+        }
+        if (
+          vars.look.wokeCamera &&
+          data.camera === "none" &&
+          !data.offer &&
+          data.tracking !== "on" &&
+          sourceRef.current === "camera"
+        ) {
+          stopCamera();
+          setNarration(data.narration);
+          setNotice({
+            kind: "ok",
+            text: "Camera back off — it only woke up to look. The picture it took is saved, and the window docks like any other.",
+          });
+        } else if (sourceRef.current === "camera" && feedHiddenRef.current) {
+          setNotice({
+            kind: "ok",
+            text: "Feed stays hidden — I'm your eyes now. Say “show the camera feed” whenever you want the picture back.",
+          });
+        }
+      }
     },
     onError: (e, vars) => {
       speakResultRef.current = false;
       if (vars.chainStep) clearChainWatchdog();
+      // A failed look still ends the scan, and a camera that
+      // only woke for it goes back to sleep.
+      if (vars.look) {
+        setLooking(false);
+        setLookHostShow(null);
+        if (vars.look.wokeCamera && sourceRef.current === "camera") {
+          stopCamera();
+        }
+      }
       const message =
         e instanceof Error ? e.message : "Couldn't put that on the screen.";
       setNotice({
@@ -11273,6 +12697,233 @@ export function App() {
   );
   runFollowUpRef.current = (args) => {
     void runCameraFollowUp(args);
+  };
+
+  // ---- The look action's foundation ----
+  // Deterministic, exactly like the chain foundation: the app
+  // does the physical part the same way every time, and the
+  // agent decides the reaction. Hide the feed first (the user
+  // never sees the picture — that is the whole point), wake the
+  // camera hidden when it was off, point the lens when the ask
+  // names one, wait for a real frame, snap ONE still, save it
+  // to captures storage, then run the placement pass over the
+  // still with the look context attached — the agent reacts
+  // however it decides with the tools it already has, and the
+  // recreation window it builds (photograph embedded by
+  // reference) docks like any other window. Posture after: a
+  // camera that only woke for the look goes back to sleep when
+  // the reaction lands (placeMutation's landing); a camera that
+  // was already running stays running with the feed hidden —
+  // the robot is the eyes now, until the user asks for the
+  // picture back. Curiosity only ever looks through a camera
+  // that is already running hidden; waking one unasked is
+  // against the charter and this foundation never does it
+  // (the curious trigger checks before it calls).
+  const performLook = useCallback(
+    async (req: LookRequest) => {
+      if (!req.continuation && placeBusyRef.current) {
+        chatBusyRef.current = true;
+        setNotice({
+          kind: "err",
+          text: "Still working on the last one — give it a moment, then ask me to look again.",
+        });
+        return;
+      }
+      if (req.reason !== "asked") {
+        const now = Date.now();
+        if (now - lastAutonomousLookRef.current < 30_000) return;
+        lastAutonomousLookRef.current = now;
+      }
+      placeBusyRef.current = true;
+      setLooking(true);
+      // The opening host beat: the avatar reacts in place
+      // while it looks — every look, asked, curious, or
+      // ordered — so hosting the scene never depends on the
+      // agent choosing to perform. The closing seals it when
+      // the recreation lands.
+      const hostLine =
+        req.reason === "curious"
+          ? "Ooh — what's that? Let me look…"
+          : req.reason === "agent"
+            ? "Let me take a look…"
+            : "On it — let me look…";
+      setLookHostShow({ spec: lookHostSpec(hostLine), line: hostLine });
+      const wantSpeak = req.wantSpeak ?? voiceOnRef.current;
+      speakResultRef.current = wantSpeak;
+      const priorSource = sourceRef.current;
+      const wokeCamera = priorSource === "none";
+      const entryId =
+        req.entryId ??
+        (req.reason === "asked" && wokeCamera
+          ? pushChatEntry(req.instruction, "Look", { kind: "agent" })
+          : undefined);
+      if (req.reason === "asked") {
+        setNarration("👁 Taking a look…");
+        setNotice({
+          kind: "ok",
+          text: wokeCamera
+            ? "Looking — the camera wakes hidden, so you won't see a feed. I'll show you what I see."
+            : "Looking — feed hidden. I'll show you what I see, my way.",
+        });
+      }
+      /** One still off whatever is feeding the app right now —
+       *  the live camera (selfie shot flipped to match the
+       *  mirrored preview), a picked video's current frame, or
+       *  a picked photo. Null when no real frame exists yet. */
+      const captureLookStill = (): string | null => {
+        const src = sourceRef.current;
+        const el =
+          src === "camera" || src === "video"
+            ? videoRef.current
+            : src === "photo"
+              ? imgRef.current
+              : null;
+        if (!el) return null;
+        const w =
+          el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
+        const h =
+          el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
+        if (!w || !h) return null;
+        if (el instanceof HTMLVideoElement && el.readyState < 2) return null;
+        const scale = Math.min(1, 1024 / w);
+        const out = document.createElement("canvas");
+        out.width = Math.max(8, Math.round(w * scale));
+        out.height = Math.max(8, Math.round(h * scale));
+        const octx = out.getContext("2d");
+        if (!octx) return null;
+        try {
+          if (src === "camera" && facingRef.current === "user") {
+            octx.translate(out.width, 0);
+            octx.scale(-1, 1);
+          }
+          octx.drawImage(el, 0, 0, out.width, out.height);
+        } catch {
+          return null;
+        }
+        return out.toDataURL("image/jpeg", 0.82).split(",")[1] ?? null;
+      };
+      try {
+        // Hide first, wake second: at no point does the feed
+        // paint for a look.
+        if (priorSource === "camera" || wokeCamera) {
+          feedHiddenRef.current = true;
+          setFeedHidden(true);
+        }
+        const prevStream = streamRef.current;
+        const flip =
+          req.facing != null && facingRef.current !== req.facing;
+        if (flip && req.facing) {
+          if (priorSource === "camera") {
+            setFacingAndRestart(req.facing, true);
+          } else {
+            facingRef.current = req.facing;
+            setFacing(req.facing);
+          }
+        }
+        if (wokeCamera) {
+          await startCamera({ keepChat: true });
+        }
+        if (wokeCamera || (flip && priorSource === "camera")) {
+          const running = await waitForCameraRunning(prevStream, 10_000);
+          if (!running) {
+            throw new Error(
+              camErrorRef.current ??
+                "the camera isn't running — it may be blocked or unavailable",
+            );
+          }
+        }
+        let still = captureLookStill();
+        for (let i = 0; i < 15 && !still; i++) {
+          await new Promise((r) => window.setTimeout(r, 200));
+          still = captureLookStill();
+        }
+        if (!still) {
+          throw new Error("the camera never gave me a frame to look at");
+        }
+        // Save the picture before the pass, so the window the
+        // agent builds can embed it by reference. A failed save
+        // doesn't kill the look — the pass is told there is no
+        // photograph to embed and reacts without it.
+        let captureId: number | null = null;
+        try {
+          const clock = new Date().toLocaleTimeString(undefined, {
+            hour: "numeric",
+            minute: "2-digit",
+          });
+          const saved = await api.saveLookCapture({
+            imageBase64: still,
+            mimeType: "image/jpeg",
+            label:
+              req.reason === "curious"
+                ? `Curious look — ${clock}`
+                : `Look — ${clock}`,
+            note:
+              req.reason === "curious"
+                ? `The robot got curious${req.triggerLabel ? ` about a ${req.triggerLabel.replace(/_/g, " ")}` : ""} and looked on its own, feed hidden.`
+                : `The robot looked on request, feed hidden: "${req.instruction}"`,
+          });
+          captureId = saved.id;
+          if (saved.imageUrl) {
+            const url = saved.imageUrl;
+            setFreshLookPhotos((prev) => new Map(prev).set(saved.id, url));
+          }
+          void queryClient.invalidateQueries({ queryKey: ["captures"] });
+        } catch {
+          captureId = null;
+        }
+        followUpChainRef.current = false;
+        if (req.chainStep) {
+          const c = placeChainRef.current;
+          if (c && c.id === req.chainStep.chainId) {
+            armChainWatchdog(c, req.chainStep.index);
+          }
+        }
+        placeMutateRef.current({
+          instruction: req.instruction,
+          ...(entryId != null ? { entryId } : {}),
+          ...(req.chainStep ? { chainStep: req.chainStep } : {}),
+          look: {
+            reason: req.reason,
+            triggerLabel: req.triggerLabel ?? null,
+            triggerReason: req.triggerReason ?? null,
+            captureId,
+            imageBase64: still,
+            wokeCamera,
+          },
+        });
+      } catch (e) {
+        setLooking(false);
+        setLookHostShow(null);
+        followUpChainRef.current = false;
+        placeBusyRef.current = false;
+        speakResultRef.current = false;
+        if (wokeCamera && sourceRef.current === "camera") stopCamera();
+        const why = e instanceof Error ? e.message : "something went wrong";
+        const msg = `I tried to take a look, but ${why}. Ask me again when the camera can run and I'll look right away.`;
+        setNarration(msg);
+        const chain =
+          req.chainStep &&
+          placeChainRef.current?.id === req.chainStep.chainId
+            ? placeChainRef.current
+            : null;
+        if (chain) endChain();
+        if (entryId != null) {
+          settleChatEntry(entryId, {
+            status: "answered",
+            label: "Agent",
+            answer: chain ? [...chain.reports, msg].join("\n") : msg,
+            error: undefined,
+          });
+        } else {
+          setNotice({ kind: "err", text: msg });
+        }
+        if (wantSpeak && voiceOnRef.current) speakVoice(msg);
+      }
+    },
+    [startCamera, stopCamera, setFacingAndRestart, waitForCameraRunning],
+  );
+  performLookRef.current = (req) => {
+    void performLook(req);
   };
 
   // ---- The general chain's step runner ----
@@ -12865,6 +14516,64 @@ export function App() {
       return;
     }
 
+    // The look action: "look at this", "take a look around",
+    // "what do you see?", "scan this", "take a picture". The
+    // robot looks WITHOUT showing the feed — hidden camera, one
+    // still snapped and saved, its recreation as a window —
+    // whether the camera is off (it wakes hidden, then sleeps
+    // again), running shown (the feed hides), or already hidden.
+    // Before the lens/camera switching below, so "look at me
+    // with the selfie camera" is a look through that lens, not
+    // just a flip; a bare "selfie camera" / "camera on" carries
+    // no look words and falls through untouched. "Look up /
+    // look for / look into" are research, not eyes, and never
+    // match; "look at the weather" is a lookup wearing look's
+    // clothes and is turned away by name. "What is this?" is a
+    // look only when there is no shown feed to answer from —
+    // with the feed up, the scene/rectangle ask below already
+    // answers it in place.
+    {
+      const lookWords =
+        /\b(take|have|get) a (good |quick )?look\b/.test(t) ||
+        /\blook at (this|that|it|me|us|the|my|your|what|here)\b/.test(t) ||
+        /\blook around\b/.test(t) ||
+        /\bwhat (do|can) you see\b|\bwhat are you seeing\b/.test(t) ||
+        /\bscan (this|that|it|the|my|me|around)\b/.test(t) ||
+        /\b(take|snap|grab) a (picture|photo|pic|snapshot)\b/.test(t) ||
+        /\bpicture of (this|that|me)\b/.test(t) ||
+        /\bcheck (this|that) out\b/.test(t) ||
+        /^(hey |ok |okay |please )?(look|scan)[.!]?$/.test(t) ||
+        (/\bwhat('s| is) (this|that)\b/.test(t) &&
+          (sourceRef.current === "none" || feedHiddenRef.current)) ||
+        // "Capture this" with no shown feed has no rectangle to
+        // capture — it is a look. With the feed up it stays the
+        // rectangle capture below.
+        (/\b(capture|snap) (this|that|it)\b/.test(t) &&
+          (sourceRef.current === "none" || feedHiddenRef.current));
+      const lookupInDisguise =
+        /\blook (at|up|for|into)\b[^.]*\b(weather|news|time|scores?|prices?|menu|schedule|calendar|map|forecast)\b/.test(
+          t,
+        );
+      if (lookWords && !lookupInDisguise) {
+        const facing = /\b(look at me|scan me|picture of me|what do i look like)\b/.test(
+          t,
+        )
+          ? ("user" as const)
+          : /\b(look around|scan the room|look at the room|scan around)\b/.test(
+                t,
+              )
+            ? ("environment" as const)
+            : undefined;
+        performLookRef.current?.({
+          reason: "asked",
+          instruction: text,
+          ...(facing ? { facing } : {}),
+          wantSpeak: viaVoice || voiceOnRef.current,
+        });
+        return;
+      }
+    }
+
     // Camera switching comes before the no-feed guard: these
     // commands start the camera themselves. All of them keep the
     // conversation — a lens flip mid-chat is not a new session.
@@ -12993,7 +14702,7 @@ export function App() {
         kind: "ok",
         text: off
           ? "Reacting off — the robot won't react to things the camera sees. Say “react on” to bring it back."
-          : "Reacting on — hold something up to the camera and the robot will notice it and name it.",
+          : "Reacting on — hold something up to the camera and the robot will notice it and name it. With the feed hidden it gets curious and takes a look on its own.",
       });
       return;
     }
@@ -13075,6 +14784,94 @@ export function App() {
         });
       }
       return;
+    }
+
+    // Autonomous tab chain, said plainly: "set a timer for 10
+    // seconds and write it in notes when it finishes", "timer
+    // 1 minute then notes", "run the timer notes chain for 30
+    // seconds". Lands locally — the delegation is registered,
+    // the Timer opens as a small widget and counts down, and
+    // when it finishes it minimizes itself and Notes writes
+    // the result down. Richer phrasing (words to write down)
+    // rides the agent pass, which delegates the same chain
+    // through chainTo. "Cancel the chain" withdraws it.
+    if (
+      /\b(cancel|stop|disarm|call off)\b[^.]*\b(chain|handoff|hand-off)\b/.test(
+        t,
+      )
+    ) {
+      if (disarmChain("timer")) {
+        execLibraryAction(
+          { appId: "timer", op: "disarmChain" },
+          { quiet: true },
+        );
+        setNotice({
+          kind: "ok",
+          text: "Chain cancelled — the timer will just finish in its own tab; Notes stays out of it.",
+        });
+      } else {
+        setNotice({
+          kind: "ok",
+          text: "No chain is armed right now — nothing to cancel. Say “set a timer for 10 seconds and write it in notes when it finishes” to delegate one — a proof photo gets pinned to the note when it lands.",
+        });
+      }
+      return;
+    }
+    {
+      const chainDur =
+        /(\d+(?:\.\d+)?)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/.exec(
+          t,
+        );
+      const chainWords =
+        /\b(timer|countdown)\b/.test(t) &&
+        (/\bnotes?\b|\bnotepad\b/.test(t) ||
+          /\b(proof|evidence|photo|picture|snapshot)\b/.test(t)) &&
+        (/\bwhen\b[^.]*\b(done|finish|finishes|finished|ends?)\b/.test(t) ||
+          /\bthen\b/.test(t) ||
+          /\bchain\b/.test(t) ||
+          /\bhand\b[^.]*\boff\b/.test(t) ||
+          /\bwrite\b[^.]*\bnotes?\b/.test(t));
+      if (chainWords && chainDur) {
+        const n = parseFloat(chainDur[1] ?? "0");
+        const unit = chainDur[2] ?? "seconds";
+        const seconds = Math.max(
+          1,
+          Math.round(
+            unit.startsWith("hour") || unit.startsWith("hr")
+              ? n * 3600
+              : unit.startsWith("min")
+                ? n * 60
+                : n,
+          ),
+        );
+        // Words to write down, when quoted or after "note:" —
+        // anything fancier (a purpose read from "I'm about
+        // to…", a scripted proof lens) is the agent pass's
+        // job, which writes the full script. Here the
+        // foundation writes the default script, with the
+        // user's exact words as its note line.
+        const quoted = /["“]([^"”]{2,200})["”]/.exec(text);
+        const noted = /\bnote:\s*(.+)$/i.exec(text);
+        const chainText = (quoted?.[1] ?? noted?.[1] ?? "").trim() || null;
+        applyLibraryResult({
+          libraryAction: {
+            appId: "timer",
+            op: "start",
+            seconds,
+            chain: defaultChainScript({ seconds, noteText: chainText }),
+          },
+        });
+        setNotice({
+          kind: "ok",
+          text: `⏱️→📝📸 Chain delegated — Timer is counting down ${seconds} second${seconds === 1 ? "" : "s"} as a widget; when it finishes it minimizes itself, one camera photo is snapped as proof, and Notes writes it down with the photo pinned. Say “cancel the chain” to call it off.`,
+        });
+        if (voiceOnRef.current) {
+          speakVoice(
+            `Chain delegated, boss — timer's running, and Notes writes it down with a proof photo when it finishes.`,
+          );
+        }
+        return;
+      }
     }
 
     // Panel deck: minimize for a fuller feed, or bring it back.
@@ -13932,8 +15729,10 @@ export function App() {
   // space and appears even when everything below is minimized.
   // (The Live AI loop's own passes don't count — only work the
   // user asked for.)
-  const thinkingLabel = placeMutation.isPending
-    ? placeMutation.variables?.chainStep
+  const thinkingLabel = looking
+    ? "Looking…"
+    : placeMutation.isPending
+      ? placeMutation.variables?.chainStep
       ? `Step ${placeMutation.variables.chainStep.index} of ${placeMutation.variables.chainStep.total}…`
       : placeChatRef.current
         ? "Thinking…"
@@ -13974,10 +15773,11 @@ export function App() {
     !introDone ||
     avatarShow != null ||
     closingShow != null ||
+    lookHostShow != null ||
     thinkingLabel != null;
   useEffect(() => {
     flushPendingNoticeRef.current();
-  }, [introDone, avatarShow, closingShow, thinkingLabel, reaction]);
+  }, [introDone, avatarShow, closingShow, lookHostShow, thinkingLabel, reaction]);
 
   // Fully minimized — the default, clean state: the deck is down
   // AND the transcript is hidden (or empty). The bottom is the
@@ -14348,6 +16148,10 @@ export function App() {
                 onError={reportOvError}
                 onRunCleanup={onOvRunCleanup}
                 onSayClick={onOvSayClick}
+                onTaskDone={handleTaskDone}
+                onArmChain={handleArmChain}
+                onDisarmChain={handleDisarmChain}
+                lookPhotos={lookPhotos}
               />
             )
           : tabs.map((tab) => {
@@ -14374,10 +16178,175 @@ export function App() {
                   onError={reportOvError}
                   onRunCleanup={onOvRunCleanup}
                   onSayClick={onOvSayClick}
+                  onTaskDone={handleTaskDone}
+                  onArmChain={handleArmChain}
+                  onDisarmChain={handleDisarmChain}
+                  lookPhotos={lookPhotos}
                 />
               );
             })}
 
+
+        {/* The look's scan sweep: while the robot looks, the
+            feed is hidden and this sweep crosses the blank
+            stage — the visible sign of it seeing, in place of
+            the raw picture. Corner brackets frame the stage
+            like a scanner's viewfinder. It leaves the moment
+            the reaction lands. */}
+        {looking && (
+          <div
+            className="pointer-events-none absolute inset-0 z-[17] overflow-hidden"
+            role="status"
+            aria-label="The robot is looking — the camera feed is hidden"
+          >
+            <div className="look-scan-line" aria-hidden />
+            <span aria-hidden className="look-corner left-3 top-3 border-l-2 border-t-2" />
+            <span aria-hidden className="look-corner right-3 top-3 border-r-2 border-t-2" />
+            <span aria-hidden className="look-corner bottom-3 left-3 border-b-2 border-l-2" />
+            <span aria-hidden className="look-corner bottom-3 right-3 border-b-2 border-r-2" />
+          </div>
+        )}
+
+        {/* The autonomous chain's minimize-and-handoff moment:
+            the worker tab's card shrinks down toward its tab in
+            the strip (it minimized ITSELF — nobody tapped it
+            away), then the packet chip names where its result
+            went while the receiving tab comes forward and does
+            its part. Pointer-events none throughout: the show
+            never blocks the stage. */}
+        {chainAnim && (
+          <div
+            className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center"
+            role="status"
+            aria-label={
+              chainAnim.phase === "minimizing"
+                ? `${chainAnim.sourceName} finished and is minimizing itself`
+                : `${chainAnim.sourceName} handed its result to ${chainAnim.targetName}`
+            }
+          >
+            {chainAnim.phase === "minimizing" ? (
+              <div className="chain-minimize flex items-center gap-2 rounded-2xl border border-[var(--pin)] bg-[rgba(10,16,11,0.95)] px-4 py-3 shadow-[0_12px_40px_rgba(0,0,0,0.55)]">
+                <span aria-hidden className="text-2xl leading-none">
+                  {chainAnim.sourceGlyph}
+                </span>
+                <span className="text-sm font-bold text-[var(--text)]">
+                  {chainAnim.sourceName} done ✓
+                </span>
+                <span className="font-mono text-[11px] uppercase tracking-wide text-[var(--pin)]">
+                  minimizing…
+                </span>
+              </div>
+            ) : (
+              <div className="chain-handoff mb-[38%] flex items-center gap-2 self-end rounded-full border border-[var(--accent)] bg-[rgba(10,16,11,0.95)] px-4 py-2 shadow-[0_8px_30px_rgba(0,0,0,0.5)]">
+                <span aria-hidden className="text-lg leading-none">
+                  {chainAnim.sourceGlyph}
+                </span>
+                <span aria-hidden className="text-[var(--accent)]">
+                  →
+                </span>
+                <span aria-hidden className="text-lg leading-none">
+                  {chainAnim.targetGlyph}
+                </span>
+                <span className="text-sm font-bold text-[var(--text)]">
+                  {chainAnim.targetName} writes it down
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* The note-and-proof notification: a chained timer
+            finished, Notes wrote it down, and the proof photo
+            snapped in that moment rides with the note — both
+            at once, delivered like a notification over the
+            stage. It minimizes by tap (or on its own timer)
+            into the "here's the proof" pin on the note; the
+            photo itself lives in captures storage. */}
+        {proofNotice && (
+          <div
+            className="proof-notify absolute inset-x-3 top-3 z-50 mx-auto max-w-md rounded-3xl border border-[var(--pin)] bg-[rgba(10,16,11,0.97)] p-3 shadow-[0_16px_48px_rgba(0,0,0,0.65)]"
+            role="status"
+            aria-label={
+              proofNotice.proofUrl
+                ? `Timer done. Note written, proof photo pinned: ${proofNotice.noteLine}`
+                : proofNotice.proofScripted
+                  ? `Timer done. Note written, no proof photo: ${proofNotice.noteLine}`
+                  : `Timer done. Note written: ${proofNotice.noteLine}`
+            }
+          >
+            <div className="flex items-start gap-2">
+              <p className="min-w-0 flex-1 text-sm font-extrabold text-[var(--text)]">
+                {proofNotice.proofUrl
+                  ? "⏱️ Timer done — here's the proof 📸"
+                  : proofNotice.proofScripted
+                    ? "⏱️ Timer done — no proof photo"
+                    : "⏱️ Timer done — note written"}
+              </p>
+              <button
+                type="button"
+                aria-label="Minimize this notification into the note"
+                onClick={dismissProofNotice}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-base leading-none text-[var(--dim)]"
+              >
+                ×
+              </button>
+            </div>
+            <div className="mt-2 flex flex-col gap-2.5 sm:flex-row">
+              {proofNotice.proofUrl && (
+                <img
+                  src={proofNotice.proofUrl}
+                  alt={
+                    proofNotice.proofCaption ??
+                    "Proof photo taken when the timer finished"
+                  }
+                  className="max-h-44 w-full shrink-0 rounded-2xl object-cover sm:w-40"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm leading-snug text-[var(--text)]">
+                  {proofNotice.noteLine}
+                </p>
+                <p className="mt-1.5 text-xs leading-snug text-[var(--dim)]">
+                  {proofNotice.proofUrl
+                    ? proofNotice.stored === "stored"
+                      ? "📸 Pinned to your note · saved in storage — tap “here's the proof” on the note to bring it back up."
+                      : proofNotice.stored === "local"
+                        ? "📸 Pinned to your note — the storage save didn't land, so the pin itself is holding the photo."
+                        : "📸 Pinned to your note · saving to storage…"
+                    : proofNotice.proofScripted
+                      ? `📸 No proof photo — ${proofNotice.noProofReason ?? "no camera frame was available"}. The note says so too.`
+                      : "📝 Written to your notes, exactly as scripted."}
+                  {!proofNotice.notesLanded &&
+                    " Notes didn't come up for the write — open it from the tool library."}
+                </p>
+              </div>
+            </div>
+            <div className="mt-2.5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const notesApp = LIBRARY_APPS.find(
+                    (a) => a.id === "notes",
+                  );
+                  dismissProofNotice();
+                  if (notesApp) openLibraryApp(notesApp, { quiet: true });
+                }}
+                className="min-h-10 flex-1 rounded-xl bg-[var(--accent)] px-3 text-sm font-extrabold text-[var(--on-accent)]"
+              >
+                📝 Open the note
+              </button>
+              <button
+                type="button"
+                onClick={dismissProofNotice}
+                className="min-h-10 flex-1 rounded-xl border border-[var(--border)] bg-[var(--surface-raised)] px-3 text-sm font-bold text-[var(--text)]"
+              >
+                {proofNotice.proofUrl
+                  ? "Minimize into the note"
+                  : "Dismiss"}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* The orb dock — the slot machine. It stays HIDDEN
             until it is tapped: nothing of it shows but its side
@@ -15327,6 +17296,49 @@ export function App() {
                     </span>
                   </div>
                 )}
+                {/* The Look chip — an eye. The robot looks
+                    WITHOUT showing the feed: the camera hides
+                    (waking hidden first when it was off), snaps
+                    one still, saves it, and reacts with its
+                    recreation as a window. The tap twin of
+                    saying "look at this" / "scan this". */}
+                <div className="flex flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Look — the robot looks without showing the camera feed and shows you its recreation of what it sees"
+                    onClick={() => {
+                      setStartMenuOpen(false);
+                      performLookRef.current?.({
+                        reason: "asked",
+                        instruction:
+                          "Take a look around and show me what you see.",
+                        wantSpeak: voiceOnRef.current,
+                      });
+                    }}
+                    className={
+                      looking
+                        ? "flex h-11 w-11 items-center justify-center rounded-full bg-[var(--accent)] text-black shadow"
+                        : "flex h-11 w-11 items-center justify-center rounded-full border border-[var(--accent-dim)] bg-[var(--surface-raised)] text-[var(--accent)] shadow"
+                    }
+                  >
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 24 24"
+                      className="h-5 w-5"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  </button>
+                  <span className="text-[10px] font-medium leading-none text-[var(--dim)]">
+                    Look
+                  </span>
+                </div>
                 {source === "none" && (
                   <div className="flex flex-col items-center gap-1">
                     <button
@@ -15684,7 +17696,7 @@ export function App() {
           </div>
         )}
         {/* Intro animation: the interface robot boots up,
-            greets in the configured text-to-speech voice, dances through its tools,
+            greets in Muse's voice, dances through its tools,
             and assembles its first interface over the stage,
             once per session when the app opens. Last child of
             the stage so it paints over everything else here; a
@@ -15750,7 +17762,15 @@ export function App() {
                       closing: true,
                       onDone: () => setClosingShow(null),
                     }
-                  : null
+                  : lookHostShow
+                    ? {
+                        spec: lookHostShow.spec,
+                        line: lookHostShow.line,
+                        drift: false,
+                        host: true,
+                        onDone: () => setLookHostShow(null),
+                      }
+                    : null
             }
             thinking={thinkingLabel != null}
             reaction={reaction}
@@ -15811,20 +17831,30 @@ export function App() {
             const thumb = deriveDockThumb(
               isActive ? slots : tab.slots,
             );
+            // An armed autonomous chain badges its worker tab
+            // (→📝: this tab will minimize itself and hand off
+            // when its task completes); a tab that just handed
+            // off flashes its ✓ where it minimized to.
+            const armedChain = pendingChains.find(
+              (c) => c.sourceAppId === tab.libraryId,
+            );
+            const justDone = chainDoneTabId === tab.id;
             return (
               <div
                 key={tab.id}
                 className={
-                  isActive
-                    ? "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--accent)] bg-[var(--surface-raised)]"
-                    : "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-raised)] opacity-75"
+                  justDone
+                    ? "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--pin)] bg-[var(--surface-raised)]"
+                    : isActive
+                      ? "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--accent)] bg-[var(--surface-raised)]"
+                      : "flex shrink-0 items-center overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-raised)] opacity-75"
                 }
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={isActive}
-                  aria-label={`Switch to the “${tab.name}” tab`}
+                  aria-label={`Switch to the “${tab.name}” tab${armedChain ? ` — chain armed${armedChain.script.purpose ? ` for ${armedChain.script.purpose}` : ""}: it minimizes itself${scriptProofCamera(armedChain.script) ? ", snaps a proof photo," : ""} and hands its result to Notes when done` : ""}${justDone ? " — just finished and handed off" : ""}`}
                   onClick={() => switchTab(tab.id)}
                   className="flex min-w-0 items-center gap-1.5 py-1.5 pl-3 pr-1"
                 >
@@ -15844,6 +17874,24 @@ export function App() {
                   >
                     {tab.name}
                   </span>
+                  {armedChain && (
+                    <span
+                      aria-hidden
+                      className="shrink-0 rounded-full border border-[var(--pin)] px-1.5 py-px font-mono text-[10px] font-bold leading-tight text-[var(--pin)]"
+                    >
+                      {scriptProofCamera(armedChain.script)
+                        ? "→📝📸"
+                        : "→📝"}
+                    </span>
+                  )}
+                  {justDone && (
+                    <span
+                      aria-hidden
+                      className="shrink-0 rounded-full border border-[var(--pin)] px-1.5 py-px font-mono text-[10px] font-bold leading-tight text-[var(--pin)]"
+                    >
+                      ✓ done
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -16729,7 +18777,7 @@ export function App() {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[var(--dim)]">
-                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Background tabs keep running while you work in another one — start a timer in one tab, switch away, and it keeps counting down (and beeps on time) behind the window you're using. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”."}
+                  {"Lower finds more boxes; higher keeps only strong outlines. This is tracking — the one mode: the agent watches the feed, boxes and labels what's in it, and answers questions about a highlighted rectangle or the whole scene. The whole screen is also its canvas: it draws marks and builds HTML pieces on top of the feed, but only when you ask — marks can go anywhere, stick to rectangles, or ride your face and hands, and the pieces can be tools you use, not just pictures. While Live AI watches, it also has a job: when it sees a scenario happening — something cooking, a game mid-play, a room mid-cleanup — it names it and offers the next step as a tool on a small card (Put it up / No thanks) instead of building it unasked — sometimes the next step is a short video explainer from the internet that shows how. Offered, never forced. The agent senses with more than the camera: ask it for the weather on a card and it checks the web for the real numbers before building it. Talk or type: “Look at this” / “Scan this” / “What do you see?” / “Take a picture” (the LOOK action — the robot uses the camera WITHOUT showing you the feed: it hides the picture, wakes the camera hidden first if it was off, snaps one still, saves it, and shows you its recreation of what it saw as a window, photograph included when it fits; the window docks like any other, and the camera chip menu holds the same Look eye. While the feed is hidden the robot is your eyes — if something new catches its attention it gets curious, looks on its own, and reacts however it decides), “What is that?” (whole scene — no tap needed), “Zoom into rectangle one”, “Capture that and save it”, “Draw a circle around rectangle one”, “Put a 🎉 on the screen”, “Give me a notepad”, “A pencil so I can draw”, “Put a timer on the screen”, “Make a timer and a card and a video” (a multi-step ask runs as a chain — the agent plans the steps, then works through them one at a time, reporting each as it lands), “A button I can poke”, “Show me a video on how to tie shoelaces”, “Put the weather on the screen”, “Put a party hat on my head”, “Put a robot hand on my hand”, “Remove the laser” (a piece the agent built comes off by name), “Clear overlays”, “Flashlight on”, “Hand occlusion off”, “Selfie camera”, “Media” (opens your files — pick a photo or a video and the app analyzes it like a feed: a video plays for the tracker and Live AI exactly like the camera feed, a photo is read as a single still frame; picked videos double as test videos for the tracking), “Live camera” (back to the real camera from a picked video feed), “Section analysis” (the live loop reads the feed in recorded sections instead of single frames — what happens across each section, sound included; “Section length 12” sets how long a section runs, the camera chip's menu holds the same toggle, and the menu beside the chat box holds the length timer — a clock showing the set length, 10 seconds by default, 15 at most; “Frame mode” switches back), “Camera off” (the chat stays live — the agent can turn the camera back on when it needs to see; the camera chip's menu holds the same on/off toggle), “Hide the camera feed” (mirror mode — the camera keeps running for hand tracking and the agent's eyes, but the stage shows only the canvas on a blank screen: point the phone at a TV you're mirroring to and there's no mirror loop — the agent keeps watching and offers next steps there too, announcing each offer out loud), “Show the camera feed”, “Voice off”, “Hide panels”, “Hide transcript”. Open windows live in tabs — the strip under the stage: opening another window (a saved one from the dock, an app from the library, or the + button) adds a tab instead of replacing the window that is up, and tabs stay open until you close them. Background tabs keep running while you work in another one — start a timer in one tab, switch away, and it keeps counting down (and beeps on time) behind the window you're using. Tap a tab to switch to its window, tap its × to close just that one (the window you were on before takes the canvas), or say “New tab”, “Close tab”, “Next tab”. Tabs can also work autonomously in a chain: say “Set a timer for 10 seconds and write it in Notes when it finishes” and the agent delegates the little task to the Timer tab — it counts down as a small widget in the corner, and when it finishes one camera photo is snapped in that moment as evidence, the Timer minimizes itself into the strip, and Notes opens on its own and writes the result down with the proof photo pinned above the pad; note and image arrive together like a notification (“here's the proof”), the photo saves into storage behind the pin, and tapping the pin's link on the note minimizes it into that row or brings it back up. If the camera is off the app tries to start it for the photo, and if no photo can be taken the note honestly says so. Nobody carries the message. The Timer card's “When done → Notes + proof” toggle arms the same chain by hand, and “Cancel the chain” calls it off."}
                 </p>
               </>
             ) : (
@@ -16960,7 +19008,7 @@ export function App() {
                   setNotice({
                     kind: "ok",
                     text: next
-                      ? "Reacting on — hold something up to the camera and the robot will notice it and name it."
+                      ? "Reacting on — hold something up to the camera and the robot will notice it and name it. With the feed hidden it gets curious and takes a look on its own."
                       : "Reacting off — the robot won't react to things the camera sees. Say “react on” or flip this back to turn it on.",
                   });
                 }}
@@ -17575,7 +19623,12 @@ export function App() {
           nothing is stored — so it starts fresh every session
           and never builds up. The chat chip floats over this
           page too, in its saved spot, showing the stage frame:
-          a tap switches back to the canvas page. */}
+          a tap switches back to the canvas page. The wiring
+          map lives here: the Map button (or asking for it, or
+          an answer about how the robot works) docks the diagram
+          over the conversation, lighting the pieces the answer
+          means; expanded, it takes the page and the input stays
+          so the user can keep asking while looking. */}
       {page === "chat" && (
         <div
           ref={pageRootRef}
@@ -17585,13 +19638,50 @@ export function App() {
             <h2 className="text-base font-semibold">Chat</h2>
             <button
               type="button"
+              aria-pressed={chatMapOpen}
+              aria-label={
+                chatMapOpen
+                  ? "Close the wiring map"
+                  : "Open the wiring map — the diagram of how the robot works, right here in chat"
+              }
+              onClick={() => {
+                setChatMapOpen((o) => !o);
+                setChatMapExpanded(false);
+              }}
+              className={
+                chatMapOpen
+                  ? "ml-auto flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
+                  : "ml-auto flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
+              }
+            >
+              <svg
+                aria-hidden
+                viewBox="0 0 24 24"
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <circle cx="5" cy="6" r="2.5" />
+                <circle cx="19" cy="6" r="2.5" />
+                <circle cx="12" cy="18" r="2.5" />
+                <path d="M7.5 6h9" />
+                <path d="M6.5 8.2 10.5 16" />
+                <path d="M17.5 8.2 13.5 16" />
+              </svg>
+              Map
+            </button>
+            <button
+              type="button"
               aria-pressed={chatAudioOn}
               aria-label="Toggle automatic voice replies in chat mode — when on, every reply is spoken aloud along with the text"
               onClick={() => setChatAudio(!chatAudioOnRef.current)}
               className={
                 chatAudioOn
-                  ? "ml-auto flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
-                  : "ml-auto flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
+                  ? "flex items-center gap-1.5 rounded-lg border border-[var(--accent)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-sm font-bold text-[var(--accent)]"
+                  : "flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 text-sm"
               }
             >
               <svg
@@ -17611,23 +19701,56 @@ export function App() {
               {chatAudioOn ? "Voice replies · on" : "Voice replies"}
             </button>
           </div>
+          {chatMapOpen && (
+            <div
+              className={
+                chatMapExpanded
+                  ? "min-h-0 flex-1 border-b border-[var(--border)]"
+                  : "h-[52%] min-h-[320px] shrink-0 border-b border-[var(--border)]"
+              }
+            >
+              <RobotMap
+                focusIds={chatMapFocus.ids}
+                focusNonce={chatMapFocus.nonce}
+                expanded={chatMapExpanded}
+                onToggleExpanded={() =>
+                  setChatMapExpanded((e) => !e)
+                }
+                onClose={() => {
+                  setChatMapOpen(false);
+                  setChatMapExpanded(false);
+                }}
+                onAskAbout={(label, kind) => {
+                  sendPageChat(
+                    `Explain the ${label} piece on your wiring map (${kind}) — what it does and what it connects to.`,
+                  );
+                }}
+              />
+            </div>
+          )}
           <div
             ref={pageChatScrollRef}
             aria-label="Chat messages"
-            className="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+            className={
+              chatMapOpen && chatMapExpanded
+                ? "hidden"
+                : "min-h-0 flex-1 overflow-y-auto px-3 py-3"
+            }
           >
             {pageChat.length === 0 ? (
               <div className="flex flex-col items-start gap-3">
                 <p className="max-w-md text-sm leading-relaxed text-[var(--dim)]">
                   Ask me anything about this app — what it can do,
-                  how the canvas works, what a Space is. Chat mode
-                  is read-only for now: it answers questions, but
-                  it can't see or change the canvas side yet. This
-                  chat starts fresh every session — nothing here
-                  is kept.
+                  how the canvas works, what a Space is. Or ask how
+                  I work and I'll pull up my wiring map right here
+                  and light up the pieces. Chat mode can't see or
+                  change the canvas side yet. This chat starts
+                  fresh every session — but the map, and any edits
+                  you make to it, are kept.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {[
+                    "How do you work? Show me your wiring",
                     "What can this app do?",
                     "How do the stage chips work?",
                     "What is a Space?",
@@ -17671,6 +19794,42 @@ export function App() {
                         <p className="whitespace-pre-line text-sm leading-relaxed">
                           {entry.answer}
                         </p>
+                        {entry.showMap && (
+                          <button
+                            type="button"
+                            aria-label={`Show on the map${
+                              entry.mapFocusLabels?.length
+                                ? `: ${entry.mapFocusLabels.join(", ")}`
+                                : ""
+                            }`}
+                            onClick={() =>
+                              lightChatMap(entry.mapFocus ?? [])
+                            }
+                            className="mt-2 flex items-center gap-1.5 rounded-2xl border border-[var(--accent)] px-3 py-1.5 text-left font-mono text-xs font-bold text-[var(--accent)]"
+                          >
+                            <svg
+                              aria-hidden
+                              viewBox="0 0 24 24"
+                              className="h-3.5 w-3.5"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <circle cx="5" cy="6" r="2.5" />
+                              <circle cx="19" cy="6" r="2.5" />
+                              <circle cx="12" cy="18" r="2.5" />
+                              <path d="M7.5 6h9" />
+                              <path d="M6.5 8.2 10.5 16" />
+                              <path d="M17.5 8.2 13.5 16" />
+                            </svg>
+                            Show on the map
+                            {entry.mapFocusLabels?.length
+                              ? ` — ${entry.mapFocusLabels.join(" · ")}`
+                              : ""}
+                          </button>
+                        )}
                       </div>
                     )}
                     {entry.status === "failed" && (
@@ -17699,7 +19858,7 @@ export function App() {
               </ul>
             )}
           </div>
-          <div className="border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe">
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe">
             {pageChatError && (
               <p role="alert" className="pt-2 text-sm text-[var(--danger)]">
                 {pageChatError}

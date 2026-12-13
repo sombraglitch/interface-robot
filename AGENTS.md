@@ -10,14 +10,17 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 34 actions, same prompts and schemas. The harness adapter is the
+same 41 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. `server/src/actions.ts` differs from the Space version in
-exactly two import lines plus the harness-aware prompt composition
+exactly two import lines plus the harness-aware wording substitution
 (`ctx.runtime` — the seam supplies the platform paragraph and voice
-wording; absent a runtime description the prompt falls back to the
-Space wording, so the Space keeps its wording).
+wording, substituted into the chat guide text as passes load it from
+the wiring-map ledger; absent a runtime description the guide's own
+Space wording stands, so the Space keeps its wording).
+`client/src/App.tsx` and `client/src/robotmap.tsx` differ in the
+FIELDS import (generated field-props instead of the SDK macro).
 
 ## Build, run, test
 
@@ -28,7 +31,7 @@ bun run build          # client bundle -> client/dist/
 bun run start          # serves client + POST /actions on $PORT (default 3000)
 bun run dev            # build + start
 bun run typecheck      # client + server
-bun run migrate        # replay drizzle/0001-0010 (also runs on start)
+bun run migrate        # replay drizzle/0001-0011 (also runs on start)
 ```
 
 Smoke test (stub agent, no keys needed):
@@ -44,7 +47,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 34 actions.
+for the contracts and `API.md` for the 41 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -125,7 +128,7 @@ tabs are next layers, not this build.
   Camera on + React on (default) → genuinely new things get noticed,
   the perch robot turns and reacts in its bubble, naming what it sees.
   Baseline scene learning, flicker/camera-swing suppression, cooldowns.
-  No scanner app yet.
+  The look action (below) builds on this noticing event.
 - **Wallpapers:** `getWallpaper` / `setWallpaper`, `wallpaper_state`
   table (migration 0010). Intro default raining ones and zeros, blank
   canvas default wireframe 3D space; defaults stay until the user asks
@@ -135,9 +138,47 @@ tabs are next layers, not this build.
   unconnected tapering rings) and `data-avatar-idle` on placed pieces.
   Null = default look.
 
+## The wiring map / instruction ledger (the core, added 2026-12-12)
+
+Chat mode holds a diagram of the robot's brain
+(`client/src/robotmap.tsx`): instruction sets, brain passes, senses,
+library tools, foundation, storage — extracted one-to-one from the
+source (`server/src/robotMapSeed.ts` is the seed/reset point). The
+stored document (`map_doc`, migration 0011; `getMap` / `seedMap` /
+`saveMap` / `resetMap`) IS the instruction ledger: instruction pieces
+carry their actual guide text, and instruction→pass wires decide
+which passes receive each guide. Every pass loads guides through
+`loadGuides()` in `server/src/actions.ts`; the `*_GUIDE` constants are
+the built-in defaults a never-written piece falls back to. Editing the
+diagram or its JSON changes what the robot runs on the next pass — so
+when you change a guide constant or a pass's composition in code, keep
+the seed map and `GUIDE_WIRING` in step, or the diagram stops being
+one-to-one. Chat answers about how the robot works light the pieces
+they mean (`showMap` / `mapFocus` on `chatReply`).
+
+## Chains and the look action (added 2026-12-11/12)
+
+- **Autonomous tab chains:** the agent scripts a chain in JSON
+  (`chain` on the timer `libraryAction`: purpose, steps, proof camera,
+  exact note line, spoken done-line); the client foundation executes
+  it deterministically — Timer widget → minimize → proof photo
+  (`saveProofCapture`) → Notes writes the scripted line with the proof
+  pinned. Chains live in client memory; closing the app mid-countdown
+  ends the delegation.
+- **Look action:** camera as a hidden sense — on request, curiosity,
+  or a pass ordering `camera: "look"`, the client snaps a still
+  without showing the feed (`saveLookCapture`; windows embed it by
+  reference via `data-look-photo`), and the agent reacts with its
+  tools, usually a recreation window. The avatar hosts both ends
+  (reaction at the start, closing seal on landing), guaranteed by the
+  foundation. It never wakes a sleeping camera unasked.
+
 ## Don't break
 
-- The 34 action names and their zod request/response schemas.
+- The 41 action names and their zod request/response schemas.
+- The ledger contract: instruction text lives in the map document,
+  wires decide delivery, `*_GUIDE` constants are only defaults, and
+  the seed map stays one-to-one with the code's composition.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that
