@@ -1,0 +1,415 @@
+// The wiring map as the robot's instruction ledger: the map
+// document's schema and storage, the guide defaults/wiring it
+// reconciles against, loading a pass's guides from it, and the
+// map actions chat mode edits it through.
+// Split out of the original single actions.ts; ../actions.ts is
+// the entry that registers every action.
+
+import { defineAction, z, type Ctx } from "../sdk-shim";
+import { eq } from "drizzle-orm";
+import * as schema from "../schema";
+import { buildSeedMap } from "../robotMapSeed";
+import { LIBRARY_CATALOG } from "./dock";
+import {
+  AVATAR_GUIDE,
+  BALANCE_GUIDE,
+  CAMERA_CHARTER,
+  CHAT_GUIDE,
+  DOCK_GUIDE,
+  GRID_GUIDE,
+  LIBRARY_GUIDE,
+  LOOK_GUIDE,
+  NEXT_STEP_GUIDE,
+  QUICK_INTRO_GUIDE,
+  SENSE_GUIDE,
+  SHOW_GUIDE,
+  SLOT_GUIDE,
+  TARGETING_GUIDE,
+  TRACKER_GUIDE,
+  TRACKING_GUIDE,
+  VIDEO_GUIDE,
+  VISUAL_ANSWER_GUIDE,
+  WALLPAPER_GUIDE,
+} from "./guides";
+
+// ---- The wiring map (in chat mode) ----
+// One JSON document — { version, nodes, edges } — stored in the
+// single map_doc row. The diagram in chat and the raw JSON editor
+// both read and write that same document, so the JSON really is
+// the source of truth behind the picture; chatReply reads it too.
+export const robotMapNodeSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(80),
+  kind: z.enum(["instruction", "pass", "tool", "sense", "foundation", "storage"]),
+  detail: z.string().max(1200).default(""),
+  // The piece's ACTUAL instruction text, for instruction sets
+  // and library tools: the map document is where the robot's
+  // guides live now, and every pass reads them from here.
+  // Missing = the built-in default text; empty = switched off.
+  text: z.string().max(20000).optional(),
+  x: z.number().min(-4000).max(8000),
+  y: z.number().min(-4000).max(8000),
+});
+
+export const robotMapEdgeSchema = z.object({
+  from: z.string().trim().min(1).max(64),
+  to: z.string().trim().min(1).max(64),
+  label: z.string().max(60).optional(),
+});
+
+export const robotMapSchema = z
+  .object({
+    version: z.number().int().min(1).max(99).default(1),
+    nodes: z.array(robotMapNodeSchema).max(400),
+    edges: z.array(robotMapEdgeSchema).max(900),
+  })
+  .superRefine((map, ctx) => {
+    const ids = new Set<string>();
+    for (const node of map.nodes) {
+      if (ids.has(node.id)) {
+        ctx.addIssue({ code: "custom", message: `Duplicate node id "${node.id}".` });
+      }
+      ids.add(node.id);
+    }
+    for (const edge of map.edges) {
+      if (!ids.has(edge.from)) {
+        ctx.addIssue({ code: "custom", message: `Edge starts at unknown node "${edge.from}".` });
+      }
+      if (!ids.has(edge.to)) {
+        ctx.addIssue({ code: "custom", message: `Edge ends at unknown node "${edge.to}".` });
+      }
+    }
+  });
+
+export type RobotMapDoc = z.infer<typeof robotMapSchema>;
+
+export const robotMapResponse = z.object({
+  map: robotMapSchema.nullable(),
+  version: z.number(),
+  updatedAt: z.string().nullable(),
+});
+
+export type RobotMapResponse = z.infer<typeof robotMapResponse>;
+
+export async function readRobotMap(ctx: Ctx): Promise<RobotMapResponse> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.mapDoc).where(eq(schema.mapDoc.id, 1));
+  const row = rows[0];
+  if (!row) return { map: null, version: 0, updatedAt: null };
+  let parsed: ReturnType<typeof robotMapSchema.safeParse> | null = null;
+  try {
+    parsed = robotMapSchema.safeParse(JSON.parse(row.json));
+  } catch {
+    parsed = null;
+  }
+  return {
+    map: parsed?.success ? hydrateMapTexts(upgradeMapDoc(parsed.data)) : null,
+    version: row.version,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function writeRobotMap(
+  ctx: Ctx,
+  map: RobotMapDoc,
+): Promise<RobotMapResponse> {
+  const db = ctx.db<typeof schema>();
+  const existing = await db
+    .select()
+    .from(schema.mapDoc)
+    .where(eq(schema.mapDoc.id, 1));
+  const version = (existing[0]?.version ?? 0) + 1;
+  const now = new Date();
+  const json = JSON.stringify(map);
+  if (existing[0]) {
+    await db
+      .update(schema.mapDoc)
+      .set({ json, version, updatedAt: now })
+      .where(eq(schema.mapDoc.id, 1));
+  } else {
+    await db.insert(schema.mapDoc).values({ id: 1, json, version, updatedAt: now });
+  }
+  ctx.invalidateQueries();
+  return {
+    map: hydrateMapTexts(upgradeMapDoc(map)),
+    version,
+    updatedAt: now.toISOString(),
+  };
+}
+
+/** The map document chatReply answers from: Marco's stored
+ *  document when there is one (his edits are the truth), else
+ *  the extracted seed in memory — answering never seeds or
+ *  writes anything by itself. */
+export async function robotMapForChat(ctx: Ctx): Promise<RobotMapDoc> {
+  const stored = await readRobotMap(ctx);
+  return stored.map ?? robotMapSchema.parse(buildSeedMap());
+}
+
+/** Prompt lines handing chatReply the wiring map it can light
+ *  up: every piece with its id, and every wire, compactly — so
+ *  an answer about how the robot works names real pieces and
+ *  real connections, and mapFocus ids are copied, never made up. */
+export function robotMapLines(map: RobotMapDoc): string[] {
+  return [
+    `YOUR WIRING MAP — the diagram of yourself that lives in this chat page, docked over the conversation. It has ${map.nodes.length} pieces and ${map.edges.length} wires, in six kinds: instruction sets (the actual guides you are handed — their full text lives in this document, and the wires from an instruction set into a brain pass decide which passes receive it), brain passes (the server actions that run inference), senses (the client engines that feed you), tools (the library apps), foundation (the deterministic machinery), and storage (your tables). The pieces, as id | label | kind | what it does:`,
+    ...map.nodes.map(
+      (n) => `${n.id} | ${n.label} | ${n.kind} | ${n.detail}`,
+    ),
+    "The wires (from -> to, with the wire's label when it has one) — how the pieces actually connect:",
+    ...map.edges.map(
+      (e) => `${e.from} -> ${e.to}${e.label ? ` (${e.label})` : ""}`,
+    ),
+    "LIGHTING THE MAP: set showMap true and mapFocus to the ids of the pieces your answer is about (1 to 6, the most central first, ids copied exactly from the list above) whenever the user asks how you work, what you can do, what a piece is, how two pieces connect, or asks to see the map / diagram / wiring — the app opens the diagram in chat and lights those pieces and their wires while you explain. A broad 'how do you work' lights a handful of landmarks across the kinds, not everything. When the message is not about your workings (small talk, a general question, the platform), set showMap false and mapFocus empty — do not pop the diagram open uninvited. Never mention ids, showMap, or mapFocus in the reply text itself; talk about the pieces by their labels, and when you light the map, say so naturally ('Watch the pieces light up — ...'). The user can also open the map themselves with the Map button in the chat header, tap any piece to read what it does and what it connects to, ask you about a piece from there, and edit the diagram or its JSON right in chat; Editing the map edits YOU for real: changing an instruction set's text, rewiring it into a different pass, or deleting it changes what the robot actually runs on the next pass — say so plainly when it comes up. You cannot edit the map yourself from here — if asked to change it, point them at the map's Edit and JSON buttons (tap an instruction piece in Edit mode to rewrite its text; Reset in the JSON panel restores the extracted originals).",
+  ];
+}
+
+// ---- The instruction sets live in the map ----
+// The wiring map is not a picture of the robot; it IS the
+// robot's instruction ledger. Every instruction piece — and
+// every library tool, whose full instructions are an
+// instruction set of their own — carries its actual guide
+// text in the stored map document (`text` on the node), and
+// the wires from an instruction set into a brain pass decide
+// which passes receive it. Each pass loads its guides through
+// loadGuides() below, so editing the map in chat — rewriting
+// a piece's text, rewiring it into another pass, clearing its
+// text, deleting the piece — changes what the robot actually
+// runs on the very next pass. The *_GUIDE constants in this
+// file are the built-in defaults: a piece whose text was
+// never written into the document runs its default, and Reset
+// in the map's JSON panel restores the extracted originals.
+export const GUIDE_DEFAULTS: Record<string, string> = {
+  "ins-slot": SLOT_GUIDE,
+  "ins-sense": SENSE_GUIDE,
+  "ins-charter": CAMERA_CHARTER,
+  "ins-look": LOOK_GUIDE,
+  "ins-tracking": TRACKING_GUIDE,
+  "ins-tracker": TRACKER_GUIDE,
+  "ins-targeting": TARGETING_GUIDE,
+  "ins-next-step": NEXT_STEP_GUIDE,
+  "ins-avatar": AVATAR_GUIDE,
+  "ins-balance": BALANCE_GUIDE,
+  "ins-show": SHOW_GUIDE,
+  "ins-quick-intro": QUICK_INTRO_GUIDE,
+  "ins-visual-answer": VISUAL_ANSWER_GUIDE,
+  "ins-video": VIDEO_GUIDE,
+  "ins-wallpaper": WALLPAPER_GUIDE,
+  "ins-dock": DOCK_GUIDE,
+  "ins-grid": GRID_GUIDE,
+  "ins-library": LIBRARY_GUIDE,
+  "ins-chat": CHAT_GUIDE,
+  ...Object.fromEntries(
+    LIBRARY_CATALOG.map((a) => [`tool-${a.id}`, a.instructions]),
+  ),
+};
+
+/** The wiring as the code composes it: which passes each
+ *  instruction set is handed to (some only under a condition —
+ *  the look guide on a look pass, the charter when the camera
+ *  state rides along — but the wire is what lets it in at
+ *  all). This is the extracted truth the seed map carries and
+ *  the v1→v2 upgrade reconciles stored documents to; after
+ *  that, the document's wires are Marco's to change. */
+export const GUIDE_WIRING: Record<string, string[]> = {
+  "ins-slot": ["pass-place", "pass-draw", "pass-search"],
+  "ins-sense": ["pass-place", "pass-draw"],
+  "ins-charter": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-look": ["pass-place"],
+  "ins-tracking": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-tracker": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-targeting": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-next-step": ["pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-avatar": ["pass-place", "pass-draw", "pass-quick"],
+  "ins-balance": ["pass-place"],
+  "ins-show": ["pass-place"],
+  "ins-quick-intro": ["pass-quick"],
+  "ins-visual-answer": ["pass-place"],
+  "ins-video": ["pass-place", "pass-draw"],
+  "ins-wallpaper": ["pass-place", "pass-draw"],
+  "ins-dock": ["pass-place", "pass-draw"],
+  "ins-grid": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
+  "ins-library": ["pass-place", "pass-draw"],
+  "ins-chat": ["pass-chat"],
+};
+
+export const GUIDE_WIRE_LABELS: Record<string, string> = {
+  "ins-look->pass-place": "look pass",
+  "ins-grid->pass-place": "grid context",
+  "ins-tracker->pass-place": "tracking lines",
+};
+
+/** Map documents saved before the map went live (version 1)
+ *  drew some instruction wires where the code never composed
+ *  the guide, and missed others where it did. Reconcile those
+ *  wires to the true composition once, in memory, so making
+ *  the wires real changes nothing about how the robot runs —
+ *  the corrected document is what chat shows, and Marco's
+ *  next save persists it. Custom pieces are untouched. */
+export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
+  if (map.version >= 2) return map;
+  const passIds = new Set(
+    map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
+  );
+  const kept = map.edges.filter(
+    (e) => !(e.from in GUIDE_WIRING && passIds.has(e.to)),
+  );
+  const nodeIds = new Set(map.nodes.map((n) => n.id));
+  const edges = [...kept];
+  for (const [guideId, passes] of Object.entries(GUIDE_WIRING)) {
+    if (!nodeIds.has(guideId)) continue;
+    for (const passId of passes) {
+      if (!nodeIds.has(passId)) continue;
+      const label = GUIDE_WIRE_LABELS[`${guideId}->${passId}`];
+      edges.push(
+        label ? { from: guideId, to: passId, label } : { from: guideId, to: passId },
+      );
+    }
+  }
+  return { ...map, version: 2, edges };
+}
+
+/** Fill in the built-in default text on pieces whose text was
+ *  never written into the document, so the map editor (and the
+ *  JSON underneath) shows the actual instruction set the robot
+ *  runs — editing it there is editing the real thing. A piece
+ *  whose text was deliberately cleared stays cleared. */
+export function hydrateMapTexts(map: RobotMapDoc): RobotMapDoc {
+  return {
+    ...map,
+    nodes: map.nodes.map((n) => {
+      if (n.text !== undefined) return n;
+      const fallback = GUIDE_DEFAULTS[n.id];
+      return fallback ? { ...n, text: fallback } : n;
+    }),
+  };
+}
+
+/** One pass's view of the instruction ledger, read from the
+ *  stored map document. */
+export interface GuideSet {
+  /** A piece's effective instruction text: the document's
+   *  text when written, the built-in default when never
+   *  written, null when the piece is gone or its text was
+   *  cleared (switched off). */
+  text(nodeId: string): string | null;
+  /** Whether the map wires this instruction set into this pass. */
+  wired(passId: string, guideId: string): boolean;
+  /** The guide as prompt lines for a pass that composes it in
+   *  code: present only while the wire exists and the text is
+   *  not cleared — cutting the wire takes the guide out of
+   *  the pass. */
+  line(passId: string, guideId: string): string[];
+  /** Instruction pieces wired into this pass that the code
+   *  does not compose there — a guide rewired somewhere new,
+   *  or a brand-new instruction piece Marco added — appended
+   *  to the pass's prompt. `composedIds` names the guides the
+   *  pass already handles (conditionally or not), so they are
+   *  never doubled. */
+  extras(passId: string, composedIds: string[]): string[];
+}
+
+export function guideSetFromMap(
+  map: RobotMapDoc,
+  runtime?: Ctx["runtime"],
+): GuideSet {
+  const byId = new Map(map.nodes.map((n) => [n.id, n]));
+  const wires = new Set(map.edges.map((e) => `${e.from}->${e.to}`));
+  const text = (nodeId: string): string | null => {
+    const node = byId.get(nodeId);
+    if (!node) return null;
+    const raw =
+      node.text !== undefined
+        ? node.text.trim()
+          ? node.text
+          : null
+        : (GUIDE_DEFAULTS[nodeId] ?? null);
+    if (!raw || nodeId !== "ins-chat" || !runtime) return raw;
+    // Harness-aware wording (see `server/src/seam.ts`): standalone
+    // gets the standalone-server platform paragraph and the
+    // configured TTS voice; with no runtime description (a Space
+    // ctx) the guide's own Space wording stands, so the prompt
+    // stays one-to-one across harnesses.
+    return raw
+      .replace(/^WHAT THE PLATFORM IS:.*$/m, runtime.platformParagraph)
+      .replace("your own default voice", runtime.voice);
+  };
+  const wired = (passId: string, guideId: string) =>
+    wires.has(`${guideId}->${passId}`);
+  return {
+    text,
+    wired,
+    line: (passId, guideId) => {
+      if (!wired(passId, guideId)) return [];
+      const t = text(guideId);
+      return t ? [t] : [];
+    },
+    extras: (passId, composedIds) => {
+      const composed = new Set(composedIds);
+      const out: string[] = [];
+      for (const node of map.nodes) {
+        if (node.kind !== "instruction" || composed.has(node.id)) continue;
+        if (!wired(passId, node.id)) continue;
+        const t = text(node.id);
+        if (t) out.push(t);
+      }
+      return out;
+    },
+  };
+}
+
+/** Load the instruction ledger for a pass: Marco's stored map
+ *  document when there is one (his edits are what runs), else
+ *  the extracted seed in memory — running a pass never seeds
+ *  or writes anything by itself. */
+export async function loadGuides(ctx: Ctx): Promise<GuideSet> {
+  const stored = await readRobotMap(ctx);
+  return guideSetFromMap(
+    stored.map ?? upgradeMapDoc(robotMapSchema.parse(buildSeedMap())),
+    ctx.runtime,
+  );
+}
+
+export const mapActions = {
+  getMap: defineAction({
+    description:
+      "Returns the wiring-map document stored for chat mode (nodes, edges, positions, and each instruction piece's actual guide text) with its save version and last-updated time, or null when no map has been loaded into the app yet.",
+    request: z.object({}),
+    response: robotMapResponse,
+    async handler(ctx): Promise<RobotMapResponse> {
+      return readRobotMap(ctx);
+    },
+  }),
+
+  seedMap: defineAction({
+    description:
+      "Loads the extracted Interface Robot wiring map (instruction sets, brain passes, senses, tools, foundation, storage, and their connections) into chat mode — only when no map is stored yet; never overwrites edits.",
+    request: z.object({}),
+    response: robotMapResponse,
+    async handler(ctx): Promise<RobotMapResponse> {
+      const current = await readRobotMap(ctx);
+      if (current.map) return current;
+      return writeRobotMap(ctx, robotMapSchema.parse(buildSeedMap()));
+    },
+  }),
+
+  saveMap: defineAction({
+    description:
+      "Saves an edited wiring-map document from chat mode after validating it: unique node ids, every edge endpoint exists, size caps. Diagram edits and raw JSON edits both land through here — and they are LIVE: instruction pieces carry the robot's actual guide text and their wires decide which brain passes receive them, so saving an edit changes what the robot runs on the next pass.",
+    request: z.object({ map: robotMapSchema }),
+    response: robotMapResponse,
+    async handler(ctx, args): Promise<RobotMapResponse> {
+      return writeRobotMap(ctx, args.map);
+    },
+  }),
+
+  resetMap: defineAction({
+    description:
+      "Replaces the stored wiring map with the originally extracted Interface Robot map — original instruction texts and wiring included — discarding edits. Only on the user's explicit reset in chat mode.",
+    request: z.object({}),
+    response: robotMapResponse,
+    async handler(ctx): Promise<RobotMapResponse> {
+      return writeRobotMap(ctx, robotMapSchema.parse(buildSeedMap()));
+    },
+  }),
+};

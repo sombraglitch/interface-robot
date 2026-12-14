@@ -2,7 +2,8 @@
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
-`server/src/actions.ts`, Drizzle schema in `server/src/schema.ts`,
+`server/src/actions.ts` (entry) and `server/src/actions/` (domain
+modules), Drizzle schema in `server/src/schema.ts`,
 migrations in `drizzle/`. This repo is the standalone home of the app
 (it started as a Muse Space; `space.json` is kept as a record of that
 origin — the standalone server does not read it).
@@ -13,8 +14,9 @@ The Spaces version and this version share one codebase: same client,
 same 41 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
-difference. `server/src/actions.ts` differs from the Space version in
-exactly two import lines plus the harness-aware wording substitution
+difference. The actions entry and modules differ from the Space version only in
+their import lines (`../sdk-shim` / `../privileged` in the modules,
+`./sdk-shim` in the entry) plus the harness-aware wording substitution
 (`ctx.runtime` — the seam supplies the platform paragraph and voice
 wording, substituted into the chat guide text as passes load it from
 the wiring-map ledger; absent a runtime description the guide's own
@@ -148,7 +150,7 @@ stored document (`map_doc`, migration 0011; `getMap` / `seedMap` /
 `saveMap` / `resetMap`) IS the instruction ledger: instruction pieces
 carry their actual guide text, and instruction→pass wires decide
 which passes receive each guide. Every pass loads guides through
-`loadGuides()` in `server/src/actions.ts`; the `*_GUIDE` constants are
+`loadGuides()` in `server/src/actions/map.ts`; the `*_GUIDE` constants are
 the built-in defaults a never-written piece falls back to. Editing the
 diagram or its JSON changes what the robot runs on the next pass — so
 when you change a guide constant or a pass's composition in code, keep

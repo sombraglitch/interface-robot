@@ -27,7 +27,9 @@ contract the standalone server implements.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  41 actions, zod schemas, guide defaults, ledger     │
+│ server/src/actions.ts  entry registering all 41 actions (241 lines)        │
+│ server/src/actions/    domain modules: chat, map, camera, canvas,          │
+│   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots     │
 │ server/src/schema.ts   Drizzle tables (9)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
@@ -145,10 +147,10 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   the instruction ledger. Every instruction piece carries its actual
   guide text in the document; the wires from a piece into a brain pass
   decide which passes receive it. Each pass loads its guides from the
-  document (`loadGuides` in `server/src/actions.ts`), so editing the
+  document (`loadGuides` in `server/src/actions/map.ts`), so editing the
   diagram or its JSON in chat — rewriting text, rewiring, deleting,
   adding a new piece — changes what the robot runs on the next pass.
-  The `*_GUIDE` constants in `actions.ts` are the built-in defaults a
+  The `*_GUIDE` constants in `server/src/actions/guides.ts` are the built-in defaults a
   never-written piece falls back to; the seed
   (`server/src/robotMapSeed.ts`, extracted one-to-one from the source)
   is the reset point. Chat answers about how the robot works light up
@@ -184,7 +186,7 @@ Thirteen actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
 `identifyItem`, `webSearch`, `chatReply`, `quickReply`, `reactToNoticed`). Their instruction
 sets live in the wiring-map document (the ledger, above) with built-in
-defaults in `server/src/actions.ts`; only the *caller*
+defaults in `server/src/actions/guides.ts`; only the *caller*
 (`ctx.inference.complete`) changes between harnesses.
 
 Two request patterns to know:

@@ -829,3 +829,11 @@ The fix:
 - Marco picked Option A (four tabs) from the Interface Robot Control Registry Space (`interface-robot-control-registry`, 57 controls tracked from this app's source) after the menu audit: controls hidden until the camera was on (inside Panels), no Settings home, duplicates across four surfaces.
 - `client/src/registry.ts` is the plain-data control registry { id, label, tab, kind, availability rule, shortcut surfaces, protected flag, persisted flag }; the hamburger sheet renders from it as Controls / Camera / Windows / Settings. One home per control; stage chips and the camera dropdown are shortcuts. Unavailable controls stay visible, greyed with a one-line reason. Protected: chat chip, menu button, camera off.
 - Panels deck demoted to inspector (selection, zoom, targeting list, AI drawings, tracker status); duplicate buttons moved to the Camera tab, code slots / canvas memory / targeting JSON to Windows → Advanced, edge threshold + sections length + both voice toggles + wallpaper rows + chip reset + dock form + reset-all to the new Settings tab. No control removed; all data (dock, captures, history, canvas/tabs, map doc, wallpaper) untouched. The registry is the clean default the future JSON arrangement layer rearranges, and mirrors to the public repo (one-to-one rule).
+
+
+## Alignment note (2026-12-14)
+- `server/src/actions.ts` (6,775 lines) was split verbatim by domain into
+  `server/src/actions/` modules (chat, map, camera, canvas, canvas-state,
+  wallpaper, dock, shared, avatar, guides, search, slots); `actions.ts` is
+  now the 241-line entry registering all 41 actions. Zero behavior change.
+  Entries above that name `actions.ts` describe where code lived when written.
