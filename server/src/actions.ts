@@ -122,27 +122,6 @@
 //    color, speed), which the client persists through
 //    `setWallpaper` so the look survives reopening. No pass
 //    restyles a wallpaper on its own.
-//  - `identifyItem`: the user points the scanner at one tracked
-//    rectangle (or the Live AI focus lands on one) and asks what the
-//    thing is worth / what exactly it is. Vision first tries to name
-//    the SPECIFIC item (car model, branded product). Only when it
-//    genuinely can does the action run a real web search and ground a
-//    typical price range, a few facts, and listing/info links in the
-//    results — link URLs are copied from the search results verbatim,
-//    never invented. When the item is not specifically recognizable,
-//    the action returns basic info about the crop instead, which is
-//    also what the live labels and narration already provide.
-//    Nothing is persisted.
-//  - `webSearch` (the wrapper): the user asks in the chat bar or by
-//    voice for something that needs the web — weather, news, a
-//    score, a fact. The action runs a real web search on the user's
-//    words, then designs an interface representing the answer and
-//    builds it into the overlay's code slots (usually a card with
-//    the headline answer plus a badge with the key figure),
-//    returning the slot edits like `placeOverlay` plus the
-//    source links, copied from the search results verbatim. The
-//    answer lives on the screen as an interface, not as a chat
-//    reply. Ephemeral — nothing is persisted.
 //  - The hybrid (camera control): the camera is a tool the agent
 //    operates, not a requirement for the app to work. `drawFrame`
 //    and `placeOverlay` receive the camera's state (feed on/off/
@@ -166,11 +145,11 @@
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 38 actions in their original order.
+// file registers all 36 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
-//   actions/canvas.ts        draw / place / web-search passes
+//   actions/canvas.ts        draw / place passes
 //   actions/canvas-state.ts  canvas memory, tabs, repair
 //   actions/wallpaper.ts     intro + blank-canvas wallpapers
 //   actions/dock.ts          orb dock + library apps/chains
@@ -203,11 +182,9 @@ export const Actions = {
   analyzeMedia: cameraActions.analyzeMedia,
   analyzeFrame: cameraActions.analyzeFrame,
   analyzeSection: cameraActions.analyzeSection,
-  identifyItem: cameraActions.identifyItem,
   reactToNoticed: cameraActions.reactToNoticed,
   drawFrame: canvasActions.drawFrame,
   placeOverlay: canvasActions.placeOverlay,
-  webSearch: canvasActions.webSearch,
   listHistory: cameraActions.listHistory,
   deleteHistoryEntry: cameraActions.deleteHistoryEntry,
   saveCapture: cameraActions.saveCapture,

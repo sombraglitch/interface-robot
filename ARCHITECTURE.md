@@ -25,7 +25,7 @@ contract the standalone server implements.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 38 actions (241 lines)        │
+│ server/src/actions.ts  entry registering all 36 actions (209 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots     │
 │ server/src/schema.ts   Drizzle tables (8)                                    │
@@ -39,7 +39,7 @@ contract the standalone server implements.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 38 actions, their
+shape change to an action breaks the client build.** The 36 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -158,17 +158,17 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 38 actions
+## Server: the 36 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
 
 | Group | Actions |
 |---|---|
-| Vision Q&A | `askAboutRegion`, `askAboutScene`, `identifyItem` |
+| Vision Q&A | `askAboutRegion`, `askAboutScene` |
 | Live loop | `analyzeFrame`, `analyzeSection` |
 | Media analysis | `analyzeMedia` |
-| Authoring | `drawFrame`, `placeOverlay`, `webSearch` |
+| Authoring | `drawFrame`, `placeOverlay` |
 | Chat | `chatReply`, `quickReply`, `speakReply` |
 | Wiring map | `getMap`, `seedMap`, `saveMap`, `resetMap` |
 | History | `listHistory`, `deleteHistoryEntry` |
@@ -179,16 +179,16 @@ Grouped by what they touch. Full request/response schemas:
 | Reaction | `reactToNoticed` |
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
 
-Thirteen actions have the agent's inference at their core (`askAboutRegion`,
+Eleven actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
-`identifyItem`, `webSearch`, `chatReply`, `quickReply`, `reactToNoticed`). Their instruction
+`chatReply`, `quickReply`, `reactToNoticed`). Their instruction
 sets live in the wiring-map document (the ledger, above) with built-in
 defaults in `server/src/actions/guides.ts`; only the *caller*
 (`ctx.inference.complete`) changes between harnesses.
 
 Two request patterns to know:
 
-- **Composite snapshot** — `drawFrame` / `placeOverlay` / `webSearch`
+- **Composite snapshot** — `drawFrame` / `placeOverlay`
   receive the camera frame with the rendered overlay composited on top, so
   the agent sees its own work. `placeOverlay` runs feed-less (no image)
   when the camera is off.
@@ -257,7 +257,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 38 actions at the same paths/shapes,
+  a small HTTP server exposing the same 36 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

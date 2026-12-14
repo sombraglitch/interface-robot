@@ -211,10 +211,11 @@ Voice *input* is browser-native and works without any adapter.
 
 ## Web answers come back empty
 
-`webSearch` / `identifyItem` need `SEARCH_API_KEY` (Brave Search by
-default, `SEARCH_PROVIDER=brave`). An empty search yields an honest
-"came up empty" card, never invented facts. If a card shows no sources,
-the search returned nothing — check the search API key first.
+The lookup second-pass in the ask/draw/place actions needs
+`SEARCH_API_KEY` (Brave Search by default, `SEARCH_PROVIDER=brave`).
+An empty search yields an honest "came up empty" answer, never
+invented facts. If an answer shows no sources, the search returned
+nothing — check the search API key first.
 
 ## Live data isn't in the repo
 

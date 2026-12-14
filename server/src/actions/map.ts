@@ -210,7 +210,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
  *  the v1→v2 upgrade reconciles stored documents to; after
  *  that, the document's wires are Marco's to change. */
 export const GUIDE_WIRING: Record<string, string[]> = {
-  "ins-slot": ["pass-place", "pass-draw", "pass-search"],
+  "ins-slot": ["pass-place", "pass-draw"],
   "ins-sense": ["pass-place", "pass-draw"],
   "ins-charter": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
   "ins-look": ["pass-place"],
@@ -242,34 +242,44 @@ export const GUIDE_WIRE_LABELS: Record<string, string> = {
  *  the wires real changes nothing about how the robot runs —
  *  the corrected document is what chat shows, and Marco's
  *  next save persists it. Custom pieces are untouched. */
-/** Pieces of the parked marker grid, removed 2026-12-14 (Marco's
- *  call: if 3D object-holding returns it gets built in isolation
- *  on a new baseline, then merged). Stored documents still carry
- *  them; strip them — and every wire touching them — on read so
- *  the diagram, chat answers, and guide loading all agree the
- *  grid is gone. Persisted on Marco's next save, like the v1
- *  reconciliation below. */
-const REMOVED_GRID_PIECES = new Set([
+/** Pieces removed 2026-12-14 (Marco's calls): the parked
+ *  marker grid (if 3D object-holding returns it gets built in
+ *  isolation on a new baseline, then merged), and the stale
+ *  identifyItem / webSearch passes (nothing called them; live
+ *  web lookup runs through placeOverlay and the ask passes).
+ *  Stored documents still carry them; strip them — and every
+ *  wire touching them — on read so the diagram, chat answers,
+ *  and guide loading all agree they are gone. Persisted on
+ *  Marco's next save, like the v1 reconciliation below. */
+const REMOVED_PIECES = new Set([
   "ins-grid",
   "sense-markers",
   "found-grid",
   "store-interfaces",
+  "pass-identify",
+  "pass-search",
 ]);
 
-function stripRemovedGridPieces(map: RobotMapDoc): RobotMapDoc {
+function stripRemovedPieces(map: RobotMapDoc): RobotMapDoc {
   return {
     ...map,
-    version: 3,
-    nodes: map.nodes.filter((n) => !REMOVED_GRID_PIECES.has(n.id)),
+    version: 4,
+    nodes: map.nodes
+      .filter((n) => !REMOVED_PIECES.has(n.id))
+      .map((n) =>
+        n.id === "found-chatbar" && n.detail.includes("webSearch")
+          ? { ...n, detail: n.detail.replace(", webSearch", "") }
+          : n,
+      ),
     edges: map.edges.filter(
-      (e) => !REMOVED_GRID_PIECES.has(e.from) && !REMOVED_GRID_PIECES.has(e.to),
+      (e) => !REMOVED_PIECES.has(e.from) && !REMOVED_PIECES.has(e.to),
     ),
   };
 }
 
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 3) return map;
-  if (map.version >= 2) return stripRemovedGridPieces(map);
+  if (map.version >= 4) return map;
+  if (map.version >= 2) return stripRemovedPieces(map);
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
   );
@@ -288,7 +298,7 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return stripRemovedGridPieces({ ...map, version: 2, edges });
+  return stripRemovedPieces({ ...map, version: 2, edges });
 }
 
 /** Fill in the built-in default text on pieces whose text was

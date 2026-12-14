@@ -1,4 +1,4 @@
-# API — the 38 actions
+# API — the 36 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -110,10 +110,6 @@ drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        }
 placeResponse      = drawResponse & { chainSteps: string[] (≤6, each ≤300), stepFailed: boolean,
                        intro: introSpec | null, closing: { line: string, avatar: avatarSpec } | null }
-webSearchResponse  = drawResponse & { query: string, sources: askSource[] }
-itemInfoResponse   = { identified: boolean, name: string, category: string, detail: string,
-                       priceRange: string | null, facts: string[],
-                       links: [{ title, url, source }] }
 captureResponse    = { id: number, label: string, note: string, imageUrl: string | null }
 captureListResponse= { entries: [{ id, label, note, imageUrl: string | null, createdAt }] }
 canvasMemoryResponse = { slots: { html, css, js } | null, dockWindowId: number | null,
@@ -142,16 +138,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 
 Same as `askAboutRegion` for the whole frame ("what is that?" with nothing
 tapped). Same request shape.
-
-### `identifyItem` → `itemInfoResponse` · ephemeral
-
-Identifies the specific item in a rectangle crop (car model, branded
-product) when genuinely recognizable; grounds price range, facts, and links
-in a real web search. Falls back to basic info when not identifiable.
-
-```ts
-request = { imageBase64: string (100–4_000_000), mimeType: string }
-```
 
 ### `reactToNoticed` → `reactResponse` · ephemeral
 
@@ -366,25 +352,6 @@ action to the app's control surface
 (`root.__lib.exec`); re-opening the live app is a no-op. Per-app
 instruction sets ride along only while the app is displayed or named —
 see [HARNESS.md](HARNESS.md#the-tool-library-the-docks-second-list).
-
-### `webSearch` → `webSearchResponse` · ephemeral
-
-The user asked for something that needs the web. Runs a real search on the
-user's words, then designs an answer interface (card, badge) into the
-overlay slots and returns the source links (URLs copied verbatim). Empty
-search yields an honest "came up empty" card.
-
-```ts
-request = { imageBase64: string (100–4_000_000), mimeType: string,
-            tracks: [{ id: int+, num?: int+, label?: string (≤40) } & gridBox] (≤3),
-            annotations: drawAnnotation[] (≤12), slots: overlaySlots,
-            focusTrackId: number | null,
-            bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2),
-                          pose?: gridPose | null },
-            facing?: "user" | "environment",
-            gridState?: "searching" | "attached" | "frozen",
-            stage?: stageSize, query: string (1–300) }
-```
 
 ## Chat
 

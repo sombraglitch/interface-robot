@@ -1,5 +1,5 @@
-// The canvas building passes: drawFrame, placeOverlay and
-// webSearch — the agent authoring HTML/CSS/JS pieces on the
+// The canvas building passes: drawFrame and placeOverlay —
+// the agent authoring HTML/CSS/JS pieces on the
 // stage — plus the scene context they compose their prompts
 // from and the response shape they share.
 // Split out of the original single actions.ts; ../actions.ts is
@@ -139,17 +139,6 @@ export const drawResponse = z.object({
   slots: slotEdits,
 });
 
-export const webSearchResponse = drawResponse.extend({
-  query: z.string(),
-  sources: z.array(
-    z.object({
-      title: z.string(),
-      url: z.string(),
-      source: z.string(),
-    }),
-  ),
-});
-
 // placeOverlay's response: the shared draw response plus the
 // general multi-step chain fields. When a request carries
 // several steps, the first pass does step one and returns the
@@ -166,8 +155,8 @@ export const placeResponse = drawResponse.extend({
   // The show response's intro (see introSpec above): when set,
   // the app performs it first; the pass's job rides its chain
   // steps and runs as a separate pass when the intro ends.
-  // Only placeOverlay carries one — drawing passes and
-  // web-search builds land directly.
+  // Only placeOverlay carries one — drawing passes land
+  // directly.
   intro: introSpec.nullable(),
   // The show response's closing (see closingSpec above): the
   // avatar's answering performance when an intro-opened job
@@ -218,8 +207,7 @@ export function cameraStateLines(
  *  its edges and the clipped part is gone (the failure that
  *  erased a Snake game's arrow pad: the agent had built the game
  *  without ever knowing how tall the stage was). Shared by the
- *  passes that author the slots (drawFrame, placeOverlay,
- *  webSearch). */
+ *  passes that author the slots (drawFrame, placeOverlay). */
 export function stageLines(
   stage: z.infer<typeof stageSize> | undefined,
 ): string[] {
@@ -1090,215 +1078,6 @@ export const canvasActions = {
               .filter((s) => s.length > 0)
               .slice(0, 6),
         stepFailed: result.failed ?? false,
-      };
-    },
-  }),
-
-  webSearch: defineAction({
-    description:
-      "The wrapper: the user asked in the chat bar or by voice for something that needs the web (weather, news, a score, a fact, a price). Runs a real web search on the user's words, then designs an interface representing the answer — usually a card with the headline answer and key facts, optionally a badge with the key figure — and builds it into the HTML overlay over the live feed as code in the overlay's slots (HTML/CSS/JS), returning the slot edits plus the source links (URLs copied from the search results verbatim). The answer lives on the screen as an interface the user can keep, move, or save — not as a chat reply. Facts come only from the search results; an empty search yields an honest 'came up empty' card. Ephemeral — nothing is saved.",
-    request: z.object({
-      // Downscaled full-frame JPEG snapshot, base64-encoded — the
-      // interface is designed against what is on screen right now.
-      imageBase64: z.string().min(100).max(4_000_000),
-      mimeType: z.string(),
-      // Tracked rectangles in a 0-1000 relative coordinate grid.
-      tracks: z.array(gridBox.extend({ id: z.number().int().positive(), num: z.number().int().positive().optional(), label: z.string().min(1).max(40).optional() })).max(MAX_TARGETS),
-      // The marks currently on screen, and the overlay's current
-      // code slots (HTML, CSS, JS).
-      annotations: z.array(drawAnnotation).max(12),
-      slots: overlaySlots,
-      // A rectangle the user picked (tapped or zoomed), if any.
-      focusTrackId: z.number().int().nullable(),
-      // Body parts the on-device tracker is following right now.
-      bodyParts: z
-        .object({
-          face: gridBox.nullable(),
-          hands: z.array(gridHand).max(2),
-          pose: gridPose.nullable().optional(),
-        })
-        .optional(),
-      facing: z.enum(["user", "environment"]).optional(),
-      // The stage's real size in CSS pixels — the agent sizes
-      // the answer interface to fit inside it.
-      stage: stageSize.optional(),
-      // The user's own words: the thing they want to know.
-      query: z.string().trim().min(1).max(300),
-    }),
-    response: webSearchResponse,
-    async handler(ctx, args): Promise<z.infer<typeof webSearchResponse>> {
-      const guides = await loadGuides(ctx);
-      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
-        throw new Error("The frame image must be a JPEG or PNG.");
-      }
-      // Step 1: a real web search on the user's own words. Everything
-      // the interface says from here on is grounded in these results;
-      // the link URLs are copied from them verbatim, never invented.
-      let results: {
-        title: string;
-        url: string;
-        source: string;
-        snippet: string;
-      }[] = [];
-      try {
-        const search = await ctx.tool.web_search(args.query, {
-          timeout_secs: 30,
-        });
-        results = search.content.results
-          .filter((r) => r.url != null && r.url.startsWith("http"))
-          .slice(0, 8)
-          .map((r) => ({
-            title: r.title,
-            url: r.url as string,
-            source: r.source ?? "",
-            snippet: (r.snippet ?? "").slice(0, 300),
-          }));
-      } catch {
-        // Search unavailable: the design pass below still runs and
-        // must say so honestly on the card instead of inventing facts.
-        results = [];
-      }
-
-      // Step 2: design the interface. The model gets the frame, the
-      // scene context, and the numbered results, and returns the
-      // full updated element list — the answer as an interface on
-      // the canvas — plus the indices of the sources worth opening.
-      const { validIds, trackList, currentList, slotsText, bodyLines } =
-        sceneContext(args);
-      const listing =
-        results.length > 0
-          ? results
-              .map(
-                (r, i) =>
-                  `[${i}] ${r.title} (${r.source || "web"})\n${r.snippet}`,
-              )
-              .join("\n\n")
-          : "(the web search returned no usable results)";
-      const lines = [
-        "The attached image is a full frame from a live camera feed. The user is looking at this feed right now, with an HTML overlay layer floating on top of it — the camera picture stays underneath; the overlay is an AR layer over it.",
-        `The user just asked for something that needs information from the web: "${args.query}". A web search was run for exactly that. Your job is NOT to answer in chat — it is to build a small interface on the overlay canvas that represents the answer, so the user sees the information living on their screen.`,
-        "Web search results, numbered from 0 — these are the ONLY facts you may use. Never state a number, date, score, price, or name that is not in these results, and never write a URL into the HTML (the app attaches the source links itself from your linkIndices):",
-        listing,
-        "Tracked rectangles the tracker currently sees, in a 0-1000 frame grid (x, y = top-left corner; w, h = size; a line names what the on-device object detector recognized the thing as, when it knows):",
-        trackList,
-        ...bodyLines,
-        "Drawn marks currently on screen — keep these as they are; keep an id to keep a mark, drop an id to erase it:",
-        currentList,
-        "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep the slots this answer doesn't touch, and build the answer interface into the ones it does:",
-        slotsText,
-        ...stageLines(args.stage),
-      ];
-      if (args.focusTrackId != null && validIds.has(args.focusTrackId)) {
-        lines.push(
-          `The user has picked tracked rectangle #${args.focusTrackId}${focusNumNote(args.tracks, args.focusTrackId)}; if the answer is about that thing, the interface may sit beside or above it — otherwise let the interface float free on the frame where it reads best.`,
-        );
-      }
-      lines.push(
-        ...guides.line("pass-search", "ins-slot"),
-        ...guides.extras("pass-search", ["ins-slot"]),
-        "Designing the answer interface: build it in the slots — usually ONE card: a div in the html slot whose headline is the answer in a few words (e.g. 'Springdale: 54°F and sunny', 'Razorbacks win 78–71') with one to three SHORT lines under it carrying the key facts from the results (high/low, what happens next, the deciding stat), styled in the css slot. When there is one key figure — a temperature, a score, a price — a badge-style pill beside the card showing just that figure makes the interface read at a glance. Add an emoji only when it genuinely fits the answer (a sun for weather, a trophy for a win). Keep the whole interface small — one card, maybe a pill — and float it in the upper area of the screen (roughly left 6-52%, top 4-36%), sized like a card, so it reads over the feed without covering the middle of the scene; the js slot usually stays on keep for a web answer. If the results disagree, show the value most of them support. If the search returned no usable results, make ONE honest card: headline 'Search came up empty', one short line saying nothing solid turned up for this question — invent nothing, and return no linkIndices.",
-        "linkIndices: the indices of up to 3 results the user would most want to open for more detail (the source of the headline fact first). Empty when there are no usable results.",
-        "Write the narration as ONE short sentence that gives the answer itself, the way you'd say it out loud — it is spoken back to the user ('Springdale's at 54 and sunny, heading to 68 this afternoon.'). Not 'I searched for…' — the answer.",
-      );
-      const result = await ctx.inference.complete(lines.join("\n"), {
-        schema: z.object({
-          narration: z.string().min(1).max(400),
-          annotations: z
-            .array(
-              z.object({
-                id: z.string().min(1).max(40),
-                shape: drawShape,
-                color: drawColor,
-                label: z.string().min(1).max(60),
-                note: z.string().max(200).optional(),
-                anchorTrackIds: z.array(z.number().int()).max(6),
-                bodyPart: z.enum(["face", "hand"]).nullable().optional(),
-                bodyIndex: z.number().int().min(0).max(3).optional(),
-                x: z.number().min(-600).max(1600),
-                y: z.number().min(-600).max(1600),
-                w: z.number().min(-1600).max(1600),
-                h: z.number().min(-1600).max(1600),
-              }),
-            )
-            .max(12),
-          slots: slotEditsResult,
-          linkIndices: z.array(z.number().int().min(0).max(7)).max(3),
-        }),
-        images: [
-          {
-            dataBase64: args.imageBase64,
-            mimeType: args.mimeType,
-            filename: "frame.jpg",
-            caption: "Full frame from the live camera feed",
-          },
-        ],
-        timeout_secs: 60,
-      });
-      const seen = new Set<string>();
-      const annotations = result.annotations
-        .filter((a) => {
-          if (seen.has(a.id)) return false;
-          seen.add(a.id);
-          return true;
-        })
-        .map((a) => ({
-          id: a.id,
-          shape: a.shape,
-          color: a.color,
-          label: a.label,
-          note: a.note ?? "",
-          anchorTrackIds: a.anchorTrackIds.filter((id) => validIds.has(id)),
-          bodyPart: a.bodyPart ?? null,
-          bodyIndex: a.bodyIndex ?? 0,
-          x: a.x,
-          y: a.y,
-          w: a.w,
-          h: a.h,
-        }));
-      const seenIdx = new Set<number>();
-      const sources = result.linkIndices
-        .filter((i) => {
-          if (seenIdx.has(i) || i >= results.length) return false;
-          seenIdx.add(i);
-          return true;
-        })
-        .map((i) => {
-          const r = results[i] as (typeof results)[number];
-          return { title: r.title, url: r.url, source: r.source };
-        });
-      return {
-        narration: result.narration,
-        // The narration of a web answer IS the spoken answer (the
-        // prompt writes it to be said out loud), so it fills the
-        // voice slot too: interface on screen, answer spoken,
-        // together.
-        voice: result.narration,
-        // A web answer never touches the camera.
-        camera: "none" as const,
-        // A web answer is an answer, not an offer.
-        offer: null,
-        // A web answer arrives as an interface on the canvas —
-        // it never takes the stage as an avatar.
-        avatar: null,
-        // A web answer never aims the tracker.
-        targeting: null,
-        // A web answer never works the tracking gate either.
-        tracking: null,
-        tracker: null,
-        // A web answer never touches the dock.
-        dockThumb: null,
-        dockOpenId: null,
-        dockSave: null,
-        // A web answer never works the library either.
-        libraryOpenId: null,
-        libraryAction: null,
-        // Nor does it restyle a wallpaper — that takes the
-        // user asking for exactly that.
-        wallpaper: null,
-        annotations,
-        slots: cleanSlotEdits(args.slots, result.slots),
-        query: args.query,
-        sources,
       };
     },
   }),

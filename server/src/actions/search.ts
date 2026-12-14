@@ -23,9 +23,10 @@ export type WebResult = {
   snippet: string;
 };
 
-/** One real web search, shaped like identifyItem's and webSearch's:
- *  only http(s) results, snippets trimmed. Failure degrades to an
- *  empty list — callers compose honestly from that. */
+/** One real web search for the lookup channels (placeOverlay,
+ *  drawFrame, the ask passes): only http(s) results, snippets
+ *  trimmed. Failure degrades to an empty list — callers compose
+ *  honestly from that. */
 export async function searchWeb(ctx: Ctx, query: string): Promise<WebResult[]> {
   try {
     const search = await ctx.tool.web_search(query, { timeout_secs: 30 });
