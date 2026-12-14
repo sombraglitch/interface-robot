@@ -1,7 +1,6 @@
 // ---- The voice: spoken replies in Muse's own default voice ----
 //
-// A clean, self-contained implementation (rebuilt from scratch —
-// the previous in-App wiring was removed wholesale). The pipeline:
+// The pipeline:
 //
 //   reply text → the `speakReply` server action (the host `tts`
 //   CLI with no --voice flag, i.e. Muse's professional default
@@ -25,10 +24,7 @@
 //
 // There is deliberately NO on-stage caption for the voice: the
 // reply's words live in the chat bubble and the transcript, and
-// the voice is audio only. (An earlier build drew the spoken
-// words across the stage as animated 3D letters; the owner removed
-// them as redundant once the agent's answers landed in the
-// bubble.)
+// the voice is audio only.
 
 import { api } from "./api";
 
@@ -46,21 +42,12 @@ let replyUrl: string | null = null;
 let seq = 0;
 
 let failureListener: ((message: string) => void) | null = null;
-let endedListener: (() => void) | null = null;
 // Every avatar running a state machine — the full-screen
 // takeover and any avatar placed on the canvas as a piece —
-// subscribes to the speech-end event; they all hear it.
+// subscribes to the speech-end event; they all hear it. Only a
+// reply that actually played to its end fires it; a stopped or
+// superseded one does not.
 const endedSubscribers = new Set<() => void>();
-
-/** Register (or clear) a callback fired when a spoken reply
- *  finishes playing — the avatar state machine's "speechEnd"
- *  trigger listens here. Only a reply that actually played to
- *  its end fires it; a stopped or superseded one does not. */
-export function setVoiceEndedListener(
-  listener: (() => void) | null,
-): void {
-  endedListener = listener;
-}
 
 /** Subscribe to the speech-end event alongside any number of
  *  other listeners (placed-canvas avatars each run their own
@@ -110,11 +97,9 @@ export function primeVoice(): void {
   void audio
     .play()
     .then(() => {
-      // Leave the silent clip loaded and paused. (The previous
-      // implementation stripped the src and called load() here,
-      // resetting the element — this one deliberately does not:
-      // the loaded, gesture-played element is what later play()
-      // calls are allowed on.)
+      // Leave the silent clip loaded and paused: never strip the
+      // src or call load() here — the loaded, gesture-played
+      // element is what later play() calls are allowed on.
       audio.pause();
       unlocked = true;
     })
@@ -199,7 +184,6 @@ export function speakVoice(
         URL.revokeObjectURL(url);
         replyUrl = null;
       }
-      endedListener?.();
       for (const fn of [...endedSubscribers]) fn();
     };
     try {

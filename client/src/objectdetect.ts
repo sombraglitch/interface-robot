@@ -12,13 +12,14 @@
 // tracker.ts (mergeDetections) and feed the same Tracker, the
 // same rectangles, and the same targeting system.
 //
-// Loading mirrors LandmarkTracker exactly: lazy, from the pinned
-// CDN, GPU delegate with a CPU fallback. If the model can't load
-// (offline, unsupported browser), the engine reports status
-// "error" and the tracker simply runs on the edge fallback
-// alone — no fake objects, ever.
+// Loading is the shared MediaPipeLoader (mediapipe.ts): lazy,
+// from the pinned CDN, GPU delegate with a CPU fallback. If the
+// model can't load (offline, unsupported browser), the engine
+// reports status "error" and the tracker simply runs on the edge
+// fallback alone — no fake objects, ever.
 
-import { FilesetResolver, ObjectDetector } from "@mediapipe/tasks-vision";
+import { ObjectDetector } from "@mediapipe/tasks-vision";
+import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
 import type { Box } from "./tracker";
 
 export interface DetectedObject {
@@ -30,13 +31,7 @@ export interface DetectedObject {
   score: number;
 }
 
-export type ObjectDetectStatus = "idle" | "loading" | "ready" | "error";
-
-// Pinned to the installed @mediapipe/tasks-vision version; the
-// model file is Google's official MediaPipe model bundle (the
-// same storage bucket as the hand/face models in pose.ts).
-const WASM_URL =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
+// The model file is Google's official MediaPipe model bundle.
 const OBJECT_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
@@ -67,48 +62,34 @@ function boxIou(a: Box, b: Box): number {
 }
 
 export class ObjectDetectorEngine {
-  status: ObjectDetectStatus = "idle";
-  private detector: ObjectDetector | null = null;
-  private loadPromise: Promise<boolean> | null = null;
+  private loader = new MediaPipeLoader<ObjectDetector>();
   private lastVideoTs = -1;
   private lastImageKey: string | null = null;
   private lastImageDets: DetectedObject[] | null = null;
-  private imageCanvas: HTMLCanvasElement | null = null;
+  private scratch = new ImageScratchCanvas();
+
+  get status(): MediaPipeStatus {
+    return this.loader.status;
+  }
+
+  private get detector(): ObjectDetector | null {
+    return this.loader.task;
+  }
 
   /** Load the WASM runtime + the model. Safe to call repeatedly. */
   ensureLoaded(
-    onStatus?: (status: ObjectDetectStatus) => void,
+    onStatus?: (status: MediaPipeStatus) => void,
   ): Promise<boolean> {
-    if (this.status === "ready") return Promise.resolve(true);
-    if (this.loadPromise) return this.loadPromise;
-    this.status = "loading";
-    onStatus?.("loading");
-    this.loadPromise = (async () => {
-      try {
-        const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-        const make = async (delegate: "GPU" | "CPU") =>
-          ObjectDetector.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: OBJECT_MODEL_URL, delegate },
-            runningMode: "VIDEO",
-            scoreThreshold: SCORE_THRESHOLD,
-            maxResults: MAX_RESULTS,
-          });
-        try {
-          this.detector = await make("GPU");
-        } catch {
-          this.detector = await make("CPU");
-        }
-        this.status = "ready";
-        onStatus?.("ready");
-        return true;
-      } catch {
-        this.status = "error";
-        this.loadPromise = null;
-        onStatus?.("error");
-        return false;
-      }
-    })();
-    return this.loadPromise;
+    return this.loader.ensureLoaded(
+      (fileset, delegate) =>
+        ObjectDetector.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: OBJECT_MODEL_URL, delegate },
+          runningMode: "VIDEO",
+          scoreThreshold: SCORE_THRESHOLD,
+          maxResults: MAX_RESULTS,
+        }),
+      onStatus,
+    );
   }
 
   /**
@@ -206,16 +187,8 @@ export class ObjectDetectorEngine {
     if (this.lastImageKey === key && this.lastImageDets) {
       return this.lastImageDets;
     }
-    const canvas = this.imageCanvas ?? document.createElement("canvas");
-    this.imageCanvas = canvas;
-    // The model downscales internally; cap the scratch canvas so a
-    // huge photo doesn't cost a huge upload to the delegate.
-    const scale = Math.min(1, 640 / img.naturalWidth);
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const cctx = canvas.getContext("2d");
-    if (!cctx) return null;
-    cctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const canvas = this.scratch.draw(img);
+    if (!canvas) return null;
     const dets = this.runOn(canvas, canvas.width, canvas.height, outW, outH);
     this.lastImageKey = key;
     this.lastImageDets = dets;

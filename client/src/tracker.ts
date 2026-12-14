@@ -79,7 +79,7 @@ export interface Track {
   lastSeenAt: number;
 }
 
-export interface DetectOptions {
+interface DetectOptions {
   /** Sobel magnitude threshold, 0-255 scale. Lower = more sensitive. */
   threshold: number;
   /** Ignore boxes smaller than this fraction of the frame area. */

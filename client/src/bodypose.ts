@@ -2,9 +2,9 @@
 //
 // MediaPipe's PoseLandmarker (33 landmarks: nose, eyes, ears,
 // shoulders, elbows, wrists, hips, knees, ankles, feet, hands)
-// running on the device through @mediapipe/tasks-vision, the
-// same package and loading pattern as the hand/face landmarkers
-// in pose.ts and the object detector in objectdetect.ts.
+// running on the device through @mediapipe/tasks-vision, loaded
+// by the shared MediaPipeLoader (mediapipe.ts) like the other
+// tracker engines.
 //
 // This is the third tracker in the trackers cycle (Off →
 // Objects → Hands → Body): ONE tracker runs at a time, so this
@@ -17,11 +17,10 @@
 // engine reports status "error" and returns nothing — no fake
 // skeleton, ever.
 
-import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
+import { PoseLandmarker } from "@mediapipe/tasks-vision";
+import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
 import type { Pt } from "./pose";
 import type { Box } from "./tracker";
-
-export type { Pt, Box };
 
 export interface BodyPose {
   /** All 33 pose landmarks in frame pixel coordinates. */
@@ -46,10 +45,8 @@ export interface BodyPose {
   };
 }
 
-export type BodyPoseStatus = "idle" | "loading" | "ready" | "error";
+export type BodyPoseStatus = MediaPipeStatus;
 
-const WASM_URL =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
 const POSE_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 
@@ -63,16 +60,6 @@ export const POSE_LINKS: [number, number][] = [
   [23, 25], [24, 26], [25, 27], [26, 28], [27, 29], [28, 30],
   [29, 31], [30, 32], [27, 31], [28, 32],
 ];
-
-export const POSE_JOINT_NAMES: Record<number, string> = {
-  0: "nose",
-  11: "left shoulder", 12: "right shoulder",
-  13: "left elbow", 14: "right elbow",
-  15: "left wrist", 16: "right wrist",
-  23: "left hip", 24: "right hip",
-  25: "left knee", 26: "right knee",
-  27: "left ankle", 28: "right ankle",
-};
 
 function boxOf(pts: Pt[]): Box {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -108,43 +95,33 @@ function toPose(norm: { x: number; y: number }[], w: number, h: number): BodyPos
 }
 
 export class PoseEngine {
-  status: BodyPoseStatus = "idle";
-  private lm: PoseLandmarker | null = null;
-  private loadPromise: Promise<boolean> | null = null;
+  private loader = new MediaPipeLoader<PoseLandmarker>();
   private lastVideoTs = -1;
   private lastImageKey: string | null = null;
   private lastImagePose: BodyPose | null = null;
-  private imageCanvas: HTMLCanvasElement | null = null;
+  private scratch = new ImageScratchCanvas();
+
+  get status(): BodyPoseStatus {
+    return this.loader.status;
+  }
+
+  private get lm(): PoseLandmarker | null {
+    return this.loader.task;
+  }
 
   ensureLoaded(onStatus?: (s: BodyPoseStatus) => void): Promise<boolean> {
-    if (this.status === "ready") return Promise.resolve(true);
-    if (this.loadPromise) return this.loadPromise;
-    this.status = "loading";
-    onStatus?.("loading");
-    this.loadPromise = (async () => {
-      try {
-        const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-        const make = async (delegate: "GPU" | "CPU") =>
-          PoseLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
-            runningMode: "VIDEO",
-            numPoses: 1,
-            minPoseDetectionConfidence: 0.5,
-            minPosePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          });
-        try { this.lm = await make("GPU"); } catch { this.lm = await make("CPU"); }
-        this.status = "ready";
-        onStatus?.("ready");
-        return true;
-      } catch {
-        this.status = "error";
-        this.loadPromise = null;
-        onStatus?.("error");
-        return false;
-      }
-    })();
-    return this.loadPromise;
+    return this.loader.ensureLoaded(
+      (fileset, delegate) =>
+        PoseLandmarker.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: POSE_MODEL_URL, delegate },
+          runningMode: "VIDEO",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.5,
+          minPosePresenceConfidence: 0.5,
+          minTrackingConfidence: 0.5,
+        }),
+      onStatus,
+    );
   }
 
   private runOn(source: HTMLVideoElement | HTMLCanvasElement, outW: number, outH: number): BodyPose | null {
@@ -170,14 +147,8 @@ export class PoseEngine {
     if (!img.complete || img.naturalWidth === 0) return null;
     const key = `${img.src}|${outW}x${outH}`;
     if (this.lastImageKey === key && this.lastImagePose) return this.lastImagePose;
-    const canvas = this.imageCanvas ?? document.createElement("canvas");
-    this.imageCanvas = canvas;
-    const scale = Math.min(1, 640 / img.naturalWidth);
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const cctx = canvas.getContext("2d");
-    if (!cctx) return null;
-    cctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const canvas = this.scratch.draw(img);
+    if (!canvas) return null;
     const pose = this.runOn(canvas, outW, outH);
     this.lastImageKey = key;
     this.lastImagePose = pose;

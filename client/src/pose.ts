@@ -8,24 +8,20 @@
 // Detection is MediaPipe's HandLandmarker + FaceLandmarker running
 // on the device (WASM + GPU/CPU delegate): each hand comes back as
 // 21 landmarks with true fingertip positions, the face as a 478-point
-// mesh. This replaced an earlier skin-tone color heuristic that
-// hallucinated hands in dark rooms and read beards as hands — a
-// landmark model only reports a hand when the hand's actual joint
-// structure is in frame, so when nothing is found this returns
+// mesh. A landmark model only reports a hand when the hand's actual
+// joint structure is in frame, so when nothing is found this returns
 // nothing rather than guessing.
 //
-// The runtime and model files load lazily from the pinned CDN the
-// first time tracking is asked for; if they can't load (offline,
-// unsupported browser), the tracker reports status "error" and body
-// parts simply stay empty — no fake hands, ever. A small smoothing
-// tracker still sits on top: it lerps positions and coasts briefly
-// through dropouts so overlays stick instead of flickering.
+// Loading is the shared MediaPipeLoader (mediapipe.ts): lazy, from
+// the pinned CDN, GPU delegate with a CPU fallback. If the models
+// can't load (offline, unsupported browser), the tracker reports
+// status "error" and body parts simply stay empty — no fake hands,
+// ever. A small smoothing tracker sits on top: it lerps positions
+// and coasts briefly through dropouts so overlays stick instead of
+// flickering.
 
-import {
-  FaceLandmarker,
-  FilesetResolver,
-  HandLandmarker,
-} from "@mediapipe/tasks-vision";
+import { FaceLandmarker, HandLandmarker } from "@mediapipe/tasks-vision";
+import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
 import type { Box } from "./tracker";
 
 export interface Pt {
@@ -33,7 +29,7 @@ export interface Pt {
   y: number;
 }
 
-export interface HandBox {
+interface HandBox {
   box: Box;
   palm: Pt;
   wrist: Pt;
@@ -47,7 +43,7 @@ export interface HandBox {
   handedness: string | null;
 }
 
-export interface FaceBox {
+interface FaceBox {
   box: Box;
   eyes: Pt[];
   nose: Pt | null;
@@ -59,12 +55,9 @@ export interface BodyParts {
   hands: HandBox[];
 }
 
-export type BodyTrackStatus = "idle" | "loading" | "ready" | "error";
+export type BodyTrackStatus = MediaPipeStatus;
 
-// Pinned to the installed @mediapipe/tasks-vision version; the model
-// files are Google's official MediaPipe model bundles.
-const WASM_URL =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm";
+// The model files are Google's official MediaPipe model bundles.
 const HAND_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const FACE_MODEL_URL =
@@ -211,64 +204,50 @@ function toFace(norm: NormPt[], w: number, h: number): FaceBox | null {
 // ---------------------------------------------------------------------------
 
 export class LandmarkTracker {
-  status: BodyTrackStatus = "idle";
-  private handLm: HandLandmarker | null = null;
-  private faceLm: FaceLandmarker | null = null;
-  private loadPromise: Promise<boolean> | null = null;
+  private loader = new MediaPipeLoader<{
+    hand: HandLandmarker;
+    face: FaceLandmarker;
+  }>();
   private lastVideoTs = -1;
   private lastImageKey: string | null = null;
   private lastImageParts: BodyParts | null = null;
-  private imageCanvas: HTMLCanvasElement | null = null;
+  private scratch = new ImageScratchCanvas();
+
+  get status(): BodyTrackStatus {
+    return this.loader.status;
+  }
+
+  private get handLm(): HandLandmarker | null {
+    return this.loader.task?.hand ?? null;
+  }
+
+  private get faceLm(): FaceLandmarker | null {
+    return this.loader.task?.face ?? null;
+  }
 
   /** Load the WASM runtime + both models. Safe to call repeatedly. */
   ensureLoaded(
     onStatus?: (status: BodyTrackStatus) => void,
   ): Promise<boolean> {
-    if (this.status === "ready") return Promise.resolve(true);
-    if (this.loadPromise) return this.loadPromise;
-    this.status = "loading";
-    onStatus?.("loading");
-    this.loadPromise = (async () => {
-      try {
-        const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-        const make = async (delegate: "GPU" | "CPU") => {
-          const hand = await HandLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
-            runningMode: "VIDEO",
-            numHands: 2,
-            minHandDetectionConfidence: 0.5,
-            minHandPresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          });
-          const face = await FaceLandmarker.createFromOptions(fileset, {
-            baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
-            runningMode: "VIDEO",
-            numFaces: 1,
-            minFaceDetectionConfidence: 0.5,
-            minFacePresenceConfidence: 0.5,
-            minTrackingConfidence: 0.5,
-          });
-          return { hand, face };
-        };
-        let pair: { hand: HandLandmarker; face: FaceLandmarker };
-        try {
-          pair = await make("GPU");
-        } catch {
-          pair = await make("CPU");
-        }
-        this.handLm = pair.hand;
-        this.faceLm = pair.face;
-        this.status = "ready";
-        onStatus?.("ready");
-        return true;
-      } catch {
-        this.status = "error";
-        this.loadPromise = null;
-        onStatus?.("error");
-        return false;
-      }
-    })();
-    return this.loadPromise;
+    return this.loader.ensureLoaded(async (fileset, delegate) => {
+      const hand = await HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: HAND_MODEL_URL, delegate },
+        runningMode: "VIDEO",
+        numHands: 2,
+        minHandDetectionConfidence: 0.5,
+        minHandPresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+      const face = await FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: FACE_MODEL_URL, delegate },
+        runningMode: "VIDEO",
+        numFaces: 1,
+        minFaceDetectionConfidence: 0.5,
+        minFacePresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
+      });
+      return { hand, face };
+    }, onStatus);
   }
 
   private runVideo(
@@ -345,16 +324,8 @@ export class LandmarkTracker {
     if (this.lastImageKey === key && this.lastImageParts) {
       return this.lastImageParts;
     }
-    const canvas = this.imageCanvas ?? document.createElement("canvas");
-    this.imageCanvas = canvas;
-    // The model downscales internally; cap the scratch canvas so a
-    // huge photo doesn't cost a huge upload to the delegate.
-    const scale = Math.min(1, 640 / img.naturalWidth);
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    const cctx = canvas.getContext("2d");
-    if (!cctx) return null;
-    cctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const canvas = this.scratch.draw(img);
+    if (!canvas) return null;
     const ts = Math.max(performance.now(), this.lastVideoTs + 1);
     this.lastVideoTs = ts;
     const parts = this.runVideo(canvas, ts, outW, outH);

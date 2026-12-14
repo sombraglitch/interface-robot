@@ -14,57 +14,34 @@ drive this app.
 
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
-> The core, as of 2026-12-12, is the **wiring map**: a diagram of the
-> robot's own brain — every instruction set, brain pass, sense, library
-> tool, foundation piece, and storage table, and how they connect —
-> living inside chat mode. It is not a picture of the robot; it is the
-> robot's **instruction ledger**. Each instruction piece carries its
-> actual guide text in the map's JSON document, and the wires from an
-> instruction set into a brain pass decide which passes receive it.
-> Edit a piece's text, rewire it, delete it, or add a new one in the
-> diagram (or in the raw JSON underneath), and the robot runs the
-> edited version on the very next pass. Ask the robot how it works and
-> it pulls the diagram up and lights the pieces its answer is about.
-> Around that core: autonomous tab chains (a Timer that finishes,
-> minimizes itself, and hands its result — with a proof photo — to
-> Notes, scripted ahead of time by the agent in JSON), and the look
-> action (the camera as a hidden sense: the robot captures a still on
-> request or out of curiosity and builds its recreation of the scene
-> instead of showing you the feed).
+> The core is the **wiring map**: a diagram of the robot's own brain —
+> every instruction set, brain pass, sense, library tool, foundation
+> piece, and storage table, and how they connect — living inside chat
+> mode. It is the robot's **instruction ledger**: each instruction
+> piece carries its actual guide text in the map's JSON document, and
+> the wires from an instruction set into a brain pass decide which
+> passes receive it. Edit a piece's text, rewire it, delete it, or add
+> a new one in the diagram (or in the raw JSON underneath), and the
+> robot runs the edited version on the very next pass. Ask the robot
+> how it works and it pulls the diagram up and lights the pieces its
+> answer is about.
 >
-> Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 36 actions, and provider-configurable
-> adapters for the LLM/vision brain, web search, and text-to-speech. The
-> general-purpose tool library is in (2026-12-10): five working apps in the
-> dock's second list, operable by the agent through the library channel.
-> The smoke test passes 56/56 checks against the stub agent (see
-> [Verify it works](#verify-it-works)). The dock's tool library now
-> opens by swipe: swipe up on the displayed orb flips it into the tool
-> (displayed only — tap the tool to open the library), the mode is a
-> saved state, and windows can be dragged into the library (migration
-> 0008). The library's Video player is now Media: the demo clip is
-> gone, an Open file button shows the user's own photos/videos and
-> plays their audio. Media analysis is in (2026-12-10): on request
-> only, the agent reads an opened photo or samples frames across an
-> opened video and answers questions about it — audio files it plays
-> but cannot listen to yet. Section analysis is in too: the Live AI
-> loop can read recorded sections of the feed (10 seconds by default,
-> 15 at most, set by a clock timer in the menu's Settings tab)
-> instead of
-> single frames, with the section's sound folded in as measurements
-> the device took — never a claim to hear or transcribe. The tab strip
-> is in (2026-12-10): open windows live as tabs under the stage — tap
-> to switch, × to close just that one, + for a fresh blank tab — and
-> the strip persists server-side, so the open windows come back when
-> the app reopens. One window is displayed at a time, and every open tab
-> stays mounted and running in the background (2026-12-11) — a
-> countdown started in one tab keeps counting while you work in
-> another. What still
-> needs you: API keys in `.env` for live agent replies (`LLM_API_KEY`), web lookups
-> (`SEARCH_API_KEY`), and spoken replies (`TTS_API_KEY`). Without keys the
-> AI actions fail honestly with a message naming the missing key — nothing
-> is faked. A real-browser camera test (tracking gate, target lock) still
-> needs a device with a camera; the server-side checks below all pass.
+> Around that core: a local SQLite database and standalone Bun server
+> serving all 36 actions, with provider-configurable adapters for the
+> LLM/vision brain, web search, and text-to-speech; a five-app tool
+> library the agent operates through the library channel; autonomous
+> tab chains scripted ahead of time by the agent in JSON; and the look
+> action — the camera as a hidden sense that captures a still on
+> request or out of curiosity and builds its recreation of the scene
+> instead of showing the feed. The smoke test passes 56/56 checks
+> against the stub agent (see [Verify it works](#verify-it-works)).
+>
+> What still needs you: API keys in `.env` for live agent replies
+> (`LLM_API_KEY`), web lookups (`SEARCH_API_KEY`), and spoken replies
+> (`TTS_API_KEY`). Without keys the AI actions fail honestly with a
+> message naming the missing key — nothing is faked. A real-browser
+> camera test (tracking gate, target lock) needs a device with a
+> camera; the server-side checks below all pass.
 
 ## What it does
 
@@ -235,9 +212,9 @@ On a fresh clone with no Muse access:
 - [x] Smoke test: 56/56 checks pass against the stub agent (54/54 with
       no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
-      dock link, tab strip save/get round-trip, interface save/list/delete,
+      dock link, tab strip save/get round-trip,
       wiring-map seed/save/reset round-trip with guide text present,
-      look/proof capture round-trips, all 13 AI actions return
+      look/proof capture round-trips, all 11 AI actions return
       schema-valid stub responses, history/capture round-trips, script
       repair, honest missing-key errors, 404 for unknown actions, 400
       for invalid args.
@@ -260,7 +237,6 @@ server-side boxes are checked; the live boxes are yours.
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
 ├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
 ├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
-├── DATA-PLAN.md         # the functional/data spec (from the Space)
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
@@ -277,13 +253,12 @@ server-side boxes are checked; the live boxes are yours.
 - **`app.db` + `blobs/`** — the live data (canvas memory, dock windows,
   build log, stored crops/captures, the edited wiring-map document). Deliberately private: the code is
   public, the owner's saved windows are not. The repo starts empty; the
-  Space remains the live home until cutover. See the migration plan for the
-  optional seed export.
+  Space remains the live home until cutover.
 - **`icon.webp`** — the app icon (29 KB WebP). The GitHub snapshot push
   carries UTF-8 text only, so the binary couldn't ride along. Add it via
   the GitHub web UI if you want it in the repo.
 - **`node_modules/`, `dist/`, `.space-build*/`, `.harness/`, `audits/`** —
-  build artifacts and history, not source. Rebuilt from `bun.lock`.
+  build artifacts, not source. Rebuilt from `bun.lock`.
 - **`data/`** — the local SQLite file and blob store, created on first run.
   Private local state, never committed.
 
@@ -292,12 +267,11 @@ server-side boxes are checked; the live boxes are yours.
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
 - [API.md](API.md) — all 36 actions, request/response schemas.
-- [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
 ## Origin
 
-Built with Muse as a Space (`edge-tracker`, "Interface Robot") and exported
-to this repository on 2026-12-10 so any agent harness — OpenCode or
+Built with Muse as a Space (`edge-tracker`, "Interface Robot"); this
+repository is its standalone home, so any agent harness — OpenCode or
 otherwise — can connect to it. The JSON is the instruction set; the harness
 is the cook.

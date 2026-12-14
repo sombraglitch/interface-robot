@@ -87,15 +87,14 @@ the library channel (`libraryOpenId` / `libraryAction` on `drawFrame` /
 surfaced only while displayed or asked about; the main set carries a
 one-line pointer per app. Never rebuild a library app in the slots — open
 or operate the built-in one. Notes persists in localStorage; Weather is
-your city-only via Open-Meteo (no key). Media (renamed from Video
-player, 2026-12-10): the demo clip is gone; Open file shows the user's
+your city-only via Open-Meteo (no key). Media: Open file shows the user's
 own photos/videos and plays their audio from the device picker — nothing
-uploaded. Media analysis (2026-12-10, on request only): the Analyze
+uploaded. Media analysis (on request only): the Analyze
 button / Ask box / `analyze` / `ask` ops run `analyzeMedia` on the
 opened file — photo read, video frames sampled across the clip,
 follow-ups from session history; embeds can't be analyzed and audio
 is played, not listened to (no speech-to-text anywhere in this app).
-Section analysis (2026-12-10): the Live AI loop's second mode,
+Section analysis: the Live AI loop's second mode,
 `analyzeSection` — the camera chip's menu holds the toggle; the length
 is set on a clock timer in the menu's Settings tab (10s default,
 15 max); sound arrives as measured
@@ -117,13 +116,12 @@ purpose (its ×, putting its window away in the dock, erasing it, or
 clearing the screen); closing the active tab hands the canvas to the
 most recently used remaining tab. "new tab" / "close tab" / "next tab"
 work by voice or text. The strip persists server-side, so open tabs
-come back when the app reopens. Background tabs keep running (added
-2026-12-11): every open tab stays mounted — its DOM, script closure,
+come back when the app reopens. Background tabs keep running:
+every open tab stays mounted — its DOM, script closure,
 and timers never torn down on a switch — so switching tabs changes
-only which window is displayed. The draggable edge and shrunk overlay
-tabs are next layers, not this build.
+only which window is displayed.
 
-## Reaction, wallpapers, hover idle (added 2026-12-11)
+## Reaction, wallpapers, hover idle
 
 - **Reaction foundation (step 1):** `client/src/notice.ts` (pure
   watcher over the merged detections) + the `reactToNoticed` action.
@@ -140,7 +138,7 @@ tabs are next layers, not this build.
   unconnected tapering rings) and `data-avatar-idle` on placed pieces.
   Null = default look.
 
-## The wiring map / instruction ledger (the core, added 2026-12-12)
+## The wiring map / instruction ledger (the core)
 
 Chat mode holds a diagram of the robot's brain
 (`client/src/robotmap.tsx`): instruction sets, brain passes, senses,
@@ -158,7 +156,7 @@ the seed map and `GUIDE_WIRING` in step, or the diagram stops being
 one-to-one. Chat answers about how the robot works light the pieces
 they mean (`showMap` / `mapFocus` on `chatReply`).
 
-## Chains and the look action (added 2026-12-11/12)
+## Chains and the look action
 
 - **Autonomous tab chains:** the agent scripts a chain in JSON
   (`chain` on the timer `libraryAction`: purpose, steps, proof camera,
@@ -175,7 +173,7 @@ they mean (`showMap` / `mapFocus` on `chatReply`).
   (reaction at the start, closing seal on landing), guaranteed by the
   foundation. It never wakes a sleeping camera unasked.
 
-## Menu registry + tap-to-talk (added 2026-12-13)
+## Menu registry + tap-to-talk
 
 The hamburger sheet is a four-tab menu (Controls / Camera / Windows /
 Settings) rendered from the plain-data control registry in
@@ -186,12 +184,12 @@ Panels is a contextual inspector. Voice input is tap-avatar-to-talk
 (the perch robot is the microphone, visible listening state; no mic
 button in the input bar). Conversation-history caps
 (`conversationTurn`: question 1000, answer 2000) trim instead of
-reject — never lower them below what the app itself produces, or one
-long answer locks the chat (the 1200-character lockout).
+reject — never lower them below what the app itself produces, and
+never reject over-long history; either can lock a conversation out.
 
 ## Don't break
 
-- The 41 action names and their zod request/response schemas.
+- The 36 action names and their zod request/response schemas.
 - The ledger contract: instruction text lives in the map document,
   wires decide delivery, `*_GUIDE` constants are only defaults, and
   the seed map stays one-to-one with the code's composition.

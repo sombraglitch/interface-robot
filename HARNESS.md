@@ -242,8 +242,7 @@ the same two response fields on `drawFrame` / `placeOverlay`:
 | `weather` | `check`, `refresh`, `read` |
 | `media` | `load` (url), `open`, `stop`, `analyze`, `ask` (text), `read` |
 
-The old `video` id maps to `media` server-side; the `demo` op is gone
-with the demo clip. `open` pops the device file picker for the user —
+The old `video` id maps to `media` server-side. `open` pops the device file picker for the user —
 the agent cannot pick a file itself, and its instructions say so.
 
 Per-app instruction sets, pointer-style: the main instruction set carries
@@ -264,7 +263,7 @@ stored), and still loads YouTube / Vimeo links; re-opening the app
 that is already live is a no-op, so a half-typed note or a running timer is
 never wiped.
 
-Reaching the library (the swipe design, 2026-12-10): there is no tool
+Reaching the library: there is no tool
 card in the windows feed. Swipe up on the orb while it is displayed but
 unselected and it flips into the tool — displayed only, the library does
 not open. Tap the displayed tool to open the library; tap it again to
@@ -280,7 +279,7 @@ form. The menu's "Tool library" button and the "open the library" voice
 command still raise the library open — they are explicit open commands,
 not the gesture.
 
-Agent save job (`dockSave`, 2026-12-10): `drawFrame` / `placeOverlay`
+Agent save job (`dockSave`): `drawFrame` / `placeOverlay`
 responses may carry `dockSave: { list: "windows" | "library" } | null`
 — the third dock job in `DOCK_GUIDE`. "Save this to the dock" files the
 current canvas window in the saved-windows list; "save this to the
@@ -291,7 +290,7 @@ manual drag uses; the list name is validated server-side by
 and operate, while "save to the tools" files the window — never a
 `libraryAction`.
 
-Show response — the intro (`intro`, 2026-12-10): `placeOverlay`
+Show response — the intro (`intro`): `placeOverlay`
 responses may carry `intro: { line: string (1–240), mode: "stay" |
 "drift" | "stage" (default "stage"), avatar: avatarSpec } | null`
 — the show-response opening. The harness returns it like any field;
@@ -309,9 +308,8 @@ ask, freeform, never a fixed script. The loop closes with `closing`
 (`{ line, avatar }` on `placeResponse`): the pass that completes an
 intro-opened job returns it, and the robot performs it in place as the
 build lands, speaking the line — gated server-side to the final step of
-an intro-opened chain only. Spoken replies are audio only: the green
-3D-letter voice caption overlay was removed entirely (2026-12-10) —
-answers live in the chat bubble.
+an intro-opened chain only. Spoken replies are audio only — answers
+live in the chat bubble.
 
 ### Tab strip — `getCanvasTabs` / `saveCanvasTabs` (foundation layer)
 
@@ -324,12 +322,11 @@ hands the canvas to the most recently used remaining tab. "new tab" /
 "close tab" / "next tab" work by voice or text. The strip persists
 server-side (`canvas_tabs` table, migration 0009, max 12 tabs), so open
 tabs come back when the app reopens. Every open tab stays mounted and
-running in the background (added 2026-12-11) — switching tabs changes
+running in the background — switching tabs changes
 only which window is displayed, never rebuilds a window or restarts
 its script, so a countdown started in one tab keeps counting while
 the user works in another; closing a tab is the only thing that stops
-its code. The draggable edge and shrunk overlay tabs are next layers,
-not this build.
+its code.
 
 ### Media analysis — `analyzeMedia` (on request only)
 
@@ -534,7 +531,7 @@ same care as prompt changes, because that is what they are.
 
 ## What a harness must NOT change
 
-- The 41 action names or their zod request/response schemas.
+- The 36 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).

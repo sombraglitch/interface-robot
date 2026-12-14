@@ -1,9 +1,8 @@
 # Architecture
 
-How Interface Robot fits together. This describes the code as exported from
-the Muse Space (`edge-tracker`) and the standalone server that replaced the
-Spaces runtime in this repo — see [HARNESS.md](HARNESS.md) for the seam
-contract the standalone server implements.
+How Interface Robot fits together: the client, the standalone
+server, and the seam between the app and whichever agent harness
+drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 
 ## The two halves
 
@@ -22,6 +21,7 @@ contract the standalone server implements.
 │  objectdetect.ts MediaPipe ObjectDetector (EfficientDet-Lite0, COCO)        │
 │  pose.ts        MediaPipe HandLandmarker + FaceLandmarker                   │
 │  bodypose.ts    MediaPipe PoseLandmarker (body tracker)                     │
+│  mediapipe.ts   shared lazy loader for the MediaPipe trackers               │
 │  voice.ts       browser SpeechRecognition input                             │
 │  api.ts         typed RPC client — POSTs {action, args} to ./actions        │
 └──────────────────────────────────────────────────────────────────────────────┘
@@ -50,8 +50,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
 - **Stage** — the camera feed (or a picked photo/video, or nothing — the
   hybrid: chat and canvas work with the feed off). The overlay root
   (`#ov-root`) holds the agent-authored HTML/CSS/JS slots. Slot CSS must
-  never set `position`, `inset`, `width`, or `height` on `#ov-root` (that
-  collapsed the Pac-Man piece once).
+  never set `position`, `inset`, `width`, or `height` on `#ov-root`.
 - **Tracker** — two sources merge into one `Tracker`: MediaPipe
   ObjectDetector first (whole objects, ~80 COCO classes, labels like "car"),
   the hand-rolled edge detector as fallback for unknown things. Hard cap: 3
@@ -144,7 +143,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   the robot's brain (`client/src/robotmap.tsx`): instruction sets,
   brain passes, senses, library tools, foundation pieces, and storage
   tables as nodes, their composition as wires. This is the core of the
-  app as of 2026-12-12: the stored map document (`map_doc` table) IS
+  app: the stored map document (`map_doc` table) IS
   the instruction ledger. Every instruction piece carries its actual
   guide text in the document; the wires from a piece into a brain pass
   decide which passes receive it. Each pass loads its guides from the
@@ -210,9 +209,7 @@ not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
 `canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
-the `map_doc` table; 0012 drops the `saved_interfaces` table — the parked
-marker grid was removed 2026-12-14, the owner's call: if 3D object-holding
-returns it is built in isolation on a new baseline, then merged).
+the `map_doc` table; 0012 drops the `saved_interfaces` table).
 
 | Table | Purpose |
 |---|---|
@@ -254,7 +251,7 @@ harness-agnostic:
 A harness reads and writes these shapes; the app owns the prompts and the
 schemas. See [HARNESS.md](HARNESS.md).
 
-## What the Spaces version did that the standalone server replaces
+## The standalone server vs. the Spaces runtime
 
 - `@hatch/space-sdk` — action RPC (`defineAction`, `createActionClient`,
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`

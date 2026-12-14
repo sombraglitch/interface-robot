@@ -52,7 +52,7 @@
 
 import { iou, type Box, type Detection } from "./tracker";
 
-export type NoticeReason = "entered" | "held-up";
+type NoticeReason = "entered" | "held-up";
 
 /** One noticed thing: the event the avatar reacts to, and the
  *  seed the later scanner steps will lock onto. Box and center
