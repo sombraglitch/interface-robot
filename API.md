@@ -167,7 +167,7 @@ response = {
 
 One full-frame snapshot: narration, per-rectangle labels with relevance,
 `focusTrackId`, an optional next-step offer, tracking order, tracker order
-(one tracker at a time), targeting updates, and the 3D-grid object list.
+(one tracker at a time), and targeting updates.
 Nothing is saved.
 
 ```ts
@@ -175,7 +175,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             facing?: "user" | "environment",
             tracks: [{ id: int+, num?: int+, label?: string (≤40),
                        x, y, w, h: number (0–1000) }] (≤3),
-            gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId }
 ```
@@ -205,7 +204,6 @@ request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
                        x, y, w, h: number (0–1000) }] (≤3),
                        // snapshotted in the last frame's moment: positions
                        // IN the last frame
-            gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId,
             audio?: { perSecond: number[] (0–1, ≤15),
@@ -246,7 +244,7 @@ facts (`audioFacts`). There is no speech-to-text in this app.
 ### `drawFrame` → `drawResponse` · ephemeral (canvas saves are separate)
 
 Drawing pass over a composite snapshot (frame + rendered overlay). Returns
-marks, one slot edit per slot, grid objects, camera order, offer, tracking
+marks, one slot edit per slot, camera order, offer, tracking
 and tracker orders, and targeting updates, and an optional avatar takeover. On an instructed
 pass it may ask for a web lookup or a video search; the action searches and
 re-runs the pass with the results.
@@ -261,7 +259,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
                           pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
-            gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize }
 ```
@@ -269,7 +266,7 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
 ### `placeOverlay` → `placeResponse` · ephemeral (canvas saves are separate)
 
 Puts something on screen at the user's request (or removes a named piece).
-Authors the overlay slots, returns marks, grid objects, narration, voice
+Authors the overlay slots, returns marks, narration, voice
 slot, camera order, avatar takeover, chain steps, tracker order, dock
 open/thumb/save fields, and `intro` (the show-response opening — a short
 line plus an avatar movement plan the app performs first, the build's job
@@ -294,7 +291,6 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
                           pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
-            gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize,
             history: conversationTurn[] (≤8, default []),

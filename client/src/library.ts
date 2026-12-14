@@ -19,7 +19,7 @@
 // returns the line the user hears. The user tapping the same
 // controls and the agent driving them land in the same code.
 
-export interface LibrarySlots {
+interface LibrarySlots {
   html: string;
   css: string;
   js: string;
@@ -46,7 +46,7 @@ export interface LibraryAppDef {
  *  whichever is live, 'off' for no photo), notes/append (text:
  *  the exact line to write down), notify/show (text: the line
  *  spoken when the job lands). */
-export interface ChainStep {
+interface ChainStep {
   app: "timer" | "camera" | "notes" | "notify";
   op: string;
   seconds?: number;

@@ -34,9 +34,9 @@ export type MenuTabId = "controls" | "camera" | "windows" | "settings";
 /** Where a control's home is. "stage" entries live on the
  *  stage / chat bar as shortcuts and are tracked here so
  *  nothing exists only as a gesture or a chip. */
-export type ControlTab = MenuTabId | "stage";
+type ControlTab = MenuTabId | "stage";
 
-export type ControlKind =
+type ControlKind =
   | "toggle"
   | "action"
   | "selector"
@@ -49,7 +49,7 @@ export type ControlKind =
 /** When a control can work. Anything but "always" renders
  *  greyed with its reason while the rule isn't met — visible,
  *  never hidden. */
-export type AvailabilityRule =
+type AvailabilityRule =
   | "always"
   | "live-camera" // the real camera is running
   | "feed" // any feed is up (camera, photo, or video)
