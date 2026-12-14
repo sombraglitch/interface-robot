@@ -21,7 +21,7 @@ their import lines (`../sdk-shim` / `../privileged` in the modules,
 wording, substituted into the chat guide text as passes load it from
 the wiring-map ledger; absent a runtime description the guide's own
 Space wording stands, so the Space keeps its wording).
-`client/src/App.tsx` and `client/src/robotmap.tsx` differ in the
+`client/src/app-shared.tsx` and `client/src/robotmap.tsx` differ in the
 FIELDS import (generated field-props instead of the SDK macro).
 
 ## Build, run, test

@@ -241,7 +241,8 @@ on-disk source set at export time was 33 files (31 code/config +
 (`server/.generated/privileged.contract.ts`, `.tsbuildinfo` files) and the
 `.xmds-icon` marker — correctly excluded, not source. Those counts are
 history now: the app has grown since (chains, look, wiring map), and
-`App.tsx` alone is roughly twenty thousand lines. Current counts live
+`App.tsx` alone is roughly fifteen thousand lines (20,753 before the
+2026-12-14 top-section split into 14 domain modules). Current counts live
 in README.md / ARCHITECTURE.md.
 
 ## Port already in use
