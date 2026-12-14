@@ -16,7 +16,6 @@ import {
   CAMERA_CHARTER,
   CHAT_GUIDE,
   DOCK_GUIDE,
-  GRID_GUIDE,
   LIBRARY_GUIDE,
   LOOK_GUIDE,
   NEXT_STEP_GUIDE,
@@ -196,7 +195,6 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-video": VIDEO_GUIDE,
   "ins-wallpaper": WALLPAPER_GUIDE,
   "ins-dock": DOCK_GUIDE,
-  "ins-grid": GRID_GUIDE,
   "ins-library": LIBRARY_GUIDE,
   "ins-chat": CHAT_GUIDE,
   ...Object.fromEntries(
@@ -228,14 +226,12 @@ export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-video": ["pass-place", "pass-draw"],
   "ins-wallpaper": ["pass-place", "pass-draw"],
   "ins-dock": ["pass-place", "pass-draw"],
-  "ins-grid": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
   "ins-library": ["pass-place", "pass-draw"],
   "ins-chat": ["pass-chat"],
 };
 
 export const GUIDE_WIRE_LABELS: Record<string, string> = {
   "ins-look->pass-place": "look pass",
-  "ins-grid->pass-place": "grid context",
   "ins-tracker->pass-place": "tracking lines",
 };
 
@@ -246,8 +242,34 @@ export const GUIDE_WIRE_LABELS: Record<string, string> = {
  *  the wires real changes nothing about how the robot runs —
  *  the corrected document is what chat shows, and Marco's
  *  next save persists it. Custom pieces are untouched. */
+/** Pieces of the parked marker grid, removed 2026-12-14 (Marco's
+ *  call: if 3D object-holding returns it gets built in isolation
+ *  on a new baseline, then merged). Stored documents still carry
+ *  them; strip them — and every wire touching them — on read so
+ *  the diagram, chat answers, and guide loading all agree the
+ *  grid is gone. Persisted on Marco's next save, like the v1
+ *  reconciliation below. */
+const REMOVED_GRID_PIECES = new Set([
+  "ins-grid",
+  "sense-markers",
+  "found-grid",
+  "store-interfaces",
+]);
+
+function stripRemovedGridPieces(map: RobotMapDoc): RobotMapDoc {
+  return {
+    ...map,
+    version: 3,
+    nodes: map.nodes.filter((n) => !REMOVED_GRID_PIECES.has(n.id)),
+    edges: map.edges.filter(
+      (e) => !REMOVED_GRID_PIECES.has(e.from) && !REMOVED_GRID_PIECES.has(e.to),
+    ),
+  };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 2) return map;
+  if (map.version >= 3) return map;
+  if (map.version >= 2) return stripRemovedGridPieces(map);
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
   );
@@ -266,7 +288,7 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return { ...map, version: 2, edges };
+  return stripRemovedGridPieces({ ...map, version: 2, edges });
 }
 
 /** Fill in the built-in default text on pieces whose text was

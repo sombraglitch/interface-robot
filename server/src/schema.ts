@@ -30,20 +30,6 @@ export const captures = sqliteTable("captures", {
     .$defaultFn(() => new Date()),
 });
 
-// saved_interfaces: one row per interface the user saved from the
-// 3D grid desktop — a named set of HTML overlay pieces, stored as
-// the JSON array the client authored them with. An icon placed on
-// the grid links to a row here; tapping the icon re-opens the
-// interface by regenerating the pieces from this JSON.
-export const savedInterfaces = sqliteTable("saved_interfaces", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  name: text("name").notNull(),
-  elementsJson: text("elements_json").notNull(),
-  createdAt: integer("created_at", { mode: "timestamp_ms" })
-    .notNull()
-    .$defaultFn(() => new Date()),
-});
-
 // canvas_state: the agent's canvas memory — a single row (id = 1)
 // holding the overlay's current three code slots (HTML, CSS, JS)
 // as the agent last left them, so the canvas it built survives the

@@ -143,14 +143,6 @@
 //    source links, copied from the search results verbatim. The
 //    answer lives on the screen as an interface, not as a chat
 //    reply. Ephemeral — nothing is persisted.
-//  - The grid-object channel: `analyzeFrame`, `drawFrame`, and
-//    `placeOverlay` also receive the objects standing on the 3D
-//    marker grid (client grid3d.ts) and return the full updated
-//    list, so the agent can place, move, and remove points and
-//    shapes at real grid coordinates by id — the bridge between
-//    the AI modes and the room grid. `webSearch` only echoes the
-//    list back unchanged. Icons (saved-interface launchers) are
-//    never the agent's to create, move, or remove. Ephemeral.
 //  - The hybrid (camera control): the camera is a tool the agent
 //    operates, not a requirement for the app to work. `drawFrame`
 //    and `placeOverlay` receive the camera's state (feed on/off/
@@ -174,12 +166,12 @@
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 41 actions in their original order.
+// file registers all 38 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
 //   actions/canvas.ts        draw / place / web-search passes
-//   actions/canvas-state.ts  canvas memory, tabs, interfaces
+//   actions/canvas-state.ts  canvas memory, tabs, repair
 //   actions/wallpaper.ts     intro + blank-canvas wallpapers
 //   actions/dock.ts          orb dock + library apps/chains
 //   actions/shared.ts        schemas/helpers domains share
@@ -224,9 +216,6 @@ export const Actions = {
   updateCaptureLabel: cameraActions.updateCaptureLabel,
   listCaptures: cameraActions.listCaptures,
   deleteCapture: cameraActions.deleteCapture,
-  saveInterface: canvasStateActions.saveInterface,
-  listInterfaces: canvasStateActions.listInterfaces,
-  deleteInterface: canvasStateActions.deleteInterface,
   getCanvasMemory: canvasStateActions.getCanvasMemory,
   saveCanvasMemory: canvasStateActions.saveCanvasMemory,
   clearCanvasMemory: canvasStateActions.clearCanvasMemory,

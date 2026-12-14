@@ -78,6 +78,13 @@
       "when": 1797135748393,
       "tag": "0011_add_robot_map_doc",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797277405884,
+      "tag": "0012_drop_saved_interfaces_table",
+      "breakpoints": true
     }
   ]
 }

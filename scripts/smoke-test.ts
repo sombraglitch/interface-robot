@@ -221,14 +221,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // --- Interfaces ---
-  const iface = await expectOk("saveInterface", payloadFor("saveInterface"));
-  const ifaceId =
-    typeof iface?.id === "number" ? (iface.id as number) : undefined;
-  await expectOk("listInterfaces", { limit: 60 });
-  if (ifaceId !== undefined) {
-    await expectOk("deleteInterface", { id: ifaceId });
-  }
 
   // --- AI actions (stub or honest failure) ---
   for (const action of AI_ACTIONS) {

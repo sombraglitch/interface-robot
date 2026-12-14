@@ -20,20 +20,18 @@ contract the standalone server implements.
 │  pose.ts        MediaPipe HandLandmarker + FaceLandmarker                   │
 │  bodypose.ts    MediaPipe PoseLandmarker (body tracker)                     │
 │  voice.ts       browser SpeechRecognition input                             │
-│  grid3d.ts      three.js 3D marker grid (parked, not deleted)               │
-│  markers.ts     marker anchors                                              │
 │  api.ts         typed RPC client — POSTs {action, args} to ./actions        │
 └──────────────────────────────────────────────────────────────────────────────┘
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 41 actions (241 lines)        │
+│ server/src/actions.ts  entry registering all 38 actions (241 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots     │
-│ server/src/schema.ts   Drizzle tables (9)                                    │
+│ server/src/schema.ts   Drizzle tables (8)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0011      migrations (SQLite dialect)                           │
+│ drizzle/0001–0012      migrations (SQLite dialect)                           │
 │ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -41,7 +39,7 @@ contract the standalone server implements.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 41 actions, their
+shape change to an action breaks the client build.** The 38 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -160,7 +158,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 41 actions
+## Server: the 38 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -175,7 +173,6 @@ Grouped by what they touch. Full request/response schemas:
 | Wiring map | `getMap`, `seedMap`, `saveMap`, `resetMap` |
 | History | `listHistory`, `deleteHistoryEntry` |
 | Captures | `saveCapture`, `saveProofCapture`, `saveLookCapture`, `updateCaptureLabel`, `listCaptures`, `deleteCapture` |
-| Grid interfaces | `saveInterface`, `listInterfaces`, `deleteInterface` |
 | Canvas memory | `getCanvasMemory`, `saveCanvasMemory`, `clearCanvasMemory`, `repairSavedScripts` |
 | Tab strip | `getCanvasTabs`, `saveCanvasTabs` |
 | Wallpapers | `getWallpaper`, `setWallpaper` |
@@ -205,18 +202,19 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0011` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0012` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
 `canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
-the `map_doc` table).
+the `map_doc` table; 0012 drops the `saved_interfaces` table — the parked
+marker grid was removed 2026-12-14, Marco's call: if 3D object-holding
+returns it is built in isolation on a new baseline, then merged).
 
 | Table | Purpose |
 |---|---|
 | `region_questions` | Q&A history: question, answer, label, `image_blob_key` |
 | `captures` | Saved stills: label, note, `image_blob_key` |
-| `saved_interfaces` | 3D grid-desktop interfaces: name, `elements_json` |
 | `canvas_state` | Single row (id=1): html/css/js slots + `dock_window_id` link |
 | `canvas_creations` | Build log: one row per thing created/changed (newest 30 returned by `getCanvasMemory`; newest 10 ride along in passes) |
 | `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim, `list` (`"windows"` \| `"library"`) |
@@ -259,7 +257,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 41 actions at the same paths/shapes,
+  a small HTTP server exposing the same 38 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

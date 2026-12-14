@@ -275,47 +275,6 @@ export const FIELDS = {
         "max": 1000
       }
     },
-    "worldObjects": {
-      "id": {
-        "name": "id",
-        "minLength": 1,
-        "maxLength": 40
-      },
-      "kind": {
-        "name": "kind"
-      },
-      "color": {
-        "name": "color"
-      },
-      "gx": {
-        "name": "gx",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gy": {
-        "name": "gy",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gz": {
-        "name": "gz",
-        "type": "number",
-        "step": "any",
-        "min": 0,
-        "max": 1.5
-      },
-      "label": {
-        "name": "label",
-        "maxLength": 40
-      }
-    },
-    "gridState": {
-      "name": "gridState"
-    },
     "cameraState": {
       "feed": {
         "name": "feed"
@@ -457,47 +416,6 @@ export const FIELDS = {
         "min": 0,
         "max": 1000
       }
-    },
-    "worldObjects": {
-      "id": {
-        "name": "id",
-        "minLength": 1,
-        "maxLength": 40
-      },
-      "kind": {
-        "name": "kind"
-      },
-      "color": {
-        "name": "color"
-      },
-      "gx": {
-        "name": "gx",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gy": {
-        "name": "gy",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gz": {
-        "name": "gz",
-        "type": "number",
-        "step": "any",
-        "min": 0,
-        "max": 1.5
-      },
-      "label": {
-        "name": "label",
-        "maxLength": 40
-      }
-    },
-    "gridState": {
-      "name": "gridState"
     },
     "cameraState": {
       "feed": {
@@ -1086,47 +1004,6 @@ export const FIELDS = {
       "minLength": 1,
       "maxLength": 300
     },
-    "worldObjects": {
-      "id": {
-        "name": "id",
-        "minLength": 1,
-        "maxLength": 40
-      },
-      "kind": {
-        "name": "kind"
-      },
-      "color": {
-        "name": "color"
-      },
-      "gx": {
-        "name": "gx",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gy": {
-        "name": "gy",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gz": {
-        "name": "gz",
-        "type": "number",
-        "step": "any",
-        "min": 0,
-        "max": 1.5
-      },
-      "label": {
-        "name": "label",
-        "maxLength": 40
-      }
-    },
-    "gridState": {
-      "name": "gridState"
-    },
     "cameraState": {
       "feed": {
         "name": "feed"
@@ -1661,47 +1538,6 @@ export const FIELDS = {
       "name": "memory",
       "minLength": 1,
       "maxLength": 300
-    },
-    "worldObjects": {
-      "id": {
-        "name": "id",
-        "minLength": 1,
-        "maxLength": 40
-      },
-      "kind": {
-        "name": "kind"
-      },
-      "color": {
-        "name": "color"
-      },
-      "gx": {
-        "name": "gx",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gy": {
-        "name": "gy",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gz": {
-        "name": "gz",
-        "type": "number",
-        "step": "any",
-        "min": 0,
-        "max": 1.5
-      },
-      "label": {
-        "name": "label",
-        "maxLength": 40
-      }
-    },
-    "gridState": {
-      "name": "gridState"
     },
     "cameraState": {
       "feed": {
@@ -2294,47 +2130,6 @@ export const FIELDS = {
     "facing": {
       "name": "facing"
     },
-    "worldObjects": {
-      "id": {
-        "name": "id",
-        "minLength": 1,
-        "maxLength": 40
-      },
-      "kind": {
-        "name": "kind"
-      },
-      "color": {
-        "name": "color"
-      },
-      "gx": {
-        "name": "gx",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gy": {
-        "name": "gy",
-        "type": "number",
-        "step": "any",
-        "min": -2.5,
-        "max": 2.5
-      },
-      "gz": {
-        "name": "gz",
-        "type": "number",
-        "step": "any",
-        "min": 0,
-        "max": 1.5
-      },
-      "label": {
-        "name": "label",
-        "maxLength": 40
-      }
-    },
-    "gridState": {
-      "name": "gridState"
-    },
     "stage": {
       "w": {
         "name": "w",
@@ -2463,38 +2258,6 @@ export const FIELDS = {
     }
   },
   "deleteCapture": {
-    "id": {
-      "name": "id",
-      "type": "number",
-      "step": 1,
-      "required": true,
-      "min": 1
-    }
-  },
-  "saveInterface": {
-    "name": {
-      "name": "name",
-      "minLength": 1,
-      "required": true,
-      "maxLength": 60
-    },
-    "elementsJson": {
-      "name": "elementsJson",
-      "minLength": 2,
-      "required": true,
-      "maxLength": 200000
-    }
-  },
-  "listInterfaces": {
-    "limit": {
-      "name": "limit",
-      "type": "number",
-      "step": 1,
-      "min": 1,
-      "max": 100
-    }
-  },
-  "deleteInterface": {
     "id": {
       "name": "id",
       "type": "number",

@@ -1,13 +1,13 @@
 // Canvas persistence: the overlay's saved slots + build log,
-// the open-window tab strip, saved interfaces, and the repair
-// sweep over already-saved scripts.
+// the open-window tab strip, and the repair sweep over
+// already-saved scripts.
 // Split out of the original single actions.ts; ../actions.ts is
 // the entry that registers every action.
 
 import { defineAction, z, type Ctx } from "../sdk-shim";
 import { desc, eq, lt } from "drizzle-orm";
 import * as schema from "../schema";
-import { okResponse, overlaySlots } from "./shared";
+import { overlaySlots } from "./shared";
 import { jsSlotSyntaxError, repairJsSlot } from "./slots";
 
 // The agent's canvas memory: the overlay slots as it last left
@@ -146,91 +146,6 @@ export function memoryLines(memory: string[]): string[] {
 }
 
 export const canvasStateActions = {
-  saveInterface: defineAction({
-    description:
-      "Saves a named interface for the 3D grid desktop: the current set of HTML overlay pieces, stored as their JSON array. An icon on the grid links to it, and tapping the icon regenerates the pieces from this JSON.",
-    request: z.object({
-      name: z.string().trim().min(1).max(60),
-      // The overlay element list, serialized by the client. Must
-      // parse as a JSON array; the elements' own shape is the
-      // client's contract (the same objects placeOverlay returns).
-      elementsJson: z.string().min(2).max(200_000),
-    }),
-    response: z.object({ id: z.number() }),
-    async handler(ctx, args) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(args.elementsJson);
-      } catch {
-        throw new Error("That interface's data isn't valid JSON — nothing was saved.");
-      }
-      if (!Array.isArray(parsed) || parsed.length === 0) {
-        throw new Error("Put something on the screen first — an empty screen has nothing to save.");
-      }
-      if (parsed.length > 24) {
-        throw new Error("That interface has too many pieces to save (24 max).");
-      }
-      const db = ctx.db<typeof schema>();
-      const inserted = await db
-        .insert(schema.savedInterfaces)
-        .values({ name: args.name, elementsJson: args.elementsJson })
-        .returning({ id: schema.savedInterfaces.id });
-      const row = inserted[0];
-      if (!row) {
-        throw new Error("Could not save that interface. Try again.");
-      }
-      ctx.invalidateQueries();
-      return { id: row.id };
-    },
-  }),
-
-  listInterfaces: defineAction({
-    description: "Lists the interfaces saved for the 3D grid desktop, newest first, with their overlay-piece JSON.",
-    request: z.object({
-      limit: z.number().int().positive().max(100).default(60),
-    }),
-    response: z.object({
-      entries: z.array(
-        z.object({
-          id: z.number(),
-          name: z.string(),
-          elementsJson: z.string(),
-          createdAt: z.string(),
-        }),
-      ),
-    }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const rows = await db
-        .select()
-        .from(schema.savedInterfaces)
-        .orderBy(desc(schema.savedInterfaces.id))
-        .limit(args.limit);
-      return {
-        entries: rows.map((row) => ({
-          id: row.id,
-          name: row.name,
-          elementsJson: row.elementsJson,
-          createdAt: row.createdAt.toISOString(),
-        })),
-      };
-    },
-  }),
-
-  deleteInterface: defineAction({
-    description: "Deletes one saved grid-desktop interface.",
-    request: z.object({ id: z.number().int().positive() }),
-    response: okResponse,
-    async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
-      const db = ctx.db<typeof schema>();
-      await db
-        .delete(schema.savedInterfaces)
-        .where(eq(schema.savedInterfaces.id, args.id));
-      ctx.invalidateQueries();
-      return { ok: true as const };
-    },
-  }),
-
   getCanvasMemory: defineAction({
     description:
       "Returns the agent's canvas memory: the overlay's three code slots (HTML, CSS, JS) exactly as the agent last left them — so the canvas it built comes back when the app reopens — plus the canvas window's dock link (the orb dock row it was restored from, or null), plus its build log, one entry per thing it created or changed on the canvas, newest first.",

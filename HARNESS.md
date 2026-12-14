@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 41 actions, the same prompts and
+one codebase: the same client, the same 38 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -70,7 +70,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `quickReply`, `chatReply`, `reactToNoticed` — 13 of the 41 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply`, `reactToNoticed` — 13 of the 38 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -112,14 +112,14 @@ web_search(query: string, opts?: { timeout_secs?: number })
 ### 3. `db` — Drizzle ORM
 
 ```ts
-db: Drizzle instance over the 9 tables in server/src/schema.ts
-    (region_questions, captures, saved_interfaces,
+db: Drizzle instance over the 8 tables in server/src/schema.ts
+    (region_questions, captures,
      canvas_state, canvas_creations, dock_windows, canvas_tabs,
      wallpaper_state, map_doc)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0011` replay as-is
+  database. Migrations `drizzle/0001–0012` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
@@ -169,7 +169,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 41 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 38 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -511,7 +511,7 @@ avatar's expression channel, never a big show that slows the look.
 Chat mode holds a diagram of the robot's brain (`client/src/robotmap.tsx`):
 instruction sets, brain passes, senses, library tools, foundation
 pieces, and storage tables as nodes, their composition as wires —
-65 pieces extracted one-to-one from the source
+61 pieces extracted one-to-one from the source
 (`server/src/robotMapSeed.ts` is the seed and reset point). The stored
 document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
 / `resetMap`) IS the instruction ledger: every instruction piece —

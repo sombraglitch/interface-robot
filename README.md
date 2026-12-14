@@ -33,7 +33,7 @@ drive this app.
 > instead of showing you the feed).
 >
 > Phases 2–4 of the migration are done (2026-12-10): local SQLite database,
-> standalone Bun server serving all 41 actions, and provider-configurable
+> standalone Bun server serving all 38 actions, and provider-configurable
 > adapters for the LLM/vision brain, web search, and text-to-speech. The
 > general-purpose tool library is in (2026-12-10): five working apps in the
 > dock's second list, operable by the agent through the library channel.
@@ -109,7 +109,7 @@ time, never a fixed script.
   mounted and running in the background (switching back finds its
   window exactly as left, mid-countdown included).
 - **Wiring map (the instruction ledger)** — chat mode holds a diagram
-  of the robot's whole brain: 65 pieces (instruction sets, brain
+  of the robot's whole brain: 61 pieces (instruction sets, brain
   passes, senses, library tools, foundation, storage) and their wires,
   extracted one-to-one from the source. Ask "how do you work?" and the
   robot opens the diagram over the conversation and lights the pieces
@@ -209,7 +209,7 @@ cd interface-robot
 bun install
 cp .env.example .env   # fill in keys for live agent behavior (optional for smoke tests)
 bun run build          # builds the client bundle -> client/dist/
-bun run start          # serves the client + the 41 server actions on :3000
+bun run start          # serves the client + the 38 server actions on :3000
 ```
 
 Then open http://localhost:3000 in a browser, allow the camera, and ask it
@@ -220,7 +220,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 41 actions over HTTP, no keys needed.
+# Stub mode: all 38 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -228,10 +228,10 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 9 tables exist
+- [x] Migrations replay on an empty database; all 8 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 41 actions.
+      the client + the 38 actions.
 - [x] Smoke test: 61/61 checks pass against the stub agent (59/59 with
       no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
@@ -256,7 +256,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── README.md            # this file — what it is, quickstart, smoke test
 ├── ARCHITECTURE.md      # client/server, actions, DB, slots/dock/targeting
 ├── HARNESS.md           # the harness seam contract + wiring a harness
-├── API.md               # the 41-action reference (from the zod schemas)
+├── API.md               # the 38-action reference (from the zod schemas)
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
 ├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
 ├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
@@ -264,7 +264,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0011 + meta/_journal.json
+├── drizzle/             # migrations 0001–0012 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -291,7 +291,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 41 actions, request/response schemas.
+- [API.md](API.md) — all 38 actions, request/response schemas.
 - [DATA-PLAN.md](DATA-PLAN.md) — the full functional/data spec.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
