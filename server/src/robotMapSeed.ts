@@ -74,9 +74,7 @@ export const SEED_NODES: SeedNode[] = [
   N("pass-analyze-frame", "analyzeFrame", "pass", "Analyzes one full-frame snapshot: one-sentence narration, labels with relevance ratings for tracked rectangles, next-step offers."),
   N("pass-analyze-section", "analyzeSection", "pass", "Analyzes one recorded section of the live feed — the section mode of the Live AI loop, toggled in the camera chip's menu."),
   N("pass-analyze-media", "analyzeMedia", "pass", "Analyzes a file the user opened in Media — only when asked. Stills sampled from the file; the write-up lands in Media's panel."),
-  N("pass-identify", "identifyItem", "pass", "Identifies the specific item inside one tracked rectangle's crop (car model, branded product) when genuinely recognizable, with a grounded typical price."),
   N("pass-react", "reactToNoticed", "pass", "The avatar's reaction to a thing the camera just noticed: names it honestly, one short line in the slightly-rude gangster register, roast as the joke."),
-  N("pass-search", "webSearch", "pass", "The wrapper: the ask needs the web (weather, news, a score, a fact, a price) — runs a real search, then a follow-up pass builds the answer from sources."),
   N("pass-speak", "speakReply", "pass", "Synthesizes reply text into spoken audio in Muse's default voice (MP3) so the app can play replies aloud."),
 
   // ---- Tools: the library shelf, agent-operable via libraryAction. ----
@@ -97,7 +95,7 @@ export const SEED_NODES: SeedNode[] = [
 
   // ---- Foundation: deterministic client machinery the agent scripts. ----
   N("found-canvas", "Canvas (3 slots)", "foundation", "The stage: HTML / CSS / JS overlay slots over the feed or the blank canvas. Everything the agent builds lands here as pieces; the user can pinch, drag, dock."),
-  N("found-chatbar", "Chat bar + voice in", "foundation", "Ask anything: typed or spoken. Routes to quickReply, placeOverlay, webSearch, or a look, depending on the ask."),
+  N("found-chatbar", "Chat bar + voice in", "foundation", "Ask anything: typed or spoken. Routes to quickReply, placeOverlay, or a look, depending on the ask."),
   N("found-chatpage", "Chat page", "foundation", "Separate chat page, movable icon chip, fresh per session, optional auto-voice. Canvas untouched — but the wiring map lives here now, docked over the conversation."),
   N("found-avatar", "Orb / avatar host", "foundation", "The host: idle orb with hover rings, swipe up flips it to the tool; intros, reactions and closings are its expression channel — optional movement, guaranteed presence."),
   N("found-dock", "Orb dock", "foundation", "The slot machine: saved windows with glyph, color, animation and thumbnail; restore with photo and slots intact. × clears the canvas, the dock keeps its copy."),
@@ -153,7 +151,6 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-charter", "pass-analyze-section"), E("ins-next-step", "pass-analyze-section"),
   E("ins-tracking", "pass-analyze-section"), E("ins-tracker", "pass-analyze-section"),
   E("ins-targeting", "pass-analyze-section"),
-  E("ins-slot", "pass-search"),
 
   // Senses feeding passes.
   E("sense-camera", "pass-place", "composite snapshot"),
@@ -163,7 +160,6 @@ export const SEED_EDGES: SeedEdge[] = [
   E("sense-notice", "pass-react", "noticed thing"),
   E("sense-notice", "sense-look", "curiosity"),
   E("sense-objects", "sense-edge", "detector first"),
-  E("sense-edge", "pass-identify", "rectangle crop"),
   E("sense-edge", "pass-region", "picked region"),
 
   // Passes driving foundation + tools.
@@ -187,7 +183,6 @@ export const SEED_EDGES: SeedEdge[] = [
   E("pass-speak", "found-voice", "MP3"),
   E("found-chatbar", "pass-place", "build ask"),
   E("found-chatbar", "pass-quick", "simple ask"),
-  E("found-chatbar", "pass-search", "needs the web"),
   E("found-chatbar", "sense-look", "'look at this'"),
 
   // Foundation wiring.
@@ -232,5 +227,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 3, nodes, edges: SEED_EDGES };
+  return { version: 4, nodes, edges: SEED_EDGES };
 }

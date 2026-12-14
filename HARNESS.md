@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The Spaces version (running in Muse) and this standalone version share
-one codebase: the same client, the same 38 actions, the same prompts and
+one codebase: the same client, the same 36 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -69,8 +69,8 @@ complete(
   object and enforced locally by the Zod parse, so the adapter works
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
-  `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`, `identifyItem`, `webSearch`,
-  `quickReply`, `chatReply`, `reactToNoticed` — 13 of the 38 actions. This is the hardest replacement: the
+  `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
+  `quickReply`, `chatReply`, `reactToNoticed` — 11 of the 36 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -99,7 +99,7 @@ web_search(query: string, opts?: { timeout_secs?: number })
 - **What it is:** query in, results with verbatim URLs out. The app copies
   result URLs into answers and cards verbatim — the model only ever returns
   result *indices*; URLs are attached server-side from the actual results.
-- **Used by:** `identifyItem`, `webSearch`, and the lookup second-pass in
+- **Used by:** the lookup second-pass in
   the ask/draw/place actions (when the frame can't hold the fact, the
   action searches and re-runs the pass with the results). A failed search
   degrades to an empty list — callers compose honestly from that.
@@ -169,7 +169,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 38 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 36 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -511,7 +511,7 @@ avatar's expression channel, never a big show that slows the look.
 Chat mode holds a diagram of the robot's brain (`client/src/robotmap.tsx`):
 instruction sets, brain passes, senses, library tools, foundation
 pieces, and storage tables as nodes, their composition as wires —
-61 pieces extracted one-to-one from the source
+59 pieces extracted one-to-one from the source
 (`server/src/robotMapSeed.ts` is the seed and reset point). The stored
 document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
 / `resetMap`) IS the instruction ledger: every instruction piece —

@@ -1,6 +1,6 @@
 // The camera / vision domain: asking about a region or the
 // whole scene, the Live AI analysis loop (frames and sections),
-// media analysis, item identification, noticing reactions, and
+// media analysis, noticing reactions, and
 // the saved captures + question history they leave behind.
 // Split out of the original single actions.ts; ../actions.ts is
 // the entry that registers every action.
@@ -95,22 +95,6 @@ export const analyzeResponse = z.object({
       label: z.string(),
       note: z.string(),
       relevance: z.enum(["high", "medium", "low"]),
-    }),
-  ),
-});
-
-export const itemInfoResponse = z.object({
-  identified: z.boolean(),
-  name: z.string(),
-  category: z.string(),
-  detail: z.string(),
-  priceRange: z.string().nullable(),
-  facts: z.array(z.string()),
-  links: z.array(
-    z.object({
-      title: z.string(),
-      url: z.string(),
-      source: z.string(),
     }),
   ),
 });
@@ -980,160 +964,6 @@ export const cameraActions = {
         // tracks — or null when it left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         labels: result.labels.filter((l) => validIds.has(l.trackId)),
-      };
-    },
-  }),
-
-  identifyItem: defineAction({
-    description:
-      "Identifies the specific item inside one tracked rectangle's crop (car model, branded product) when it is genuinely recognizable, and grounds a typical price range, facts, and links in a real web search. Falls back to basic info about the crop when the item is not specifically identifiable. Ephemeral — nothing is saved.",
-    request: z.object({
-      // JPEG/PNG crop of the tracked rectangle, base64-encoded.
-      imageBase64: z.string().min(100).max(4_000_000),
-      mimeType: z.string(),
-    }),
-    response: itemInfoResponse,
-    async handler(ctx, args): Promise<z.infer<typeof itemInfoResponse>> {
-      const guides = await loadGuides(ctx);
-      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") {
-        throw new Error("The region image must be a JPEG or PNG.");
-      }
-      // Step 1: can vision name the SPECIFIC item? A car model, a
-      // branded product, a named device — only when the identity is
-      // genuinely readable or unmistakable. Otherwise this stays a
-      // basic description, and no price or link is attached.
-      const idResult = await ctx.inference.complete(
-        [
-          "The attached image is a crop from a live camera feed, taken from inside a rectangle the user is tracking.",
-          "Decide whether the main thing in the crop is a SPECIFICALLY recognizable item: a particular car make and model, a branded product with a name or product line, a named device or appliance model — something a person could search for and buy, with an identity more specific than its category.",
-          "Set identified=true only when that specific identity is genuinely readable or unmistakable in the image (badges, logos, distinctive model design). A plain unbranded shirt, a generic sedan with no readable badge, or a blurry shape is NOT identified — do not guess a brand or model.",
-          "name: when identified, the specific name (e.g. 'Toyota Camry', 'Nike Air Force 1', 'KitchenAid stand mixer'); when not, a plain 2-4 word label for what it is (e.g. 'Red t-shirt', 'Parked sedan').",
-          "category: one of vehicle, clothing, electronics, appliance, furniture, footwear, tool, other.",
-          "detail: one or two short sentences, plain language — what it is, and when identified, the visible specifics that pin the identity down (trim, color, logo, generation cues). When not identified, just describe what is visible.",
-          "searchQuery: when identified, a short web search phrase for finding this item's price and listings (the specific name plus a word like 'price' or 'for sale'); empty string when not identified.",
-          ...guides.extras("pass-identify", []),
-        ].join("\n"),
-        {
-          schema: z.object({
-            identified: z.boolean(),
-            name: z.string().min(1).max(80),
-            category: z.enum([
-              "vehicle",
-              "clothing",
-              "electronics",
-              "appliance",
-              "furniture",
-              "footwear",
-              "tool",
-              "other",
-            ]),
-            detail: z.string().min(1).max(300),
-            searchQuery: z.string().max(120),
-          }),
-          images: [
-            {
-              dataBase64: args.imageBase64,
-              mimeType: args.mimeType,
-              filename: "item-crop.jpg",
-              caption: "Crop of the tracked rectangle to identify",
-            },
-          ],
-          timeout_secs: 60,
-        },
-      );
-
-      const base = {
-        identified: idResult.identified,
-        name: idResult.name,
-        category: idResult.category,
-        detail: idResult.detail,
-      };
-      if (!idResult.identified || !idResult.searchQuery.trim()) {
-        // Not specifically recognizable: basic info only. The live
-        // labels and narration already cover this layer; no price or
-        // link is invented for a generic thing.
-        return { ...base, priceRange: null, facts: [], links: [] };
-      }
-
-      // Step 2: a real web search for this item's price and listings.
-      // Everything shown from here on is grounded in these results;
-      // the link URLs are copied from them verbatim.
-      let results: {
-        title: string;
-        url: string;
-        source: string;
-        snippet: string;
-      }[] = [];
-      try {
-        const search = await ctx.tool.web_search(idResult.searchQuery, {
-          timeout_secs: 30,
-        });
-        results = search.content.results
-          .filter(
-            (r) => r.url != null && r.url.startsWith("http"),
-          )
-          .slice(0, 8)
-          .map((r) => ({
-            title: r.title,
-            url: r.url as string,
-            source: r.source ?? "",
-            snippet: (r.snippet ?? "").slice(0, 300),
-          }));
-      } catch {
-        // Search unavailable: the identification still stands on its
-        // own, just without price or links.
-        results = [];
-      }
-      if (results.length === 0) {
-        return { ...base, priceRange: null, facts: [], links: [] };
-      }
-
-      // Step 3: extract the typical price range and a few facts from
-      // the result snippets, and pick the most useful result indices
-      // to link. The model returns indices only; URLs are attached
-      // server-side from the actual results, never from the model.
-      const listing = results
-        .map(
-          (r, i) =>
-            `[${i}] ${r.title} (${r.source || "web"})\n${r.snippet}`,
-        )
-        .join("\n\n");
-      const extracted = await ctx.inference.complete(
-        [
-          `A camera app identified the item in view as "${idResult.name}". Below are web search results about it, numbered from 0.`,
-          listing,
-          "From these results ONLY — nothing you know from elsewhere:",
-          "priceRange: the typical price range for this item as the results state or clearly imply it, written short (e.g. '$24,000–$32,000', 'around $60–$90'). For a car, prefer the typical asking-price range across the results. If the results state no usable price, return null — never invent one.",
-          "facts: up to 3 short facts about the item that the results actually state (key specs, what it is known for, years made). Skip anything the results do not say.",
-          "linkIndices: the indices of up to 2 results most useful to someone who wants prices or listings for this exact item (listing pages, price guides, retailer pages). Prefer dedicated pages about this item over homepages or unrelated roundups.",
-        ].join("\n"),
-        {
-          schema: z.object({
-            priceRange: z.string().max(120).nullable(),
-            facts: z.array(z.string().min(1).max(160)).max(3),
-            linkIndices: z
-              .array(z.number().int().min(0).max(7))
-              .max(2),
-          }),
-          timeout_secs: 60,
-        },
-      );
-      const seenIdx = new Set<number>();
-      const links = extracted.linkIndices
-        .filter((i) => {
-          if (seenIdx.has(i) || i >= results.length) return false;
-          seenIdx.add(i);
-          return true;
-        })
-        .map((i) => {
-          const r = results[i] as (typeof results)[number];
-          return { title: r.title, url: r.url, source: r.source };
-        });
-      return {
-        ...base,
-        priceRange: extracted.priceRange,
-        facts: extracted.facts,
-        links,
       };
     },
   }),

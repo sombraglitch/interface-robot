@@ -127,11 +127,9 @@ const AI_ACTIONS = [
   "analyzeFrame",
   "analyzeSection",
   "analyzeMedia",
-  "identifyItem",
   "reactToNoticed",
   "drawFrame",
   "placeOverlay",
-  "webSearch",
   "saveCapture",
 ];
 
@@ -301,7 +299,7 @@ async function main(): Promise<void> {
   if (seededMap?.nodes) {
     record(
       "seedMap-nodes",
-      seededMap.nodes.length >= 60 && (seededMap.edges?.length ?? 0) >= 80,
+      seededMap.nodes.length >= 59 && (seededMap.edges?.length ?? 0) >= 80,
       `${seededMap.nodes.length} pieces, ${seededMap.edges?.length ?? 0} wires`,
     );
     const chatPiece = seededMap.nodes.find((n) => n.id === "ins-chat");

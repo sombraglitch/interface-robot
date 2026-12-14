@@ -850,3 +850,10 @@ The fix:
   object-holding returns, it gets built in isolation on a new
   foundational baseline, then merged — not revived from the old stack.
   Entries above describing the grid are history.
+
+## Alignment note (2026-12-14, stale actions)
+- `identifyItem` + `webSearch` removed after reachability verification
+  (zero client callers; live web lookup runs through `placeOverlay` /
+  `drawFrame` and the ask passes). Actions 38 → 36, wiring-map seed
+  v4 at 59 pieces / 94 wires, net −407 lines. Historical entries above
+  that name these actions describe the app as it was then.
