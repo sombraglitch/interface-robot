@@ -24,7 +24,7 @@ schemas. The harness adapter is the **single point of difference**.
 That is what makes testing apples-to-apples: a behavior difference
 between the two versions is a harness difference, not an app difference.
 Verified in this repo by diffing the ported files against the Space
-tree — `server/src/actions.ts` differs in exactly two import lines
+tree — the actions entry and modules differ only in their import lines
 plus the harness-aware prompt composition (below),
 `client/src/App.tsx` in exactly the SDK-touching spots (see
 TROUBLESHOOTING.md).
@@ -36,14 +36,14 @@ standalone-server wording; the Muse adapter
 (`server/src/adapters/muse-reference.ts`) supplies the Space wording.
 The chat instruction set's text lives in the wiring-map document (the
 instruction ledger, below); when a pass loads it, the shared code in
-`server/src/actions.ts` substitutes `ctx.runtime`'s platform paragraph
+`server/src/actions/map.ts` substitutes `ctx.runtime`'s platform paragraph
 and voice into that text, and falls back to the guide's own Space
 wording when no runtime description is present, so the Space keeps its
 wording even before it adopts the seam.
 
 ## The seam: five functions (plus the runtime description)
 
-The server code in `server/src/actions.ts` calls these through `ctx`
+The server code in `server/src/actions/` calls these through `ctx`
 (the same `Ctx` shape the Space actions were written against).
 Standalone, `server/src/ctx.ts` builds that `ctx` from the seam. Only
 the `ctx.*` call sites' backing changes; the prompts, schemas, and
@@ -248,7 +248,7 @@ the agent cannot pick a file itself, and its instructions say so.
 
 Per-app instruction sets, pointer-style: the main instruction set carries
 only a one-line pointer per app (`LIBRARY_CATALOG` in
-`server/src/actions.ts`), so the standing prompt stays uncluttered. An
+`server/src/actions/dock.ts`), so the standing prompt stays uncluttered. An
 app's full instruction set rides along only when it is in play — displayed
 on the canvas (detected from the `data-lib-app` marker in the current
 slots) or named in the user's instruction, including when they ask about
@@ -518,11 +518,11 @@ document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
 and every library tool, whose instructions are a set of their own —
 carries its actual guide text in the document, and the wires from a
 piece into a brain pass decide which passes receive it. Each pass
-loads its guides through `loadGuides()` in `server/src/actions.ts`,
+loads its guides through `loadGuides()` in `server/src/actions/map.ts`,
 so editing the diagram or its JSON in chat — rewriting a piece's
 text, rewiring it into another pass, clearing its text, deleting it,
 adding a brand-new piece and wiring it in — changes what the robot
-runs on the very next pass. The `*_GUIDE` constants in `actions.ts`
+runs on the very next pass. The `*_GUIDE` constants in `server/src/actions/guides.ts`
 are the built-in defaults a never-written piece falls back to; Reset
 in the JSON panel restores the extracted originals. Chat answers
 about how the robot works return `showMap` / `mapFocus` on

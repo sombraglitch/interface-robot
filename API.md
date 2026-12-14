@@ -5,7 +5,9 @@ typed directly against these: it POSTs `{action, args}` to `./actions` and
 expects the typed response. **Do not rename an action or change a schema —
 the client build breaks.**
 
-All schemas are zod, defined in `server/src/actions.ts`. Field limits below
+All schemas are zod, defined in the domain modules under
+`server/src/actions/` (registered by the `server/src/actions.ts` entry).
+Field limits below
 are the zod constraints (e.g. `max(1500)` means the request is rejected
 past that length). Images are base64 JPEG/PNG, max 4,000,000 chars each.
 Coordinates are a 0–1000 relative grid (x, y = top-left; w, h = size).
@@ -361,7 +363,7 @@ windows and habits from before the rename); the `demo` op is gone with
 the demo clip. `open` pops the device file picker for the user — the
 agent cannot pick a file itself. Validated server-side by
 `cleanLibraryResult` against the catalog in
-`server/src/actions.ts` (`LIBRARY_CATALOG`): unknown app/op dropped,
+`server/src/actions/dock.ts` (`LIBRARY_CATALOG`): unknown app/op dropped,
 fields capped; a video URL must at least be an http(s) link (Media
 itself enforces YouTube/Vimeo for links; device files play by kind —
 image, video, or audio — from an object URL, nothing uploaded). The
