@@ -10,7 +10,10 @@ contract the standalone server implements.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, dock, tabs, chains, look, chat, avatar       │
+│  App.tsx        stage, chips, dock, tabs, chains, look, chat (15,233 lines)│
+│  app modules    app-shared, tab-chains, dock, voice-input, settings,       │
+│                 wallpaper, avatar-face, avatar, intro, placed-avatar,      │
+│                 intro-idle, avatar-takeover, tab-overlay, menu-rows        │
 │  robotmap.tsx   the wiring-map diagram in chat mode (the ledger UI)         │
 │  registry.ts    the control registry — every menu control as plain data     │
 │  library.ts     the five library apps (Calculator/Notes/Timer/Weather/Media)│

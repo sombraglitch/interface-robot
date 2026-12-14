@@ -857,3 +857,12 @@ The fix:
   `drawFrame` and the ask passes). Actions 38 → 36, wiring-map seed
   v4 at 59 pieces / 94 wires, net −407 lines. Historical entries above
   that name these actions describe the app as it was then.
+
+## Alignment note (2026-12-14, App.tsx split)
+
+`client/src/App.tsx`'s top section split verbatim into 14 domain modules
+(app-shared, tab-chains, dock, voice-input, settings, wallpaper,
+avatar-face, avatar, intro, placed-avatar, intro-idle, avatar-takeover,
+tab-overlay, menu-rows); App.tsx 20,753 → 15,233 lines, zero behavior
+change, line-diff identical. Historical entries above naming App.tsx as
+the home of moved code stand as written.

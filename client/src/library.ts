@@ -12,7 +12,8 @@
 // the timer sets and starts a countdown, notes takes text, the
 // weather refreshes, Media loads a video link or opens a file. The agent
 // inside the app works the apps through the library channel on
-// its passes (libraryOpenId / libraryAction — see actions.ts):
+// its passes (libraryOpenId / libraryAction — see
+// server/src/actions/dock.ts):
 // the client opens the app if it isn't open, then hands the
 // action to the app's exec, which does the work on screen and
 // returns the line the user hears. The user tapping the same
