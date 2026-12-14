@@ -61,7 +61,6 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-video", "Video guide", "instruction", "VIDEO_GUIDE — real video from the internet: an embeddable player piece on the canvas; the owner's own channel is a channel card, not a player load."),
   N("ins-wallpaper", "Wallpaper guide", "instruction", "WALLPAPER_GUIDE — only when the user asks: restyle the boot-up intro and blank-canvas wallpapers (style, count, color, speed)."),
   N("ins-dock", "Dock guide", "instruction", "DOCK_GUIDE — working with the dock: every saved window is readable (title, thumbnail, saved JSON); restore, update in place, or save the current window on order."),
-  N("ins-grid", "3D grid guide", "instruction", "GRID_GUIDE — a second canvas besides the screen: a physical grid standing in the room, hung off a paper marker the camera tracks; objects on it are real 3D things."),
   N("ins-library", "Library instructions", "instruction", "The catalog pattern: a one-line pointer per app rides every pass (spliced in at the {{app pointers}} line of this set's text); the full instructions for an app — carried on that tool piece itself — are injected only when that app is in play. Never rebuild a library app in the slots."),
   N("ins-chat", "Chat-mode instructions", "instruction", "Chat mode's own instruction set: a separate plain chat page, read-only toward the canvas — answers about the app and the platform, builds nothing on the canvas, and lights up this wiring map when the talk turns to how the robot works."),
 
@@ -94,7 +93,6 @@ export const SEED_NODES: SeedNode[] = [
   N("sense-edge", "Edge tracker", "sense", "Rectangle tracker with edge-detection fallback for unknown things; up to 3 tracks held on screen."),
   N("sense-landmarks", "Hand / face landmarks", "sense", "Landmark tracking for hands and face — one of the three trackers, runs alone."),
   N("sense-body", "Body pose", "sense", "Full body-pose tracking with joint names and smoothing — the workout-coach sense; one tracker at a time."),
-  N("sense-markers", "Paper markers", "sense", "Cross/natural marker detection and pose-from-corners: the anchor the 3D grid hangs off in the room."),
   N("sense-notice", "Notice watcher", "sense", "Watches the feed for things entering or being held up; stirs a reaction — and can trigger a curious look of its own."),
 
   // ---- Foundation: deterministic client machinery the agent scripts. ----
@@ -107,7 +105,6 @@ export const SEED_NODES: SeedNode[] = [
   N("found-chains", "Chains foundation", "foundation", "Deterministic plumbing, agent decides outcome: the agent pre-scripts the job in JSON (purpose / steps / camera / note / spoken line); the foundation executes exactly that."),
   N("found-tabs", "Tab strip", "foundation", "Open windows as tabs, each with its slots, dock link and library app id — survives reopening."),
   N("found-wallpaper", "Wallpapers", "foundation", "Boot-up intro and blank-canvas backdrops, restylable on request (style, count, color, speed)."),
-  N("found-grid", "3D grid desktop", "foundation", "World-anchored grid standing in the room: cubes, spheres, pyramids, icons; saved interfaces link from grid icons."),
   N("found-voice", "Voice out", "foundation", "Spoken lines: server-synthesized reply audio plus device voice; listen buttons on cards read them aloud."),
   N("found-map", "Wiring map (in chat)", "foundation", "The robot's picture of its own brain, built into chat mode: every instruction set, brain pass, sense, tool, foundation piece and storage table as one pan-and-zoom diagram. Chat answers light up the pieces they mean; tap any piece for what it does and what it connects to, ask the robot about it, or edit the diagram — JSON underneath — without leaving chat. The map is live: instruction pieces carry their actual guide text, and their wires decide which passes receive them, so editing the map edits what the robot runs."),
 
@@ -116,7 +113,6 @@ export const SEED_NODES: SeedNode[] = [
   N("store-dock", "dock_windows", "storage", "Docked windows: name, slots JSON, glyph/color/animation thumbnail."),
   N("store-canvas", "canvas_state + creations", "storage", "Canvas memory: the three slots as the agent last left them, plus the build log of what it made."),
   N("store-tabs", "canvas_tabs", "storage", "The tab strip's memory: open windows, slots, dock links."),
-  N("store-interfaces", "saved_interfaces", "storage", "Named interfaces for the 3D grid desktop, stored as overlay-piece JSON."),
   N("store-wallpaper", "wallpaper_state", "storage", "Intro and canvas wallpaper configs."),
   N("store-history", "region_questions", "storage", "History of questions asked about tracked regions."),
   N("store-map", "map_doc", "storage", "The wiring map itself: one JSON document (nodes, edges, positions, instruction texts) — the source of truth behind the diagram in chat AND the instruction ledger every brain pass loads its guides from."),
@@ -142,22 +138,21 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-tracking", "pass-place"), E("ins-targeting", "pass-place"),
   E("ins-tracker", "pass-place", "tracking lines"),
   E("ins-look", "pass-place", "look pass"),
-  E("ins-grid", "pass-place", "grid context"),
   E("ins-slot", "pass-draw"), E("ins-sense", "pass-draw"),
   E("ins-video", "pass-draw"), E("ins-next-step", "pass-draw"),
   E("ins-avatar", "pass-draw"), E("ins-wallpaper", "pass-draw"),
   E("ins-library", "pass-draw"), E("ins-dock", "pass-draw"),
-  E("ins-charter", "pass-draw"), E("ins-grid", "pass-draw"),
+  E("ins-charter", "pass-draw"),
   E("ins-tracking", "pass-draw"), E("ins-tracker", "pass-draw"),
   E("ins-targeting", "pass-draw"),
   E("ins-avatar", "pass-quick"), E("ins-quick-intro", "pass-quick"),
   E("ins-chat", "pass-chat"),
   E("ins-charter", "pass-analyze-frame"), E("ins-next-step", "pass-analyze-frame"),
   E("ins-tracking", "pass-analyze-frame"), E("ins-tracker", "pass-analyze-frame"),
-  E("ins-targeting", "pass-analyze-frame"), E("ins-grid", "pass-analyze-frame"),
+  E("ins-targeting", "pass-analyze-frame"),
   E("ins-charter", "pass-analyze-section"), E("ins-next-step", "pass-analyze-section"),
   E("ins-tracking", "pass-analyze-section"), E("ins-tracker", "pass-analyze-section"),
-  E("ins-targeting", "pass-analyze-section"), E("ins-grid", "pass-analyze-section"),
+  E("ins-targeting", "pass-analyze-section"),
   E("ins-slot", "pass-search"),
 
   // Senses feeding passes.
@@ -170,7 +165,6 @@ export const SEED_EDGES: SeedEdge[] = [
   E("sense-objects", "sense-edge", "detector first"),
   E("sense-edge", "pass-identify", "rectangle crop"),
   E("sense-edge", "pass-region", "picked region"),
-  E("sense-markers", "found-grid", "anchor pose"),
 
   // Passes driving foundation + tools.
   E("pass-place", "found-canvas", "slot edits"),
@@ -217,7 +211,6 @@ export const SEED_EDGES: SeedEdge[] = [
   E("found-dock", "store-dock"),
   E("found-canvas", "store-canvas", "canvas memory"),
   E("found-tabs", "store-tabs"),
-  E("found-grid", "store-interfaces"),
   E("found-wallpaper", "store-wallpaper"),
   E("pass-region", "store-history"),
   E("found-map", "store-map", "JSON underneath"),
@@ -239,5 +232,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 2, nodes, edges: SEED_EDGES };
+  return { version: 3, nodes, edges: SEED_EDGES };
 }

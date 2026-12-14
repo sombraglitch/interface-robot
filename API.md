@@ -1,4 +1,4 @@
-# API — the 41 actions
+# API — the 38 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -69,8 +69,6 @@ drawAnnotation   = { id: string (1–40), shape: drawShape, color: drawColor,
                      anchorTrackIds: int[] (≤6),
                      bodyPart: "face" | "hand" | null, bodyIndex: int (0–3),
                      x, y: number (-600–1600), w, h: number (-1600–1600) }
-worldObject      = { id: string (1–40), kind: "cube" | "sphere" | "pyramid" | "point" | "icon",
-                     color: drawColor, gx, gy: number (-2.5–2.5), gz: number (0–1.5),
                      label?: string (≤40) }
 scenarioOffer    = { scenario: string (≤160), tool: string (≤80), instruction: string (≤300) }
 targetingTarget  = { key: string (1–24), title: string (≤48), detail: string (≤160),
@@ -100,7 +98,7 @@ analyzeResponse    = { narration: string, focusTrackId: number | null,
                        offer: scenarioOffer | null, tracking: trackingOrder | null,
                        tracker: trackerId | null, targeting: targetingState | null,
                        labels: [{ trackId, label, note, relevance: "high" | "medium" | "low" }] (≤3),
-                       worldObjects: worldObject[] (≤12) }
+                       }
 drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        offer: scenarioOffer | null, tracking: trackingOrder | null,
                        targeting: targetingState | null, tracker: trackerId | null,
@@ -109,7 +107,7 @@ drawResponse       = { narration: string, voice: string, camera: cameraAction,
                        dockOpenId: number | null,
                        dockSave: { list: "windows" | "library" } | null,
                        annotations: drawAnnotation[] (≤12), slots: slotEdits,
-                       worldObjects: worldObject[] (≤12) }
+                       }
 placeResponse      = drawResponse & { chainSteps: string[] (≤6, each ≤300), stepFailed: boolean,
                        intro: introSpec | null, closing: { line: string, avatar: avatarSpec } | null }
 webSearchResponse  = drawResponse & { query: string, sources: askSource[] }
@@ -191,7 +189,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             facing?: "user" | "environment",
             tracks: [{ id: int+, num?: int+, label?: string (≤40),
                        x, y, w, h: number (0–1000) }] (≤3),
-            worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId }
@@ -222,7 +219,6 @@ request = { frames: [{ dataBase64: string (100–4_000_000), mimeType: string,
                        x, y, w, h: number (0–1000) }] (≤3),
                        // snapshotted in the last frame's moment: positions
                        // IN the last frame
-            worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId,
@@ -279,7 +275,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
                           pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
-            worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize }
@@ -313,7 +308,6 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
                           pose?: gridPose | null },
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
-            worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             cameraState?: cameraState, targeting?: targetingState,
             trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize,
@@ -388,7 +382,6 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             bodyParts?: { face: gridBox | null, hands: gridHand[] (≤2),
                           pose?: gridPose | null },
             facing?: "user" | "environment",
-            worldObjects: worldObject[] (≤12, default []),
             gridState?: "searching" | "attached" | "frozen",
             stage?: stageSize, query: string (1–300) }
 ```
@@ -568,35 +561,6 @@ request = { limit: int+ (≤100, default 60) }
 ### `deleteCapture` → `okResponse`
 
 Deletes one saved capture and its stored image.
-
-```ts
-request = { id: int+ }
-```
-
-## Grid interfaces
-
-### `saveInterface` → `{ id: number }` · persists to `saved_interfaces`
-
-Saves a named interface for the 3D grid desktop: the current set of HTML
-overlay pieces as their JSON array. A grid icon links to it; tapping the
-icon regenerates the pieces from this JSON.
-
-```ts
-request = { name: string (1–60), elementsJson: string (2–200_000) }
-```
-
-### `listInterfaces` → `{ entries: [{ id, name, elementsJson, createdAt }] }`
-
-Lists saved grid-desktop interfaces, newest first, with their overlay-piece
-JSON.
-
-```ts
-request = { limit: int+ (≤100, default 60) }
-```
-
-### `deleteInterface` → `okResponse`
-
-Deletes one saved grid-desktop interface.
 
 ```ts
 request = { id: int+ }

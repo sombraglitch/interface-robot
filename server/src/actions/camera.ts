@@ -20,12 +20,9 @@ import {
   MAX_TARGETS,
   cameraState,
   cleanTargeting,
-  cleanWorldObjects,
   conversationLines,
   conversationTurn,
-  drawResultWorldObject,
   facingLines,
-  gridContextLines,
   okResponse,
   scenarioOffer,
   targetingLines,
@@ -34,7 +31,6 @@ import {
   trackerId,
   trackingLines,
   trackingOrder,
-  worldObject,
 } from "./shared";
 
 export const askResponse = z.object({
@@ -101,10 +97,6 @@ export const analyzeResponse = z.object({
       relevance: z.enum(["high", "medium", "low"]),
     }),
   ),
-  // The full 3D-grid object list after this pass (see the
-  // grid-object channel above): the agent may place, move, or
-  // remove objects by id at real grid coordinates.
-  worldObjects: z.array(worldObject).max(12),
 });
 
 export const itemInfoResponse = z.object({
@@ -583,7 +575,7 @@ export const cameraActions = {
 
   analyzeFrame: defineAction({
     description:
-      "Analyzes one full-frame snapshot from the live feed: returns a one-sentence narration of the scene, labels with relevance ratings for the tracked rectangles it recognizes, and the single most relevant track to focus on. The request carries the camera facing, so the agent knows its point of view: on the selfie (front) camera the person in frame is most likely the user themselves; on the rear camera it is watching what the user sees. It also carries the agent's next-step job: when a scenario is clearly underway in the frame (something cooking, a game mid-play, a room mid-cleanup), the pass may return an offer — the scenario named, the tool it calls for (a screen tool, or a short video explainer from the internet when the scenario is a show-me moment), and the build order for it — which the client shows as a small Put it up / No thanks card; the tool is built only if the user accepts. Offered, never forced; most passes return no offer. The request also carries the camera state: in mirror/TV mode the feed is hidden from the user's screen (the camera keeps running and the pass receives the frame exactly as usual), and the pass does feed-hidden authoring — it keeps watching, offers the same next steps from what it sees, the card appears on the blank stage, and the client announces the offer out loud (what it saw, what it is offering) since the user may not be reading the card. It also manages the 3D marker grid's objects: it receives the objects currently standing on the grid and returns the full updated list, so it can place, move, or remove points and shapes at real grid coordinates by id. It also carries the TARGETING SYSTEM: the tracker is a tool the agent activates and aims — the request carries the agent's JSON targeting config (active, plus named targets with lock-on titles, recognition notes, colors, and the track each is bound to), and the pass returns the updated state or null for no change: while targeting is active the pass re-binds each target to the rectangle currently holding its thing (tracks churn; the binding is what keeps the title glued to the thing), drops targets that are gone for good, and may activate the system itself, rarely and announced, when one clear thing plainly deserves sustained tracking. Each locked target's title is drawn by the client ON the tracked thing itself — a Terminator-style lock-on plate — separate from this pass's per-rectangle label cards. It also carries the TRACKING GATE: tracking is off by default in camera mode — the request says whether the tracker is currently running, and the response may carry a tracking order ('on' / 'off' / null) switching it: the agent turns tracking on when asked to look or track something (or when it decides it needs to look) and off when the looking is done; while the gate is off there are no rectangles and no live watching, though the pass still receives its frame snapshot. At most three tracked objects are ever on screen and at most three targeting targets — the agent tracks only what it has a reason to track. Ephemeral — nothing is saved.",
+      "Analyzes one full-frame snapshot from the live feed: returns a one-sentence narration of the scene, labels with relevance ratings for the tracked rectangles it recognizes, and the single most relevant track to focus on. The request carries the camera facing, so the agent knows its point of view: on the selfie (front) camera the person in frame is most likely the user themselves; on the rear camera it is watching what the user sees. It also carries the agent's next-step job: when a scenario is clearly underway in the frame (something cooking, a game mid-play, a room mid-cleanup), the pass may return an offer — the scenario named, the tool it calls for (a screen tool, or a short video explainer from the internet when the scenario is a show-me moment), and the build order for it — which the client shows as a small Put it up / No thanks card; the tool is built only if the user accepts. Offered, never forced; most passes return no offer. The request also carries the camera state: in mirror/TV mode the feed is hidden from the user's screen (the camera keeps running and the pass receives the frame exactly as usual), and the pass does feed-hidden authoring — it keeps watching, offers the same next steps from what it sees, the card appears on the blank stage, and the client announces the offer out loud (what it saw, what it is offering) since the user may not be reading the card. It also carries the TARGETING SYSTEM: the tracker is a tool the agent activates and aims — the request carries the agent's JSON targeting config (active, plus named targets with lock-on titles, recognition notes, colors, and the track each is bound to), and the pass returns the updated state or null for no change: while targeting is active the pass re-binds each target to the rectangle currently holding its thing (tracks churn; the binding is what keeps the title glued to the thing), drops targets that are gone for good, and may activate the system itself, rarely and announced, when one clear thing plainly deserves sustained tracking. Each locked target's title is drawn by the client ON the tracked thing itself — a Terminator-style lock-on plate — separate from this pass's per-rectangle label cards. It also carries the TRACKING GATE: tracking is off by default in camera mode — the request says whether the tracker is currently running, and the response may carry a tracking order ('on' / 'off' / null) switching it: the agent turns tracking on when asked to look or track something (or when it decides it needs to look) and off when the looking is done; while the gate is off there are no rectangles and no live watching, though the pass still receives its frame snapshot. At most three tracked objects are ever on screen and at most three targeting targets — the agent tracks only what it has a reason to track. Ephemeral — nothing is saved.",
     request: z.object({
       // Downscaled full-frame JPEG snapshot, base64-encoded.
       imageBase64: z.string().min(100).max(4_000_000),
@@ -617,11 +609,6 @@ export const cameraActions = {
         // rectangles exist (the tracker enforces it), so a pass
         // is never even shown a fourth.
         .max(MAX_TARGETS),
-      // The objects currently standing on the 3D marker grid.
-      worldObjects: z.array(worldObject).max(12).default([]),
-      // The grid's live state: a marker in view (attached), none
-      // in view after having one (frozen), or none seen yet.
-      gridState: z.enum(["searching", "attached", "frozen"]).optional(),
       // The camera's state — above all whether the feed is
       // HIDDEN (mirror mode): the audit pass keeps watching and
       // offering exactly the same either way, but in mirror mode
@@ -682,9 +669,7 @@ export const cameraActions = {
           ...trackingLines(args.trackingOn, args.activeTracker, guides, "pass-analyze-frame"),
           ...targetingLines(args.targeting, guides, "pass-analyze-frame"),
           "In this auditing mode you cannot build anything yourself — the `offer` field is your only way to act on a scenario, and the app turns an accepted offer into a build order. Return offer=null unless a scenario is clearly underway right now.",
-          ...gridContextLines(args.worldObjects, args.gridState, guides, "pass-analyze-frame"),
-          "For the grid: in this auditing mode there is no user instruction, so return the worldObjects list unchanged unless a spot in the room clearly matters — something fell, the main subject sits somewhere worth pinning — in which case ONE 'point' at that spot (estimate its place on the paper's grid from where the thing sits relative to the marker) is welcome. Never remove the user's objects here, and never touch icons.",
-          ...guides.extras("pass-analyze-frame", ["ins-next-step", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting", "ins-grid"]),
+          ...guides.extras("pass-analyze-frame", ["ins-next-step", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
         ].join("\n"),
         {
           schema: z.object({
@@ -706,7 +691,6 @@ export const cameraActions = {
               // One label per rectangle, and there are never
               // more than MAX_TARGETS rectangles.
               .max(MAX_TARGETS),
-            worldObjects: z.array(drawResultWorldObject).max(12),
           }),
           images: [
             {
@@ -737,7 +721,6 @@ export const cameraActions = {
         // tracks — or null when it left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         labels: result.labels.filter((l) => validIds.has(l.trackId)),
-        worldObjects: cleanWorldObjects(result.worldObjects),
       };
     },
   }),
@@ -810,11 +793,6 @@ export const cameraActions = {
         // rectangles exist (the tracker enforces it), so a pass
         // is never even shown a fourth.
         .max(MAX_TARGETS),
-      // The objects currently standing on the 3D marker grid.
-      worldObjects: z.array(worldObject).max(12).default([]),
-      // The grid's live state: a marker in view (attached), none
-      // in view after having one (frozen), or none seen yet.
-      gridState: z.enum(["searching", "attached", "frozen"]).optional(),
       // The camera's state — above all whether the feed is
       // HIDDEN (mirror mode): the section pass keeps watching
       // exactly the same either way, but in mirror mode the user
@@ -946,9 +924,7 @@ export const cameraActions = {
           ...trackingLines(args.trackingOn, args.activeTracker, guides, "pass-analyze-section"),
           ...targetingLines(args.targeting, guides, "pass-analyze-section"),
           "In this auditing mode you cannot build anything yourself — the `offer` field is your only way to act on a scenario, and the app turns an accepted offer into a build order. Return offer=null unless a scenario is clearly underway right now.",
-          ...gridContextLines(args.worldObjects, args.gridState, guides, "pass-analyze-section"),
-          "For the grid: in this auditing mode there is no user instruction, so return the worldObjects list unchanged unless a spot in the room clearly matters — something fell during the section, the main subject sits somewhere worth pinning — in which case ONE 'point' at that spot (estimate its place on the paper's grid from where the thing sits relative to the marker) is welcome. Never remove the user's objects here, and never touch icons.",
-          ...guides.extras("pass-analyze-section", ["ins-next-step", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting", "ins-grid"]),
+          ...guides.extras("pass-analyze-section", ["ins-next-step", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
         ].join("\n"),
         {
           schema: z.object({
@@ -970,7 +946,6 @@ export const cameraActions = {
               // One label per rectangle, and there are never
               // more than MAX_TARGETS rectangles.
               .max(MAX_TARGETS),
-            worldObjects: z.array(drawResultWorldObject).max(12),
           }),
           images: args.frames.map((f, i) => ({
             dataBase64: f.dataBase64,
@@ -1005,7 +980,6 @@ export const cameraActions = {
         // tracks — or null when it left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         labels: result.labels.filter((l) => validIds.has(l.trackId)),
-        worldObjects: cleanWorldObjects(result.worldObjects),
       };
     },
   }),

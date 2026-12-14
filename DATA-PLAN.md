@@ -837,3 +837,16 @@ The fix:
   wallpaper, dock, shared, avatar, guides, search, slots); `actions.ts` is
   now the 241-line entry registering all 41 actions. Zero behavior change.
   Entries above that name `actions.ts` describe where code lived when written.
+
+## Alignment note (2026-12-14, marker grid removed)
+- The parked marker-grid stack was removed entirely at the owner's approval:
+  `client/src/markers.ts` + `grid3d.ts` deleted, `three`/`@types/three`
+  dropped, the server grid-object channel (`worldObjects` in
+  analyze/draw/place passes) and `GRID_GUIDE` cut from all passes,
+  `saveInterface`/`listInterfaces`/`deleteInterface` and the
+  `saved_interfaces` table removed (migration 0012). Actions 41 → 38;
+  wiring-map seed v3 is 61 pieces / 97 wires (stored documents have the
+  four grid pieces stripped on read). the owner's reasoning: if 3D
+  object-holding returns, it gets built in isolation on a new
+  foundational baseline, then merged — not revived from the old stack.
+  Entries above describing the grid are history.
