@@ -5,7 +5,14 @@
   // auth is yours, not the repo's — connect with `/connect` in the
   // TUI or `opencode auth login`, or set ANTHROPIC_API_KEY /
   // OPENCODE_API_KEY in your own environment. No keys live here.
-  "model": "anthropic/claude-sonnet-5-5",
+  // Set for this environment: the model that is actually available
+  // and authenticated here (see `opencode models`).
+  "model": "opencode/muse-ember-1.1-free",
+
+  // Primary agent for coding work in this repo. The robot-driver
+  // agent below stays available as an @-mentioned specialist for
+  // driving the running app; it is not the default.
+  "default_agent": "build",
 
   // Project instructions beyond AGENTS.md: the harness seam contract.
   "instructions": ["HARNESS.md"],
@@ -13,14 +20,21 @@
   // Least-privilege shell: ask by default, allow only the project's
   // commands. Last matching rule wins; no match asks.
   "permissions": [
+    { "action": "edit", "resource": "*.env", "effect": "ask" },
     { "action": "shell", "resource": "*", "effect": "ask" },
     { "action": "shell", "resource": "bun install *", "effect": "allow" },
     { "action": "shell", "resource": "bun run build *", "effect": "allow" },
     { "action": "shell", "resource": "bun run dev *", "effect": "allow" },
     { "action": "shell", "resource": "bun run start *", "effect": "allow" },
+    { "action": "shell", "resource": "bun run typecheck *", "effect": "allow" },
+    { "action": "shell", "resource": "bun run migrate *", "effect": "allow" },
     { "action": "shell", "resource": "bun test *", "effect": "allow" },
-    { "action": "shell", "resource": "curl *localhost* ", "effect": "allow" },
-    { "action": "shell", "resource": "curl *127.0.0.1* ", "effect": "allow" },
+    { "action": "shell", "resource": "bun ./scripts/smoke-test.ts *", "effect": "allow" },
+    { "action": "shell", "resource": "curl *localhost*", "effect": "allow" },
+    { "action": "shell", "resource": "curl *127.0.0.1*", "effect": "allow" },
+    { "action": "shell", "resource": "git status *", "effect": "allow" },
+    { "action": "shell", "resource": "git diff *", "effect": "allow" },
+    { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "shell", "resource": "rm *", "effect": "deny" },
     { "action": "shell", "resource": "sudo *", "effect": "deny" }

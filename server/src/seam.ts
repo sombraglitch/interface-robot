@@ -16,6 +16,7 @@ import type {
   SpaceToolClient,
 } from "./sdk-shim";
 import { createLlmAdapter } from "./adapters/llm";
+import { createOpencodeAdapter } from "./adapters/opencode";
 import { createSearchAdapter } from "./adapters/search";
 import { createTtsAdapter, type SpeakClient } from "./adapters/tts";
 
@@ -37,7 +38,13 @@ export type SeamEnv = Record<string, string | undefined>;
 
 export function createSeam(env: SeamEnv): Seam {
   return {
-    inference: createLlmAdapter(env),
+    // Default brain: the direct OpenAI-compatible adapter. With
+    // LLM_PROVIDER=opencode the local OpenCode service is the brain
+    // instead (see adapters/opencode.ts) — same seam, same schemas.
+    inference:
+      env.LLM_PROVIDER === "opencode"
+        ? createOpencodeAdapter(env)
+        : createLlmAdapter(env),
     search: createSearchAdapter(env),
     speak: createTtsAdapter(env),
     runtime: {

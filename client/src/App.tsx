@@ -98,6 +98,7 @@ type DrawAnnotation,
 EMPTY_SLOTS,
 FIELDS,
 isSimpleChatMessage,
+isTerminalAsk,
 type LiveLabel,
 type LookRequest,
 type Notice,
@@ -1989,6 +1990,32 @@ export function App() {
       }
     },
     [execLibraryAction, registerChain, refreshLibraryTab],
+  );
+
+  /** The terminal channel's landing (see terminalLines in
+   *  actions/terminal.ts): the server already executed the
+   *  action under the approval gates — this only reveals the
+   *  work: open the terminal window on the tab that ran and
+   *  refresh the session list (an executed `open` adds a tab).
+   *  Refused/absent actions land null and reveal nothing. */
+  const applyTerminalResult = useCallback(
+    (data: {
+      terminalAction?: {
+        op: string;
+        id?: string;
+        text?: string;
+        submit?: boolean;
+        command?: string;
+        title?: string;
+      } | null;
+    }) => {
+      if (!data.terminalAction) return;
+      openTerminal();
+      void queryClient.invalidateQueries({
+        queryKey: ["terminal-sessions"],
+      });
+    },
+    [openTerminal, queryClient],
   );
 
   /** Erase the window from its icon: the × on the pinched-small
@@ -4174,6 +4201,7 @@ export function App() {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    applyTerminalResult,
     applyWallpaperResult,
   });
 
@@ -5892,6 +5920,15 @@ export function App() {
         askQuick(text, viaVoice);
         return;
       }
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Terminal work rides the placement pass (the terminalAction
+    // channel lives there and on drawFrame — never on askScene,
+    // which is where an unmatched camera-on ask would otherwise
+    // fall through and never reach a terminal at all).
+    if (isTerminalAsk(text)) {
       placeOverlay(text, viaVoice);
       return;
     }

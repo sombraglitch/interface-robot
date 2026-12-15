@@ -12,8 +12,14 @@ app.db-wal
 blobs/
 data/
 
-# Secrets
+# Secrets — local config and credentials never enter git
+# (examples stay trackable; every real variant is ignored)
 .env
+.env.*
+!.env.example
+!phone-setup.env.example
+.config/opencode/
+*.log
 
 # Space build artifacts and history (not source)
 .space-build/
@@ -21,4 +27,4 @@ data/
 .bun-cache/
 .harness/
 audits/
-*.tsbuildinfo
+*.tsbuildinfo*
