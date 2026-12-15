@@ -23,8 +23,28 @@ const rules = [
 const active = new Map<string, { denied: boolean; task: string }>();
 let host: Promise<OpenCodeSdk.Interface> | undefined;
 
-export function capabilityPermissions(configured: readonly PermissionRule[]) {
-  return [...rules, ...configured.filter((rule) => rule.effect === "deny")];
+// Approval gates (Settings toggle, persisted server-side):
+// ON (default) = ask rules ask, exactly as before. OFF =
+// ask rules auto-allow so external/computer actions run
+// without approval prompts. Two things never relax:
+// deny rules still deny (including configured denies,
+// appended last), and reading .env files still asks —
+// secrets stay gated even with the gates off.
+const envReadAsk = (rule: (typeof rules)[number]) =>
+  rule.action === "read" && (rule.resource === "*.env" || rule.resource === "*.env.*");
+
+export function capabilityPermissions(
+  configured: readonly PermissionRule[],
+  gatesEnabled = true,
+) {
+  const base = gatesEnabled
+    ? [...rules]
+    : rules.map((rule) =>
+        rule.effect === "ask" && !envReadAsk(rule)
+          ? { ...rule, effect: "allow" as const }
+          : rule,
+      );
+  return [...base, ...configured.filter((rule) => rule.effect === "deny")];
 }
 
 async function getHost() {
@@ -55,6 +75,7 @@ export async function runCapability(
   task: string,
   model: { providerID: string; id: string } | undefined,
   signal?: AbortSignal,
+  gatesEnabled = true,
 ) {
   const sdk = await getHost();
   const deadline = signal
@@ -78,7 +99,7 @@ export async function runCapability(
     location: { directory: process.cwd() },
     agent: agent.id,
     model,
-    permissions: capabilityPermissions(agent.permissions),
+    permissions: capabilityPermissions(agent.permissions, gatesEnabled),
   }, { signal: deadline });
   const state = { denied: false, task };
   active.set(session.id, state);
