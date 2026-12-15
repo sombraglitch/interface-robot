@@ -92,6 +92,13 @@
       "when": 1797360963933,
       "tag": "0013_add_approval_gate_state",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797361873592,
+      "tag": "0014_add_terminal_registry",
+      "breakpoints": true
     }
   ]
 }

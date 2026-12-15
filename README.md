@@ -27,7 +27,7 @@ drive this app.
 > answer is about.
 >
 > Around that core: a local SQLite database and standalone Bun server
-> serving all 38 actions, with provider-configurable adapters for the
+> serving all 41 actions, with provider-configurable adapters for the
 > LLM/vision brain, web search, and text-to-speech; a five-app tool
 > library the agent operates through the library channel; autonomous
 > tab chains scripted ahead of time by the agent in JSON; and the look
@@ -194,59 +194,10 @@ to look at something. Without keys, the canvas, dock, and history work
 fully; the AI actions answer with a clear missing-key error (or with
 clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 
-On Windows, double-click the `Start Interface Robot` shortcut (or run
-`scripts/start-interface-robot.cmd`) to start OpenCode and the app, then open
-the app in your browser. The app keeps running after the launcher closes.
-
-### Use OpenCode as the brain
-
-With OpenCode 2.5.1 running and a model connected, set these in `.env`:
-
-```ini
-LLM_PROVIDER=opencode
-OPENCODE_MODEL=openai/gpt-6.1-terra
-```
-
-Choose a model available in your OpenCode account. The OpenCode image bridge
-currently supports OpenAI Responses models; other models can handle text only.
-The app discovers the local OpenCode service and uses its existing credentials,
-without putting a key in this repository. Each request uses a temporary
-OpenCode session and does not save the robot's prompt or images to its history.
-Camera images are sent to the selected model provider. Model usage may incur
-charges.
-
-Restart the app after changing `.env`. In OpenCode mode it listens only on
-`127.0.0.1`, because its actions are not authenticated; other devices cannot
-connect directly. Search still needs its own API key.
-
-### OpenCode tools
-
-Set `OPENCODE_CAPABILITIES=1` alongside `LLM_PROVIDER=opencode` to enable
-on-demand browser and coding tasks. A short capability catalog is supplied
-to the robot; the full tool catalog is discovered only for a task. The
-robot asks you in the app before file edits, shell commands, browser actions,
-and access to other folders. Existing OpenCode deny rules remain in force.
-
-The browser uses a separate temporary profile, not your existing browser
-session. OpenCode task sessions use an in-memory database; tool-generated
-files or retained tool output can still be saved to disk. These tasks and the
-small routing request use your configured model and may incur charges.
-
-### OpenAI voice
-
-Set `TTS_PROVIDER=openai-realtime`, `TTS_MODEL=gpt-realtime-2.1-mini`,
-and `TTS_VOICE=alloy` in `.env`. Provide an OpenAI API key as
-`TTS_API_KEY` or in the server's `OPENAI_API_KEY` environment variable.
-Restart the app after changing the settings. Speech uses the OpenAI Realtime
-API, sends the reply text to OpenAI, and may incur charges.
-
-The older Speech API models `tts-1`, `tts-1-hd`, and `gpt-4o-mini-tts`
-are scheduled to shut down on January 6, 2027.
-
 ## Verify it works
 
 ```sh
-# Stub mode: all 38 actions over HTTP, no keys needed.
+# Stub mode: all 41 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -254,10 +205,10 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 9 tables exist
+- [x] Migrations replay on an empty database; all 10 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 38 actions.
+      the client + the 41 actions.
 - [x] Smoke test: 56/56 checks pass against the stub agent (54/54 with
       no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
@@ -289,7 +240,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0013 + meta/_journal.json
+├── drizzle/             # migrations 0001–0014 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -315,7 +266,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 38 actions, request/response schemas.
+- [API.md](API.md) — all 41 actions, request/response schemas.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
 ## Origin

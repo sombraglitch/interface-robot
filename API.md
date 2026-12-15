@@ -1,4 +1,4 @@
-# API — the 38 actions
+# API — the 41 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -728,3 +728,14 @@ Saves the Settings toggle's choice server-side so it survives sessions.
 ```ts
 request = { enabled: boolean }
 ```
+
+## Terminal
+
+### `listTerminalSessions` / `openTerminalSession` / `closeTerminalSession`
+
+Control plane for the terminal window: session registry metadata
+(id, title, command, cwd, owner, state, cols, rows) in
+`terminal_registry`. Live PTYs run only behind the terminal-host seam
+(`server/src/actions/terminal-host.ts`; stub in main reports unavailable,
+the laptop branch implements the real host + WS `/terminal/:sessionId`
+data plane documented in `server/src/actions/terminal.ts`).
