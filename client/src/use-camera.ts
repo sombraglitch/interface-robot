@@ -10,8 +10,9 @@
 // — moved without behavior change. The tracker processing
 // loop, the analyze / draw passes, the reaction engine, the
 // look action, and the section engine stayed in App() at
-// this slice (the reaction and section engines have since
-// moved to useReaction / useSections) and read this hook's
+// this slice (the reaction, section, and look engines have
+// since moved to useReaction / useSections / useLook) and
+// read this hook's
 // refs and state exactly as they read the inline
 // declarations.
 //
@@ -42,19 +43,19 @@
 // mode, the stream itself — is the feed's own and lives
 // here.
 import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
+type Dispatch,
+type RefObject,
+type SetStateAction,
+useCallback,
+useEffect,
+useRef,
+useState,
 } from "react";
 import {
-  type Facing,
-  type LookRequest,
-  type Notice,
-  type SourceKind,
+type Facing,
+type LookRequest,
+type Notice,
+type SourceKind,
 } from "./app-shared";
 
 /** Everything useCamera reads or writes outside itself. */
@@ -83,7 +84,8 @@ export interface UseCameraDeps {
   >;
   /** The look action's forward handle: a camera order of
    *  "look" from a drawing pass routes through it. The look
-   *  action itself stays in App(). */
+   *  action itself lives in useLook, called right after
+   *  this hook in App(). */
   performLookRef: RefObject<((req: LookRequest) => void) | null>;
 }
 

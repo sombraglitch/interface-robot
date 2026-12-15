@@ -33,129 +33,127 @@
 //                       foundation, moved verbatim
 //   use-sections.ts     useSections — section analysis,
 //                       moved verbatim
+//   use-look.ts         useLook — the hidden-camera look
+//                       action, moved verbatim
 import {
-  type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type WheelEvent as ReactWheelEvent,
+type CSSProperties,
+type MouseEvent as ReactMouseEvent,
+type PointerEvent as ReactPointerEvent,
+type ReactNode,
+useCallback,
+useEffect, useRef,
+useState,
+type WheelEvent as ReactWheelEvent
 } from "react";
 import {
-  useMutation,
-  useQuery,
-  useQueryClient,
+useMutation,
+useQuery,
+useQueryClient,
 } from "@tanstack/react-query";
 import { toCanvas as domToCanvas } from "html-to-image";
 import {
-  api,
-  type ApiResponse,
+api,
+type ApiResponse,
 } from "./api";
 import { RobotMap } from "./robotmap";
 import {
-  CONTROL_REGISTRY,
-  type ControlDef,
-  MENU_TABS,
-  type MenuTabId,
+CONTROL_REGISTRY,
+type ControlDef,
+MENU_TABS,
+type MenuTabId,
 } from "./registry";
 import {
-  LIBRARY_APPS,
-  type LibraryAction,
+LIBRARY_APPS,
+type LibraryAction,
 } from "./library";
 import {
-  primeVoice,
-  setVoiceFailureListener,
-  speakVoice,
-  stopVoice,
-  subscribeVoiceEnded,
+primeVoice,
+setVoiceFailureListener,
+speakVoice,
+stopVoice,
+subscribeVoiceEnded,
 } from "./voice";
 import {
-  type Box,
-  DEFAULT_DETECT,
-  MAX_TRACKS,
-  type Track,
+type Box,
+DEFAULT_DETECT,
+MAX_TRACKS,
+type Track,
 } from "./tracker";
 import {
-  HAND_LINKS,
-  type Pt,
+HAND_LINKS,
+type Pt,
 } from "./pose";
 import {
-  POSE_LINKS,
+POSE_LINKS,
 } from "./bodypose";
 import {
-  AnswerSources,
-  type AskSource,
-  type AvatarSpec,
-  clamp,
-  type Crop,
-  DRAW_COLORS,
-  type DrawAnnotation,
-  EMPTY_SLOTS,
-  FIELDS,
-  isDetailedQuestion,
-  isSimpleChatMessage,
-  type LiveLabel,
-  type LookReason,
-  type LookRequest,
-  type MediaAnalysisPayload,
-  type Notice,
-  type OverlaySlots,
-  type Pin,
-  PROC_WIDTH,
-  QUICK_QUESTIONS,
-  stampLookPhoto,
-  TRACKER_CYCLE,
-  TRACKER_INFO,
-  withAskTimeout,
+AnswerSources,
+type AskSource,
+type AvatarSpec,
+clamp,
+type Crop,
+DRAW_COLORS,
+type DrawAnnotation,
+EMPTY_SLOTS,
+FIELDS,
+isDetailedQuestion,
+isSimpleChatMessage,
+type LiveLabel,
+type LookReason,
+type LookRequest,
+type MediaAnalysisPayload,
+type Notice,
+type OverlaySlots,
+type Pin,
+type PlaceChain,
+PROC_WIDTH,
+QUICK_QUESTIONS,
+stampLookPhoto,
+TRACKER_CYCLE,
+TRACKER_INFO,
+withAskTimeout,
 } from "./app-shared";
 import {
-  type CanvasTab,
-  type ChainProofPhoto,
-  defaultChainScript,
-  normalizeChainScript,
-  type ProofNotice,
-  scriptProofCamera,
-  type TabChain,
-  type TaskDoneReport,
+type CanvasTab,
+type ChainProofPhoto,
+defaultChainScript,
+normalizeChainScript,
+type ProofNotice,
+scriptProofCamera,
+type TabChain,
+type TaskDoneReport,
 } from "./tab-chains";
 import {
-  applySlotEdits,
-  cleanWindowName,
-  deriveDockThumb,
-  type LibraryApp,
+applySlotEdits,
+cleanWindowName,
+deriveDockThumb,
+type LibraryApp,
 } from "./dock";
 import {
-  getSRCtor,
-  type SpeechRecognitionLike,
+getSRCtor,
+type SpeechRecognitionLike,
 } from "./voice-input";
 import {
-  type ChipSpots,
-  clampSectionSecs,
-  displayNumber,
-  loadChipSpots,
-  lockOnTitle,
-  saveChipSpots,
-  SECTION_DEFAULT_SECS,
-  SECTION_MAX_SECS,
-  SECTION_MIN_SECS,
-  spokenTrackNumber,
+type ChipSpots,
+clampSectionSecs,
+displayNumber,
+loadChipSpots,
+lockOnTitle,
+saveChipSpots,
+SECTION_DEFAULT_SECS,
+SECTION_MAX_SECS,
+SECTION_MIN_SECS,
+spokenTrackNumber,
 } from "./settings";
 import {
-  DEFAULT_CANVAS_WALLPAPER,
-  DEFAULT_INTRO_WALLPAPER,
-  WallpaperLayer,
-  type WallpaperOrder,
-  type WallpaperSpec,
+DEFAULT_CANVAS_WALLPAPER,
+DEFAULT_INTRO_WALLPAPER,
+WallpaperLayer,
+type WallpaperOrder,
+type WallpaperSpec,
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
-import {
-  IntroIdleBot,
-  lookHostSpec,
-} from "./intro-idle";
+import { IntroIdleBot } from "./intro-idle";
 import { AvatarTakeover } from "./avatar-takeover";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
@@ -165,11 +163,16 @@ import { useTrackers } from "./use-trackers";
 import { useReaction } from "./use-reaction";
 import { useSections } from "./use-sections";
 import {
-  MenuActionRow,
-  MenuNavRow,
-  MenuRowShell,
-  MenuSegmentedRow,
-  MenuSwitch,
+type LookPassVars,
+parseLookCommand,
+useLook,
+} from "./use-look";
+import {
+MenuActionRow,
+MenuNavRow,
+MenuRowShell,
+MenuSegmentedRow,
+MenuSwitch,
 } from "./menu-rows";
 
 export function App() {
@@ -485,30 +488,26 @@ export function App() {
   // 2026-12-14 cleanup; the hook is called below, right
   // after useCamera and before useTrackers, whose noticing
   // branch consumes its seam. The look action's state
-  // stays here.
+  // lives in useLook, called between them.
 
-  // ---- The look action (see LookRequest above) ----
-  // True from the moment a look starts (feed hiding, camera
-  // waking) until its reaction lands: the stage wears the scan
-  // sweep and the working line reads "Looking…" while it is up.
-  const [looking, setLooking] = useState(false);
-  // performLook's forward handle: the camera-order executor and
-  // the reaction engine reach it before its definition (it
-  // needs the placement mutation, far below) — the same
-  // forward-ref pattern as startCameraRef.
+  // ---- The look action ----
+  // The hidden-camera look — its state, foundation, host
+  // beat, landing, and trigger matching — lives in useLook
+  // (use-look.ts), extracted verbatim in the 2026-12-14
+  // cleanup; the hook is called below, right after
+  // useCamera and before useReaction, whose curious-look
+  // branch consumes its seam. Two forward handles stay
+  // here: performLookRef, which the camera-order executor
+  // (in useCamera) and the reaction engine reach before
+  // the hook fills it in — the same forward-ref pattern
+  // as startCameraRef — and fireLookPassRef, through
+  // which the look fires its recreation pass; the
+  // placement pass itself stays here, far below, and
+  // fills that handle in beside the mutation.
   const performLookRef = useRef<((req: LookRequest) => void) | null>(null);
-  // Autonomous looks (curiosity, an agent order from a drawing
-  // pass) are paced: at most one per this window, so a busy
-  // scene never turns into a look storm. Asked looks are the
-  // user's call and are never paced.
-  const lastAutonomousLookRef = useRef(0);
-  // Look stills saved this session, id → image URL, merged over
-  // the captures query so a window the look pass just built
-  // hydrates its photograph immediately, before the query
-  // refetch lands.
-  const [freshLookPhotos, setFreshLookPhotos] = useState<
-    ReadonlyMap<number, string>
-  >(new Map());
+  const fireLookPassRef = useRef<((vars: LookPassVars) => void) | null>(
+    null,
+  );
 
   // ---- Collapsed start controls ----
   // Once the agent has anything on the stage, the full-size start
@@ -1039,21 +1038,10 @@ export function App() {
     spec: AvatarSpec;
     line: string;
   } | null>(null);
-  // ---- The look's opening host beat ----
-  // While a look runs, the perch robot performs the small
-  // in-place reaction in lookHostSpec — curious, looking
-  // around, "let me look" in its bubble — the intro half of
-  // hosting the look; the closing above is its seal when the
-  // recreation lands. Foundation-played, like the scan sweep:
-  // it happens on every look, asked, curious, or ordered, so
-  // the avatar is never just sitting idle while a window
-  // appears beside it. Cleared when the look lands or fails
-  // (the closing or the honest word takes over), or tapped
-  // away — dismissing the reaction never cancels the look.
-  const [lookHostShow, setLookHostShow] = useState<{
-    spec: AvatarSpec;
-    line: string;
-  } | null>(null);
+  // The look's opening host beat state lives in useLook
+  // (use-look.ts), called after useCamera far below; the
+  // perch robot's perform prop and the pass landing
+  // resolve it from the destructure there.
   // ---- The show response's held reveal ----
   // The intro and the job are two separate tasks. When a
   // placement reply carries an intro, that pass IS only the
@@ -1193,31 +1181,10 @@ export function App() {
   // fails — the call errors, the step never comes back, or the
   // agent itself reports it could not do the step — stops the
   // chain with an honest word instead of hanging.
-  type PlaceChain = {
-    id: number;
-    entryId?: number;
-    // The user's original request, handed to every step pass
-    // as context alongside the step's own standalone order.
-    original: string;
-    // Steps not yet run, in order.
-    remaining: string[];
-    total: number;
-    // Each finished step's narration, in order — the final
-    // transcript answer is all of them, so the record shows
-    // the whole chain, not just its last step.
-    reports: string[];
-    wantSpeak: boolean;
-    // The camera follow-up pass has already fired inside this
-    // chain (its one-per-ask budget).
-    followUpUsed: boolean;
-    // True when the chain OPENED with a show response's intro
-    // (the plan's first task was the greeting) or a look's
-    // opening reaction played inside it: its steps run with
-    // chainIntro set, and when the job completes, the
-    // completing pass's closing is performed in place — the
-    // avatar answering once more to close the loop.
-    introOpened?: boolean;
-  };
+  // (The PlaceChain type itself lives in app-shared.tsx:
+  // the look hook re-arms a chain step's watchdog and
+  // ends the chain on a failed look, so it names the type
+  // too.)
   const placeChainRef = useRef<PlaceChain | null>(null);
   const chainSeqRef = useRef(0);
   // The step runner is defined after the placement mutation
@@ -1414,18 +1381,10 @@ export function App() {
     queryFn: () => api.listCaptures({ limit: 60 }),
   });
 
-  // Every saved still by id → image URL, for hydrating the
-  // data-look-photo pieces windows carry (see TabOverlay). The
-  // session's fresh look stills merge over the query so a just-
-  // built window shows its photograph at once.
-  const lookPhotos = useMemo<ReadonlyMap<number, string>>(() => {
-    const map = new Map<number, string>();
-    for (const e of captures.data?.entries ?? []) {
-      if (e.imageUrl) map.set(e.id, e.imageUrl);
-    }
-    for (const [id, url] of freshLookPhotos) map.set(id, url);
-    return map;
-  }, [captures.data, freshLookPhotos]);
+  // The saved-still photo merge (lookPhotos, for
+  // hydrating data-look-photo pieces) lives in useLook,
+  // called after useCamera far below; it takes this
+  // query's entries as a dep.
 
   // ---- Canvas memory wiring ----
   // Load the agent's saved canvas (slots + build log) once. The
@@ -3244,10 +3203,11 @@ export function App() {
   // identifiers for everything below (and for the callbacks
   // above that read the feed refs when they run). The
   // tracker loops consume these refs and state through
-  // useTrackers, called right below, and the reaction
-  // foundation through useReaction between them; the passes
-  // and the look action stay here, and section analysis
-  // lives in useSections beside the live loop far below.
+  // useTrackers, called right below, the look action
+  // through useLook between them, and the reaction
+  // foundation through useReaction after that; the passes
+  // stay here, and section analysis lives in useSections
+  // beside the live loop far below.
   // resetScene / clearSceneOnStop above are the
   // scene-clearing deps: that state is still App()'s.
   const {
@@ -3293,6 +3253,121 @@ export function App() {
     startCameraRef,
     prepareProofCameraRef,
     performLookRef,
+  });
+
+  // ---- General-chain watchdog ----
+  // The watchdog and endChain sat beside the placement
+  // mutation, far below; they moved up here verbatim
+  // because useLook (called next) takes them as deps — a
+  // look completing a chain step re-arms the step's
+  // watchdog as its pass fires, and a failed look ends
+  // the chain through endChain. They only ever needed
+  // state declared above (the chain refs, the transcript
+  // and narration setters, the voice and busy refs), and
+  // the placement pass and step runner below call them
+  // exactly as before.
+  // A chain step's pass can internally run several inference
+  // calls (the pass itself, a lookup re-run, a video re-run),
+  // so the budget is generous — but a step that never lands
+  // at all fails the chain honestly instead of hanging it.
+  const CHAIN_STEP_TIMEOUT_MS = 190_000;
+  const clearChainWatchdog = () => {
+    if (chainWatchdogRef.current != null) {
+      window.clearTimeout(chainWatchdogRef.current);
+      chainWatchdogRef.current = null;
+    }
+  };
+  const armChainWatchdog = (chain: PlaceChain, index: number) => {
+    clearChainWatchdog();
+    chainWatchdogRef.current = window.setTimeout(() => {
+      chainWatchdogRef.current = null;
+      // Only the chain that armed it can be failed by it — a
+      // chain that already ended ignores its own watchdog.
+      if (placeChainRef.current?.id !== chain.id) return;
+      placeChainRef.current = null;
+      setChainProgress(null);
+      placeBusyRef.current = false;
+      const msg = `Step ${index} of ${chain.total} didn't come back — it looks stalled, so I stopped the chain there instead of leaving it hanging. The steps before it are done.`;
+      setNarration(msg);
+      if (chain.entryId != null) {
+        settleChatEntry(chain.entryId, {
+          status: "answered",
+          label: "Agent",
+          answer: [...chain.reports, msg].join("\n"),
+          error: undefined,
+        });
+      } else {
+        setNotice({ kind: "err", text: msg });
+      }
+      if (chain.wantSpeak && voiceOnRef.current) speakVoice(msg);
+    }, CHAIN_STEP_TIMEOUT_MS);
+  };
+  /** End the active chain (finished, failed, or stopped). */
+  const endChain = () => {
+    placeChainRef.current = null;
+    setChainProgress(null);
+    clearChainWatchdog();
+  };
+
+  // ---- The look action ----
+  // The hidden-camera look — its state (looking, the
+  // autonomous pacing, the fresh stills, the opening host
+  // beat), the foundation that hides the feed, wakes the
+  // camera hidden when asked, snaps and saves one still,
+  // and fires the recreation pass, the landing beats when
+  // that pass returns or fails (scan ends, still named,
+  // look-only camera back to sleep), and the spoken
+  // triggers' matching — lives in useLook (use-look.ts),
+  // extracted verbatim from here in the 2026-12-14
+  // cleanup. The hook is called right after useCamera:
+  // the foundation drives the camera through its refs and
+  // functions as deps, and the reaction engine (called
+  // next) consumes this hook's seam for its curious look.
+  // The names come back under their original identifiers
+  // for everything below — the scan sweep, the thinking
+  // label, the perch robot, the eye chip and menu row,
+  // and the placement pass's landing. The analyze / draw
+  // / place passes stay here; a look fires its pass
+  // through fireLookPassRef, filled in beside the
+  // mutation below.
+  const {
+    looking,
+    lastAutonomousLookRef,
+    lookHostShow,
+    setLookHostShow,
+    lookPhotos,
+    requestLookAround,
+    settleLookLanding,
+    settleLookFailure,
+  } = useLook({
+    performLookRef,
+    fireLookPassRef,
+    capturesEntries: captures.data?.entries,
+    videoRef,
+    imgRef,
+    streamRef,
+    sourceRef,
+    facingRef,
+    setFacing,
+    feedHiddenRef,
+    setFeedHidden,
+    camErrorRef,
+    startCamera,
+    stopCamera,
+    setFacingAndRestart,
+    waitForCameraRunning,
+    pushChatEntry,
+    settleChatEntry,
+    setNarration,
+    setNotice,
+    voiceOnRef,
+    speakResultRef,
+    placeBusyRef,
+    chatBusyRef,
+    followUpChainRef,
+    placeChainRef,
+    armChainWatchdog,
+    endChain,
   });
 
   // ---- Cropping + the reaction foundation ----
@@ -3351,11 +3426,12 @@ export function App() {
   // under their original identifiers for everything below —
   // the menu's React toggle, the "react on/off" commands,
   // the busy gate beside the thinking label, and the perch
-  // robot's reaction prop. The look action and the
-  // analyze / draw / place passes stay here, and section
-  // analysis lives in useSections beside the live loop far
-  // below; a curious look fires through performLookRef,
-  // passed as a dep.
+  // robot's reaction prop. The look action lives in
+  // useLook (called above) and the analyze / draw / place
+  // passes stay here; section analysis lives in
+  // useSections beside the live loop far below. A curious
+  // look fires through performLookRef, passed as a dep,
+  // paced by useLook's lastAutonomousLookRef.
   const {
     reactOn,
     reactOnRef,
@@ -3426,7 +3502,8 @@ export function App() {
   // as deps, and the names come back under their original
   // identifiers for everything below (and for the callbacks
   // above that read them when they run). The look action
-  // and the analyze / draw / place passes stay here, and
+  // lives in useLook above and the analyze / draw / place
+  // passes stay here, and
   // section analysis lives in useSections beside the live
   // loop far below; the object loop's noticing branch
   // reaches the reaction engine (useReaction, called above)
@@ -4557,49 +4634,9 @@ export function App() {
     drawMutateRef.current();
   }, []);
 
-  // ---- General-chain watchdog ----
-  // A chain step's pass can internally run several inference
-  // calls (the pass itself, a lookup re-run, a video re-run),
-  // so the budget is generous — but a step that never lands
-  // at all fails the chain honestly instead of hanging it.
-  const CHAIN_STEP_TIMEOUT_MS = 190_000;
-  const clearChainWatchdog = () => {
-    if (chainWatchdogRef.current != null) {
-      window.clearTimeout(chainWatchdogRef.current);
-      chainWatchdogRef.current = null;
-    }
-  };
-  const armChainWatchdog = (chain: PlaceChain, index: number) => {
-    clearChainWatchdog();
-    chainWatchdogRef.current = window.setTimeout(() => {
-      chainWatchdogRef.current = null;
-      // Only the chain that armed it can be failed by it — a
-      // chain that already ended ignores its own watchdog.
-      if (placeChainRef.current?.id !== chain.id) return;
-      placeChainRef.current = null;
-      setChainProgress(null);
-      placeBusyRef.current = false;
-      const msg = `Step ${index} of ${chain.total} didn't come back — it looks stalled, so I stopped the chain there instead of leaving it hanging. The steps before it are done.`;
-      setNarration(msg);
-      if (chain.entryId != null) {
-        settleChatEntry(chain.entryId, {
-          status: "answered",
-          label: "Agent",
-          answer: [...chain.reports, msg].join("\n"),
-          error: undefined,
-        });
-      } else {
-        setNotice({ kind: "err", text: msg });
-      }
-      if (chain.wantSpeak && voiceOnRef.current) speakVoice(msg);
-    }, CHAIN_STEP_TIMEOUT_MS);
-  };
-  /** End the active chain (finished, failed, or stopped). */
-  const endChain = () => {
-    placeChainRef.current = null;
-    setChainProgress(null);
-    clearChainWatchdog();
-  };
+  // The general chain's watchdog and endChain live above
+  // useLook now (a look completing a chain step re-arms
+  // the watchdog; a failed look ends the chain).
 
   // ---- HTML overlay placement: "put this on the screen" ----
   // One dedicated call per request: the agent sees the frame, the
@@ -5100,60 +5137,27 @@ export function App() {
       } else {
         completeLanding();
       }
-      // A look just landed: the scan sweep ends, the saved
-      // still takes the robot's own naming of the scene (it was
-      // stored under a generic label before the pass read it),
-      // and a camera that only woke for this look goes back to
-      // sleep — unless the agent ordered the camera kept
-      // working, left an offer standing, or switched tracking
-      // on, any of which means the watching continues hidden.
+      // A look just landed: its own beats settle in
+      // useLook (scan ends, still named, look-only camera
+      // back to sleep).
       if (vars.look) {
-        setLooking(false);
-        if (vars.look.captureId != null) {
-          const label =
-            data.narration.length > 60
-              ? `${data.narration.slice(0, 57).trimEnd()}…`
-              : data.narration;
-          void api
-            .updateCaptureLabel({ id: vars.look.captureId, label })
-            .then(() =>
-              queryClient.invalidateQueries({ queryKey: ["captures"] }),
-            )
-            .catch(() => undefined);
-        }
-        if (
-          vars.look.wokeCamera &&
-          data.camera === "none" &&
-          !data.offer &&
-          data.tracking !== "on" &&
-          sourceRef.current === "camera"
-        ) {
-          stopCamera();
-          setNarration(data.narration);
-          setNotice({
-            kind: "ok",
-            text: "Camera back off — it only woke up to look. The picture it took is saved, and the window docks like any other.",
-          });
-        } else if (sourceRef.current === "camera" && feedHiddenRef.current) {
-          setNotice({
-            kind: "ok",
-            text: "Feed stays hidden — I'm your eyes now. Say “show the camera feed” whenever you want the picture back.",
-          });
-        }
+        settleLookLanding({
+          captureId: vars.look.captureId,
+          wokeCamera: vars.look.wokeCamera,
+          narration: data.narration,
+          camera: data.camera,
+          offer: data.offer,
+          tracking: data.tracking,
+        });
       }
     },
     onError: (e, vars) => {
       speakResultRef.current = false;
       if (vars.chainStep) clearChainWatchdog();
-      // A failed look still ends the scan, and a camera that
-      // only woke for it goes back to sleep.
-      if (vars.look) {
-        setLooking(false);
-        setLookHostShow(null);
-        if (vars.look.wokeCamera && sourceRef.current === "camera") {
-          stopCamera();
-        }
-      }
+      // A failed look still ends the scan, and a camera
+      // that only woke for it goes back to sleep
+      // (useLook's settleLookFailure).
+      if (vars.look) settleLookFailure(vars.look.wokeCamera);
       const message =
         e instanceof Error ? e.message : "Couldn't put that on the screen.";
       setNotice({
@@ -5199,6 +5203,10 @@ export function App() {
   });
   const placeMutateRef = useRef(placeMutation.mutate);
   placeMutateRef.current = placeMutation.mutate;
+  // The look action fires its recreation pass through
+  // this forward handle (useLook, called far above): the
+  // pass stays here, the look settles its landing.
+  fireLookPassRef.current = (vars) => placeMutateRef.current(vars);
 
   // ---- The follow-up pass runner ----
   // Step two of the chain: carry the first pass's camera order
@@ -5283,232 +5291,10 @@ export function App() {
     void runCameraFollowUp(args);
   };
 
-  // ---- The look action's foundation ----
-  // Deterministic, exactly like the chain foundation: the app
-  // does the physical part the same way every time, and the
-  // agent decides the reaction. Hide the feed first (the user
-  // never sees the picture — that is the whole point), wake the
-  // camera hidden when it was off, point the lens when the ask
-  // names one, wait for a real frame, snap ONE still, save it
-  // to captures storage, then run the placement pass over the
-  // still with the look context attached — the agent reacts
-  // however it decides with the tools it already has, and the
-  // recreation window it builds (photograph embedded by
-  // reference) docks like any other window. Posture after: a
-  // camera that only woke for the look goes back to sleep when
-  // the reaction lands (placeMutation's landing); a camera that
-  // was already running stays running with the feed hidden —
-  // the robot is the eyes now, until the user asks for the
-  // picture back. Curiosity only ever looks through a camera
-  // that is already running hidden; waking one unasked is
-  // against the charter and this foundation never does it
-  // (the curious trigger checks before it calls).
-  const performLook = useCallback(
-    async (req: LookRequest) => {
-      if (!req.continuation && placeBusyRef.current) {
-        chatBusyRef.current = true;
-        setNotice({
-          kind: "err",
-          text: "Still working on the last one — give it a moment, then ask me to look again.",
-        });
-        return;
-      }
-      if (req.reason !== "asked") {
-        const now = Date.now();
-        if (now - lastAutonomousLookRef.current < 30_000) return;
-        lastAutonomousLookRef.current = now;
-      }
-      placeBusyRef.current = true;
-      setLooking(true);
-      // The opening host beat: the avatar reacts in place
-      // while it looks — every look, asked, curious, or
-      // ordered — so hosting the scene never depends on the
-      // agent choosing to perform. The closing seals it when
-      // the recreation lands.
-      const hostLine =
-        req.reason === "curious"
-          ? "Ooh — what's that? Let me look…"
-          : req.reason === "agent"
-            ? "Let me take a look…"
-            : "On it — let me look…";
-      setLookHostShow({ spec: lookHostSpec(hostLine), line: hostLine });
-      const wantSpeak = req.wantSpeak ?? voiceOnRef.current;
-      speakResultRef.current = wantSpeak;
-      const priorSource = sourceRef.current;
-      const wokeCamera = priorSource === "none";
-      const entryId =
-        req.entryId ??
-        (req.reason === "asked" && wokeCamera
-          ? pushChatEntry(req.instruction, "Look", { kind: "agent" })
-          : undefined);
-      if (req.reason === "asked") {
-        setNarration("👁 Taking a look…");
-        setNotice({
-          kind: "ok",
-          text: wokeCamera
-            ? "Looking — the camera wakes hidden, so you won't see a feed. I'll show you what I see."
-            : "Looking — feed hidden. I'll show you what I see, my way.",
-        });
-      }
-      /** One still off whatever is feeding the app right now —
-       *  the live camera (selfie shot flipped to match the
-       *  mirrored preview), a picked video's current frame, or
-       *  a picked photo. Null when no real frame exists yet. */
-      const captureLookStill = (): string | null => {
-        const src = sourceRef.current;
-        const el =
-          src === "camera" || src === "video"
-            ? videoRef.current
-            : src === "photo"
-              ? imgRef.current
-              : null;
-        if (!el) return null;
-        const w =
-          el instanceof HTMLVideoElement ? el.videoWidth : el.naturalWidth;
-        const h =
-          el instanceof HTMLVideoElement ? el.videoHeight : el.naturalHeight;
-        if (!w || !h) return null;
-        if (el instanceof HTMLVideoElement && el.readyState < 2) return null;
-        const scale = Math.min(1, 1024 / w);
-        const out = document.createElement("canvas");
-        out.width = Math.max(8, Math.round(w * scale));
-        out.height = Math.max(8, Math.round(h * scale));
-        const octx = out.getContext("2d");
-        if (!octx) return null;
-        try {
-          if (src === "camera" && facingRef.current === "user") {
-            octx.translate(out.width, 0);
-            octx.scale(-1, 1);
-          }
-          octx.drawImage(el, 0, 0, out.width, out.height);
-        } catch {
-          return null;
-        }
-        return out.toDataURL("image/jpeg", 0.82).split(",")[1] ?? null;
-      };
-      try {
-        // Hide first, wake second: at no point does the feed
-        // paint for a look.
-        if (priorSource === "camera" || wokeCamera) {
-          feedHiddenRef.current = true;
-          setFeedHidden(true);
-        }
-        const prevStream = streamRef.current;
-        const flip =
-          req.facing != null && facingRef.current !== req.facing;
-        if (flip && req.facing) {
-          if (priorSource === "camera") {
-            setFacingAndRestart(req.facing, true);
-          } else {
-            facingRef.current = req.facing;
-            setFacing(req.facing);
-          }
-        }
-        if (wokeCamera) {
-          await startCamera({ keepChat: true });
-        }
-        if (wokeCamera || (flip && priorSource === "camera")) {
-          const running = await waitForCameraRunning(prevStream, 10_000);
-          if (!running) {
-            throw new Error(
-              camErrorRef.current ??
-                "the camera isn't running — it may be blocked or unavailable",
-            );
-          }
-        }
-        let still = captureLookStill();
-        for (let i = 0; i < 15 && !still; i++) {
-          await new Promise((r) => window.setTimeout(r, 200));
-          still = captureLookStill();
-        }
-        if (!still) {
-          throw new Error("the camera never gave me a frame to look at");
-        }
-        // Save the picture before the pass, so the window the
-        // agent builds can embed it by reference. A failed save
-        // doesn't kill the look — the pass is told there is no
-        // photograph to embed and reacts without it.
-        let captureId: number | null = null;
-        try {
-          const clock = new Date().toLocaleTimeString(undefined, {
-            hour: "numeric",
-            minute: "2-digit",
-          });
-          const saved = await api.saveLookCapture({
-            imageBase64: still,
-            mimeType: "image/jpeg",
-            label:
-              req.reason === "curious"
-                ? `Curious look — ${clock}`
-                : `Look — ${clock}`,
-            note:
-              req.reason === "curious"
-                ? `The robot got curious${req.triggerLabel ? ` about a ${req.triggerLabel.replace(/_/g, " ")}` : ""} and looked on its own, feed hidden.`
-                : `The robot looked on request, feed hidden: "${req.instruction}"`,
-          });
-          captureId = saved.id;
-          if (saved.imageUrl) {
-            const url = saved.imageUrl;
-            setFreshLookPhotos((prev) => new Map(prev).set(saved.id, url));
-          }
-          void queryClient.invalidateQueries({ queryKey: ["captures"] });
-        } catch {
-          captureId = null;
-        }
-        followUpChainRef.current = false;
-        if (req.chainStep) {
-          const c = placeChainRef.current;
-          if (c && c.id === req.chainStep.chainId) {
-            armChainWatchdog(c, req.chainStep.index);
-          }
-        }
-        placeMutateRef.current({
-          instruction: req.instruction,
-          ...(entryId != null ? { entryId } : {}),
-          ...(req.chainStep ? { chainStep: req.chainStep } : {}),
-          look: {
-            reason: req.reason,
-            triggerLabel: req.triggerLabel ?? null,
-            triggerReason: req.triggerReason ?? null,
-            captureId,
-            imageBase64: still,
-            wokeCamera,
-          },
-        });
-      } catch (e) {
-        setLooking(false);
-        setLookHostShow(null);
-        followUpChainRef.current = false;
-        placeBusyRef.current = false;
-        speakResultRef.current = false;
-        if (wokeCamera && sourceRef.current === "camera") stopCamera();
-        const why = e instanceof Error ? e.message : "something went wrong";
-        const msg = `I tried to take a look, but ${why}. Ask me again when the camera can run and I'll look right away.`;
-        setNarration(msg);
-        const chain =
-          req.chainStep &&
-          placeChainRef.current?.id === req.chainStep.chainId
-            ? placeChainRef.current
-            : null;
-        if (chain) endChain();
-        if (entryId != null) {
-          settleChatEntry(entryId, {
-            status: "answered",
-            label: "Agent",
-            answer: chain ? [...chain.reports, msg].join("\n") : msg,
-            error: undefined,
-          });
-        } else {
-          setNotice({ kind: "err", text: msg });
-        }
-        if (wantSpeak && voiceOnRef.current) speakVoice(msg);
-      }
-    },
-    [startCamera, stopCamera, setFacingAndRestart, waitForCameraRunning],
-  );
-  performLookRef.current = (req) => {
-    void performLook(req);
-  };
+  // The look action's foundation lives in useLook
+  // (use-look.ts), called after useCamera far above; it
+  // fires its recreation pass through fireLookPassRef,
+  // filled in beside the placement mutation above.
 
   // ---- The general chain's step runner ----
   // Fires the chain's next step as its own placement pass: the
@@ -5772,7 +5558,8 @@ export function App() {
   // status line) and for the live loop effect above, whose
   // sections stand-down reads analysisModeRef from its
   // closure when it runs. The analyze / draw / place
-  // passes and the look action stay here; a finished
+  // passes stay here and the look action lives in
+  // useLook far above; a finished
   // section's result lands through applyLivePassResult,
   // passed as a dep.
   const {
@@ -6781,41 +6568,15 @@ export function App() {
     // with the feed up, the scene/rectangle ask below already
     // answers it in place.
     {
-      const lookWords =
-        /\b(take|have|get) a (good |quick )?look\b/.test(t) ||
-        /\blook at (this|that|it|me|us|the|my|your|what|here)\b/.test(t) ||
-        /\blook around\b/.test(t) ||
-        /\bwhat (do|can) you see\b|\bwhat are you seeing\b/.test(t) ||
-        /\bscan (this|that|it|the|my|me|around)\b/.test(t) ||
-        /\b(take|snap|grab) a (picture|photo|pic|snapshot)\b/.test(t) ||
-        /\bpicture of (this|that|me)\b/.test(t) ||
-        /\bcheck (this|that) out\b/.test(t) ||
-        /^(hey |ok |okay |please )?(look|scan)[.!]?$/.test(t) ||
-        (/\bwhat('s| is) (this|that)\b/.test(t) &&
-          (sourceRef.current === "none" || feedHiddenRef.current)) ||
-        // "Capture this" with no shown feed has no rectangle to
-        // capture — it is a look. With the feed up it stays the
-        // rectangle capture below.
-        (/\b(capture|snap) (this|that|it)\b/.test(t) &&
-          (sourceRef.current === "none" || feedHiddenRef.current));
-      const lookupInDisguise =
-        /\blook (at|up|for|into)\b[^.]*\b(weather|news|time|scores?|prices?|menu|schedule|calendar|map|forecast)\b/.test(
-          t,
-        );
-      if (lookWords && !lookupInDisguise) {
-        const facing = /\b(look at me|scan me|picture of me|what do i look like)\b/.test(
-          t,
-        )
-          ? ("user" as const)
-          : /\b(look around|scan the room|look at the room|scan around)\b/.test(
-                t,
-              )
-            ? ("environment" as const)
-            : undefined;
+      const look = parseLookCommand(
+        t,
+        sourceRef.current === "none" || feedHiddenRef.current,
+      );
+      if (look) {
         performLookRef.current?.({
           reason: "asked",
           instruction: text,
-          ...(facing ? { facing } : {}),
+          ...(look.facing ? { facing: look.facing } : {}),
           wantSpeak: viaVoice || voiceOnRef.current,
         });
         return;
@@ -8368,12 +8129,7 @@ export function App() {
             buttonAriaLabel="Look — the robot looks without showing the camera feed and shows you its recreation of what it sees"
             onAction={() => {
               setMenuOpen(false);
-              performLookRef.current?.({
-                reason: "asked",
-                instruction:
-                  "Take a look around and show me what you see.",
-                wantSpeak: voiceOnRef.current,
-              });
+              requestLookAround();
             }}
           />
         );
@@ -10566,12 +10322,7 @@ export function App() {
                     aria-label="Look — the robot looks without showing the camera feed and shows you its recreation of what it sees"
                     onClick={() => {
                       setStartMenuOpen(false);
-                      performLookRef.current?.({
-                        reason: "asked",
-                        instruction:
-                          "Take a look around and show me what you see.",
-                        wantSpeak: voiceOnRef.current,
-                      });
+                      requestLookAround();
                     }}
                     className={
                       looking
