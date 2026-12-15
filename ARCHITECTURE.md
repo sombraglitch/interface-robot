@@ -38,14 +38,14 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 38 actions (239 lines)        │
+│ server/src/actions.ts  entry registering all 41 actions (239 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
 │   templates (the structured-template engine), settings                               │
 │ server/src/schema.ts   Drizzle tables (9)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0013      migrations (SQLite dialect)                           │
+│ drizzle/0001–0014      migrations (SQLite dialect)                           │
 │ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -53,7 +53,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 38 actions, their
+shape change to an action breaks the client build.** The 41 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -186,7 +186,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 38 actions
+## Server: the 41 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -207,6 +207,7 @@ Grouped by what they touch. Full request/response schemas:
 | Reaction | `reactToNoticed` |
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
 | Settings | `getApprovalGates`, `setApprovalGates` |
+| Terminal | `listTerminalSessions`, `openTerminalSession`, `closeTerminalSession` |
 
 Eleven actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
@@ -231,13 +232,13 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0013` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0014` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
 `canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
 the `map_doc` table; 0012 drops the `saved_interfaces` table; 0013 adds
-the `approval_gate_state` table).
+the `approval_gate_state` table; 0014 adds the `terminal_registry` table).
 
 | Table | Purpose |
 |---|---|
@@ -248,6 +249,7 @@ the `approval_gate_state` table).
 | `dock_windows` | Orb dock: name, `slots_json`, thumb glyph/color/anim, `list` (`"windows"` \| `"library"`) |
 | `canvas_tabs` | Tab strip: single row (id=1): `tabs_json` (every open tab — id, name, slots, dock link, library app id), `active_tab_id` |
 | `wallpaper_state` | Customizable wallpapers: intro + blank-canvas specs |
+| `terminal_registry` | Terminal session registry JSON (metadata only; scrollback never stored) |
 | `map_doc` | The wiring-map / instruction-ledger document: single row, the JSON the chat-mode diagram edits — instruction texts and wires included |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
@@ -285,7 +287,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 38 actions at the same paths/shapes,
+  a small HTTP server exposing the same 41 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

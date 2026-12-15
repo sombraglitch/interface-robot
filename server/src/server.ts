@@ -10,6 +10,13 @@ import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
 import { listCapabilityPermissions, replyCapabilityPermission } from "./capabilities";
 import { capabilityRequest, withCapabilities } from "./capability-routing";
+import {
+  attachTerminal,
+  detachTerminal,
+  killAllTerminals,
+  terminalClientFrame,
+} from "./actions/terminal-host";
+import { loadTerminalRegistry } from "./actions/terminal";
 import { z } from "zod";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -94,10 +101,15 @@ async function handleBlob(pathname: string): Promise<Response> {
   });
 }
 
-const server = Bun.serve({
+type TerminalWsData = {
+  id: string;
+  loopback: boolean;
+  sub?: { send(data: string | Uint8Array): void };
+};
+const server = Bun.serve<TerminalWsData>({
   port: PORT,
   hostname: process.env.LLM_PROVIDER === "opencode" ? "127.0.0.1" : undefined,
-  async fetch(req) {
+  async fetch(req, srv) {
     const url = new URL(req.url);
     if (CAPABILITIES && url.pathname === "/harness/capabilities.js" && req.method === "GET") {
       return new Response(Bun.file("./server/src/capability-approval.js"), {
@@ -122,6 +134,17 @@ const server = Bun.serve({
         return new Response("Approval request is no longer active", { status: 404 });
       }
     }
+    if (url.pathname.startsWith("/terminal/")) {
+      const id = decodeURIComponent(url.pathname.slice("/terminal/".length));
+      const ip = srv.requestIP(req)?.address ?? "";
+      const loopback =
+        ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+      const upgraded = srv.upgrade(req, {
+        data: { id, loopback },
+      });
+      if (upgraded) return undefined;
+      return new Response("WebSocket upgrade required", { status: 426 });
+    }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
     }
@@ -143,7 +166,50 @@ const server = Bun.serve({
     if (await file.exists()) return new Response(file);
     return new Response(Bun.file(`${CLIENT_DIR}/index.html`));
   },
+  websocket: {
+    async open(ws) {
+      const { id, loopback } = ws.data;
+      if (!loopback) {
+        ws.close(4403, "Terminal is localhost only");
+        return;
+      }
+      const sub = {
+        send(data: string | Uint8Array) {
+          ws.send(data);
+        },
+      };
+      ws.data.sub = sub;
+      const ctx = createCtx();
+      const ok = await attachTerminal(
+        id,
+        sub,
+        async () => {
+          const doc = await loadTerminalRegistry(ctx);
+          return doc.sessions.find((s) => s.id === id) ?? null;
+        },
+        ctx,
+      );
+      if (!ok) ws.close(4404, "Unknown terminal session");
+    },
+    message(ws, message) {
+      const { id, sub } = ws.data;
+      if (sub && typeof message === "string") {
+        terminalClientFrame(id, message, sub);
+      }
+    },
+    close(ws) {
+      const { id, sub } = ws.data;
+      if (sub) detachTerminal(id, sub);
+    },
+  },
 });
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    killAllTerminals();
+    process.exit(0);
+  });
+}
 
 console.log(
   `Interface Robot listening on http://localhost:${server.port} ` +

@@ -158,6 +158,26 @@ export const approvalGateState = sqliteTable("approval_gate_state", {
     .$defaultFn(() => new Date()),
 });
 
+// terminal_registry: the terminal window's session registry —
+// a single row (id = 1) holding the whole registry as one JSON
+// document ({ version, sessions: [{ id, title, command, cwd,
+// owner, state, cols, rows }] }), the same JSON-document shape
+// as map_doc. The registry is session METADATA only: which
+// terminal tabs exist, what each runs, whose it is. The live
+// PTY processes and their scrollback never live here — they
+// belong to the terminal host on the owner's laptop (see
+// actions/terminal-host.ts), scrollback is memory-only there,
+// and in the Space (no host) these rows are simply the
+// remembered tabs, ready to relaunch on the computer version.
+export const terminalRegistry = sqliteTable("terminal_registry", {
+  id: integer("id").primaryKey(),
+  json: text("json").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const dockWindows = sqliteTable("dock_windows", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
