@@ -44,8 +44,8 @@
 //  - `speakReply`: turns reply text into spoken audio in the app's
 //    configured text-to-speech voice via the privileged
 //    `synthesizeSpeech` contract (in-process against the seam's TTS
-//    adapter standalone); the client plays the returned MP3 instead
-//    of using the device's speech-synthesis voice. Nothing is
+//    adapter standalone); the client plays the returned MP3 instead of
+//    using the device's speech-synthesis voice. Nothing is
 //    persisted.
 //  - `chatReply` (chat mode): the app's second page — a plain,
 //    scrollable chat with its own instruction set. Read-only
@@ -141,6 +141,16 @@
 //    silently; ask first before turning the camera on from off,
 //    and before building anything unasked.
 
+//  - Approval gates (`getApprovalGates` / `setApprovalGates`,
+//    2026-12-15): the Settings toggle for whether the agent
+//    asks before external / computer actions. The gate logic
+//    itself lives on the laptop-setup branch (capabilities);
+//    what lives here is the persisted state — one row in
+//    approval_gate_state, default ON — stored server-side so
+//    the standalone server / capability routing reads the
+//    same choice the toggle shows (loadApprovalGates in
+//    actions/settings.ts). Off = run without asking; the
+//    choice survives sessions until flipped back.
 //  - Structured templates (2026-12-14, first slice): proven
 //    window shapes kept as editable code under
 //    client/src/templates/ (one folder per template:
@@ -160,7 +170,7 @@
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 36 actions in their original order.
+// file registers all 38 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -174,6 +184,7 @@
 //   actions/search.ts        web + video search channels
 //   actions/slots.ts         overlay slot sanitize/repair
 //   actions/templates.ts     structured templates (below)
+//   actions/settings.ts      approval-gates toggle state
 
 import type { ActionsModule } from "./sdk-shim";
 import { cameraActions } from "./actions/camera";
@@ -182,6 +193,7 @@ import { canvasStateActions } from "./actions/canvas-state";
 import { chatActions } from "./actions/chat";
 import { dockActions } from "./actions/dock";
 import { mapActions } from "./actions/map";
+import { settingsActions } from "./actions/settings";
 import { wallpaperActions } from "./actions/wallpaper";
 export { MAX_TARGETS, cleanTargeting } from "./actions/shared";
 
@@ -222,4 +234,6 @@ export const Actions = {
   deleteDockWindow: dockActions.deleteDockWindow,
   updateDockWindowThumb: dockActions.updateDockWindowThumb,
   updateDockWindow: dockActions.updateDockWindow,
+  getApprovalGates: settingsActions.getApprovalGates,
+  setApprovalGates: settingsActions.setApprovalGates,
 } satisfies ActionsModule;

@@ -1,4 +1,4 @@
-# API — the 36 actions
+# API — the 38 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -705,4 +705,26 @@ request = { id: int+, thumbGlyph: string (1–8),
             thumbColor: string (/#[0-9a-fA-F]{6}/),
             thumbAnim: "none" | "bob" | "spin" | "pulse" | "sway" | "blink"
                      | "drift" | "bounce" | "dance" | "wave" | "wobble" }
+```
+
+## Settings
+
+### `getApprovalGates` → `{ enabled: boolean }`
+
+Returns the approval-gates setting: `enabled: true` (the default) means
+the agent asks before external / computer actions (edits, shell, web,
+browser); `false` means it runs them without asking. Capability routing
+reads this (`loadApprovalGates` in `server/src/actions/settings.ts`)
+before deciding whether to ask.
+
+```ts
+request = {}
+```
+
+### `setApprovalGates` → `{ enabled: boolean }` · persists to `approval_gate_state`
+
+Saves the Settings toggle's choice server-side so it survives sessions.
+
+```ts
+request = { enabled: boolean }
 ```
