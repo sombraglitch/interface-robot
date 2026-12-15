@@ -29,6 +29,8 @@
 //                       feed lifecycle, moved verbatim
 //   use-trackers.ts     useTrackers — tracker loops + mode
 //                       state, moved verbatim
+//   use-reaction.ts     useReaction — the reaction
+//                       foundation, moved verbatim
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -75,11 +77,6 @@ import {
   MAX_TRACKS,
   type Track,
 } from "./tracker";
-import {
-  localReactionLine,
-  type NoticedThing,
-  NoticeWatcher,
-} from "./notice";
 import {
   HAND_LINKS,
   type Pt,
@@ -139,11 +136,9 @@ import {
   clampSectionSecs,
   displayNumber,
   loadChipSpots,
-  loadReactSetting,
   loadSectionSettings,
   lockOnTitle,
   saveChipSpots,
-  saveReactSetting,
   saveSectionSettings,
   SECTION_DEFAULT_SECS,
   SECTION_MAX_SECS,
@@ -162,7 +157,6 @@ import {
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
 import {
-  type AvatarReaction,
   IntroIdleBot,
   lookHostSpec,
 } from "./intro-idle";
@@ -172,6 +166,7 @@ import { type DockTabsApi, useDock } from "./use-dock";
 import { useChat } from "./use-chat";
 import { useCamera } from "./use-camera";
 import { useTrackers } from "./use-trackers";
+import { useReaction } from "./use-reaction";
 import {
   MenuActionRow,
   MenuNavRow,
@@ -487,40 +482,13 @@ export function App() {
   const [autoLabelOn, setAutoLabelOn] = useState(true);
 
   // ---- React to the camera (the reaction foundation) ----
-  // On by default, persisted on the device (see
-  // loadReactSetting): while the camera (or a picked video,
-  // the simulated feed) runs, the NoticeWatcher reads the
-  // merged detections and anything genuinely new — entering,
-  // or held up close — prompts the avatar to react: turn
-  // toward it, bubble line, name it. The reaction the perch
-  // robot is currently wearing lives here; the watcher and
-  // the busy/pending bookkeeping ride refs because the
-  // processing loop and the naming pass reach them from
-  // callbacks. Noticing draws no rectangles and starts no
-  // Live AI — the tracking gate is untouched either way.
-  const [reactOn, setReactOnState] = useState<boolean>(loadReactSetting);
-  const reactOnRef = useRef(reactOn);
-  reactOnRef.current = reactOn;
-  const [reaction, setReaction] = useState<AvatarReaction | null>(null);
-  const reactionRef = useRef<AvatarReaction | null>(null);
-  reactionRef.current = reaction;
-  const noticeWatcherRef = useRef<NoticeWatcher>(new NoticeWatcher());
-  // True while the avatar is otherwise occupied (intro still
-  // booting, a takeover or in-place performance up, an ask in
-  // flight): a noticed thing waits as pending instead of
-  // barging in, and drops if the moment passes. Updated each
-  // render beside thinkingLabel, where all its inputs live.
-  const reactionBusyRef = useRef(true);
-  const pendingNoticeRef = useRef<{
-    thing: NoticedThing;
-    at: number;
-  } | null>(null);
-  // The processing loop's door into the reaction engine,
-  // assigned beside the naming pass below (it needs the crop
-  // helper, which lives further down) — the same forward-ref
-  // pattern as applyTrackingOrder.
-  const noticedHandlerRef = useRef<(thing: NoticedThing) => void>(() => {});
-  const flushPendingNoticeRef = useRef<() => void>(() => {});
+  // The React setting, the NoticeWatcher, and the reaction
+  // the perch robot wears live in useReaction
+  // (use-reaction.ts), extracted verbatim in the
+  // 2026-12-14 cleanup; the hook is called below, right
+  // after useCamera and before useTrackers, whose noticing
+  // branch consumes its seam. The look action's state
+  // stays here.
 
   // ---- The look action (see LookRequest above) ----
   // True from the moment a look starts (feed hiding, camera
@@ -544,19 +512,6 @@ export function App() {
   const [freshLookPhotos, setFreshLookPhotos] = useState<
     ReadonlyMap<number, string>
   >(new Map());
-  const setReactOn = useCallback((on: boolean) => {
-    reactOnRef.current = on;
-    setReactOnState(on);
-    saveReactSetting(on);
-    if (!on) {
-      // Off means off now: no reaction up, nothing pending,
-      // and the scene forgotten — turning it back on starts
-      // from a fresh baseline, not a backlog.
-      setReaction(null);
-      pendingNoticeRef.current = null;
-      noticeWatcherRef.current.reset();
-    }
-  }, []);
 
   // ---- Collapsed start controls ----
   // Once the agent has anything on the stage, the full-size start
@@ -3337,7 +3292,8 @@ export function App() {
   // identifiers for everything below (and for the callbacks
   // above that read the feed refs when they run). The
   // tracker loops consume these refs and state through
-  // useTrackers, called right below; the passes, reaction,
+  // useTrackers, called right below, and the reaction
+  // foundation through useReaction between them; the passes,
   // look action, and section engine stay here.
   // resetScene / clearSceneOnStop above are the
   // scene-clearing deps: that state is still App()'s.
@@ -3386,6 +3342,91 @@ export function App() {
     performLookRef,
   });
 
+  // ---- Cropping + the reaction foundation ----
+  // cropRegion sat beside the zoom view, far below; it moved
+  // up here verbatim because the reaction engine's naming
+  // pass crops the noticed thing through it and useReaction
+  // (called next) takes it as a dep — the same move setLive
+  // made for the tracker switch below. It only ever needed
+  // the feed refs and sizes, all live by here; the zoom view
+  // and the ask paths below crop through it exactly as
+  // before.
+  // ---- cropping ----
+  const cropRegion = useCallback(
+    (box: Box, target = 280): Crop | null => {
+      const srcEl = (source === "camera" || source === "video") ? videoRef.current : imgRef.current;
+      if (!srcEl || srcSize.w === 0) return null;
+      const kx = srcSize.w / procSize.w;
+      const ky = srcSize.h / procSize.h;
+      const padX = box.w * 0.15;
+      const padY = box.h * 0.15;
+      const sx = clamp((box.x - padX) * kx, 0, srcSize.w - 1);
+      const sy = clamp((box.y - padY) * ky, 0, srcSize.h - 1);
+      const sw = clamp((box.w + padX * 2) * kx, 8, srcSize.w - sx);
+      const sh = clamp((box.h + padY * 2) * ky, 8, srcSize.h - sy);
+      const longEdge = Math.max(sw, sh);
+      const scale = clamp(target / longEdge, 0.5, 4);
+      const out = document.createElement("canvas");
+      out.width = Math.max(8, Math.round(sw * scale));
+      out.height = Math.max(8, Math.round(sh * scale));
+      const octx = out.getContext("2d");
+      if (!octx) return null;
+      try {
+        octx.drawImage(srcEl, sx, sy, sw, sh, 0, 0, out.width, out.height);
+      } catch {
+        return null;
+      }
+      const url = out.toDataURL("image/jpeg", 0.85);
+      const base64 = url.split(",")[1];
+      if (!base64) return null;
+      return { base64, url };
+    },
+    [source, srcSize, procSize],
+  );
+
+  // ---- The reaction foundation ----
+  // The React setting, the NoticeWatcher wiring, the
+  // noticed-thing handler, the naming pass, and the pending
+  // bookkeeping live in useReaction (use-reaction.ts),
+  // extracted verbatim from here in the 2026-12-14 cleanup.
+  // The hook is called right after useCamera and before
+  // useTrackers: it consumes useCamera's feed refs and state
+  // as deps, and the tracker loop's noticing branch consumes
+  // its seam (reactOn + noticeWatcherRef +
+  // noticedHandlerRef) through useTrackers' deps, exactly as
+  // it consumed the inline declarations. The names come back
+  // under their original identifiers for everything below —
+  // the menu's React toggle, the "react on/off" commands,
+  // the busy gate beside the thinking label, and the perch
+  // robot's reaction prop. The look action, the section
+  // engine, and the analyze / draw / place passes stay here;
+  // a curious look fires through performLookRef, passed as a
+  // dep.
+  const {
+    reactOn,
+    reactOnRef,
+    setReactOn,
+    reaction,
+    setReaction,
+    noticeWatcherRef,
+    noticedHandlerRef,
+    reactionBusyRef,
+    flushPendingNoticeRef,
+  } = useReaction({
+    cropRegion,
+    source,
+    facing,
+    mirrored,
+    sourceRef,
+    facingRef,
+    feedHiddenRef,
+    voiceOnRef,
+    placeBusyRef,
+    looking,
+    performLookRef,
+    lastAutonomousLookRef,
+  });
+
   // The collapsed camera chip starts shut every time the stage
   // gains content or a feed starts — it never reopens expanded
   // on its own. (This effect sat beside the slots state; it
@@ -3430,10 +3471,10 @@ export function App() {
   // unchanged; it consumes useCamera's feed refs and state
   // as deps, and the names come back under their original
   // identifiers for everything below (and for the callbacks
-  // above that read them when they run). The reaction
-  // engine, the section engine, the look action, and the
-  // analyze / draw / place passes stay here; the object
-  // loop's noticing branch reaches the reaction engine
+  // above that read them when they run). The section
+  // engine, the look action, and the analyze / draw / place
+  // passes stay here; the object loop's noticing branch
+  // reaches the reaction engine (useReaction, called above)
   // through the watcher / handler refs passed as deps.
   const {
     occCanvasRef,
@@ -4019,38 +4060,9 @@ export function App() {
     mirrored,
   ]);
 
-  // ---- cropping ----
-  const cropRegion = useCallback(
-    (box: Box, target = 280): Crop | null => {
-      const srcEl = (source === "camera" || source === "video") ? videoRef.current : imgRef.current;
-      if (!srcEl || srcSize.w === 0) return null;
-      const kx = srcSize.w / procSize.w;
-      const ky = srcSize.h / procSize.h;
-      const padX = box.w * 0.15;
-      const padY = box.h * 0.15;
-      const sx = clamp((box.x - padX) * kx, 0, srcSize.w - 1);
-      const sy = clamp((box.y - padY) * ky, 0, srcSize.h - 1);
-      const sw = clamp((box.w + padX * 2) * kx, 8, srcSize.w - sx);
-      const sh = clamp((box.h + padY * 2) * ky, 8, srcSize.h - sy);
-      const longEdge = Math.max(sw, sh);
-      const scale = clamp(target / longEdge, 0.5, 4);
-      const out = document.createElement("canvas");
-      out.width = Math.max(8, Math.round(sw * scale));
-      out.height = Math.max(8, Math.round(sh * scale));
-      const octx = out.getContext("2d");
-      if (!octx) return null;
-      try {
-        octx.drawImage(srcEl, sx, sy, sw, sh, 0, 0, out.width, out.height);
-      } catch {
-        return null;
-      }
-      const url = out.toDataURL("image/jpeg", 0.85);
-      const base64 = url.split(",")[1];
-      if (!base64) return null;
-      return { base64, url };
-    },
-    [source, srcSize, procSize],
-  );
+  // The crop helper moved up beside the useReaction call
+  // (the naming pass crops through it); the zoom view
+  // below re-crops through it exactly as before.
 
   // The zoom view re-crops its track a few times a second so the big
   // picture follows the rectangle as it moves.
@@ -4087,185 +4099,10 @@ export function App() {
     return base64 ?? null;
   }, [source, srcSize]);
 
-  // ---- The reaction engine: noticed → react → name ----
-  // The watcher (notice.ts) decides WHAT is new; this is what
-  // happens next. The reaction is instant and local first —
-  // the robot turns toward the thing wearing the curious face
-  // and the bubble names what the detector named (or honestly
-  // asks about what it didn't) — and the agent is prompted at
-  // the same moment: reactToNoticed reads a crop of the thing
-  // and its line replaces the local one, naming the thing for
-  // real (a hex nut, not just "what's that?"), spoken when
-  // voice is on. The local line is never spoken over the
-  // naming pass; if the pass fails, the local line is spoken
-  // instead and stands as the honest reaction. A thing
-  // noticed while the avatar is occupied (takeover,
-  // performance, an ask in flight, intro still booting) waits
-  // as pending for a few seconds rather than barging in.
-  const reactMutation = useMutation({
-    mutationFn: async (vars: {
-      id: number;
-      imageBase64: string;
-      detectorLabel: string | null;
-      reason: NoticedThing["reason"];
-    }) =>
-      api.reactToNoticed({
-        imageBase64: vars.imageBase64,
-        mimeType: "image/jpeg",
-        detectorLabel: vars.detectorLabel,
-        reason: vars.reason,
-        ...(sourceRef.current === "camera"
-          ? { facing: facingRef.current }
-          : {}),
-      }),
-    onSuccess: (data, vars) => {
-      const cur = reactionRef.current;
-      if (!cur || cur.id !== vars.id) return;
-      // The moment passed while the pass was out (a takeover
-      // or an ask took the stage): drop the update rather
-      // than speak over the reply.
-      if (reactionBusyRef.current) {
-        setReaction(null);
-        return;
-      }
-      setReaction({
-        ...cur,
-        line: data.line,
-        face: data.face,
-        name: data.name,
-        phase: "named",
-        naming: false,
-      });
-      if (voiceOnRef.current) speakVoice(data.line);
-    },
-    onError: (_err, vars) => {
-      const cur = reactionRef.current;
-      if (!cur || cur.id !== vars.id) return;
-      // Naming failed: the instant local line stands, and is
-      // spoken now so the reaction still lands out loud. No
-      // error notice — the bubble already said what is known.
-      setReaction({ ...cur, naming: false });
-      if (voiceOnRef.current && !reactionBusyRef.current) {
-        speakVoice(cur.line);
-      }
-    },
-  });
-  const reactMutateRef = useRef(reactMutation.mutate);
-  reactMutateRef.current = reactMutation.mutate;
-
-  /** Show a noticed thing as the robot's reaction and prompt
-   *  the agent to name it. When the feed is HIDDEN the robot is
-   *  the eyes — the user cannot see what it noticed — so
-   *  curiosity goes further: it takes a LOOK (still snapped and
-   *  saved, feed never shown) and reacts however it decides,
-   *  window and all. That look replaces the naming pass; the
-   *  instant local bubble still shows first, turning toward
-   *  the thing. With the feed showing, the user sees the thing
-   *  themselves and the bubble reaction is the whole of it. */
-  const showReaction = useCallback(
-    (thing: NoticedThing) => {
-      const crop = cropRegion(thing.box, 480);
-      const line = localReactionLine(
-        thing,
-        noticeWatcherRef.current.reactionCount,
-      );
-      const curiousLook =
-        sourceRef.current === "camera" &&
-        feedHiddenRef.current &&
-        !placeBusyRef.current &&
-        Date.now() - lastAutonomousLookRef.current >= 30_000;
-      setReaction({
-        id: thing.id,
-        line,
-        face: "curious",
-        name: thing.label ? thing.label.replace(/_/g, " ") : null,
-        // Mirror-correct for the selfie preview so the robot
-        // turns toward the thing as the user sees it.
-        center: {
-          x: mirrored ? 1 - thing.center.x : thing.center.x,
-          y: thing.center.y,
-        },
-        phase: "noticed",
-        naming: !curiousLook && crop != null,
-      });
-      if (curiousLook) {
-        performLookRef.current?.({
-          reason: "curious",
-          instruction: thing.label
-            ? `You got curious: a ${thing.label.replace(/_/g, " ")} ${thing.reason === "held-up" ? "was held up close to you" : "just entered your view"}. Take your look and react however you decide.`
-            : `You got curious: something you can't name yet ${thing.reason === "held-up" ? "was held up close to you" : "just entered your view"}. Take your look and react however you decide.`,
-          triggerLabel: thing.label,
-          triggerReason: thing.reason,
-        });
-      } else if (crop) {
-        reactMutateRef.current({
-          id: thing.id,
-          imageBase64: crop.base64,
-          detectorLabel: thing.label,
-          reason: thing.reason,
-        });
-      } else if (voiceOnRef.current) {
-        // No crop to name from: the local line is the whole
-        // reaction, spoken as it shows.
-        speakVoice(line);
-      }
-    },
-    [cropRegion, mirrored],
-  );
-
-  // The processing loop's door (see noticedHandlerRef): a
-  // thing was noticed. React now, or hold it as pending
-  // while the avatar is occupied.
-  noticedHandlerRef.current = (thing) => {
-    if (!reactOnRef.current) return;
-    if (reactionBusyRef.current || reactionRef.current) {
-      pendingNoticeRef.current = { thing, at: performance.now() };
-      return;
-    }
-    showReaction(thing);
-  };
-  // When the avatar frees up, a still-fresh pending notice
-  // gets its reaction; a stale one is dropped — reacting to
-  // something that left a while ago is not noticing.
-  flushPendingNoticeRef.current = () => {
-    const pending = pendingNoticeRef.current;
-    if (!pending) return;
-    if (reactionBusyRef.current || reactionRef.current) return;
-    pendingNoticeRef.current = null;
-    if (!reactOnRef.current) return;
-    if (performance.now() - pending.at > 8000) return;
-    showReaction(pending.thing);
-  };
-
-  // A new feed is a new scene: the watcher forgets the old
-  // one and re-baselines, and any reaction to the old scene
-  // ends. A lens flip is a new scene too.
-  useEffect(() => {
-    noticeWatcherRef.current.reset();
-    pendingNoticeRef.current = null;
-    setReaction(null);
-  }, [source, facing]);
-
-  // The reaction ends itself: the named line gets its beat,
-  // the local line holds while naming is out (capped), and
-  // then the robot settles back to idle.
-  useEffect(() => {
-    if (!reaction) return;
-    // While a curiosity look is out, the bubble holds — the
-    // robot is still looking at the thing it turned toward.
-    const ms = looking
-      ? 30000
-      : reaction.phase === "named"
-        ? 6500
-        : reaction.naming
-          ? 12000
-          : 5500;
-    const id = reaction.id;
-    const t = window.setTimeout(() => {
-      if (reactionRef.current?.id === id) setReaction(null);
-    }, ms);
-    return () => window.clearTimeout(t);
-  }, [reaction, looking]);
+  // The reaction engine (noticed → react → name) lives in
+  // useReaction (use-reaction.ts), called above beside
+  // useCamera / useTrackers; the rasterizer below is the
+  // passes' composite snapshot helper, unchanged.
 
   // Rasterize the HTML overlay root (#ov-root) into a canvas, in
   // IMAGE space (unmirrored), so it composites onto the raw camera
