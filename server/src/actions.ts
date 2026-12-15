@@ -166,11 +166,27 @@
 //    the manifest) means freeform slot code exactly as before.
 //    The dock saves the rendered slots like any window.
 
+//  - The terminal window (`listTerminalSessions` /
+//    `openTerminalSession` / `closeTerminalSession`,
+//    2026-12-15 first slice): its own dockable window, tabs =
+//    sessions, one tab for the real OpenCode harness, one
+//    for the agent writing live beside it — not locked to
+//    OpenCode, a session is a command + cwd. These actions
+//    are the control plane (the JSON session registry in
+//    terminal_registry); the data plane is WS
+//    /terminal/:sessionId, spoken by the client and
+//    implemented by the PTY host on Marco's laptop behind
+//    the seam in actions/terminal-host.ts. In the Space
+//    there is no host, so the registry is remembered tabs
+//    ready to relaunch on the computer version and the
+//    window shows that unavailable state honestly. The full
+//    WS protocol is documented in actions/terminal.ts.
+
 // ---- Where the code lives now ----
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 38 actions in their original order.
+// file registers all 41 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -185,6 +201,8 @@
 //   actions/slots.ts         overlay slot sanitize/repair
 //   actions/templates.ts     structured templates (below)
 //   actions/settings.ts      approval-gates toggle state
+//   actions/terminal.ts      terminal registry + WS protocol
+//   actions/terminal-host.ts the PTY host seam (stub in main)
 
 import type { ActionsModule } from "./sdk-shim";
 import { cameraActions } from "./actions/camera";
@@ -194,6 +212,7 @@ import { chatActions } from "./actions/chat";
 import { dockActions } from "./actions/dock";
 import { mapActions } from "./actions/map";
 import { settingsActions } from "./actions/settings";
+import { terminalActions } from "./actions/terminal";
 import { wallpaperActions } from "./actions/wallpaper";
 export { MAX_TARGETS, cleanTargeting } from "./actions/shared";
 
@@ -236,4 +255,7 @@ export const Actions = {
   updateDockWindow: dockActions.updateDockWindow,
   getApprovalGates: settingsActions.getApprovalGates,
   setApprovalGates: settingsActions.setApprovalGates,
+  listTerminalSessions: terminalActions.listTerminalSessions,
+  openTerminalSession: terminalActions.openTerminalSession,
+  closeTerminalSession: terminalActions.closeTerminalSession,
 } satisfies ActionsModule;

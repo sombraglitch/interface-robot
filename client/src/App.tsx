@@ -19,6 +19,8 @@
 //   avatar-takeover.tsx AvatarTakeover + introBotHTML
 //   tab-overlay.tsx     one open tab's mounted overlay
 //   menu-rows.tsx       menu sheet row pieces
+//   terminal-window.tsx terminal window (tabs = sessions,
+//                       xterm.js + WS client, overlay layer)
 // App() itself was not refactored in that pass. Its hooks
 // extraction (the cleanup's next slice) started 2026-12-14:
 //   use-dock.ts         useDock — the orb dock + library
@@ -164,6 +166,11 @@ parseLookCommand,
 useLook,
 } from "./use-look";
 import { usePasses } from "./use-passes";
+import {
+TerminalChip,
+TerminalWindow,
+useTerminalSessions,
+} from "./terminal-window";
 import {
 MenuActionRow,
 MenuNavRow,
@@ -898,6 +905,43 @@ export function App() {
     },
     [queryClient],
   );
+
+  // ---- Terminal window: its own place, tabs are sessions ----
+  // Marco's shape (2026-12-15): not a transcript toggle — a
+  // dockable window popped up from its chip (or the menu, or
+  // "open terminal"), tabs = sessions, the real OpenCode
+  // harness in one tab and the agent writing in its own tab
+  // beside it once the laptop host answers. In the Space
+  // there is no PTY host, so the window wears its honest
+  // unavailable state and the registry holds remembered tabs
+  // for relaunch on the computer version (terminal-window.tsx
+  // + server/src/actions/terminal.ts). Putting the window
+  // away never tears a session down: it stays mounted,
+  // hidden, streaming; output that lands while it is away
+  // lights the chip's activity dot. The approval gates above
+  // govern the agent's terminal channel on the laptop; Marco's
+  // own typing is never gated.
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+  const [terminalActivity, setTerminalActivity] = useState(false);
+  const terminalSessionsQuery = useTerminalSessions();
+  const terminalSessionCount =
+    terminalSessionsQuery.data?.sessions.length ?? 0;
+  const openTerminal = useCallback(() => {
+    setTerminalEverOpened(true);
+    setTerminalOpen(true);
+    setTerminalActivity(false);
+  }, []);
+  const putTerminalAway = useCallback(() => {
+    setTerminalOpen(false);
+  }, []);
+  const toggleTerminal = useCallback(() => {
+    if (terminalOpen) {
+      setTerminalOpen(false);
+    } else {
+      openTerminal();
+    }
+  }, [terminalOpen, openTerminal]);
 
   // ---- Zoom view: a big live crop that follows one track ----
   const [zoomId, setZoomId] = useState<number | null>(null);
@@ -4504,7 +4548,7 @@ export function App() {
   const onStageWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     if (
       (e.target as HTMLElement).closest(
-        "textarea, input, select, [data-touch]",
+        "textarea, input, select, [data-touch], [data-terminal-window]",
       )
     ) {
       return;
@@ -5164,6 +5208,35 @@ export function App() {
         text: off
           ? "Approval gates off — the agent runs computer and external actions without asking. Saved for next session too; say “approval gates on” to bring the prompts back."
           : "Approval gates on — the agent asks before edits, shell, web, and browser actions again. Saved for next session too.",
+      });
+      return;
+    }
+
+    // Terminal window up / away: its own window, not a
+    // transcript mode. Opening it here is the same door as
+    // the chip and the menu row; putting it away leaves the
+    // sessions running behind the chip.
+    if (
+      /\b(open|show|bring up|pull up)\b[^.]*\bterminal\b/.test(t) ||
+      /\bterminal\s+(open|up)\b/.test(t)
+    ) {
+      openTerminal();
+      setNotice({
+        kind: "ok",
+        text: "Terminal window up — tabs are sessions. In this Space there's no terminal host, so the tabs are remembered for your computer version, where they run live.",
+      });
+      return;
+    }
+    if (
+      /\b(close|hide|put away)\b[^.]*\bterminal\b/.test(t) ||
+      /\bterminal\s+(close|away|down)\b/.test(t)
+    ) {
+      putTerminalAway();
+      setNotice({
+        kind: "ok",
+        text: terminalSessionsQuery.data?.host.available
+          ? "Terminal put away — its sessions keep running behind the chip."
+          : "Terminal put away — its tabs stay remembered for your computer version, where they run live.",
       });
       return;
     }
@@ -6788,6 +6861,32 @@ export function App() {
             }}
           />
         );
+      case "terminal": {
+        const host = terminalSessionsQuery.data?.host;
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              host?.available
+                ? `${terminalSessionCount} ${terminalSessionCount === 1 ? "session" : "sessions"} · live on this computer — tabs are sessions`
+                : `${terminalSessionCount} remembered ${terminalSessionCount === 1 ? "tab" : "tabs"} · terminals run on your computer version`
+            }
+          >
+            <MenuSwitch
+              label={
+                terminalOpen
+                  ? "Terminal window is up — put it away"
+                  : "Terminal window is away — bring it up"
+              }
+              on={terminalOpen}
+              onToggle={() => {
+                setMenuOpen(false);
+                toggleTerminal();
+              }}
+            />
+          </MenuRowShell>
+        );
+      }
       case "clear-overlay": {
         const hasWindow = !!(slots.html || slots.css || slots.js);
         return (
@@ -7708,6 +7807,25 @@ export function App() {
               );
             })}
 
+
+        {/* The terminal window: its own dockable window at
+            z-17, above the HTML overlay canvas (z-15) so a
+            full-stage canvas window can't bury it, under the
+            stage chips (z-18). Inside, its own overlay layer
+            rides above the viewport — slots there,
+            pointer-events none by default — the tutorial
+            foundation for pointing at the terminal itself.
+            Mounted once first opened and kept mounted hidden
+            after, so putting it away never tears a session
+            down; the chip below pulls it back with
+            scrollback intact. */}
+        {terminalEverOpened && (
+          <TerminalWindow
+            open={terminalOpen}
+            onPutAway={putTerminalAway}
+            onActivity={() => setTerminalActivity(true)}
+          />
+        )}
 
         {/* The look's scan sweep: while the robot looks, the
             feed is hidden and this sweep crosses the blank
@@ -9099,6 +9217,23 @@ export function App() {
             chip, it appears only once the intro settles. See
             renderChatChip above. */}
         {introDone && renderChatChip()}
+        {/* Terminal chip: the terminal window's home on the
+            stage, fixed under the dock chip's mid-left spot,
+            built like the other chips. Tap pops the window
+            up; tap again puts it away (sessions keep
+            running). Its badge counts sessions; the amber
+            dot is output that landed while the window was
+            away — the agent visibly working outside the
+            interface. Like the dock chip, it appears only
+            once the intro settles. */}
+        {introDone && (
+          <TerminalChip
+            open={terminalOpen}
+            sessionCount={terminalSessionCount}
+            activity={terminalActivity}
+            onToggle={toggleTerminal}
+          />
+        )}
         {/* Thinking chip — the FALLBACK working line: while a
             chat-sent request is in flight, the avatar on screen
             wears its thinking state and this chip stays away;
