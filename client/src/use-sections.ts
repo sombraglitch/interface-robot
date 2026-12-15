@@ -30,8 +30,8 @@
 // toggle, the Settings length timer, the section
 // commands, the status line — resolves the destructured
 // names under their original identifiers. The analyze /
-// draw / place passes stay in App() (the look action has
-// since moved to useLook);
+// draw / place passes have since moved to usePasses
+// (the look action to useLook);
 // a finished section's result lands through
 // applyLivePassResult, passed as a dep, exactly as a
 // frame pass's does.

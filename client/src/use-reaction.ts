@@ -41,8 +41,8 @@
 // feed hidden stirs a curious look through that handle; the
 // look action itself has since moved to useLook (called
 // right before this hook in App()), while the analyze /
-// draw / place passes stay in App() (the section engine
-// has since moved to useSections). The busy
+// draw / place passes have since moved to usePasses
+// (the section engine to useSections). The busy
 // gate's assignment also stays in App(), beside the
 // thinking label it reads (computed from the passes'
 // in-flight state far below the hook call); it writes
