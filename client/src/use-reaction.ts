@@ -39,8 +39,9 @@
 // pass reads, and the look action's forward handle plus its
 // pacing ref and in-flight flag — a noticed thing with the
 // feed hidden stirs a curious look through that handle; the
-// look action itself stays in App(), as do the section
-// engine and the analyze / draw / place passes. The busy
+// look action itself stays in App(), as do the analyze /
+// draw / place passes (the section engine has since moved
+// to useSections). The busy
 // gate's assignment also stays in App(), beside the
 // thinking label it reads (computed from the passes'
 // in-flight state far below the hook call); it writes
