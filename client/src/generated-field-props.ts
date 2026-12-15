@@ -1960,5 +1960,47 @@ export const FIELDS = {
     "enabled": {
       "name": "enabled"
     }
+  },
+  "listTerminalSessions": {},
+  "openTerminalSession": {
+    "title": {
+      "name": "title",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "command": {
+      "name": "command",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "cwd": {
+      "name": "cwd",
+      "maxLength": 500
+    },
+    "owner": {
+      "name": "owner"
+    },
+    "cols": {
+      "name": "cols",
+      "type": "number",
+      "step": 1,
+      "min": 20,
+      "max": 300
+    },
+    "rows": {
+      "name": "rows",
+      "type": "number",
+      "step": 1,
+      "min": 5,
+      "max": 100
+    }
+  },
+  "closeTerminalSession": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    }
   }
 };

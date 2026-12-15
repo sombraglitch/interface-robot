@@ -264,6 +264,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     shortcuts: ["Tab strip +", "Say “new tab”"],
   },
   {
+    id: "terminal",
+    label: "Terminal",
+    tab: "windows",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: ["Terminal chip", "Say “open terminal” / “close terminal”"],
+    persisted: true,
+  },
+  {
     id: "clear-overlay",
     label: "Clear overlay",
     tab: "windows",
@@ -477,6 +486,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     kind: "navigation",
     availability: "always",
     shortcuts: ["Drag to move it"],
+    persisted: true,
+  },
+  {
+    id: "terminal-chip",
+    label: "Terminal chip",
+    tab: "stage",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: ["Menu → Windows → Terminal", "Say “open terminal”"],
     persisted: true,
   },
   {

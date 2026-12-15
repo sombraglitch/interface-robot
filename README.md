@@ -27,7 +27,7 @@ drive this app.
 > answer is about.
 >
 > Around that core: a local SQLite database and standalone Bun server
-> serving all 38 actions, with provider-configurable adapters for the
+> serving all 41 actions, with provider-configurable adapters for the
 > LLM/vision brain, web search, and text-to-speech; a five-app tool
 > library the agent operates through the library channel; autonomous
 > tab chains scripted ahead of time by the agent in JSON; and the look
@@ -197,7 +197,7 @@ clearly-marked "[stub]" replies under `IR_STUB_AGENT=1` — see below).
 ## Verify it works
 
 ```sh
-# Stub mode: all 38 actions over HTTP, no keys needed.
+# Stub mode: all 41 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -205,10 +205,10 @@ On a fresh clone with no Muse access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 9 tables exist
+- [x] Migrations replay on an empty database; all 10 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 38 actions.
+      the client + the 41 actions.
 - [x] Smoke test: 56/56 checks pass against the stub agent (54/54 with
       no keys, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
@@ -240,7 +240,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test
-├── drizzle/             # migrations 0001–0013 + meta/_journal.json
+├── drizzle/             # migrations 0001–0014 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the Muse Space this was exported from
@@ -266,7 +266,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 38 actions, request/response schemas.
+- [API.md](API.md) — all 41 actions, request/response schemas.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
 ## Origin
