@@ -19,7 +19,10 @@
 //   avatar-takeover.tsx AvatarTakeover + introBotHTML
 //   tab-overlay.tsx     one open tab's mounted overlay
 //   menu-rows.tsx       menu sheet row pieces
-// App() itself was not refactored in that pass.
+// App() itself was not refactored in that pass. Its hooks
+// extraction (the cleanup's next slice) started 2026-12-14:
+//   use-dock.ts         useDock — the orb dock + library
+//                       hook, moved verbatim out of App()
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -136,10 +139,6 @@ import {
   applySlotEdits,
   cleanWindowName,
   deriveDockThumb,
-  DOCK_ANIMS,
-  type DockAnim,
-  type DockThumb,
-  isDockStatusSummary,
   type LibraryApp,
 } from "./dock";
 import {
@@ -152,12 +151,10 @@ import {
   clampSectionSecs,
   displayNumber,
   loadChipSpots,
-  loadDockMode,
   loadReactSetting,
   loadSectionSettings,
   lockOnTitle,
   saveChipSpots,
-  saveDockMode,
   saveReactSetting,
   saveSectionSettings,
   SECTION_DEFAULT_SECS,
@@ -183,6 +180,7 @@ import {
 } from "./intro-idle";
 import { AvatarTakeover } from "./avatar-takeover";
 import { TabOverlay } from "./tab-overlay";
+import { type DockTabsApi, useDock } from "./use-dock";
 import {
   MenuActionRow,
   MenuNavRow,
@@ -1551,32 +1549,7 @@ export function App() {
   // closes tabs through this ref, which the tab section fills
   // in once it mounts (the same forward-ref pattern the chain
   // runner below uses).
-  const tabsApiRef = useRef<{
-    /** Open a window as a tab: stash the current window in its
-     *  own tab, put this one on the canvas as the active tab.
-     *  A window already open in a tab (same dock row / same
-     *  library app) just switches to that tab instead. */
-    openWindow: (w: {
-      name: string;
-      slots: OverlaySlots;
-      dockWindowId: number | null;
-      libraryId: string | null;
-      /** Build-log line for the canvas memory save, when the
-       *  open should be logged like the single-window opens
-       *  were ("Restored … from the orb dock."). */
-      summary?: string;
-    }) => "active" | "switched" | "opened" | "full";
-    /** Close the ACTIVE tab (its window leaves the canvas):
-     *  the most recently used remaining tab takes its place,
-     *  or the canvas empties when none is left. Used when the
-     *  active window is put away into the dock, erased from
-     *  its icon, or cleared off the screen. Returns false when
-     *  no tab was tracking the canvas (the caller then does
-     *  its plain single-window clear). */
-    closeActiveTab: (opts?: { summary?: string }) => boolean;
-    /** Forget every tab (the canvas memory was wiped). */
-    clearAllTabs: () => void;
-  } | null>(null);
+  const tabsApiRef = useRef<DockTabsApi | null>(null);
   // The collapsed camera chip starts shut every time the stage
   // gains content or a feed starts — it never reopens expanded
   // on its own.
@@ -2068,982 +2041,76 @@ export function App() {
   );
 
   // ---- The orb dock (slot machine) ----
-  // The dock STAYS HIDDEN until it is tapped: its only
-  // standing presence on the stage is its side chip on the
-  // left edge — the mirror of the camera chip on the right,
-  // for balance. Nothing of the dock itself sits on the stage
-  // uninvited: there is no resting orb on an empty canvas
-  // (there used to be, and removing it took a chip double-tap
-  // — the × close didn't dismiss it, so it kept coming back).
-  // Tapping the chip raises the machine right there; closing
-  // the machine by ANY route (the chip again, its × button, a
-  // command, a restore, a put-away) puts it fully away again
-  // — dismissed (dockChipHidden), just the chip, until the
-  // chip is tapped again. The menu's Window dock button and
-  // chat/voice commands raise it the same deliberate way. Two
-  // transient moments remain, both from the user's own
-  // gestures:
-  //   · a window is being DRAGGED (a pan or a pinch moving it) —
-  //     the orb peeks up for the length of the drag;
-  //   · a window is pinched SMALL — below ~60% it turns into
-  //     its icon (the mini card below, wearing the thumbnail
-  //     pre-generated when the window was created) and the full
-  //     machine opens around it (raising the dock clears the
-  //     dismissal too — an icon was just created, so the dock
-  //     appears automatically). Inside the machine: the current window rides as its icon
-  // card; dropping the card on the orb saves the window's JSON
-  // and puts the window away (the canvas clears, explicitly).
-  // A window that was pinched small into its icon also wears a
-  // little × on the card — the same erase concept as the × on
-  // a saved window inside the dock: tapping it erases the
-  // window right there (discarded, never saved), so the user
-  // never has to ask for a window they don't like to be
-  // removed.
-  // If the icon is NOT put away, the window comes back: close
-  // the machine, or pinch the window back up past ~130%, and it
-  // stands on the canvas again at full size, unsaved — resizing
-  // undoes the shrink. Tapping the orb ACTIVATES the machine:
-  // the saved windows line up as a sideways feed the user
-  // scrolls through like any feed, each showing its
-  // pre-generated animated thumbnail; tapping a window restores
-  // it from its JSON. A window left on the screen just stays —
-  // no save needed — and restoring the window that is already
-  // open says so instead of duplicating it. The orb is also the
-  // icons toggle: with the machine live, tapping the orb hides
-  // the dock's icons (the saved-window cards and the current
-  // window's icon card) and tapping it again brings them back —
-  // the orb itself always stays visible.
-  //
-  // The dock's SECOND list — the general-purpose library —
-  // rides the same machine: swiping up on the displayed,
-  // unselected orb switches the machine to library mode
-  // (dockMode): the orb turns into a tool (a wrench on an
-  // amber glow) — displayed only; the library's list itself
-  // opens on the tool's tap, and tapping the tool again puts
-  // the list away, back to the tool displayed. A swipe up on
-  // the displayed tool flips it back into the orb. The mode
-  // is saved, so the dock reopens in the form it was left in.
-  // The library's
-  // apps (LIBRARY_APPS in library.ts) are real working apps —
-  // tapping one puts it on the canvas, and the agent can
-  // operate each one through the library channel.
-  type DockWindowEntry = ApiResponse<
-    typeof api,
-    "listDockWindows"
-  >["entries"][number];
-  const [dockOpen, setDockOpen] = useState(false);
-  const [dockActive, setDockActive] = useState(false);
-  const [dockIconsHidden, setDockIconsHidden] = useState(false);
-  // Which of the dock's two lists the machine is showing:
-  // "windows" — the saved windows, the dock's home list — or
-  // "library" — the general-purpose library. In library mode
-  // the orb itself turns into a tool, and tapping the tool
-  // returns the windows list. The way IN is a swipe: with the
-  // orb displayed but the machine not selected (the windows
-  // aren't up), swiping up on the orb flips it into the tool —
-  // nothing else uses that gesture while the orb just sits
-  // there. The mode is a SAVED state (loadDockMode /
-  // saveDockMode): raising or closing the dock no longer
-  // resets it, so the dock reopens in the mode it was left in,
-  // and the dock chip wears the mode's icon — orb or tool —
-  // while the dock is away.
-  const [dockMode, setDockMode] = useState<"windows" | "library">(
-    () => loadDockMode(),
-  );
-  useEffect(() => {
-    saveDockMode(dockMode);
-  }, [dockMode]);
-  // The dock dismissed: the machine is shut and nothing of
-  // the dock shows but its chip on the stage's left edge.
-  // This is the dock's state from the moment the app loads —
-  // the dock stays hidden until the chip is tapped — and
-  // every close returns it here (closeDock dismisses too),
-  // so the dock never sits on the stage waiting to be
-  // removed. Raising the dock (openDock) is the only way out.
-  const [dockChipHidden, setDockChipHidden] = useState(true);
-  const [miniDrag, setMiniDrag] = useState<{ x: number; y: number } | null>(
-    null,
-  );
-  const miniDragRef = useRef<{
-    pointerId: number;
-    dx: number;
-    dy: number;
-  } | null>(null);
-  const orbRef = useRef<HTMLButtonElement | null>(null);
-  const dockLatchRef = useRef(false);
-  const dockSaveBusyRef = useRef(false);
-  const dockWindowsQuery = useQuery({
-    queryKey: ["dockWindows"],
-    queryFn: () => api.listDockWindows({ limit: 60 }),
+  // The dock — open/close, its two lists (saved windows and
+  // the general-purpose library), swipe-up orb/tool flip,
+  // drag-to-save, restore, thumbnails, the linked window's
+  // auto-sync — lives in useDock (use-dock.ts), extracted
+  // verbatim from here in the 2026-12-14 cleanup. The hook is
+  // called at the exact spot its section sat, so hook and
+  // effect order are unchanged; the names come back under
+  // their original identifiers for everything below.
+  const {
+    dockOpen,
+    dockActive,
+    setDockActive,
+    dockIconsHidden,
+    setDockIconsHidden,
+    dockMode,
+    setDockMode,
+    miniDrag,
+    setMiniDrag,
+    miniDragRef,
+    orbRef,
+    allDockEntries,
+    dockWindows,
+    libraryWindows,
+    dockHasWindow,
+    windowThumb,
+    restoredNameRef,
+    linkedDockRef,
+    linkedDock,
+    dockSyncedRef,
+    setDockLink,
+    dockRelinkRef,
+    windowIsIcon,
+    setWindowIsIcon,
+    setWindowDraggingRef,
+    openDock,
+    closeDock,
+    toggleDockChip,
+    openLibrary,
+    backToDockWindows,
+    orbSwipeFiredRef,
+    orbFeedShowing,
+    orbSwipeArmed,
+    onOrbPointerDown,
+    onOrbPointerMove,
+    onOrbPointerEnd,
+    dockPeek,
+    dockResting,
+    dockShown,
+    linkedHere,
+    dockWindowName,
+    saveWindowToDock,
+    restoreDockWindow,
+    deleteDockMutation,
+    applyDockResult,
+  } = useDock({
+    slots,
+    slotsRef,
+    setSlots,
+    canvasMemoryData: canvasMemory.data,
+    linkedDockIdRef,
+    viewScalePct,
+    resetView,
+    introDone,
+    setNotice,
+    tabsApiRef,
+    explicitEmptySaveRef,
+    persistSlots,
+    creationsRef,
+    voiceOnRef,
   });
-  // The dock's saved rows, split by the list each was filed
-  // into: dockWindows is the saved-windows list (dropped on
-  // the orb); libraryWindows is what was dropped on the tool —
-  // those ride the library feed beside the built-in apps. The
-  // ref holds ALL rows: lookups by id or title (a thumbnail
-  // change, an open-by-name) don't care which list a window
-  // lives in.
-  const allDockEntries: DockWindowEntry[] =
-    dockWindowsQuery.data?.entries ?? [];
-  const dockWindows: DockWindowEntry[] = allDockEntries.filter(
-    (e) => e.list !== "library",
-  );
-  const libraryWindows: DockWindowEntry[] = allDockEntries.filter(
-    (e) => e.list === "library",
-  );
-  const dockWindowsRef = useRef<DockWindowEntry[]>([]);
-  dockWindowsRef.current = allDockEntries;
-  const dockHasWindow = !!(slots.html || slots.css || slots.js);
-
-  // The current window's dock icon + thumbnail animation,
-  // PRE-GENERATED the moment the window is created (and remade
-  // whenever its code changes) — never at save time — so every
-  // window is ready to be put away from the moment it exists,
-  // just in case the user docks it. The icon card wears this;
-  // saving stores this very thumbnail with the window's JSON.
-  const [windowThumb, setWindowThumb] = useState<DockThumb | null>(null);
-  const windowThumbRef = useRef<DockThumb | null>(null);
-  // The window on the canvas arrived by restoring this saved
-  // window, and its slots are still exactly the restored ones:
-  // its title is the saved window's own title, so saving it
-  // again keeps that title instead of picking a name out of the
-  // build log — whose newest entry at that moment is the
-  // restore itself, a status line, not a title.
-  const restoredNameRef = useRef<{
-    name: string;
-    slots: OverlaySlots;
-  } | null>(null);
-  // The dock LINK: when the canvas window was restored from the
-  // dock, it remembers which dock row it came from (the row's id
-  // and the window's own title). While the link lives, the
-  // window IS that saved window — edits to it update the row by
-  // themselves (the auto-sync effect below writes them through
-  // updateDockWindow, the same update-by-id path shape as the
-  // thumbnail update), and putting it away updates the row
-  // instead of saving a second copy. The window keeps one
-  // identity, so anything later attached to a window — comments,
-  // for instance — attaches to the right row instead of
-  // splitting across duplicates. A window that was never saved
-  // has no link and still saves as new. dockSyncedRef holds the
-  // slots the linked row is known to hold, so the sync only
-  // fires on a real change. The link ends when the window
-  // leaves the canvas (put away, erased, cleared), when another
-  // window is restored over it, or when its row turns out to be
-  // gone from the dock.
-  //
-  // The link is DURABLE now, not just session state: every
-  // canvas-memory save carries it to the server (linkedDockIdRef,
-  // up by the persist funnel), it is stored with the slots, and
-  // the re-link effect below restores it on load — so closing
-  // and reopening the app no longer unlinks the window and
-  // silently strands its later edits off the dock. linkedDock
-  // (state) mirrors the ref for the dock UI, which tells the
-  // truth about a linked window: its card in the feed wears an
-  // "open now" marker, and its icon card says the window is
-  // saved and updating itself instead of "drag into the orb to
-  // save" — the instruction that made an already-saved
-  // enhancement look unsaved. setDockLink is the one writer of
-  // all three mirrors.
-  const linkedDockRef = useRef<{ id: number; name: string } | null>(
-    null,
-  );
-  const [linkedDock, setLinkedDock] = useState<{
-    id: number;
-    name: string;
-  } | null>(null);
-  const dockSyncedRef = useRef<OverlaySlots | null>(null);
-  const setDockLink = useCallback(
-    (link: { id: number; name: string } | null) => {
-      linkedDockRef.current = link;
-      linkedDockIdRef.current = link?.id ?? null;
-      setLinkedDock(link);
-    },
-    [],
-  );
-
-  // Re-link on load: the canvas memory came back with a dock
-  // link stored beside the slots (the window was restored from
-  // the dock in an earlier session and never left the canvas).
-  // Once the dock list has loaded too, take the link up again —
-  // the row's own slots are what it is known to hold, so if the
-  // canvas moved past them (a sync was still in flight when the
-  // app closed), the auto-sync effect writes the canvas version
-  // through and the row catches up by itself. A stored link
-  // whose row is gone from the dock is simply dropped. Runs
-  // once the decision can actually be made — the canvas memory
-  // and the dock list load independently, and the saved slots
-  // land on the canvas a render after the memory does, so the
-  // effect keys off the slots themselves and only marks itself
-  // done once it has seen the window it is linking; a link the
-  // user makes this session (a restore) is already in the ref
-  // and is left alone.
-  const dockRelinkRef = useRef(false);
-  useEffect(() => {
-    if (dockRelinkRef.current) return;
-    if (linkedDockRef.current) {
-      dockRelinkRef.current = true;
-      return;
-    }
-    const mem = canvasMemory.data;
-    if (!mem) return;
-    const dockId = mem.dockWindowId;
-    if (dockId == null) {
-      dockRelinkRef.current = true;
-      return;
-    }
-    const wins = dockWindowsQuery.data?.entries;
-    if (!wins) return;
-    if (!slots.html && !slots.css && !slots.js) return;
-    dockRelinkRef.current = true;
-    const entry = wins.find((w) => w.id === dockId);
-    if (!entry) return;
-    let parsed: OverlaySlots | null = null;
-    try {
-      const p = JSON.parse(entry.slotsJson) as Partial<OverlaySlots>;
-      if (
-        typeof p.html === "string" &&
-        typeof p.css === "string" &&
-        typeof p.js === "string"
-      ) {
-        parsed = { html: p.html, css: p.css, js: p.js };
-      }
-    } catch {
-      parsed = null;
-    }
-    if (!parsed) return;
-    const displayName = cleanWindowName(entry.name) || "Canvas window";
-    setDockLink({ id: entry.id, name: displayName });
-    dockSyncedRef.current = parsed;
-    restoredNameRef.current = { name: displayName, slots: parsed };
-  }, [canvasMemory.data, dockWindowsQuery.data, slots, setDockLink]);
-  useEffect(() => {
-    const next = dockHasWindow ? deriveDockThumb(slots) : null;
-    windowThumbRef.current = next;
-    setWindowThumb(next);
-  }, [slots, dockHasWindow]);
-
-  // The window shrunk into its icon: pinched below the icon
-  // threshold, the window itself leaves the stage and only its
-  // icon card remains, ready to be dropped into the orb. It
-  // turns back into a normal window when the machine closes
-  // without it being put away, or when the user pinches it back
-  // up big again.
-  const [windowIsIcon, setWindowIsIcon] = useState(false);
-  // True while a stage drag (a pan, or a pinch in motion) is
-  // moving the window — the dock peeks up for the drag.
-  const [windowDragging, setWindowDragging] = useState(false);
-  const setWindowDraggingRef = useRef(setWindowDragging);
-  setWindowDraggingRef.current = setWindowDragging;
-
-  const openDock = useCallback(() => {
-    resetView();
-    setDockActive(false);
-    setDockIconsHidden(false);
-    // The dock opens in the mode it was left in — the mode is
-    // a saved state (orb/windows or tool/library), not a thing
-    // raising the dock resets. It opens unselected either way:
-    // the orb (or the tool) displayed, its list one tap away —
-    // or, one swipe up, the other form displayed instead.
-    // However the machine is raised — the chip, the menu, a
-    // command, a pinch — any chip dismissal is over.
-    setDockChipHidden(false);
-    setMiniDrag(null);
-    miniDragRef.current = null;
-    setDockOpen(true);
-  }, [resetView]);
-
-  const closeDock = useCallback(() => {
-    setDockOpen(false);
-    setDockActive(false);
-    setDockIconsHidden(false);
-    // The mode is NOT reset here: it is the dock's saved
-    // state, so the dock comes back as the orb or as the tool
-    // exactly as it was left, and the chip keeps wearing the
-    // mode's icon while the dock is away.
-    setMiniDrag(null);
-    miniDragRef.current = null;
-    // Closing ALWAYS puts the dock fully away — dismissed,
-    // just its chip — however it was closed (its × button, the
-    // chip, a command, a restore, a put-away). It stays hidden
-    // until the chip is tapped again; nothing of it reappears
-    // on its own. (Before this, closeDock left the dismissal
-    // off, so on an empty canvas the resting orb came straight
-    // back and only a chip double-tap could remove it.)
-    setDockChipHidden(true);
-    // Closing the machine without putting the icon away puts
-    // the window back: it stands on the canvas again, normal
-    // size, unsaved.
-    setWindowIsIcon(false);
-  }, []);
-
-  /** The side chip's tap: with the machine open it puts the
-   *  dock away — closeDock dismisses it, so the dock goes back
-   *  to being just the chip on the left edge. With the machine
-   *  shut it raises the dock right there, in the chip's place. */
-  const toggleDockChip = useCallback(() => {
-    if (dockOpen) {
-      closeDock();
-      return;
-    }
-    openDock();
-  }, [dockOpen, closeDock, openDock]);
-
-  /** The menu / chat / voice route into the library — the
-   *  gesture route is the swipe up on the displayed orb (see
-   *  the orb's swipe handlers below): raise the dock straight
-   *  into its second list, the general-purpose library. The
-   *  orb turns into a tool and the feed swaps to the library's
-   *  cards, same design as the saved windows. */
-  const openLibrary = useCallback(() => {
-    openDock();
-    setDockMode("library");
-    setDockActive(true);
-    setDockIconsHidden(false);
-  }, [openDock]);
-
-  /** Straight back to the saved windows: the orb form and
-   *  its list, the machine still live. This is the typed /
-   *  voice command route and the empty library shelf's button
-   *  — NOT the tool's tap anymore: tapping the tool while its
-   *  list is up just puts the library away (see the orb's
-   *  click handler), leaving the tool displayed so the swipe
-   *  can flip it back into the orb. */
-  const backToDockWindows = useCallback(() => {
-    setDockMode("windows");
-    setDockActive(true);
-    setDockIconsHidden(false);
-  }, []);
-
-  // ---- Swipe up on the orb: flip its form, nothing more ----
-  // The gesture the user designed, refined by their follow-up:
-  // while the orb is DISPLAYED but the machine is not selected
-  // — no list is up — nothing else uses a swipe on it, so
-  // swiping up flips ONLY its form: the orb becomes the tool,
-  // displayed, the library NOT opened; the tool becomes the
-  // orb again the same way. The mode switches (and saves — see
-  // the dockMode persistence above) and the chip icon follows,
-  // but no list comes up: opening a list is the TAP's job (tap
-  // the tool and the library opens; tap it again and the
-  // library is put away, back to the tool displayed — so the
-  // swipe is armed again and the forms flip back and forth).
-  // Once the machine is selected and displaying its list, the
-  // swipe is NOT armed — the feed owns the vertical gesture
-  // there. A tiny "swipe" hint rides underneath the orb while
-  // the gesture is armed, so the way in is discoverable. The
-  // pointer handlers live on the orb button; a fired swipe
-  // swallows the click the release would otherwise produce
-  // (orbSwipeFiredRef), so the flip never also toggles the
-  // icons.
-  const orbSwipeRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    fired: boolean;
-  } | null>(null);
-  const orbSwipeFiredRef = useRef(false);
-  // The machine is "displaying its windows" only while the
-  // feed is actually up: activated and not icons-hidden.
-  const orbFeedShowing = dockActive && !dockIconsHidden;
-  const orbSwipeArmed = dockOpen && !orbFeedShowing;
-
-  // The swipe's whole job: swap the displayed form. No list
-  // opens, nothing activates — the dock stays exactly as
-  // unselected as it was, wearing the other form.
-  const flipOrbForm = () => {
-    if (dockMode === "windows") {
-      setDockMode("library");
-      setNotice({
-        kind: "ok",
-        text: dockHasWindow
-          ? "The orb is a tool now — just displayed. Tap it to open the library, drag the window's icon into it to save the window there, or swipe up on it to turn it back into the orb."
-          : "The orb is a tool now — just displayed. Tap it to open the library, or swipe up on it to turn it back into the orb.",
-      });
-    } else {
-      setDockMode("windows");
-      setNotice({
-        kind: "ok",
-        text: "The tool is the orb again — just displayed. Tap it to scroll your saved windows, or swipe up on it to turn it back into the tool.",
-      });
-    }
-  };
-
-  const onOrbPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!orbSwipeArmed) {
-      orbSwipeRef.current = null;
-      return;
-    }
-    // Capture the pointer so a quick flick that leaves the
-    // orb's edge still reports its move events here.
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // No capture available: moves on the orb itself still
-      // reach the handler, which is enough for a short swipe.
-    }
-    orbSwipeRef.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      fired: false,
-    };
-  };
-  const onOrbPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const s = orbSwipeRef.current;
-    if (!s || s.pointerId !== e.pointerId || s.fired) return;
-    const dy = e.clientY - s.startY;
-    const dx = e.clientX - s.startX;
-    if (dy > -44 || Math.abs(dy) <= Math.abs(dx)) return;
-    s.fired = true;
-    // The click this release produces must not also run the
-    // orb's tap behavior.
-    orbSwipeFiredRef.current = true;
-    // The flip is display-only in both directions: orb →
-    // tool, tool → orb. No list opens either way.
-    flipOrbForm();
-  };
-  const onOrbPointerEnd = () => {
-    orbSwipeRef.current = null;
-  };
-
-  // When the machine shows, and how much of it: the full machine
-  // when it is open (the side chip, the menu, a command, a
-  // pinch-small); the orb alone as a "peek" while a window is
-  // being dragged. There is NO resting state anymore: the dock
-  // starts dismissed and every close dismisses it, so
-  // dockResting below can never come up — the dock stays hidden
-  // (just its chip) until it is tapped, exactly as asked. The
-  // peek never dims the stage or blocks its touches. And NONE
-  // of it shows while the boot-up intro is playing: the dock
-  // (like its side chip below) appears only once the intro
-  // settles and the robot takes its perch — the intro owns the
-  // stage until then.
-  const dockPeek = !dockOpen && windowDragging && dockHasWindow;
-  const dockResting = !dockOpen && !dockHasWindow && !dockChipHidden;
-  const dockShown = introDone && (dockOpen || dockPeek || dockResting);
-
-  // The linked window's filing: which of the dock's two lists
-  // its row lives in, and whether that is the list currently
-  // showing. The icon card's words depend on it — a window
-  // already saved in the list on screen is "put away" by a
-  // drop; a window saved in the OTHER list is MOVED here by
-  // one (the put-away update re-files its row).
-  const linkedEntry = linkedDock
-    ? allDockEntries.find((e) => e.id === linkedDock.id)
-    : undefined;
-  const linkedHere =
-    !!linkedEntry &&
-    (linkedEntry.list === "library") === (dockMode === "library");
-
-  // The pinch-to-shrink trigger: the view scale crossing below
-  // 60% with a window on the canvas turns the window into its
-  // icon and raises the dock around it (put it away); with no
-  // window but saved windows waiting, the same pinch just
-  // raises the dock (browse them). The latch keeps one gesture
-  // from re-opening it after it is closed mid-gesture; it
-  // re-arms when the view returns near full size.
-  useEffect(() => {
-    if (viewScalePct > 85) dockLatchRef.current = false;
-  }, [viewScalePct]);
-  useEffect(() => {
-    if (dockOpen || dockLatchRef.current) return;
-    if (viewScalePct > 60) return;
-    if (!dockHasWindow && dockWindows.length === 0) return;
-    dockLatchRef.current = true;
-    if (dockHasWindow) setWindowIsIcon(true);
-    openDock();
-    setNotice({
-      kind: "ok",
-      text: dockHasWindow
-        ? "Your window shrank into its icon — drag the icon into the orb to save it, tap the × on the icon to erase it, or close the dock (or pinch it back up) and it turns back into your window."
-        : "The orb dock is up — tap the orb to scroll your saved windows.",
-    });
-  }, [viewScalePct, dockOpen, dockHasWindow, dockWindows.length, openDock]);
-
-  // Resizing back up undoes the icon: with the window riding as
-  // its icon, a pinch back out past ~130% stands it on the
-  // canvas again at normal size and closes the machine — it was
-  // never put away, so it was never saved. (Opening the machine
-  // snaps the view home to 100%, so only a deliberate pinch-out
-  // past home can cross this line.)
-  useEffect(() => {
-    if (!windowIsIcon || !dockOpen) return;
-    if (viewScalePct < 130) return;
-    resetView();
-    closeDock();
-    setNotice({
-      kind: "ok",
-      text: linkedDockRef.current
-        ? "Back to a full window — it's saved in the dock, and edits keep updating it there."
-        : "Back to a full window — it stays on the canvas, unsaved.",
-    });
-  }, [viewScalePct, windowIsIcon, dockOpen, resetView, closeDock]);
-
-  // An icon with no window under it is nothing: when the canvas
-  // empties (the window was put away, or cleared), the icon
-  // state goes with it.
-  useEffect(() => {
-    if (!dockHasWindow && windowIsIcon) setWindowIsIcon(false);
-  }, [dockHasWindow, windowIsIcon]);
-
-  /** A name for the window being saved — its thumbnail title.
-   *  A window restored from the dock and still untouched keeps
-   *  its saved title. Otherwise the newest build-log entry that
-   *  is actually a build (what the agent last made) names it —
-   *  dock status entries ("Restored …", "Put … away", "Erased
-   *  …") are skipped, because they say what happened to a
-   *  window, never what it is; naming a window from them is
-   *  what once filled a saved thumbnail with "restored,
-   *  restored, restored". Failing the log, the window's own
-   *  visible text names it. */
-  const dockWindowName = useCallback((): string => {
-    const restored = restoredNameRef.current;
-    if (
-      restored &&
-      restored.slots.html === slotsRef.current.html &&
-      restored.slots.css === slotsRef.current.css &&
-      restored.slots.js === slotsRef.current.js
-    ) {
-      return restored.name;
-    }
-    for (const c of creationsRef.current) {
-      const s = c.summary.trim();
-      if (!s || isDockStatusSummary(s)) continue;
-      const name = cleanWindowName(s)
-        .replace(/[.!\s]+$/, "")
-        .slice(0, 60);
-      if (name) return name;
-    }
-    const text = slotsRef.current.html
-      .replace(/<[^>]*>/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    return text ? text.slice(0, 40) : "Canvas window";
-  }, []);
-
-  const saveDockMutation = useMutation({
-    mutationFn: async (vars: {
-      name: string;
-      slots: OverlaySlots;
-      thumb: DockThumb;
-      // The dock row this window is linked to (it was restored
-      // from that row), or null for a window that was never
-      // saved. A linked window UPDATES its row — the same
-      // update-by-id path shape as the thumbnail update — while
-      // an unlinked one is inserted as a new saved window.
-      id: number | null;
-      // Which of the dock's two lists the window is filed
-      // into: where it was dropped — the orb ("windows") or
-      // the tool ("library"). A linked window dropped on the
-      // other form MOVES lists with its update.
-      list: "windows" | "library";
-    }) => {
-      const payload = {
-        name: vars.name,
-        slotsJson: JSON.stringify(vars.slots),
-        thumbGlyph: vars.thumb.glyph,
-        thumbColor: vars.thumb.color,
-        thumbAnim: vars.thumb.anim,
-      };
-      return vars.id != null
-        ? api.updateDockWindow({
-            id: vars.id,
-            list: vars.list,
-            ...payload,
-          })
-        : api.saveDockWindow({ list: vars.list, ...payload });
-    },
-    onSuccess: (_data, vars) => {
-      dockSaveBusyRef.current = false;
-      void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
-      // The window now lives in the dock row alone — the canvas
-      // copy is gone, so the link goes with it.
-      setDockLink(null);
-      dockSyncedRef.current = null;
-      // Put away: the window leaves the screen into the dock.
-      // With tabs, that closes the window's tab — the most
-      // recently used other tab takes the canvas, or the canvas
-      // empties when it was the only tab (an explicit clear, so
-      // the empty canvas is what gets saved to canvas memory —
-      // the window now lives in the dock, and only there). The
-      // tab section does that swap; without a tab tracking the
-      // window, the plain clear below is the same put-away the
-      // single window always had.
-      const putAwaySummary =
-        vars.list === "library"
-          ? `Put “${vars.name}” away in the tool library.`
-          : `Put “${vars.name}” away in the orb dock.`;
-      const viaTabs = tabsApiRef.current?.closeActiveTab({
-        summary: putAwaySummary,
-      });
-      if (!viaTabs) {
-        explicitEmptySaveRef.current = true;
-        setSlots(EMPTY_SLOTS);
-        persistSlots(EMPTY_SLOTS, putAwaySummary);
-      }
-      setMiniDrag(null);
-      miniDragRef.current = null;
-      setNotice({
-        kind: "ok",
-        text:
-          vars.list === "library"
-            ? vars.id != null
-              ? `Updated “${vars.name}” in the tool library — same window, no new copy. Swipe up on the orb for the tool and find it in the library any time.`
-              : `Saved “${vars.name}” in the tool library. Swipe up on the orb for the tool and find it in the library any time.`
-            : vars.id != null
-              ? `Updated “${vars.name}” in the orb dock — same window, no new copy. Tap the orb to scroll your saved windows and bring it back any time.`
-              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`,
-      });
-      if (voiceOnRef.current) {
-        speakVoice(
-          vars.list === "library"
-            ? vars.id != null
-              ? `Updated ${vars.name} in the tool library.`
-              : `Saved ${vars.name} in the tool library.`
-            : vars.id != null
-              ? `Updated ${vars.name} in the orb dock.`
-              : `Saved ${vars.name} in the orb dock.`,
-        );
-      }
-    },
-    onError: (e) => {
-      dockSaveBusyRef.current = false;
-      setNotice({
-        kind: "err",
-        text:
-          e instanceof Error
-            ? e.message
-            : "Couldn't save that window to the dock.",
-      });
-    },
-  });
-  const saveDockMutateRef = useRef(saveDockMutation.mutate);
-  saveDockMutateRef.current = saveDockMutation.mutate;
-
-  /** Save the window currently on the canvas into the dock —
-   *  into the list it was dropped on: "windows" for the orb,
-   *  "library" for the tool. The drag drop passes the dock's
-   *  current mode; a chat/voice order passes the list the user
-   *  named — the local "save the window" command files it with
-   *  the windows, and an agent pass's dockSave files it with
-   *  whichever list the ask named ("save this to the dock" →
-   *  windows, "save this to the tools" → library). */
-  const saveWindowToDock = useCallback(
-    (list: "windows" | "library") => {
-      const cur = slotsRef.current;
-      if (!cur.html && !cur.css && !cur.js) {
-        setNotice({
-          kind: "err",
-          text: "The canvas is empty — there's no window to put away yet. Ask me to build something first.",
-        });
-        return;
-      }
-      if (dockSaveBusyRef.current) return;
-      dockSaveBusyRef.current = true;
-      saveDockMutateRef.current({
-        name: dockWindowName(),
-        slots: cur,
-        // The thumbnail pre-generated when this window was
-        // created — saving just stores the copy that has been
-        // ready since the window first existed.
-        thumb: windowThumbRef.current ?? deriveDockThumb(cur),
-        // A window restored from the dock is linked to its row:
-        // putting it away updates that row instead of saving a
-        // second copy. A window that was never saved has no link
-        // and saves as new.
-        id: linkedDockRef.current?.id ?? null,
-        list,
-      });
-    },
-    [dockWindowName],
-  );
-
-  /** Restore a saved window from its JSON onto the canvas. The
-   *  one exception: the window that is already open — restoring
-   *  it is a no-op that says so. */
-  const restoreDockWindow = useCallback(
-    (entry: DockWindowEntry) => {
-      // Every word this restore says — the notices and the
-      // spoken line alike — uses the window's own title with
-      // the dock status wrappers peeled off (see
-      // cleanWindowName). A window saved before that peeling
-      // existed can still carry "Restored “…”" wrappers in its
-      // stored name, and reading the raw stored name back is
-      // what made a retrieve chant "restored, restored,
-      // restored" in the notice and out loud.
-      const displayName =
-        cleanWindowName(entry.name) || "Canvas window";
-      let parsed: OverlaySlots | null = null;
-      try {
-        const p = JSON.parse(entry.slotsJson) as Partial<OverlaySlots>;
-        if (
-          typeof p.html === "string" &&
-          typeof p.css === "string" &&
-          typeof p.js === "string"
-        ) {
-          parsed = { html: p.html, css: p.css, js: p.js };
-        }
-      } catch {
-        parsed = null;
-      }
-      if (!parsed) {
-        setNotice({
-          kind: "err",
-          text: `“${displayName}” couldn't be read back from the dock — its saved data is damaged.`,
-        });
-        return;
-      }
-      // Tabs first: the window may already be open — on the
-      // canvas, or waiting in the strip — and opening it again
-      // never makes a second copy. openWindowAsTab links the
-      // window to the dock row it came from (from here it IS
-      // that saved window — edits update the row by themselves,
-      // and putting it away updates the row too), and the row
-      // already holds exactly these slots, so it starts out in
-      // sync.
-      const viaTabs = tabsApiRef.current?.openWindow({
-        name: displayName,
-        slots: parsed,
-        dockWindowId: entry.id,
-        libraryId: null,
-        summary: `Restored “${displayName}” from the orb dock.`,
-      });
-      if (viaTabs === "full") {
-        // The strip is full — the tab section already said so.
-        return;
-      }
-      if (viaTabs === "active") {
-        // The window on the canvas IS this saved window, slot
-        // for slot — the one exception, it never needed saving.
-        closeDock();
-        setNotice({
-          kind: "ok",
-          text: `“${displayName}” is already open on the canvas — that's the one exception, it never needed saving.`,
-        });
-        return;
-      }
-      if (viaTabs === "switched") {
-        closeDock();
-        setNotice({
-          kind: "ok",
-          text: `“${displayName}” was already open in a tab — switched to it.`,
-        });
-        if (voiceOnRef.current) {
-          speakVoice(`${displayName} is back on the canvas.`);
-        }
-        return;
-      }
-      if (viaTabs !== "opened") {
-        // The tab strip's handle isn't filled in yet — the
-        // plain single-window restore.
-        setSlots(parsed);
-        restoredNameRef.current = {
-          name: displayName,
-          slots: parsed,
-        };
-        setDockLink({ id: entry.id, name: displayName });
-        dockSyncedRef.current = parsed;
-        persistSlots(
-          parsed,
-          `Restored “${displayName}” from the orb dock.`,
-        );
-      }
-      closeDock();
-      setNotice({
-        kind: "ok",
-        text: `“${displayName}” is back on the canvas.`,
-      });
-      if (voiceOnRef.current) {
-        speakVoice(`${displayName} is back on the canvas.`);
-      }
-    },
-    [persistSlots, closeDock, setDockLink],
-  );
-
-  const deleteDockMutation = useMutation({
-    mutationFn: async (id: number) => api.deleteDockWindow({ id }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
-    },
-    onError: () => {
-      setNotice({
-        kind: "err",
-        text: "Couldn't delete that saved window. Try again.",
-      });
-    },
-  });
-
-  /** Persist a thumbnail change the agent made in a pass: the
-   *  pass named the saved window and its complete new thumbnail
-   *  (glyph, color, animation) — this writes it to the dock
-   *  row, and the saved-window card wears it from then on. */
-  const updateThumbMutation = useMutation({
-    mutationFn: async (vars: {
-      id: number;
-      glyph: string;
-      color: string;
-      anim: string;
-    }) => {
-      const anim = (
-        [...DOCK_ANIMS, "none"].includes(vars.anim as DockAnim)
-          ? vars.anim
-          : "pulse"
-      ) as DockAnim | "none";
-      return api.updateDockWindowThumb({
-        id: vars.id,
-        thumbGlyph: vars.glyph,
-        thumbColor: vars.color,
-        thumbAnim: anim,
-      });
-    },
-    onSuccess: (_data, vars) => {
-      void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
-      const entry = dockWindowsRef.current.find((w) => w.id === vars.id);
-      setNotice({
-        kind: "ok",
-        text: entry
-          ? `New thumbnail on “${cleanWindowName(entry.name)}” — it's wearing ${vars.glyph} now.`
-          : "Thumbnail changed.",
-      });
-    },
-    onError: (e) => {
-      setNotice({
-        kind: "err",
-        text:
-          e instanceof Error
-            ? e.message
-            : "Couldn't change that thumbnail. Try again.",
-      });
-    },
-  });
-  const updateThumbRef = useRef(updateThumbMutation.mutate);
-  updateThumbRef.current = updateThumbMutation.mutate;
-
-  /** The automatic dock sync: write a linked window's current
-   *  slots back to its dock row — silently, in the background.
-   *  No notice on success (the edit itself already announced
-   *  itself; the dock card just quietly wears the window as it
-   *  now stands). On failure the link is dropped: the likeliest
-   *  cause is the row being erased from the dock while its
-   *  window was open on the canvas, and a dead link must not
-   *  keep failing — the window simply becomes an unsaved one
-   *  again, and putting it away then files it as new. */
-  const syncDockMutation = useMutation({
-    mutationFn: async (vars: {
-      id: number;
-      name: string;
-      slots: OverlaySlots;
-      thumb: DockThumb;
-    }) =>
-      api.updateDockWindow({
-        id: vars.id,
-        name: vars.name,
-        slotsJson: JSON.stringify(vars.slots),
-        thumbGlyph: vars.thumb.glyph,
-        thumbColor: vars.thumb.color,
-        thumbAnim: vars.thumb.anim,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
-    },
-    onError: () => {
-      setDockLink(null);
-      dockSyncedRef.current = null;
-    },
-  });
-  const syncDockMutateRef = useRef(syncDockMutation.mutate);
-  syncDockMutateRef.current = syncDockMutation.mutate;
-
-  // While the canvas window is linked to a dock row, the dock
-  // file updates BY ITSELF: any change to the slots — an agent
-  // pass editing the window, the user's own edits in the code
-  // panel — is written back to the row, debounced like the
-  // canvas-memory persist so typing doesn't save per keystroke.
-  // The user never has to put the window back into the dock for
-  // an edit to land; putting it away is only how a brand-new
-  // window is saved the first time. The row keeps the window's
-  // own title (the link's name) — an edit never renames the
-  // window — while its thumbnail is the current pre-generated
-  // one, so the card always shows the window as it stands. The
-  // link ends when the canvas empties: the window was put away,
-  // erased, or cleared, and whatever is built next is a new
-  // window.
-  useEffect(() => {
-    const link = linkedDockRef.current;
-    if (!link) return;
-    if (!slots.html && !slots.css && !slots.js) {
-      setDockLink(null);
-      dockSyncedRef.current = null;
-      return;
-    }
-    const synced = dockSyncedRef.current;
-    if (
-      synced &&
-      synced.html === slots.html &&
-      synced.css === slots.css &&
-      synced.js === slots.js
-    ) {
-      return;
-    }
-    const t = window.setTimeout(() => {
-      const curLink = linkedDockRef.current;
-      const cur = slotsRef.current;
-      if (!curLink || curLink.id !== link.id) return;
-      if (!cur.html && !cur.css && !cur.js) return;
-      const last = dockSyncedRef.current;
-      if (
-        last &&
-        last.html === cur.html &&
-        last.css === cur.css &&
-        last.js === cur.js
-      ) {
-        return;
-      }
-      dockSyncedRef.current = cur;
-      syncDockMutateRef.current({
-        id: curLink.id,
-        name: curLink.name,
-        slots: cur,
-        thumb: windowThumbRef.current ?? deriveDockThumb(cur),
-      });
-    }, 1200);
-    return () => window.clearTimeout(t);
-  }, [slots, setDockLink]);
-
-  /** Carry out a pass's dock answers: a thumbnail change for a
-   *  saved window the user asked for, opening a saved window
-   *  the user asked for by its thumbnail title — the restore
-   *  reuses the exact tap path, saved JSON and all — and/or
-   *  saving the CURRENT canvas window into the dock list the
-   *  user named ("save this to the dock" → the saved-windows
-   *  list; "save this to the tools" / "save this to the tool
-   *  library" → the library), which goes through the exact
-   *  same save as the manual drag into the orb or the tool. */
-  const applyDockResult = useCallback(
-    (data: {
-      dockThumb: {
-        id: number;
-        glyph: string;
-        color: string;
-        anim: string;
-      } | null;
-      dockOpenId: number | null;
-      dockSave: { list: "windows" | "library" } | null;
-    }) => {
-      if (data.dockThumb) {
-        updateThumbRef.current(data.dockThumb);
-      }
-      if (data.dockOpenId != null) {
-        const entry = dockWindowsRef.current.find(
-          (w) => w.id === data.dockOpenId,
-        );
-        if (entry) restoreDockWindow(entry);
-      }
-      if (data.dockSave) {
-        saveWindowToDock(data.dockSave.list);
-      }
-    },
-    [restoreDockWindow, saveWindowToDock],
-  );
 
   // ---- Autonomous tab chains: the delegation registry ----
   // Chains the agent (or the user) delegated and that are
