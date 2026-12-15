@@ -18,6 +18,9 @@ import type {
 import { createLlmAdapter } from "./adapters/llm";
 import { createSearchAdapter } from "./adapters/search";
 import { createTtsAdapter, type SpeakClient } from "./adapters/tts";
+import { createOpenCodeAdapter } from "./adapters/opencode";
+import { createStubInferenceClient } from "./adapters/stub";
+import { createOpenAiRealtimeTtsAdapter } from "./adapters/openai-realtime-tts";
 
 export interface Seam {
   readonly inference: InferenceClient;
@@ -37,9 +40,11 @@ export type SeamEnv = Record<string, string | undefined>;
 
 export function createSeam(env: SeamEnv): Seam {
   return {
-    inference: createLlmAdapter(env),
+    inference: env.LLM_PROVIDER === "opencode"
+      ? env.IR_STUB_AGENT === "1" ? createStubInferenceClient() : createOpenCodeAdapter(env)
+      : createLlmAdapter(env),
     search: createSearchAdapter(env),
-    speak: createTtsAdapter(env),
+    speak: env.TTS_PROVIDER === "openai-realtime" ? createOpenAiRealtimeTtsAdapter(env) : createTtsAdapter(env),
     runtime: {
       platformParagraph:
         "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here is Muse, the same Muse as in the user's chats.",

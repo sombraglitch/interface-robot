@@ -8,9 +8,13 @@ import { Actions } from "./actions";
 import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
+import { listCapabilityPermissions, replyCapabilityPermission } from "./capabilities";
+import { capabilityRequest, withCapabilities } from "./capability-routing";
+import { z } from "zod";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const CLIENT_DIR = "./client/dist";
+const CAPABILITIES = process.env.OPENCODE_CAPABILITIES === "1" && process.env.LLM_PROVIDER === "opencode";
 
 await migrateDb();
 
@@ -56,7 +60,9 @@ async function handleAction(req: Request): Promise<Response> {
   }
   let result: unknown;
   try {
-    result = await definition.handler(createCtx(), parsedArgs.data as never);
+    const request = CAPABILITIES ? capabilityRequest(name, parsedArgs.data) : undefined;
+    const ctx = request ? await withCapabilities(createCtx(), request, req.signal) : createCtx();
+    result = await definition.handler(ctx, parsedArgs.data as never);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Action failed.";
@@ -90,8 +96,32 @@ async function handleBlob(pathname: string): Promise<Response> {
 
 const server = Bun.serve({
   port: PORT,
+  hostname: process.env.LLM_PROVIDER === "opencode" ? "127.0.0.1" : undefined,
   async fetch(req) {
     const url = new URL(req.url);
+    if (CAPABILITIES && url.pathname === "/harness/capabilities.js" && req.method === "GET") {
+      return new Response(Bun.file("./server/src/capability-approval.js"), {
+        headers: { "content-type": "text/javascript; charset=utf-8" },
+      });
+    }
+    if (CAPABILITIES && url.pathname === "/harness/permissions" && req.method === "GET") {
+      return Response.json(await listCapabilityPermissions());
+    }
+    if (CAPABILITIES && url.pathname === "/harness/permissions/reply" && req.method === "POST") {
+      if (req.headers.get("origin") !== url.origin) return new Response("Forbidden", { status: 403 });
+      const body = z.object({
+        sessionID: z.string(),
+        requestID: z.string(),
+        decision: z.enum(["once", "reject"]),
+      }).safeParse(await req.json().catch(() => null));
+      if (!body.success) return new Response("Invalid request", { status: 400 });
+      try {
+        await replyCapabilityPermission(body.data.sessionID, body.data.requestID, body.data.decision);
+        return Response.json({ ok: true });
+      } catch {
+        return new Response("Approval request is no longer active", { status: 404 });
+      }
+    }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
     }
@@ -103,6 +133,12 @@ const server = Bun.serve({
     }
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
+    if (CAPABILITIES && rel === "/index.html") {
+      const html = await Bun.file(`${CLIENT_DIR}/index.html`).text();
+      return new Response(html.replace("</body>", '<script src="/harness/capabilities.js"></script></body>'), {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    }
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
     if (await file.exists()) return new Response(file);
     return new Response(Bun.file(`${CLIENT_DIR}/index.html`));

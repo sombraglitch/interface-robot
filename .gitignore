@@ -22,3 +22,6 @@ data/
 .harness/
 audits/
 *.tsbuildinfo
+
+# Machine-specific Windows shortcut
+/Start Interface Robot.lnk
