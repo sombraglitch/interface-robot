@@ -41,51 +41,51 @@
 // detection cache, occlusion — is the trackers' own and
 // lives here.
 import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
+type Dispatch,
+type RefObject,
+type SetStateAction,
+useCallback,
+useEffect,
+useRef,
+useState,
 } from "react";
 import {
-  DEFAULT_DETECT,
-  detectBoxes,
-  mergeDetections,
-  type Track,
-  Tracker,
+DEFAULT_DETECT,
+detectBoxes,
+mergeDetections,
+type Track,
+Tracker,
 } from "./tracker";
 import {
-  type DetectedObject,
-  ObjectDetectorEngine,
+type DetectedObject,
+ObjectDetectorEngine,
 } from "./objectdetect";
 import {
-  type NoticedThing,
-  type NoticeWatcher,
+type NoticedThing,
+type NoticeWatcher,
 } from "./notice";
 import {
-  type BodyParts,
-  BodyTracker,
-  type BodyTrackStatus,
-  HAND_LINKS,
-  LandmarkTracker,
-  type Pt,
+type BodyParts,
+BodyTracker,
+type BodyTrackStatus,
+HAND_LINKS,
+LandmarkTracker,
+type Pt,
 } from "./pose";
 import {
-  type BodyPose,
-  type BodyPoseStatus,
-  PoseEngine,
-  PoseSmoother,
+type BodyPose,
+type BodyPoseStatus,
+PoseEngine,
+PoseSmoother,
 } from "./bodypose";
 import {
-  clamp,
-  type Notice,
-  PROC_WIDTH,
-  type SourceKind,
-  TRACKER_CYCLE,
-  TRACKER_INFO,
-  type TrackerId,
+clamp,
+type Notice,
+PROC_WIDTH,
+type SourceKind,
+TRACKER_CYCLE,
+TRACKER_INFO,
+type TrackerId,
 } from "./app-shared";
 
 /** Everything useTrackers reads or writes outside itself. */

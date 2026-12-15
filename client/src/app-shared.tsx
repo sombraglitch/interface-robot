@@ -2,7 +2,7 @@
 // client module (and App itself) builds on — tracker roster,
 // response-balance matchers, ask timeout, pins/labels, draw
 // annotations, the avatar spec type, the overlay's three code
-// slots, the look request, plus clamp and the deterministic
+// slots, the look request, the place chain, plus clamp and the deterministic
 // particle random the wallpaper/avatar/intro fields share.
 // Moved verbatim from App.tsx's top section (2026-12-14 split);
 // App.tsx's header indexes where everything went.
@@ -373,6 +373,41 @@ export interface LookRequest {
     introOpened?: boolean;
   };
 }
+
+// ---- The general multi-step chain ----
+// One request can carry several steps ("make a timer and a
+// card and a video"): the first placement pass does step one
+// and returns the rest of the plan; this is the chain the
+// client then works through — one placement pass per step,
+// in order. The type lives here (moved verbatim from App()
+// in the 2026-12-14 cleanup's look slice) because useLook
+// names it too: a look completing a chain step re-arms the
+// step's watchdog, and a failed look ends the chain.
+export type PlaceChain = {
+  id: number;
+  entryId?: number;
+  // The user's original request, handed to every step pass
+  // as context alongside the step's own standalone order.
+  original: string;
+  // Steps not yet run, in order.
+  remaining: string[];
+  total: number;
+  // Each finished step's narration, in order — the final
+  // transcript answer is all of them, so the record shows
+  // the whole chain, not just its last step.
+  reports: string[];
+  wantSpeak: boolean;
+  // The camera follow-up pass has already fired inside this
+  // chain (its one-per-ask budget).
+  followUpUsed: boolean;
+  // True when the chain OPENED with a show response's intro
+  // (the plan's first task was the greeting) or a look's
+  // opening reaction played inside it: its steps run with
+  // chainIntro set, and when the job completes, the
+  // completing pass's closing is performed in place — the
+  // avatar answering once more to close the loop.
+  introOpened?: boolean;
+};
 
 /** Stamp a look still's captures id into the photo pieces the
  *  agent wrote for it (<img data-look-photo> with no value), so

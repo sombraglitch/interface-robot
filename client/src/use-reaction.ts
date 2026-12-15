@@ -39,38 +39,39 @@
 // pass reads, and the look action's forward handle plus its
 // pacing ref and in-flight flag — a noticed thing with the
 // feed hidden stirs a curious look through that handle; the
-// look action itself stays in App(), as do the analyze /
-// draw / place passes (the section engine has since moved
-// to useSections). The busy
+// look action itself has since moved to useLook (called
+// right before this hook in App()), while the analyze /
+// draw / place passes stay in App() (the section engine
+// has since moved to useSections). The busy
 // gate's assignment also stays in App(), beside the
 // thinking label it reads (computed from the passes'
 // in-flight state far below the hook call); it writes
 // reactionBusyRef and flushes through flushPendingNoticeRef,
 // both returned here, at the exact spot it always ran.
 import {
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
+type RefObject,
+useCallback,
+useEffect,
+useRef,
+useState,
 } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
 import {
-  localReactionLine,
-  type NoticedThing,
-  NoticeWatcher,
+localReactionLine,
+type NoticedThing,
+NoticeWatcher,
 } from "./notice";
 import type { Box } from "./tracker";
 import {
-  type Crop,
-  type Facing,
-  type LookRequest,
-  type SourceKind,
+type Crop,
+type Facing,
+type LookRequest,
+type SourceKind,
 } from "./app-shared";
 import {
-  loadReactSetting,
-  saveReactSetting,
+loadReactSetting,
+saveReactSetting,
 } from "./settings";
 import { speakVoice } from "./voice";
 import type { AvatarReaction } from "./intro-idle";
@@ -97,7 +98,7 @@ export interface UseReactionDeps {
    *  look never starts over a placement pass in flight. */
   voiceOnRef: RefObject<boolean>;
   placeBusyRef: RefObject<boolean>;
-  /** The look action's seam, still App()'s: whether a look
+  /** The look action's seam, from useLook: whether a look
    *  is out (the bubble holds while it is), the forward
    *  handle a curious look fires through, and the pacing
    *  ref autonomous looks share. */

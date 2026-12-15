@@ -30,7 +30,8 @@
 // toggle, the Settings length timer, the section
 // commands, the status line — resolves the destructured
 // names under their original identifiers. The analyze /
-// draw / place passes and the look action stay in App();
+// draw / place passes stay in App() (the look action has
+// since moved to useLook);
 // a finished section's result lands through
 // applyLivePassResult, passed as a dep, exactly as a
 // frame pass's does.
@@ -44,30 +45,30 @@
 // live loop's busy / failure bookkeeping the pass shares
 // with the frame loop.
 import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
+type Dispatch,
+type RefObject,
+type SetStateAction,
+useCallback,
+useEffect,
+useRef,
+useState,
 } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
-  type Facing,
-  type SourceKind,
-  type TrackerId,
+type Facing,
+type SourceKind,
+type TrackerId,
 } from "./app-shared";
 import {
-  type AnalysisMode,
-  clampSectionSecs,
-  loadSectionSettings,
-  saveSectionSettings,
-  SECTION_MAX_SECS,
-  type SectionAudioMeter,
-  type SectionAudioSummary,
-  type SectionPayload,
+type AnalysisMode,
+clampSectionSecs,
+loadSectionSettings,
+saveSectionSettings,
+SECTION_MAX_SECS,
+type SectionAudioMeter,
+type SectionAudioSummary,
+type SectionPayload,
 } from "./settings";
 
 /** Everything useSections reads or writes outside itself. */
