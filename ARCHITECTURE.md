@@ -9,7 +9,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, tabs, chains (12,423 lines)       │
+│  App.tsx        stage, chips, tabs, chains (10,830 lines)       │
 │  use-dock.ts    dock state hook (slot machine, drag/drop, library)        │
 │  use-chat.ts    chat page hook (session chat, map dock, auto-voice)       │
 │  use-camera.ts  camera source / feed-lifecycle hook                         │
@@ -17,6 +17,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 │  use-reaction.ts reaction engine hook (noticing, naming, avatar reaction)   │
 │  use-sections.ts section engine hook (recorded sections, live AI loop)     │
 │  use-look.ts    look action hook (hidden camera, recreation window)       │
+│  use-passes.ts  analyze / draw / place passes hook (agent inquiries)      │
 │  app modules    app-shared, tab-chains, dock, voice-input, settings,       │
 │                 wallpaper, avatar-face, avatar, intro, placed-avatar,      │
 │                 intro-idle, avatar-takeover, tab-overlay, menu-rows        │

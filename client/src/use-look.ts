@@ -44,12 +44,13 @@
 // re-arms it, and a failed look ends the chain through
 // it — it only ever needed state declared above), and
 // the placement pass is reached through fireLookPassRef,
-// a forward handle App() fills in beside the mutation,
-// because the pass itself (analyze / draw / place) stays
-// in App() — this hook fires it and settles its landing,
-// it does not own it. The closing seal that answers the
-// opening host beat likewise stays with the pass's
-// landing in App(), gated there to the landings that owe
+// a forward handle usePasses fills in beside the
+// mutation, because the pass itself (analyze / draw /
+// place) lives there (it has since moved to usePasses) —
+// this hook fires it and settles its landing, it does
+// not own it. The closing seal that answers the opening
+// host beat likewise stays with the pass's landing in
+// usePasses, gated there to the landings that owe
 // one, with the server supplying a small one when the
 // agent forgot — the foundation fallback that guarantees
 // the host never opens a look it doesn't close.
@@ -179,8 +180,8 @@ export interface UseLookDeps {
    *  render, exactly where the assignment sat inline. */
   performLookRef: RefObject<((req: LookRequest) => void) | null>;
   /** The placement pass's forward handle: a look fires
-   *  its recreation pass through it. The pass stays in
-   *  App(); App() fills this in beside the mutation. */
+   *  its recreation pass through it. The pass lives in
+   *  usePasses, which fills this in beside the mutation. */
   fireLookPassRef: RefObject<((vars: LookPassVars) => void) | null>;
   /** The captures query's entries: the session's fresh
    *  look stills merge over them so a just-built window
