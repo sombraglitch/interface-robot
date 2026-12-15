@@ -1,0 +1,240 @@
+/* answer-card template styles — editable code, and the visual bar
+   future templates inherit: a frosted-glass card in the iPhone
+   idiom — translucent surface with backdrop blur, hairline border,
+   layered soft shadows, large squircle corners, a crisp type
+   hierarchy, and the accent worn as a tint and gradient rather
+   than a flat neon outline.
+   The design tokens live in the first rule so the whole look can
+   be retuned in one place; the accent hole sits first among them
+   so the signature color is the first hex in the slot (the dock
+   thumbnail reads it from there). Selectors are prefixed with the
+   overlay root; the root itself is never positioned or sized here. */
+#ov-root .tpl-answer-card {
+  /* ---- design tokens (edit the look here) ---- */
+  --tpl-accent: {{accent}};
+  /* spacing scale */
+  --tpl-space-1: 4px;
+  --tpl-space-2: 8px;
+  --tpl-space-3: 12px;
+  --tpl-space-4: 16px;
+  --tpl-space-5: 20px;
+  --tpl-space-6: 24px;
+  --tpl-space-7: 28px;
+  /* corner radii — card, grouped list, icon tile */
+  --tpl-radius-card: 30px;
+  --tpl-radius-group: 20px;
+  --tpl-radius-tile: 17px;
+  /* type scale — eyebrow / title / body, SF-style tight tracking */
+  --tpl-type-eyebrow: 11px;
+  --tpl-type-title: 25px;
+  --tpl-type-body: 16px;
+  /* glass surface + hairlines */
+  --tpl-glass: rgba(22, 28, 24, 0.62);
+  --tpl-hairline: rgba(255, 255, 255, 0.16);
+  --tpl-hairline-soft: rgba(255, 255, 255, 0.09);
+  --tpl-text: #ffffff;
+  --tpl-text-body: rgba(238, 246, 240, 0.92);
+  /* layered soft shadow + inner top highlight (the glass edge) */
+  --tpl-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 12px 32px rgba(0, 0, 0, 0.38),
+    0 32px 72px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  /* enter motion — a soft spring rise, iOS-sheet style */
+  --tpl-enter: 560ms cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+#ov-root .tpl-answer-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    system-ui, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+#ov-root .tpl-answer-card {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: var(--tpl-space-6) var(--tpl-space-6) var(--tpl-space-5);
+  border-radius: var(--tpl-radius-card);
+  border: 1px solid var(--tpl-hairline);
+  color: var(--tpl-text);
+  /* Frosted glass: an accent-tinted glow pooling at the top, a
+     white sheen falling from the top-left, then the translucent
+     base — whatever is behind the card (feed, wallpaper) blurs
+     through it. */
+  background:
+    radial-gradient(
+      120% 70% at 50% -10%,
+      color-mix(in srgb, var(--tpl-accent) 26%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.16),
+      rgba(255, 255, 255, 0.05) 42%,
+      rgba(255, 255, 255, 0.015) 100%
+    ),
+    var(--tpl-glass);
+  -webkit-backdrop-filter: blur(26px) saturate(165%);
+  backdrop-filter: blur(26px) saturate(165%);
+  box-shadow:
+    var(--tpl-shadow),
+    0 18px 48px color-mix(in srgb, var(--tpl-accent) 16%, transparent);
+  animation: tpl-answer-in var(--tpl-enter) both;
+}
+#ov-root .tpl-answer-card::-webkit-scrollbar { display: none; }
+@keyframes tpl-answer-in {
+  from { opacity: 0; transform: translateY(20px) scale(0.965); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+#ov-root .tpl-answer-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+/* The lead emoji sits in an app-icon tile: squircle corners, an
+   accent-gradient tint, its own hairline and soft drop shadow. */
+#ov-root .tpl-answer-emoji {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  line-height: 1;
+  border-radius: var(--tpl-radius-tile);
+  border: 1px solid var(--tpl-hairline);
+  background: linear-gradient(
+    150deg,
+    color-mix(in srgb, var(--tpl-accent) 42%, rgba(255, 255, 255, 0.22)),
+    color-mix(in srgb, var(--tpl-accent) 14%, rgba(255, 255, 255, 0.05))
+  );
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.32),
+    0 4px 14px color-mix(in srgb, var(--tpl-accent) 28%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+#ov-root .tpl-answer-heading {
+  min-width: 0;
+}
+#ov-root .tpl-answer-eyebrow {
+  margin: 0 0 3px;
+  font-size: var(--tpl-type-eyebrow);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--tpl-accent) 82%, #ffffff);
+}
+#ov-root .tpl-answer-title {
+  margin: 0;
+  font-size: var(--tpl-type-title);
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.022em;
+  color: var(--tpl-text);
+}
+/* Listen: a 44px glass circle, accent-tinted, with a press squash. */
+#ov-root .tpl-answer-listen {
+  margin-left: auto;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--tpl-hairline);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--tpl-accent) 30%, rgba(255, 255, 255, 0.14)),
+    color-mix(in srgb, var(--tpl-accent) 12%, rgba(255, 255, 255, 0.04))
+  );
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 140ms ease-out;
+}
+#ov-root .tpl-answer-listen:active { transform: scale(0.92); }
+#ov-root .tpl-answer-listen:focus-visible {
+  outline: 2px solid var(--tpl-accent);
+  outline-offset: 2px;
+}
+/* The lines as an iOS grouped list: one inset glass group, rows
+   split by hairline dividers, each row marked with an accent dot. */
+#ov-root .tpl-answer-lines {
+  list-style: none;
+  margin: var(--tpl-space-5) 0 0;
+  padding: var(--tpl-space-1) var(--tpl-space-4);
+  border-radius: var(--tpl-radius-group);
+  border: 1px solid var(--tpl-hairline-soft);
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.075),
+    rgba(255, 255, 255, 0.03)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+#ov-root .tpl-answer-line {
+  position: relative;
+  margin: 0;
+  padding: 13px 0 13px 22px;
+  font-size: var(--tpl-type-body);
+  line-height: 1.48;
+  letter-spacing: -0.011em;
+  color: var(--tpl-text-body);
+  animation: tpl-answer-line-in 520ms cubic-bezier(0.22, 1.1, 0.36, 1) both;
+}
+#ov-root .tpl-answer-line + .tpl-answer-line {
+  border-top: 1px solid var(--tpl-hairline-soft);
+}
+#ov-root .tpl-answer-line::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 22px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--tpl-accent) 72%, #ffffff),
+    var(--tpl-accent)
+  );
+  box-shadow: 0 0 8px color-mix(in srgb, var(--tpl-accent) 55%, transparent);
+}
+/* Rows settle in one after another behind the card's rise. */
+#ov-root .tpl-answer-line:nth-child(1) { animation-delay: 110ms; }
+#ov-root .tpl-answer-line:nth-child(2) { animation-delay: 175ms; }
+#ov-root .tpl-answer-line:nth-child(3) { animation-delay: 240ms; }
+#ov-root .tpl-answer-line:nth-child(4) { animation-delay: 305ms; }
+#ov-root .tpl-answer-line:nth-child(5) { animation-delay: 370ms; }
+@keyframes tpl-answer-line-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #ov-root .tpl-answer-card,
+  #ov-root .tpl-answer-line { animation: none; }
+  #ov-root .tpl-answer-listen { transition: none; }
+}

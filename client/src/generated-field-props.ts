@@ -1954,5 +1954,11 @@ export const FIELDS = {
     "thumbAnim": {
       "name": "thumbAnim"
     }
+  },
+  "getApprovalGates": {},
+  "setApprovalGates": {
+    "enabled": {
+      "name": "enabled"
+    }
   }
 };

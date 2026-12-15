@@ -185,6 +185,38 @@ export function saveReactSetting(on: boolean): void {
   }
 }
 
+// ---- Approval gates: ask before external actions ----
+// Marco, 2026-12-15: the approval prompts from the laptop
+// capability layer get annoying, so the gates get a toggle
+// that remembers its state. ON (default) = the agent asks
+// before external / computer actions (edits, shell, web,
+// browser); OFF = it runs without asking. The state of
+// record is SERVER-side (approval_gate_state, read through
+// getApprovalGates / loadApprovalGates) so capability
+// routing on the standalone server honors the same choice;
+// this localStorage copy is only a mirror, so the Settings
+// switch paints the last-known state instantly on open
+// instead of flashing the default while the query lands.
+// The server value wins whenever the two disagree.
+const APPROVAL_GATES_KEY = "interface-robot.approval-gates.v1";
+
+export function loadApprovalGatesMirror(): boolean {
+  try {
+    return window.localStorage.getItem(APPROVAL_GATES_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function saveApprovalGatesMirror(on: boolean): void {
+  try {
+    window.localStorage.setItem(APPROVAL_GATES_KEY, on ? "on" : "off");
+  } catch {
+    // Storage unavailable: the server copy still persists;
+    // only the instant-paint mirror is lost.
+  }
+}
+
 // The section's sound, measured on the device while the section
 // is captured: per-second loudness (RMS averages) and the share
 // of the sound's energy in the low / mid / high pitch bands.

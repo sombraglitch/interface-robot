@@ -57,6 +57,12 @@ import {
   trackingOrder,
 } from "./shared";
 import { cleanSlotEdits } from "./slots";
+import {
+  renderTemplate,
+  templateFill,
+  templateLines,
+  templatesWired,
+} from "./templates";
 import { loadWallpaper, wallpaperLines, wallpaperOrder } from "./wallpaper";
 
 export const drawResponse = z.object({
@@ -135,6 +141,15 @@ export const drawResponse = z.object({
   // other pass; the defaults (or the last restyle the user
   // asked for) stand until the user asks again.
   wallpaper: wallpaperOrder.nullable(),
+  // The template fill that actually landed (see templates.ts):
+  // the agent may select a proven shape from the template
+  // library and fill its fields instead of hand-writing slot
+  // code — always optional, freeform stays first-class. When a
+  // fill validated and rendered, this carries its id and the
+  // validated fields (defaults applied) and `slots` holds the
+  // rendered code; null means the pass built freeform (the
+  // agent chose it, or its fill was invalid and fell back).
+  template: templateFill.nullable(),
   annotations: z.array(drawAnnotation).max(12),
   slots: slotEdits,
 });
@@ -457,6 +472,7 @@ export const canvasActions = {
           slotsHtml: args.slots.html,
           ...(args.instruction ? { instruction: args.instruction } : {}),
         }),
+        ...templateLines(guides, "pass-draw"),
         ...cameraStateLines(args.cameraState, guides, "pass-draw"),
         ...trackingLines(args.trackingOn, args.activeTracker, guides, "pass-draw"),
         ...targetingLines(args.targeting, guides, "pass-draw"),
@@ -485,7 +501,7 @@ export const canvasActions = {
         ...guides.line("pass-draw", "ins-next-step"),
         ...guides.line("pass-draw", "ins-avatar"),
         ...guides.line("pass-draw", "ins-wallpaper"),
-        ...guides.extras("pass-draw", ["ins-slot", "ins-sense", "ins-video", "ins-next-step", "ins-avatar", "ins-wallpaper", "ins-dock", "ins-library", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
+        ...guides.extras("pass-draw", ["ins-slot", "ins-sense", "ins-video", "ins-next-step", "ins-avatar", "ins-wallpaper", "ins-dock", "ins-library", "ins-templates", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
         "The avatar on THIS pass: a takeover belongs to a pass carrying a user instruction — a reply the user is waiting on, or a moment they asked for. On an automatic pass (no instruction) always return avatar=null; the live loop never barges in full-screen unasked.",
         "Offers on THIS pass: an offer belongs only to an automatic pass (no user instruction). When this pass carries a user instruction — including the user accepting an earlier offer, whose instruction arrives exactly that way — do the work asked and return offer=null; never answer a request with another offer. On an automatic pass where you make an offer, keep the marks as they are and all three slots on keep: the offer card is the whole move this pass.",
         "The lookup, on an instructed pass: if carrying out the user's instruction well needs a fact that is not in the frame — the current weather for a weather piece, a score, a price, a headline — do not guess it and do not stall. Set lookupQuery to a short web search phrase and keep everything else unchanged this pass; the app will search and call you again with the results in hand, and you will do the work then, from those facts only. On ordinary automatic passes (no user instruction), leave lookupQuery empty.",
@@ -532,6 +548,7 @@ export const canvasActions = {
             libraryOpenId: z.string().max(40).nullable().optional(),
             libraryAction: libraryAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
+            template: templateFill.nullable().optional(),
             annotations: z
               .array(
                 z.object({
@@ -610,6 +627,16 @@ export const canvasActions = {
           w: a.w,
           h: a.h,
         }));
+      // A template fill (see templates.ts): only an instructed
+      // pass builds a window from a template — the automatic
+      // live loop never replaces the canvas unasked — and only
+      // while the catalog wire is live in the map. A valid fill
+      // renders into the slots; an invalid one falls back to
+      // the pass's freeform slot edits untouched.
+      const renderedTemplate =
+        args.instruction && templatesWired(guides, "pass-draw")
+          ? renderTemplate(result.template)
+          : null;
       return {
         narration: result.narration,
         voice: result.voice ?? "",
@@ -632,7 +659,13 @@ export const canvasActions = {
         // agent left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations,
-        slots: cleanSlotEdits(args.slots, result.slots),
+        slots: cleanSlotEdits(
+          args.slots,
+          renderedTemplate ? renderedTemplate.edits : result.slots,
+        ),
+        template: renderedTemplate
+          ? { id: renderedTemplate.id, fields: renderedTemplate.fields }
+          : null,
         ...cleanDockResult(
           dockRows,
           result.dockThumb,
@@ -810,6 +843,7 @@ export const canvasActions = {
           slotsHtml: args.slots.html,
           instruction: args.instruction,
         }),
+        ...templateLines(guides, "pass-place"),
         ...conversationLines(args.history),
         ...cameraStateLines(args.cameraState, guides, "pass-place"),
         ...trackingLines(args.trackingOn, args.activeTracker, guides, "pass-place"),
@@ -830,7 +864,7 @@ export const canvasActions = {
         ...guides.line("pass-place", "ins-wallpaper"),
         ...guides.line("pass-place", "ins-balance"),
         ...guides.line("pass-place", "ins-show"),
-        ...guides.extras("pass-place", ["ins-slot", "ins-sense", "ins-visual-answer", "ins-video", "ins-avatar", "ins-wallpaper", "ins-balance", "ins-show", "ins-look", "ins-dock", "ins-library", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
+        ...guides.extras("pass-place", ["ins-slot", "ins-sense", "ins-visual-answer", "ins-video", "ins-avatar", "ins-wallpaper", "ins-balance", "ins-show", "ins-look", "ins-dock", "ins-library", "ins-templates", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
         "The lookup: if doing this request well needs a fact that is not in the frame — the current weather for a weather card, a game score, a price, a headline, a fact to write on a card — do not guess it and do not stall. Set lookupQuery to a short web search phrase (name the place for place-dependent facts when you know where the user is) and return keep edits for all three slots this time; the app will search and call you again with the results in hand, and you will build it then, from those facts only.",
         "The video lookup: if the request wants a real video from the internet on the screen — the user asked for one directly, or the request is the user accepting a video explainer you offered — set videoQuery to a short search phrase naming the video and return keep edits for all three slots this time; the app will search and call you again with embeddable videos and their embed URLs in hand, and you will build the player then, from the embed URL it gives you and no other.",
         "Positioning for the overlay pieces lives in the slot guide below: CSS percentages for static spots, the JS slot driving pieces that must follow a moving rectangle, face, hand, or fingertip.",
@@ -893,6 +927,7 @@ export const canvasActions = {
             libraryOpenId: z.string().max(40).nullable().optional(),
             libraryAction: libraryAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
+            template: templateFill.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
             // guide in the prompt); on a chain-step pass, always
@@ -1006,6 +1041,19 @@ export const canvasActions = {
       const closing = closingOwed
         ? (result.closing ?? fallbackClosing(result.voice, result.narration))
         : null;
+      // A template fill (see templates.ts): rendered into the
+      // slots when it validates against the manifest, dropped
+      // in favor of the freeform slot edits when it doesn't.
+      // An intro pass carries only the intro (the job step
+      // fills then) and a failed step built nothing, so neither
+      // renders; cutting the catalog wire in the map returns
+      // this pass to pure freeform.
+      const renderedTemplate =
+        !result.failed &&
+        !(result.intro && !args.chainStep) &&
+        templatesWired(guides, "pass-place")
+          ? renderTemplate(result.template)
+          : null;
       return {
         narration: result.narration,
         voice: result.voice ?? "",
@@ -1049,7 +1097,13 @@ export const canvasActions = {
         // pass left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations,
-        slots: cleanSlotEdits(args.slots, result.slots),
+        slots: cleanSlotEdits(
+          args.slots,
+          renderedTemplate ? renderedTemplate.edits : result.slots,
+        ),
+        template: renderedTemplate
+          ? { id: renderedTemplate.id, fields: renderedTemplate.fields }
+          : null,
         ...cleanDockResult(
           dockRows,
           result.dockThumb,

@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "comment": "The template library's management layer. Each template is real editable code in its own folder (template.html / template.css / template.js with {{field}} holes); this manifest decides what exists, when it is offered to the agent, what fields a fill may carry, and in what order. Set enabled:false to ship a template dark or switch it off — no code change. Templates are always optional: the agent may always choose freeform slot code instead.",
+  "templates": [
+    {
+      "id": "answer-card",
+      "name": "Answer card",
+      "enabled": true,
+      "order": 1,
+      "keywords": [
+        "answer",
+        "explain",
+        "fact",
+        "question",
+        "card",
+        "summary"
+      ],
+      "bestFor": "A short answer with a title and a few lines — a fact, an explanation, a layout-shaped question answered as a window",
+      "notFor": "Games, tools the user operates, scenes stuck to tracked things, anything needing live values or custom layout",
+      "code": "answer-card/",
+      "fields": {
+        "title": {
+          "type": "text",
+          "required": true,
+          "maxChars": 60,
+          "note": "plain words, no emoji — the lead emoji is its own field"
+        },
+        "emoji": {
+          "type": "emoji",
+          "default": "💡",
+          "note": "lead emoji — becomes the dock icon"
+        },
+        "lines": {
+          "type": "list",
+          "required": true,
+          "minItems": 1,
+          "maxItems": 5,
+          "item": "text",
+          "itemMaxChars": 140,
+          "itemTag": "li",
+          "itemClass": "tpl-answer-line",
+          "note": "the answer itself, one short line per item"
+        },
+        "accent": {
+          "type": "color",
+          "default": "#39ff6a",
+          "note": "signature hex — dock thumbnail color"
+        },
+        "motion": {
+          "type": "choice",
+          "options": [
+            "ov-bob",
+            "ov-pulse",
+            "ov-sway",
+            "ov-bounce",
+            "ov-none"
+          ],
+          "default": "ov-bob",
+          "note": "the lead emoji's ov-* motion — becomes the dock thumbnail animation"
+        }
+      },
+      "motion": {
+        "enter": "ov-bob",
+        "field": "motion"
+      },
+      "audio": {
+        "listenButton": true,
+        "reads": [
+          "title",
+          "lines"
+        ]
+      },
+      "checklist": [
+        "Stage-fit: card column fills the stage height budget, content scrolls inside the card, nothing clipped",
+        "Touch targets at least 44px (the listen button)",
+        "One lead emoji, one signature color, one ov-* class (dock-ready from birth)",
+        "Slot CSS never sets position/inset/width/height on #ov-root"
+      ]
+    }
+  ]
+}
