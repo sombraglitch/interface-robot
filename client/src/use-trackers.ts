@@ -30,10 +30,10 @@
 // feed exactly as they did inline), the stage geometry
 // (source / processing / stage sizes, which the canvas
 // layout also owns), the notice setter, and the seams into
-// sections that stay in App() for now — the reaction
-// engine (the object loop's noticing branch reads the
-// watcher and hands it new things through the handler
-// ref; the engine itself is a later slice), and the
+// sections outside this hook — the reaction engine
+// (useReaction, called just above this hook; the object
+// loop's noticing branch reads the watcher and hands it
+// new things through the handler ref), and the
 // switch's clearing targets (selection, zoom, targeting)
 // plus setLive, since switching to Objects starts the
 // live watching and switching away puts it down.
@@ -41,51 +41,51 @@
 // detection cache, occlusion — is the trackers' own and
 // lives here.
 import {
-  type Dispatch,
-  type RefObject,
-  type SetStateAction,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
+type Dispatch,
+type RefObject,
+type SetStateAction,
+useCallback,
+useEffect,
+useRef,
+useState,
 } from "react";
 import {
-  DEFAULT_DETECT,
-  detectBoxes,
-  mergeDetections,
-  type Track,
-  Tracker,
+DEFAULT_DETECT,
+detectBoxes,
+mergeDetections,
+type Track,
+Tracker,
 } from "./tracker";
 import {
-  type DetectedObject,
-  ObjectDetectorEngine,
+type DetectedObject,
+ObjectDetectorEngine,
 } from "./objectdetect";
 import {
-  type NoticedThing,
-  type NoticeWatcher,
+type NoticedThing,
+type NoticeWatcher,
 } from "./notice";
 import {
-  type BodyParts,
-  BodyTracker,
-  type BodyTrackStatus,
-  HAND_LINKS,
-  LandmarkTracker,
-  type Pt,
+type BodyParts,
+BodyTracker,
+type BodyTrackStatus,
+HAND_LINKS,
+LandmarkTracker,
+type Pt,
 } from "./pose";
 import {
-  type BodyPose,
-  type BodyPoseStatus,
-  PoseEngine,
-  PoseSmoother,
+type BodyPose,
+type BodyPoseStatus,
+PoseEngine,
+PoseSmoother,
 } from "./bodypose";
 import {
-  clamp,
-  type Notice,
-  PROC_WIDTH,
-  type SourceKind,
-  TRACKER_CYCLE,
-  TRACKER_INFO,
-  type TrackerId,
+clamp,
+type Notice,
+PROC_WIDTH,
+type SourceKind,
+TRACKER_CYCLE,
+TRACKER_INFO,
+type TrackerId,
 } from "./app-shared";
 
 /** Everything useTrackers reads or writes outside itself. */
@@ -111,7 +111,7 @@ export interface UseTrackersDeps {
    *  feeds the same merged detections to the NoticeWatcher
    *  even with the gate shut, and a genuinely new thing
    *  goes to the handler the reaction engine assigned.
-   *  The engine itself stays in App() this slice. */
+   *  The engine itself is useReaction (use-reaction.ts). */
   reactOn: boolean;
   noticeWatcherRef: RefObject<NoticeWatcher>;
   noticedHandlerRef: RefObject<(thing: NoticedThing) => void>;
@@ -458,8 +458,7 @@ export function useTrackers(deps: UseTrackersDeps) {
         }
         // Noticing reads the same detections whether or not
         // the rectangles are up: a new thing prompts the
-        // avatar's reaction (see the reaction engine beside
-        // the crop helper).
+        // avatar's reaction (see useReaction).
         if (noticing) {
           const thing = noticeWatcherRef.current.update(
             boxes,
