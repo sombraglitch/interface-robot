@@ -85,6 +85,13 @@
       "when": 1797277405884,
       "tag": "0012_drop_saved_interfaces_table",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797360963933,
+      "tag": "0013_add_approval_gate_state",
+      "breakpoints": true
     }
   ]
 }

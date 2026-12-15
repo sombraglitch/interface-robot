@@ -303,6 +303,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
 
   // ---- Settings: preferences with a home at last ----
   {
+    id: "approval-gates",
+    label: "Approval gates",
+    tab: "settings",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: ["Say “approval gates on/off”"],
+    persisted: true,
+  },
+  {
     id: "voice-canvas",
     label: "Voice replies · canvas",
     tab: "settings",

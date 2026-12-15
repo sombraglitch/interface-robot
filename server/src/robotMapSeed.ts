@@ -62,6 +62,7 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-wallpaper", "Wallpaper guide", "instruction", "WALLPAPER_GUIDE — only when the user asks: restyle the boot-up intro and blank-canvas wallpapers (style, count, color, speed)."),
   N("ins-dock", "Dock guide", "instruction", "DOCK_GUIDE — working with the dock: every saved window is readable (title, thumbnail, saved JSON); restore, update in place, or save the current window on order."),
   N("ins-library", "Library instructions", "instruction", "The catalog pattern: a one-line pointer per app rides every pass (spliced in at the {{app pointers}} line of this set's text); the full instructions for an app — carried on that tool piece itself — are injected only when that app is in play. Never rebuild a library app in the slots."),
+  N("ins-templates", "Template catalog", "instruction", "TEMPLATE_GUIDE — proven window shapes kept as editable code under a JSON manifest (client/src/templates/); the agent may select a template and fill its fields instead of hand-writing slot code, and may always choose freeform instead. The catalog spliced into this set is generated from the manifest each pass; cutting this wire returns the robot to pure freeform."),
   N("ins-chat", "Chat-mode instructions", "instruction", "Chat mode's own instruction set: a separate plain chat page, read-only toward the canvas — answers about the app and the platform, builds nothing on the canvas, and lights up this wiring map when the talk turns to how the robot works."),
 
   // ---- Brain passes: the server actions that run inference. ----
@@ -104,6 +105,7 @@ export const SEED_NODES: SeedNode[] = [
   N("found-tabs", "Tab strip", "foundation", "Open windows as tabs, each with its slots, dock link and library app id — survives reopening."),
   N("found-wallpaper", "Wallpapers", "foundation", "Boot-up intro and blank-canvas backdrops, restylable on request (style, count, color, speed)."),
   N("found-voice", "Voice out", "foundation", "Spoken lines: server-synthesized reply audio plus device voice; listen buttons on cards read them aloud."),
+  N("found-templates", "Template library", "foundation", "Editable code templates managed with JSON: each template is a folder of real HTML/CSS/JS with {{field}} holes, registered in manifest.json (enabled, order, typed fields with limits/defaults). The foundation validates a fill against the manifest and injects it deterministically; an invalid fill falls back to freeform. Always optional — enabled:false ships a template dark, and freeform stays first-class."),
   N("found-map", "Wiring map (in chat)", "foundation", "The robot's picture of its own brain, built into chat mode: every instruction set, brain pass, sense, tool, foundation piece and storage table as one pan-and-zoom diagram. Chat answers light up the pieces they mean; tap any piece for what it does and what it connects to, ask the robot about it, or edit the diagram — JSON underneath — without leaving chat. The map is live: instruction pieces carry their actual guide text, and their wires decide which passes receive them, so editing the map edits what the robot runs."),
 
   // ---- Storage: the robot's own tables. ----
@@ -132,6 +134,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-avatar", "pass-place"), E("ins-wallpaper", "pass-place"),
   E("ins-balance", "pass-place"), E("ins-show", "pass-place"),
   E("ins-library", "pass-place"), E("ins-dock", "pass-place"),
+  E("ins-templates", "pass-place"),
   E("ins-charter", "pass-place"),
   E("ins-tracking", "pass-place"), E("ins-targeting", "pass-place"),
   E("ins-tracker", "pass-place", "tracking lines"),
@@ -140,6 +143,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-video", "pass-draw"), E("ins-next-step", "pass-draw"),
   E("ins-avatar", "pass-draw"), E("ins-wallpaper", "pass-draw"),
   E("ins-library", "pass-draw"), E("ins-dock", "pass-draw"),
+  E("ins-templates", "pass-draw"),
   E("ins-charter", "pass-draw"),
   E("ins-tracking", "pass-draw"), E("ins-tracker", "pass-draw"),
   E("ins-targeting", "pass-draw"),
@@ -193,6 +197,9 @@ export const SEED_EDGES: SeedEdge[] = [
   E("found-avatar", "found-dock", "orb dock"),
   E("found-canvas", "found-dock", "pinch to dock"),
   E("found-canvas", "found-tabs"),
+  E("ins-templates", "found-templates", "catalog"),
+  E("pass-place", "found-templates", "template fill"),
+  E("found-templates", "found-canvas", "rendered slots"),
   E("found-wallpaper", "found-canvas", "blank stage"),
   E("tool-timer", "found-chains", "scripts the job"),
   E("found-chains", "sense-camera", "proof snap"),
@@ -227,5 +234,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 4, nodes, edges: SEED_EDGES };
+  return { version: 5, nodes, edges: SEED_EDGES };
 }

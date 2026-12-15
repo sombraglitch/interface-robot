@@ -24,6 +24,8 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 │  robotmap.tsx   the wiring-map diagram in chat mode (the ledger UI)         │
 │  registry.ts    the control registry — every menu control as plain data     │
 │  library.ts     the five library apps (Calculator/Notes/Timer/Weather/Media)│
+│  templates/     structured templates: manifest.json + one folder of        │
+│                 editable slot code per template (answer-card)               │
 │  notice.ts      the noticing watcher (reaction + curiosity)                 │
 │  tracker.ts     Sobel edge detection + connected components (fallback)      │
 │  objectdetect.ts MediaPipe ObjectDetector (EfficientDet-Lite0, COCO)        │
@@ -36,13 +38,14 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 36 actions (209 lines)        │
+│ server/src/actions.ts  entry registering all 38 actions (239 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
-│   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots     │
-│ server/src/schema.ts   Drizzle tables (8)                                    │
+│   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
+│   templates (the structured-template engine), settings                               │
+│ server/src/schema.ts   Drizzle tables (9)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0012      migrations (SQLite dialect)                           │
+│ drizzle/0001–0013      migrations (SQLite dialect)                           │
 │ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -50,7 +53,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 36 actions, their
+shape change to an action breaks the client build.** The 38 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -163,12 +166,27 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   (`server/src/robotMapSeed.ts`, extracted one-to-one from the source)
   is the reset point. Chat answers about how the robot works light up
   the pieces they mean (`showMap` / `mapFocus` on `chatReply`).
+- **Structured templates** — proven window shapes kept as real
+  editable code under `client/src/templates/` (one folder per
+  template: `template.html` / `template.css` / `template.js` with
+  `{{field}}` holes), managed by `manifest.json` there (enabled,
+  order, typed fields with limits/defaults, motion/audio, checklist).
+  `drawFrame` and `placeOverlay` may return a nullable
+  `template: { id, fields }` beside their slot edits; the generic
+  engine in `server/src/actions/templates.ts` validates the fill
+  against the manifest and injects it deterministically into the
+  template code (bundled as text imports), shipping rendered slots.
+  Always optional: `template: null`, an invalid fill, the catalog
+  wire cut in the wiring map (`ins-templates`, seed v5 — 61 pieces /
+  99 wires), or `enabled: false` in the manifest all mean freeform
+  slot code exactly as before. The dock saves the rendered slots
+  like any window.
 - **Voice** — replies synthesized (server-side, `speakReply`) in the app's
   configured text-to-speech voice; input via browser SpeechRecognition. Voice on by default
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 36 actions
+## Server: the 38 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -188,6 +206,7 @@ Grouped by what they touch. Full request/response schemas:
 | Wallpapers | `getWallpaper`, `setWallpaper` |
 | Reaction | `reactToNoticed` |
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
+| Settings | `getApprovalGates`, `setApprovalGates` |
 
 Eleven actions have the agent's inference at their core (`askAboutRegion`,
 `askAboutScene`, `analyzeFrame`, `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
@@ -212,12 +231,13 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0012` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0013` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
 `canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
-the `map_doc` table; 0012 drops the `saved_interfaces` table).
+the `map_doc` table; 0012 drops the `saved_interfaces` table; 0013 adds
+the `approval_gate_state` table).
 
 | Table | Purpose |
 |---|---|
@@ -265,7 +285,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 36 actions at the same paths/shapes,
+  a small HTTP server exposing the same 38 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

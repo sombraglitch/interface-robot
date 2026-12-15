@@ -131,8 +131,10 @@ import {
 type ChipSpots,
 clampSectionSecs,
 displayNumber,
+loadApprovalGatesMirror,
 loadChipSpots,
 lockOnTitle,
+saveApprovalGatesMirror,
 saveChipSpots,
 SECTION_DEFAULT_SECS,
 SECTION_MAX_SECS,
@@ -842,6 +844,57 @@ export function App() {
         }),
       );
       setWallpaperMutateRef.current(order);
+    },
+    [queryClient],
+  );
+
+  // ---- Approval gates: ask before external actions ----
+  // The Settings toggle for the laptop capability layer's
+  // approval prompts (the owner, 2026-12-15 — they get annoying).
+  // ON (default) = the agent asks before external / computer
+  // actions; OFF = it runs without asking. The state of
+  // record is server-side (approval_gate_state via
+  // get/setApprovalGates) so the standalone server's
+  // capability routing reads the same choice; the
+  // localStorage mirror only paints the switch instantly on
+  // open, and the server value overwrites it when it lands.
+  const approvalGatesQuery = useQuery({
+    queryKey: ["approval-gates"],
+    queryFn: async () => {
+      const data = await api.getApprovalGates({});
+      saveApprovalGatesMirror(data.enabled);
+      return data;
+    },
+    placeholderData: () => ({ enabled: loadApprovalGatesMirror() }),
+  });
+  const approvalGatesOn = approvalGatesQuery.data?.enabled ?? true;
+  const approvalGatesOnRef = useRef(approvalGatesOn);
+  approvalGatesOnRef.current = approvalGatesOn;
+  const setApprovalGatesMutation = useMutation({
+    mutationFn: (enabled: boolean) => api.setApprovalGates({ enabled }),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["approval-gates"], data);
+      saveApprovalGatesMirror(data.enabled);
+    },
+    onError: () => {
+      setNotice({
+        kind: "err",
+        text: "That flip didn't save — the approval gates are back to how they were. Try the toggle again.",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["approval-gates"] });
+    },
+  });
+  const setApprovalGatesMutateRef = useRef(setApprovalGatesMutation.mutate);
+  setApprovalGatesMutateRef.current = setApprovalGatesMutation.mutate;
+  /** Flip the gates: optimistic on screen + mirror, then the
+   *  server save makes it the state every session (and the
+   *  laptop's capability routing) reads. */
+  const setApprovalGates = useCallback(
+    (enabled: boolean) => {
+      approvalGatesOnRef.current = enabled;
+      queryClient.setQueryData(["approval-gates"], { enabled });
+      saveApprovalGatesMirror(enabled);
+      setApprovalGatesMutateRef.current(enabled);
     },
     [queryClient],
   );
@@ -5098,6 +5151,23 @@ export function App() {
       return;
     }
 
+    // Approval gates on/off: "approval gates off" stops the
+    // asking before external / computer actions; "approval
+    // gates on" brings the prompts back. Same saved state as
+    // the Settings toggle — it survives the session either
+    // way the user flips it.
+    if (/\bapproval gates?\s+(on|off)\b/.test(t)) {
+      const off = /\bapproval gates?\s+off\b/.test(t);
+      setApprovalGates(!off);
+      setNotice({
+        kind: "ok",
+        text: off
+          ? "Approval gates off — the agent runs computer and external actions without asking. Saved for next session too; say “approval gates on” to bring the prompts back."
+          : "Approval gates on — the agent asks before edits, shell, web, and browser actions again. Saved for next session too.",
+      });
+      return;
+    }
+
     // React to the camera on/off (the reaction foundation):
     // "stop reacting" / "reactions off" puts the noticing
     // away; "react on" / "start reacting" brings it back. The
@@ -6355,6 +6425,7 @@ export function App() {
   };
 
   const resetAllSettings = () => {
+    setApprovalGates(true);
     setVoice(true);
     setChatAudio(false);
     setReactOn(true);
@@ -6878,6 +6949,36 @@ export function App() {
         );
 
       // ---- Settings ----
+      case "approval-gates":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              approvalGatesOn
+                ? `Agent asks before computer / external actions · ${saved}`
+                : `Agent runs computer / external actions without asking · ${saved}`
+            }
+          >
+            <MenuSwitch
+              label={
+                approvalGatesOn
+                  ? "Approval gates are on — turn them off so the agent runs without asking"
+                  : "Approval gates are off — turn them on so the agent asks first"
+              }
+              on={approvalGatesOn}
+              onToggle={() => {
+                const next = !approvalGatesOnRef.current;
+                setApprovalGates(next);
+                setNotice({
+                  kind: "ok",
+                  text: next
+                    ? "Approval gates on — the agent asks before edits, shell, web, and browser actions again. Saved, so it stays on next session."
+                    : "Approval gates off — the agent runs computer and external actions without asking. Saved, so it stays off next session; flip this back whenever you want the prompts back.",
+                });
+              }}
+            />
+          </MenuRowShell>
+        );
       case "voice-canvas":
         return (
           <MenuRowShell

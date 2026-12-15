@@ -1,0 +1,21 @@
+<!-- answer-card template: editable slot code. field holes are filled
+     from the manifest-validated fields; everything else is fixed structure.
+     The lead emoji comes first (dock icon) and wears an app-icon tile,
+     the title block carries the eyebrow + headline hierarchy, and the
+     listen button reads the card's own words (data-say, wired by the
+     app — no JS needed). -->
+<div class="tpl-answer-wrap">
+  <section class="tpl-answer-card" data-template="answer-card">
+    <header class="tpl-answer-head">
+      <span class="tpl-answer-emoji {{motion}}" data-touch aria-hidden="true">{{emoji}}</span>
+      <div class="tpl-answer-heading">
+        <p class="tpl-answer-eyebrow">Answer</p>
+        <h2 class="tpl-answer-title">{{title}}</h2>
+      </div>
+      <button class="tpl-answer-listen" data-say="{{sayText}}" aria-label="Listen to this card">🔊</button>
+    </header>
+    <ul class="tpl-answer-lines">
+{{lines}}
+    </ul>
+  </section>
+</div>

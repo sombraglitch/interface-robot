@@ -40,6 +40,19 @@ export const LIBRARY_GUIDE = [
   "ONE WORDING TRAP — 'TOOLS' NAMES TWO DIFFERENT THINGS: the built-in apps above are tools you OPEN and OPERATE through this library channel. But 'save this to the tools' / 'save this to the tool library' is NOT a library job: it means filing the CURRENT canvas window into the dock's tool library list — that is the dock's save job (see WORKING WITH THE DOCK above): return dockSave with list 'library' and leave libraryOpenId and libraryAction null.",
 ].join("\n");
 
+// The template library guide — the framing text around the
+// manifest catalog. This is the ins-templates instruction set:
+// its text lives in the map document (this constant is the
+// built-in default), and the `{{template catalog}}` line is
+// where the enabled templates from client/src/templates/
+// manifest.json are spliced in at pass time. Cutting this
+// piece's wire in the map returns the robot to pure freeform.
+export const TEMPLATE_GUIDE = [
+  "TEMPLATES — PROVEN SHAPES YOU FILL, NEVER REWRITE (always optional): some windows have a shape the robot already builds well, kept as real editable code in a template library and managed by a JSON manifest. When what you are about to build matches a template below, you may SELECT it and FILL its fields instead of hand-writing the slot code: return `template: { id, fields }` beside your slot edits, with every required field filled inside its limits, and keep all three slot edits on 'keep' — the app validates the fill against the manifest and injects it into the template's code deterministically (stage-fit, lead emoji, signature color, motion, and the listen button are already in the code; you write none of it). The window that lands is an ordinary window: it docks, restores, and can be patched or removed like any other, and editing it later is either a fresh fill of the same template with updated fields or an ordinary freeform patch — your choice.",
+  "{{template catalog}}",
+  "CHOOSING — SMALLEST SHAPE THAT FITS, FREEFORM ALWAYS ALLOWED: a template is an offer, never a requirement. Pick one only when the window you mean to build IS that shape (an answer card for a short answer with a title and a few lines); for games, tools the user operates, scenes stuck to tracked rectangles or body parts, live values, or any layout the template doesn't describe, return template null and build freeform in the slots exactly as the slot guide says — freeform is first-class, not a fallback you apologize for. Never force content into a template it doesn't fit, and never return a template fill AND slot code for the same window. A fill that breaks the manifest (a field it doesn't declare, a value over its limit, a missing required field) is dropped and your freeform slot edits are what land — so fill inside the limits stated above, and when in doubt, build freeform.",
+].join("\n");
+
 // How the three overlay slots work, told to the model in the
 // drawing / placement / web actions. The overlay is real code —
 // HTML, CSS, and JavaScript — and the JS runs against the live

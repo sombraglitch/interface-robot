@@ -140,6 +140,24 @@ export const mapDoc = sqliteTable("map_doc", {
     .$defaultFn(() => new Date()),
 });
 
+// approval_gate_state: the approval-gates toggle — a single
+// row (id = 1) holding whether the agent must ask before
+// external / computer actions (edits, shell, web, browser —
+// the capability layer that lives on the laptop branch).
+// ON is the default: no row yet means the gates are up, and
+// the row only exists once the user flips the Settings
+// toggle. Stored server-side (not just on the device) so
+// the standalone server / capability routing can read the
+// same state the toggle shows — see loadApprovalGates in
+// actions/settings.ts, the one read every gate check uses.
+export const approvalGateState = sqliteTable("approval_gate_state", {
+  id: integer("id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 export const dockWindows = sqliteTable("dock_windows", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull(),
