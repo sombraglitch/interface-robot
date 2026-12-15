@@ -80,6 +80,15 @@ complete(
 - **Standalone adapter:** `server/src/adapters/llm.ts`
   (OpenAI-compatible chat completions; `LLM_BASE_URL` points it at any
   compatible endpoint).
+- **OpenCode adapter:** set `LLM_PROVIDER=opencode` and optionally
+  `OPENCODE_MODEL=provider/model`. With OpenCode 2.5.1 running, the local
+  service supplies its existing model credentials. The project's OpenCode
+  plugin bridges transient generation requests, including images for OpenAI
+  Responses models. It keeps prompts and images in memory, and removes its
+  temporary OpenCode sessions after use; model requests still go to the
+  configured provider and may incur charges. The app binds to localhost in
+  this mode because its actions have no authentication. Search and TTS retain
+  their separate adapters.
 - **Without a key:** the adapter throws a clear error naming
   `LLM_API_KEY`. With `IR_STUB_AGENT=1` it returns deterministic,
   "[stub]"-marked responses so the UI can be smoke-tested without keys
@@ -152,7 +161,7 @@ blobs.list(prefix?: string): Promise<BlobMetadata[]>
 speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 ```
 
-- **What it is:** text in, audio out (MP3, base64-encoded, max ~8 MB).
+- **What it is:** text in, audio out (MP3 or WAV, base64-encoded, max ~8 MB).
   The client plays it. Text is at most 1500 chars.
 - **Used by:** `speakReply` only. Voice *input* needs no replacement
   (browser Web Speech API).
@@ -162,7 +171,13 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
   reply either plays real audio or fails honestly.
 - **Standalone adapter:** `server/src/adapters/tts.ts`
   (OpenAI-compatible `/audio/speech`).
-- **Env:** `TTS_API_KEY`, `TTS_BASE_URL`, `TTS_MODEL`, `TTS_VOICE`.
+- **OpenAI Realtime adapter:** `TTS_PROVIDER=openai-realtime` uses
+  `gpt-realtime-2.1-mini` and returns WAV audio. It reads `TTS_API_KEY` or,
+  if empty, `OPENAI_API_KEY`; no key is copied into the repository. Set
+  `TTS_MODEL` and `TTS_VOICE` to choose a compatible model and voice.
+  Speech goes to OpenAI and may incur charges.
+- **Env:** `TTS_PROVIDER`, `TTS_API_KEY`, `OPENAI_API_KEY`, `TTS_BASE_URL`,
+  `TTS_MODEL`, `TTS_VOICE`.
 
 ## The RPC layer (the other half of the seam)
 
@@ -212,6 +227,25 @@ A typed MCP wrapper around `POST /actions` is a later step, not built
 yet — the `mcp.servers` block in `opencode.jsonc` is commented out
 until `mcp-server.ts` exists. The curl path works today with no app
 change.
+
+### Discoverable OpenCode capabilities
+
+`OPENCODE_CAPABILITIES=1` enables the standalone harness's on-demand
+browser and coding bridge when `LLM_PROVIDER=opencode`. A small router sees
+only the explicit user request; normal camera passes do not launch tools.
+OpenCode's tool catalog is discovered inside a separate task session, not
+added wholesale to each robot prompt. Task sessions use the embedded SDK's
+in-memory database. Tool-generated files and retained tool output can still
+be written to disk.
+
+The standalone harness adds an approval banner to its served page without
+changing the shared client or the 36 actions. File edits, shell commands,
+external-directory access, web requests, and browser actions require a
+one-time approval in that banner. Safe browser snapshots and finds do not.
+Existing configured OpenCode deny rules are preserved. The robot's browser
+uses an isolated, initially signed-out profile; it does not control the
+user's existing browser session. The SDK task host needs provider credentials
+available in its own environment, for example `OPENAI_API_KEY`.
 
 ## The tool library (the dock's second list)
 

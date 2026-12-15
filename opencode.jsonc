@@ -10,6 +10,8 @@
   // Project instructions beyond AGENTS.md: the harness seam contract.
   "instructions": ["HARNESS.md"],
 
+  "plugins": ["./server/src/adapters/opencode-plugin"],
+
   // Least-privilege shell: ask by default, allow only the project's
   // commands. Last matching rule wins; no match asks.
   "permissions": [
