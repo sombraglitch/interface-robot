@@ -24,6 +24,8 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 │  robotmap.tsx   the wiring-map diagram in chat mode (the ledger UI)         │
 │  registry.ts    the control registry — every menu control as plain data     │
 │  library.ts     the five library apps (Calculator/Notes/Timer/Weather/Media)│
+│  templates/     structured templates: manifest.json + one folder of        │
+│                 editable slot code per template (answer-card)               │
 │  notice.ts      the noticing watcher (reaction + curiosity)                 │
 │  tracker.ts     Sobel edge detection + connected components (fallback)      │
 │  objectdetect.ts MediaPipe ObjectDetector (EfficientDet-Lite0, COCO)        │
@@ -36,9 +38,10 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 36 actions (209 lines)        │
+│ server/src/actions.ts  entry registering all 36 actions (225 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
-│   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots     │
+│   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
+│   templates (the structured-template engine)                               │
 │ server/src/schema.ts   Drizzle tables (8)                                    │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
@@ -163,6 +166,21 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   (`server/src/robotMapSeed.ts`, extracted one-to-one from the source)
   is the reset point. Chat answers about how the robot works light up
   the pieces they mean (`showMap` / `mapFocus` on `chatReply`).
+- **Structured templates** — proven window shapes kept as real
+  editable code under `client/src/templates/` (one folder per
+  template: `template.html` / `template.css` / `template.js` with
+  `{{field}}` holes), managed by `manifest.json` there (enabled,
+  order, typed fields with limits/defaults, motion/audio, checklist).
+  `drawFrame` and `placeOverlay` may return a nullable
+  `template: { id, fields }` beside their slot edits; the generic
+  engine in `server/src/actions/templates.ts` validates the fill
+  against the manifest and injects it deterministically into the
+  template code (bundled as text imports), shipping rendered slots.
+  Always optional: `template: null`, an invalid fill, the catalog
+  wire cut in the wiring map (`ins-templates`, seed v5 — 61 pieces /
+  99 wires), or `enabled: false` in the manifest all mean freeform
+  slot code exactly as before. The dock saves the rendered slots
+  like any window.
 - **Voice** — replies synthesized (server-side, `speakReply`) in the app's
   configured text-to-speech voice; input via browser SpeechRecognition. Voice on by default
   for asks. A dedicated voice slot lets the agent answer on screen, by

@@ -8,7 +8,7 @@
 import { defineAction, z, type Ctx } from "../sdk-shim";
 import { eq } from "drizzle-orm";
 import * as schema from "../schema";
-import { buildSeedMap } from "../robotMapSeed";
+import { buildSeedMap, SEED_EDGES, SEED_NODES } from "../robotMapSeed";
 import { LIBRARY_CATALOG } from "./dock";
 import {
   AVATAR_GUIDE,
@@ -24,6 +24,7 @@ import {
   SHOW_GUIDE,
   SLOT_GUIDE,
   TARGETING_GUIDE,
+  TEMPLATE_GUIDE,
   TRACKER_GUIDE,
   TRACKING_GUIDE,
   VIDEO_GUIDE,
@@ -196,6 +197,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-wallpaper": WALLPAPER_GUIDE,
   "ins-dock": DOCK_GUIDE,
   "ins-library": LIBRARY_GUIDE,
+  "ins-templates": TEMPLATE_GUIDE,
   "ins-chat": CHAT_GUIDE,
   ...Object.fromEntries(
     LIBRARY_CATALOG.map((a) => [`tool-${a.id}`, a.instructions]),
@@ -227,6 +229,7 @@ export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-wallpaper": ["pass-place", "pass-draw"],
   "ins-dock": ["pass-place", "pass-draw"],
   "ins-library": ["pass-place", "pass-draw"],
+  "ins-templates": ["pass-place", "pass-draw"],
   "ins-chat": ["pass-chat"],
 };
 
@@ -277,9 +280,45 @@ function stripRemovedPieces(map: RobotMapDoc): RobotMapDoc {
   };
 }
 
+/** Pieces added 2026-12-14 (the structured-templates first
+ *  slice): the template catalog guide and the template library
+ *  foundation. Stored documents predate them; add the pieces and
+ *  their wires once, on read, so the catalog reaches the passes
+ *  and the owner can cut its wire in the diagram. Version 5 marks
+ *  the addition done — deleting a piece after that sticks, like
+ *  every other piece. Persisted on the owner's next save. */
+const TEMPLATE_PIECES = ["ins-templates", "found-templates"];
+
+function addTemplatePieces(map: RobotMapDoc): RobotMapDoc {
+  const nodes = [...map.nodes];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of TEMPLATE_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...map.edges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!TEMPLATE_PIECES.includes(e.from) && !TEMPLATE_PIECES.includes(e.to)) continue;
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+  }
+  return { ...map, version: 5, nodes, edges };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 4) return map;
-  if (map.version >= 2) return stripRemovedPieces(map);
+  if (map.version >= 5) return map;
+  if (map.version >= 4) return addTemplatePieces(map);
+  if (map.version >= 2) return addTemplatePieces(stripRemovedPieces(map));
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
   );
@@ -298,7 +337,7 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return stripRemovedPieces({ ...map, version: 2, edges });
+  return addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges }));
 }
 
 /** Fill in the built-in default text on pieces whose text was

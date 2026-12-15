@@ -141,6 +141,21 @@
 //    silently; ask first before turning the camera on from off,
 //    and before building anything unasked.
 
+//  - Structured templates (2026-12-14, first slice): proven
+//    window shapes kept as editable code under
+//    client/src/templates/ (one folder per template:
+//    template.html/css/js with {{field}} holes), managed by
+//    manifest.json there (enabled, order, typed fields with
+//    limits/defaults, motion/audio, checklist). drawFrame and
+//    placeOverlay may return a nullable template: { id, fields }
+//    beside their slot edits; the foundation validates the fill
+//    against the manifest and injects it deterministically into
+//    the template code, shipping rendered slots. Always
+//    optional: template null (or an invalid fill, or the
+//    catalog wire cut in the wiring map, or enabled:false in
+//    the manifest) means freeform slot code exactly as before.
+//    The dock saves the rendered slots like any window.
+
 // ---- Where the code lives now ----
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
@@ -158,6 +173,7 @@
 //   actions/guides.ts        built-in instruction-set defaults
 //   actions/search.ts        web + video search channels
 //   actions/slots.ts         overlay slot sanitize/repair
+//   actions/templates.ts     structured templates (below)
 
 import type { ActionsModule } from "./sdk-shim";
 import { cameraActions } from "./actions/camera";
