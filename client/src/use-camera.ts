@@ -9,8 +9,10 @@
 // run, picked photo / simulated video feeds, pause / resume
 // — moved without behavior change. The tracker processing
 // loop, the analyze / draw passes, the reaction engine, the
-// look action, and the section engine stay in App() and read
-// this hook's refs and state exactly as they read the inline
+// look action, and the section engine stayed in App() at
+// this slice (the reaction and section engines have since
+// moved to useReaction / useSections) and read this hook's
+// refs and state exactly as they read the inline
 // declarations.
 //
 // App() calls the hook at the source-control section, where

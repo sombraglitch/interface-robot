@@ -31,6 +31,8 @@
 //                       state, moved verbatim
 //   use-reaction.ts     useReaction — the reaction
 //                       foundation, moved verbatim
+//   use-sections.ts     useSections — section analysis,
+//                       moved verbatim
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -131,21 +133,15 @@ import {
   type SpeechRecognitionLike,
 } from "./voice-input";
 import {
-  type AnalysisMode,
   type ChipSpots,
   clampSectionSecs,
   displayNumber,
   loadChipSpots,
-  loadSectionSettings,
   lockOnTitle,
   saveChipSpots,
-  saveSectionSettings,
   SECTION_DEFAULT_SECS,
   SECTION_MAX_SECS,
   SECTION_MIN_SECS,
-  type SectionAudioMeter,
-  type SectionAudioSummary,
-  type SectionPayload,
   spokenTrackNumber,
 } from "./settings";
 import {
@@ -167,6 +163,7 @@ import { useChat } from "./use-chat";
 import { useCamera } from "./use-camera";
 import { useTrackers } from "./use-trackers";
 import { useReaction } from "./use-reaction";
+import { useSections } from "./use-sections";
 import {
   MenuActionRow,
   MenuNavRow,
@@ -870,56 +867,11 @@ export function App() {
   const [liveLabels, setLiveLabels] = useState<Record<number, LiveLabel>>({});
   const [focusId, setFocusId] = useState<number | null>(null);
   const [narration, setNarration] = useState<string | null>(null);
-  // ---- Section analysis ----
-  // The loop's second reading mode (the user's build, 2026-12-10):
-  // instead of one frame per pass, the feed is captured in
-  // SECTIONS — stretches of recorded media — and each finished
-  // section goes to the analyzeSection pass: stills sampled
-  // across it plus the sound the device measured while it ran,
-  // and the agent reads what HAPPENED across the stretch. The
-  // toggle lives in the camera chip's drop-down menu and the
-  // length timer in the app menu beside the chat box; both
-  // settings persist on the device (see
-  // the module-level section settings). Sections need a moving
-  // feed — the camera or a picked video; a photo keeps being
-  // read frame by frame. The engine itself lives beside the
-  // live loop, further down.
-  const [analysisMode, setAnalysisModeState] =
-    useState<AnalysisMode>(() => loadSectionSettings().mode);
-  const [sectionSecs, setSectionSecsState] = useState<number>(
-    () => loadSectionSettings().secs,
-  );
-  const analysisModeRef = useRef(analysisMode);
-  analysisModeRef.current = analysisMode;
-  const sectionSecsRef = useRef(sectionSecs);
-  sectionSecsRef.current = sectionSecs;
-  const setAnalysisMode = useCallback((mode: AnalysisMode) => {
-    analysisModeRef.current = mode;
-    setAnalysisModeState(mode);
-    saveSectionSettings(mode, sectionSecsRef.current);
-  }, []);
-  const setSectionSecs = useCallback((secs: number) => {
-    const clamped = clampSectionSecs(secs);
-    sectionSecsRef.current = clamped;
-    setSectionSecsState(clamped);
-    saveSectionSettings(analysisModeRef.current, clamped);
-  }, []);
-  // The section being captured right now (its number and how
-  // far in it is) and the latest finished section's readout —
-  // both feed the small status line under the narration strip.
-  const [sectionCapture, setSectionCapture] = useState<{
-    index: number;
-    elapsed: number;
-  } | null>(null);
-  const [sectionReadout, setSectionReadout] = useState<{
-    index: number;
-    audioLine: string | null;
-    // The second the finished section's last frame was taken
-    // at — shown in the readout line so the section's end
-    // point (the frame an overlay would anchor to) is visible.
-    lastFrameAtSec: number | null;
-  } | null>(null);
-  const sectionIndexRef = useRef(0);
+  // The section analysis state (mode, length, capture /
+  // readout) lives in useSections (use-sections.ts),
+  // called beside the live loop far below where its engine
+  // sat; the names destructure back under their original
+  // identifiers there.
   // ---- The targeting system ----
   // The tracker as a tool the agent activates and aims — not an
   // always-on background process. The agent owns a JSON
@@ -3293,8 +3245,9 @@ export function App() {
   // above that read the feed refs when they run). The
   // tracker loops consume these refs and state through
   // useTrackers, called right below, and the reaction
-  // foundation through useReaction between them; the passes,
-  // look action, and section engine stay here.
+  // foundation through useReaction between them; the passes
+  // and the look action stay here, and section analysis
+  // lives in useSections beside the live loop far below.
   // resetScene / clearSceneOnStop above are the
   // scene-clearing deps: that state is still App()'s.
   const {
@@ -3398,10 +3351,11 @@ export function App() {
   // under their original identifiers for everything below —
   // the menu's React toggle, the "react on/off" commands,
   // the busy gate beside the thinking label, and the perch
-  // robot's reaction prop. The look action, the section
-  // engine, and the analyze / draw / place passes stay here;
-  // a curious look fires through performLookRef, passed as a
-  // dep.
+  // robot's reaction prop. The look action and the
+  // analyze / draw / place passes stay here, and section
+  // analysis lives in useSections beside the live loop far
+  // below; a curious look fires through performLookRef,
+  // passed as a dep.
   const {
     reactOn,
     reactOnRef,
@@ -3471,9 +3425,10 @@ export function App() {
   // unchanged; it consumes useCamera's feed refs and state
   // as deps, and the names come back under their original
   // identifiers for everything below (and for the callbacks
-  // above that read them when they run). The section
-  // engine, the look action, and the analyze / draw / place
-  // passes stay here; the object loop's noticing branch
+  // above that read them when they run). The look action
+  // and the analyze / draw / place passes stay here, and
+  // section analysis lives in useSections beside the live
+  // loop far below; the object loop's noticing branch
   // reaches the reaction engine (useReaction, called above)
   // through the watcher / handler refs passed as deps.
   const {
@@ -4473,70 +4428,10 @@ export function App() {
   const analyzeMutateRef = useRef(analyzeMutation.mutate);
   analyzeMutateRef.current = analyzeMutation.mutate;
 
-  // ---- Section passes: one recorded section of the feed ----
-  // The section engine (beside the live loop, below) captures
-  // each section — stills sampled across it while it runs, a
-  // final still at its very end (its last frame), plus its
-  // measured sound — and hands the finished section here, with
-  // the last frame named and the end-of-section tracks riding
-  // along in the payload. The pass returns the same shape as a
-  // frame pass, so the result lands through
-  // applyLivePassResult identically; the only extra is the
-  // section readout line (its number, its last frame's second,
-  // and its one-line sound summary) under the narration strip.
-  const sectionMutation = useMutation({
-    mutationFn: async (payload: SectionPayload) =>
-      api.analyzeSection({
-        frames: payload.frames.map((f) => ({
-          dataBase64: f.dataBase64,
-          mimeType: "image/jpeg",
-          atSec: Math.min(SECTION_MAX_SECS, f.atSec),
-        })),
-        sectionSecs: payload.secs,
-        // The section's last frame, named outright: which of
-        // the stills it is and the second it was taken at. The
-        // tracks below were snapshotted in the same moment, so
-        // their positions are positions in that last frame —
-        // the frame an overlay built from this reading lands
-        // on.
-        lastFrame: payload.lastFrame,
-        // The rectangles as they stood in the last frame
-        // (snapshotted by the engine at the section's end, not
-        // re-read here — by the time this runs the feed has
-        // moved on into the next section) — the labels and
-        // locks bind to these.
-        tracks: payload.tracksAtEnd,
-        targeting: buildTargetingPayload(),
-        trackingOn: trackingOnRef.current,
-        activeTracker: activeTrackerRef.current,
-        cameraState: buildCameraState(),
-        ...(payload.audio ? { audio: payload.audio } : {}),
-        facing:
-          sourceRef.current === "camera" ? facingRef.current : undefined,
-      }),
-    onSuccess: (data, payload) => {
-      applyLivePassResult(data);
-      setSectionReadout({
-        index: payload.index,
-        audioLine: payload.audioLine,
-        lastFrameAtSec: payload.lastFrame.atSec,
-      });
-    },
-    onError: () => {
-      liveFailRef.current += 1;
-      if (liveFailRef.current >= 2) {
-        setLiveMode(false);
-        setLiveError(
-          "Section analysis stopped — it couldn't read the feed twice in a row. Tap Live AI to try again.",
-        );
-      }
-    },
-    onSettled: () => {
-      liveBusyRef.current = false;
-    },
-  });
-  const sectionMutateRef = useRef(sectionMutation.mutate);
-  sectionMutateRef.current = sectionMutation.mutate;
+  // The section pass (analyzeSection) lives in useSections
+  // (use-sections.ts), called beside the live loop far
+  // below where its engine sat; the analyze pass above and
+  // the drawing passes below stay here.
 
   // ---- AI drawing passes: user-requested only (a chat/voice
   // draw order, or the Redraw now button). The live loop never
@@ -5862,332 +5757,53 @@ export function App() {
     return () => window.clearInterval(id);
   }, [liveMode, running, source, trackingOn]);
 
-  // ---- Section audio: measured on the device, never heard ----
-  // While a section is captured, a meter reads its sound: for
-  // the camera, a microphone-only stream opened just for this
-  // (the camera stream itself is video-only; the mic stream is
-  // analysis-only — never played back, never recorded to
-  // storage, stopped the moment sections disengage); for a
-  // picked video, the video element's own sound via
-  // captureStream. An AnalyserNode turns the sound into
-  // numbers: per-second loudness (RMS) and the low / mid / high
-  // pitch-band split. That is ALL the agent ever gets about the
-  // sound — measurements, not listening: there is no
-  // transcription anywhere in this app, and the section pass
-  // is instructed to say only when sound happened and how loud
-  // it was. Any failure along the way (no mic permission, no
-  // captureStream, a suspended audio context) leaves the meter
-  // null and the section is read from its stills alone, with
-  // the readout saying no sound was measured.
-  const setupSectionAudio =
-    async (): Promise<SectionAudioMeter | null> => {
-      try {
-        const AC =
-          window.AudioContext ??
-          (window as unknown as { webkitAudioContext?: typeof AudioContext })
-            .webkitAudioContext;
-        if (!AC) return null;
-        const actx = new AC();
-        let node: AudioNode | null = null;
-        let micStream: MediaStream | null = null;
-        if (sourceRef.current === "camera") {
-          try {
-            micStream = await navigator.mediaDevices.getUserMedia({
-              audio: true,
-            });
-            node = actx.createMediaStreamSource(micStream);
-          } catch {
-            // No microphone for the meter: the section is read
-            // from its stills alone.
-            node = null;
-          }
-        } else {
-          const v = videoRef.current as
-            | (HTMLVideoElement & { captureStream?: () => MediaStream })
-            | null;
-          if (v?.captureStream) {
-            try {
-              const s = v.captureStream();
-              if (s.getAudioTracks().length > 0) {
-                node = actx.createMediaStreamSource(s);
-              }
-            } catch {
-              node = null;
-            }
-          }
-        }
-        if (!node) {
-          void actx.close().catch(() => undefined);
-          return null;
-        }
-        const analyser = actx.createAnalyser();
-        analyser.fftSize = 2048;
-        node.connect(analyser);
-        await actx.resume().catch(() => undefined);
-        if (actx.state !== "running") {
-          // A context that never started reads as digital
-          // silence — reporting that as "a quiet section" would
-          // be inventing a measurement. No meter instead.
-          micStream?.getTracks().forEach((t) => t.stop());
-          void actx.close().catch(() => undefined);
-          return null;
-        }
-        return {
-          ctx: actx,
-          analyser,
-          micStream,
-          perSecondSum: new Array<number>(SECTION_MAX_SECS).fill(0),
-          perSecondCount: new Array<number>(SECTION_MAX_SECS).fill(0),
-          bandSum: [0, 0, 0],
-        };
-      } catch {
-        return null;
-      }
-    };
-
-  const teardownSectionAudio = (meter: SectionAudioMeter | null): void => {
-    if (!meter) return;
-    try {
-      meter.analyser.disconnect();
-    } catch {
-      // Already disconnected — teardown continues regardless.
-    }
-    meter.micStream?.getTracks().forEach((t) => t.stop());
-    void meter.ctx.close().catch(() => undefined);
-  };
-
-  const resetSectionAudio = (meter: SectionAudioMeter): void => {
-    meter.perSecondSum.fill(0);
-    meter.perSecondCount.fill(0);
-    meter.bandSum[0] = 0;
-    meter.bandSum[1] = 0;
-    meter.bandSum[2] = 0;
-  };
-
-  const sampleSectionAudio = (
-    meter: SectionAudioMeter,
-    elapsed: number,
-  ): void => {
-    const td = new Float32Array(meter.analyser.fftSize);
-    meter.analyser.getFloatTimeDomainData(td);
-    let squares = 0;
-    for (const v of td) squares += v * v;
-    const rms = Math.sqrt(squares / td.length);
-    const sec = Math.min(
-      meter.perSecondSum.length - 1,
-      Math.max(0, Math.floor(elapsed)),
-    );
-    meter.perSecondSum[sec] = (meter.perSecondSum[sec] ?? 0) + rms;
-    meter.perSecondCount[sec] = (meter.perSecondCount[sec] ?? 0) + 1;
-    const fd = new Float32Array(meter.analyser.frequencyBinCount);
-    meter.analyser.getFloatFrequencyData(fd);
-    const nyquist = meter.ctx.sampleRate / 2;
-    let low = 0;
-    let mid = 0;
-    let high = 0;
-    for (let i = 1; i < fd.length; i++) {
-      const db = fd[i] ?? -100;
-      if (!Number.isFinite(db)) continue;
-      const hz = (i / fd.length) * nyquist;
-      const energy = Math.pow(10, db / 10);
-      if (hz < 250) low += energy;
-      else if (hz < 4000) mid += energy;
-      else high += energy;
-    }
-    meter.bandSum[0] += low;
-    meter.bandSum[1] += mid;
-    meter.bandSum[2] += high;
-  };
-
-  // A section's sound counts as measured only if the meter
-  // actually sampled EVERY second of it: the meter starts
-  // asynchronously (a microphone permission prompt can take a
-  // moment), and an unmeasured second must never be reported
-  // as a silent one.
-  const sectionAudioComplete = (
-    meter: SectionAudioMeter,
-    secs: number,
-  ): boolean => {
-    for (let i = 0; i < secs; i++) {
-      if ((meter.perSecondCount[i] ?? 0) === 0) return false;
-    }
-    return true;
-  };
-
-  const finalizeSectionAudio = (
-    meter: SectionAudioMeter,
-    secs: number,
-  ): SectionAudioSummary => {
-    const round2 = (v: number) => Math.round(v * 100) / 100;
-    const perSecond: number[] = [];
-    for (let i = 0; i < secs; i++) {
-      const count = meter.perSecondCount[i] ?? 0;
-      perSecond.push(
-        count > 0 ? round2((meter.perSecondSum[i] ?? 0) / count) : 0,
-      );
-    }
-    const total = meter.bandSum[0] + meter.bandSum[1] + meter.bandSum[2];
-    return {
-      perSecond,
-      lowShare: total > 0 ? round2(meter.bandSum[0] / total) : 0,
-      midShare: total > 0 ? round2(meter.bandSum[1] / total) : 0,
-      highShare: total > 0 ? round2(meter.bandSum[2] / total) : 0,
-    };
-  };
-
-  // The one-line sound summary the stage strip shows for a
-  // finished section — the same measured facts the agent got,
-  // in the user's words, never dressed up as listening.
-  const sectionAudioLine = (audio: SectionAudioSummary | null): string => {
-    if (!audio || audio.perSecond.length === 0) {
-      return "No sound was measured for this section.";
-    }
-    const peak = Math.max(...audio.perSecond);
-    if (peak < 0.02) return "Sound: near silent the whole section.";
-    const peakSec = audio.perSecond.indexOf(peak) + 1;
-    const word =
-      peak < 0.06
-        ? "quiet"
-        : peak < 0.15
-          ? "moderate"
-          : peak < 0.3
-            ? "loud"
-            : "very loud";
-    const quietShare =
-      audio.perSecond.filter((v) => v < 0.02).length / audio.perSecond.length;
-    const mostly = quietShare >= 0.7 ? "mostly quiet · " : "";
-    return `Sound: ${mostly}loudest at ~${peakSec}s in (${word}).`;
-  };
-
-  // ---- The section engine: capture a section, analyze it, repeat ----
-  // Engaged exactly while the watching conditions hold AND the
-  // analysis mode is sections AND the feed moves (camera or
-  // picked video — a photo has no sections and keeps the frame
-  // loop). Each section: stills are sampled at fixed fractions
-  // of its length from the live feed (the same captureFrame the
-  // frame loop uses), the meter samples the sound, and at the
-  // section's end one more still is captured on the spot — the
-  // section's LAST FRAME, taken at the section's final second,
-  // with the track snapshot taken in the same moment — and the
-  // finished section goes to analyzeSection with that last
-  // frame named outright, so the agent knows where the section
-  // ended and can anchor anything it places to the last frame's
-  // layout — unless the previous section's pass is still in
-  // flight, in which case this one is dropped rather than
-  // stacked (the next section is already recording). Changing
-  // the length timer restarts the engine, so a section is never
-  // a mix of two lengths.
-  const sectionsEngaged =
-    analysisMode === "sections" &&
-    liveMode &&
-    running &&
-    trackingOn &&
-    (source === "camera" || source === "video");
-  useEffect(() => {
-    if (!sectionsEngaged) return;
-    let cancelled = false;
-    const secs = sectionSecsRef.current;
-    // Four sampled stills across the section; the fifth — the
-    // LAST FRAME — is captured at the section's end itself, in
-    // finishSection below (the analyzeSection cap is 5 stills).
-    const STILL_FRACTIONS = [0.1, 0.32, 0.54, 0.76];
-    let meter: SectionAudioMeter | null = null;
-    void setupSectionAudio().then((m) => {
-      if (cancelled) {
-        teardownSectionAudio(m);
-        return;
-      }
-      meter = m;
-    });
-    let index = sectionIndexRef.current;
-    let startedAt = performance.now();
-    let stills: Array<{ dataBase64: string; atSec: number }> = [];
-    let grabbed = 0;
-    let shownSec = -1;
-    setSectionCapture({ index: index + 1, elapsed: 0 });
-    const finishSection = () => {
-      index += 1;
-      sectionIndexRef.current = index;
-      const audio =
-        meter && sectionAudioComplete(meter, secs)
-          ? finalizeSectionAudio(meter, secs)
-          : null;
-      // The LAST FRAME: one final still captured right here, at
-      // the section's end, so the section's last still IS its
-      // last frame (the sampled fractions stop short of the
-      // end). If that capture fails, the last sampled still
-      // stands as the last frame instead. The track snapshot is
-      // taken in this same moment, so the positions the agent
-      // receives are positions in the last frame.
-      const endB64 = captureFrame();
-      if (endB64) {
-        stills.push({
-          dataBase64: endB64,
-          atSec: Math.round(secs * 10) / 10,
-        });
-      }
-      const lastStill = stills[stills.length - 1];
-      const lastFrame = {
-        atSec: lastStill ? lastStill.atSec : secs,
-        stillIndex: Math.max(0, stills.length - 1),
-      };
-      const tracksAtEnd = buildTracksPayload();
-      if (stills.length >= 2 && !liveBusyRef.current) {
-        liveBusyRef.current = true;
-        sectionMutateRef.current({
-          frames: stills,
-          secs,
-          audio,
-          audioLine: sectionAudioLine(audio),
-          index,
-          lastFrame,
-          tracksAtEnd,
-        });
-      }
-      startedAt = performance.now();
-      stills = [];
-      grabbed = 0;
-      shownSec = -1;
-      if (meter) resetSectionAudio(meter);
-      setSectionCapture({ index: index + 1, elapsed: 0 });
-    };
-    const tick = () => {
-      if (cancelled) return;
-      const elapsed = (performance.now() - startedAt) / 1000;
-      if (meter) sampleSectionAudio(meter, elapsed);
-      while (grabbed < STILL_FRACTIONS.length) {
-        const frac = STILL_FRACTIONS[grabbed];
-        if (frac === undefined || elapsed < frac * secs) break;
-        const b64 = captureFrame();
-        if (b64) {
-          stills.push({
-            dataBase64: b64,
-            atSec: Math.round(elapsed * 10) / 10,
-          });
-        }
-        grabbed += 1;
-      }
-      if (elapsed >= secs) {
-        finishSection();
-        return;
-      }
-      const wholeSec = Math.floor(elapsed);
-      if (wholeSec !== shownSec) {
-        shownSec = wholeSec;
-        setSectionCapture({ index: index + 1, elapsed: wholeSec });
-      }
-    };
-    const id = window.setInterval(tick, 250);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-      teardownSectionAudio(meter);
-      setSectionCapture(null);
-    };
-    // The audio helpers above are plain component functions over
-    // refs; the engine restarts on the engagement inputs below,
-    // which is the behavior the comments describe.
-  }, [sectionsEngaged, sectionSecs, captureFrame, buildTracksPayload]);
+  // ---- Section analysis: the engine, meter, and pass ----
+  // The sections mode and length setting, the capture /
+  // readout status, the analyzeSection pass, the on-device
+  // sound meter, and the capture engine live in useSections
+  // (use-sections.ts), extracted verbatim from here in the
+  // 2026-12-14 cleanup. The hook is called at the exact
+  // spot the audio meter and engine sat, right after the
+  // live loop's effect above, so the engine effect
+  // registers in the same order it always did; the names
+  // come back under their original identifiers for
+  // everything below (the camera chip's sections toggle,
+  // the Settings length timer, the section commands, the
+  // status line) and for the live loop effect above, whose
+  // sections stand-down reads analysisModeRef from its
+  // closure when it runs. The analyze / draw / place
+  // passes and the look action stay here; a finished
+  // section's result lands through applyLivePassResult,
+  // passed as a dep.
+  const {
+    analysisMode,
+    analysisModeRef,
+    sectionSecs,
+    sectionSecsRef,
+    setAnalysisMode,
+    setSectionSecs,
+    sectionCapture,
+    sectionReadout,
+  } = useSections({
+    liveMode,
+    running,
+    trackingOn,
+    source,
+    sourceRef,
+    facingRef,
+    videoRef,
+    captureFrame,
+    buildTracksPayload,
+    buildTargetingPayload,
+    buildCameraState,
+    applyLivePassResult,
+    trackingOnRef,
+    activeTrackerRef,
+    liveBusyRef,
+    liveFailRef,
+    setLiveMode,
+    setLiveError,
+  });
 
   // setLive and the tracker switch that drives it: setLive
   // moved up beside the useTrackers call (the switch, in
