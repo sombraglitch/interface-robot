@@ -6,8 +6,11 @@
 //   CLI with no --voice flag, i.e. Muse's professional default
 //   voice) → MP3 bytes → ONE shared <audio> element → the user.
 //
-// The device's speech-synthesis voice is never used, and no audio
-// is stored anywhere.
+// The device's speech-synthesis voice is used ONLY as a
+// fallback: if the speakReply API fails (missing key, network,
+// provider error), the reply is spoken with the browser's own
+// voice instead of not at all. The API voice stays primary
+// whenever it works, and no audio is stored anywhere.
 //
 // Mobile browsers refuse programmatic audio until an element has
 // been unlocked by a real user gesture, and a reply is only ready
@@ -122,6 +125,54 @@ export function stopVoice(): void {
       // Already stopped.
     }
   }
+  try {
+    window.speechSynthesis?.cancel();
+  } catch {
+    // No device voice available; nothing to cancel.
+  }
+}
+
+/** Fallback voice: speak with the browser's own speech
+ *  synthesis. Only called when the speakReply API failed.
+ *  Resolves true when the utterance played to its end (the
+ *  speech-end subscribers fire exactly as for API audio).
+ *  A superseded utterance resolves false quietly. */
+function speakWithDeviceVoice(text: string, mySeq: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      if (
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window) ||
+        typeof SpeechSynthesisUtterance === "undefined"
+      ) {
+        resolve(false);
+        return;
+      }
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voices = synth.getVoices();
+      const voice =
+        voices.find((v) => v.default) ??
+        voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
+      if (voice) {
+        utterance.voice = voice;
+        utterance.lang = voice.lang;
+      }
+      utterance.onend = () => {
+        if (mySeq === seq) {
+          for (const fn of [...endedSubscribers]) fn();
+          resolve(true);
+        } else {
+          resolve(false);
+        }
+      };
+      utterance.onerror = () => resolve(false);
+      synth.speak(utterance);
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 /**
@@ -158,9 +209,14 @@ export function speakVoice(
       res = null;
     }
     if (!res) {
-      if (mySeq === seq && !opts?.silent) {
+      // The voice API failed — fall back to the device/browser
+      // voice (only ever reached on API failure; the API voice
+      // above stays primary whenever it works).
+      if (mySeq !== seq) return;
+      const spoken = await speakWithDeviceVoice(text, mySeq);
+      if (!spoken && mySeq === seq && !opts?.silent) {
         failureListener?.(
-          "My voice couldn't render that reply — the answer is on screen.",
+          "My voice couldn't render that reply, and the device voice fallback is unavailable — the answer is on screen.",
         );
       }
       return;

@@ -280,6 +280,16 @@ export interface UsePassesDeps {
     libraryOpenId?: string | null;
     libraryAction?: LibraryAction | null;
   }) => void;
+  applyTerminalResult: (data: {
+    terminalAction?: {
+      op: string;
+      id?: string;
+      text?: string;
+      submit?: boolean;
+      command?: string;
+      title?: string;
+    } | null;
+  }) => void;
   applyWallpaperResult: (data: {
     wallpaper?: WallpaperOrder | null;
   }) => void;
@@ -361,6 +371,7 @@ export function usePasses(deps: UsePassesDeps) {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    applyTerminalResult,
     applyWallpaperResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
@@ -1063,6 +1074,7 @@ export function usePasses(deps: UsePassesDeps) {
       // set, a note written, the weather checked, a video
       // loaded into the player).
       applyLibraryResult(data);
+      applyTerminalResult(data);
       // And a wallpaper restyle, when the user asked for one
       // (the server nulls the order on automatic passes).
       applyWallpaperResult(data);
@@ -1492,6 +1504,7 @@ export function usePasses(deps: UsePassesDeps) {
         // set, a note written, the weather checked, a video
         // loaded into the player).
         applyLibraryResult(data);
+      applyTerminalResult(data);
         // And a wallpaper restyle, when the user asked for
         // one — it lands with the job, behind the intro like
         // everything else the job carries.

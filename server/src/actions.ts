@@ -180,13 +180,17 @@
 //    there is no host, so the registry is remembered tabs
 //    ready to relaunch on the computer version and the
 //    window shows that unavailable state honestly. The full
-//    WS protocol is documented in actions/terminal.ts.
+//    WS protocol is documented in actions/terminal.ts. The
+//    agent capability channel (`terminalWrite` /
+//    `terminalRead`) types into live sessions and reads their
+//    scrollback back, gated by approval gates; it refuses
+//    honestly where no host runs.
 
 // ---- Where the code lives now ----
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 41 actions in their original order.
+// file registers all 43 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -258,4 +262,6 @@ export const Actions = {
   listTerminalSessions: terminalActions.listTerminalSessions,
   openTerminalSession: terminalActions.openTerminalSession,
   closeTerminalSession: terminalActions.closeTerminalSession,
+  terminalWrite: terminalActions.terminalWrite,
+  terminalRead: terminalActions.terminalRead,
 } satisfies ActionsModule;

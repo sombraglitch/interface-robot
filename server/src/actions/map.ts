@@ -24,6 +24,8 @@ import {
   SHOW_GUIDE,
   SLOT_GUIDE,
   TARGETING_GUIDE,
+  TERMINAL_FULL_GUIDE,
+  TERMINAL_GUIDE,
   TEMPLATE_GUIDE,
   TRACKER_GUIDE,
   TRACKING_GUIDE,
@@ -198,6 +200,8 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-dock": DOCK_GUIDE,
   "ins-library": LIBRARY_GUIDE,
   "ins-templates": TEMPLATE_GUIDE,
+  "ins-terminal": TERMINAL_GUIDE,
+  "tool-terminal": TERMINAL_FULL_GUIDE,
   "ins-chat": CHAT_GUIDE,
   ...Object.fromEntries(
     LIBRARY_CATALOG.map((a) => [`tool-${a.id}`, a.instructions]),
@@ -230,6 +234,7 @@ export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-dock": ["pass-place", "pass-draw"],
   "ins-library": ["pass-place", "pass-draw"],
   "ins-templates": ["pass-place", "pass-draw"],
+  "ins-terminal": ["pass-place", "pass-draw"],
   "ins-chat": ["pass-chat"],
 };
 
@@ -315,10 +320,51 @@ function addTemplatePieces(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 5, nodes, edges };
 }
 
+/** Pieces added 2026-12-15 (the terminal capability wiring):
+ *  the terminal instruction set + its full-instructions tool
+ *  piece, the terminal-window foundation piece, and its
+ *  registry table. Same once-per-document addition as the
+ *  templates; version 6 marks it done. */
+const TERMINAL_PIECES = [
+  "ins-terminal",
+  "tool-terminal",
+  "found-terminal",
+  "store-terminal",
+];
+
+function addTerminalPieces(map: RobotMapDoc): RobotMapDoc {
+  const nodes = [...map.nodes];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of TERMINAL_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...map.edges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!TERMINAL_PIECES.includes(e.from) && !TERMINAL_PIECES.includes(e.to))
+      continue;
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+  }
+  return { ...map, version: 6, nodes, edges };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 5) return map;
-  if (map.version >= 4) return addTemplatePieces(map);
-  if (map.version >= 2) return addTemplatePieces(stripRemovedPieces(map));
+  if (map.version >= 6) return map;
+  if (map.version >= 5) return addTerminalPieces(map);
+  if (map.version >= 4) return addTerminalPieces(addTemplatePieces(map));
+  if (map.version >= 2)
+    return addTerminalPieces(addTemplatePieces(stripRemovedPieces(map)));
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
   );
@@ -337,7 +383,9 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges }));
+  return addTerminalPieces(
+    addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges })),
+  );
 }
 
 /** Fill in the built-in default text on pieces whose text was

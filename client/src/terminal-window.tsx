@@ -110,10 +110,20 @@ export function TerminalOverlayLayer({
   useEffect(() => {
     const styleEl = styleRef.current;
     if (!styleEl) return;
-    const text = slots.css.replace(
-      /#term-ov-root(?![\w-])/g,
-      "[data-terminal-overlay]",
-    );
+    // Base CSS first (mirrors OV_BASE_CSS for the canvas): the
+    // layer root takes no touches, real tutorial controls opt
+    // back in. Without this the invisible layer would eat every
+    // tap meant for the terminal — no focus, no phone keyboard.
+    const base =
+      "[data-terminal-overlay] button, [data-terminal-overlay] input, " +
+      "[data-terminal-overlay] textarea, [data-terminal-overlay] select, " +
+      "[data-terminal-overlay] a, [data-terminal-overlay] iframe, " +
+      "[data-terminal-overlay] [data-touch], [data-terminal-overlay] [data-say] " +
+      "{ pointer-events: auto; }";
+    const text =
+      base +
+      "\n" +
+      slots.css.replace(/#term-ov-root(?![\w-])/g, "[data-terminal-overlay]");
     if (styleEl.textContent !== text) styleEl.textContent = text;
   }, [slots.css]);
 
@@ -166,7 +176,7 @@ export function TerminalOverlayLayer({
         ref={rootRef}
         data-terminal-overlay
         aria-hidden={!slots.html}
-        className="terminal-overlay-layer absolute inset-0 z-[5] overflow-hidden"
+        className="terminal-overlay-layer pointer-events-none absolute inset-0 z-[5] overflow-hidden"
       />
     </>
   );
@@ -202,6 +212,7 @@ function TerminalSessionView({
   const callbacksRef = useRef({ onOutput, onStatus, onCtrlConsumed });
   callbacksRef.current = { onOutput, onStatus, onCtrlConsumed };
   const fitRef = useRef<(() => void) | null>(null);
+  const focusRef = useRef<(() => void) | null>(null);
   const sessionId = session.id;
 
   useEffect(() => {
@@ -391,6 +402,7 @@ function TerminalSessionView({
         }
         sendInput(data);
       });
+      focusRef.current = () => term?.focus();
       registerHandle(sessionId, {
         send: sendInput,
         focus: () => term?.focus(),
@@ -406,6 +418,7 @@ function TerminalSessionView({
       disposed = true;
       registerHandle(sessionId, null);
       fitRef.current = null;
+      focusRef.current = null;
       if (pingTimer != null) window.clearInterval(pingTimer);
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       resizeObserver?.disconnect();
@@ -438,6 +451,18 @@ function TerminalSessionView({
       style={{
         visibility: active ? undefined : "hidden",
         touchAction: "pan-y",
+      }}
+      // Tap-to-type: focusing xterm's hidden textarea in the tap
+      // gesture is what opens the phone keyboard. Xterm also
+      // focuses on its own mousedown; this covers taps landing
+      // on the container padding/canvas edge. Both pointerdown
+      // and click try: some mobile browsers only honor the
+      // keyboard-opening focus from a click handler.
+      onPointerDown={() => {
+        if (active) focusRef.current?.();
+      }}
+      onClick={() => {
+        if (active) focusRef.current?.();
       }}
     />
   );

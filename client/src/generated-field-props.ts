@@ -2002,5 +2002,37 @@ export const FIELDS = {
       "required": true,
       "maxLength": 80
     }
+  },
+  "terminalWrite": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "text": {
+      "name": "text",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 4000
+    },
+    "submit": {
+      "name": "submit"
+    }
+  },
+  "terminalRead": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "maxChars": {
+      "name": "maxChars",
+      "type": "number",
+      "step": 1,
+      "min": 200,
+      "max": 20000
+    }
   }
 };

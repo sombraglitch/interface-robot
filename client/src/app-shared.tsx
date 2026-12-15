@@ -70,6 +70,18 @@ export const QUICK_QUESTIONS = [
 // toward NOT matching: anything that builds, looks, fetches,
 // points at the scene, or is merely unrecognized falls through
 // to the ordinary paths, exactly as before.
+/** Terminal-shaped asks ("type echo hi in the terminal", "ask
+ *  OpenCode…", "run ls in my shell") must ride the placement
+ *  pass, which carries the terminalAction channel — with the
+ *  camera on they otherwise fall through to askScene, which
+ *  has no terminal channel at all. Mirrors the server-side
+ *  trigger in terminalInPlay (actions/terminal.ts). */
+export function isTerminalAsk(raw: string): boolean {
+  return /\b(terminal|opencode|shell|bash|powershell|pwsh)\b|command prompt|type (?:into|in|something)\b|type (?:echo|ls|pwd|cd|cat|git|bun|node|python3?)\b|run (?:a |the )?(?:command|shell)\b|run (?:ls|pwd|echo|cd|cat|git|bun|node|python3?|opencode)\b|at the prompt|\bprompt\b/i.test(
+    raw,
+  );
+}
+
 export function isSimpleChatMessage(raw: string): boolean {
   const t = raw
     .toLowerCase()
