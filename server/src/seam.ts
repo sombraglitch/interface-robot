@@ -16,6 +16,8 @@ import type {
   SpaceToolClient,
 } from "./sdk-shim";
 import { createLlmAdapter } from "./adapters/llm";
+import { createOpencodeAdapter } from "./adapters/opencode";
+import { createStubInferenceClient } from "./adapters/stub";
 import { createSearchAdapter } from "./adapters/search";
 import { createTtsAdapter, type SpeakClient } from "./adapters/tts";
 
@@ -37,12 +39,24 @@ export type SeamEnv = Record<string, string | undefined>;
 
 export function createSeam(env: SeamEnv): Seam {
   return {
-    inference: createLlmAdapter(env),
+    // Default brain: the direct OpenAI-compatible adapter. With
+    // LLM_PROVIDER=opencode the local OpenCode service is the brain
+    // instead (see adapters/opencode.ts) — same seam, same schemas.
+    // IR_STUB_AGENT=1 outranks both: stub mode is the smoke-test
+    // opt-in and must stay deterministic whatever brain is set.
+    inference:
+      env.IR_STUB_AGENT === "1"
+        ? createStubInferenceClient()
+        : env.LLM_PROVIDER === "opencode"
+          ? createOpencodeAdapter(env)
+          : createLlmAdapter(env),
     search: createSearchAdapter(env),
     speak: createTtsAdapter(env),
     runtime: {
       platformParagraph:
-        "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here is Muse, the same Muse as in the user's chats.",
+        env.LLM_PROVIDER === "opencode" && env.IR_STUB_AGENT !== "1"
+          ? "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here runs through the local OpenCode service configured for this project (the model in opencode.jsonc)."
+          : "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here is Muse, the same Muse as in the user's chats.",
       voice: "the configured text-to-speech voice",
     },
   };

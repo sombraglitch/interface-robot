@@ -75,6 +75,7 @@ setVoiceFailureListener,
 speakVoice,
 stopVoice,
 subscribeVoiceEnded,
+isVoiceSpeaking,
 } from "./voice";
 import {
 type Box,
@@ -98,6 +99,7 @@ type DrawAnnotation,
 EMPTY_SLOTS,
 FIELDS,
 isSimpleChatMessage,
+isTerminalAsk,
 type LiveLabel,
 type LookRequest,
 type Notice,
@@ -156,6 +158,7 @@ import { AvatarTakeover } from "./avatar-takeover";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
 import { useChat } from "./use-chat";
+import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
 import { useTrackers } from "./use-trackers";
 import { useReaction } from "./use-reaction";
@@ -858,8 +861,8 @@ export function App() {
   // ---- Approval gates: ask before external actions ----
   // The Settings toggle for the laptop capability layer's
   // approval prompts (the owner, 2026-12-15 — they get annoying).
-  // ON (default) = the agent asks before external / computer
-  // actions; OFF = it runs without asking. The state of
+  // OFF (default) = the agent runs external / computer
+  // actions without asking; ON = it asks first. The state of
   // record is server-side (approval_gate_state via
   // get/setApprovalGates) so the standalone server's
   // capability routing reads the same choice; the
@@ -874,7 +877,7 @@ export function App() {
     },
     placeholderData: () => ({ enabled: loadApprovalGatesMirror() }),
   });
-  const approvalGatesOn = approvalGatesQuery.data?.enabled ?? true;
+  const approvalGatesOn = approvalGatesQuery.data?.enabled ?? false;
   const approvalGatesOnRef = useRef(approvalGatesOn);
   approvalGatesOnRef.current = approvalGatesOn;
   const setApprovalGatesMutation = useMutation({
@@ -922,7 +925,19 @@ export function App() {
   // govern the agent's terminal channel on the laptop; the owner's
   // own typing is never gated.
   const [terminalOpen, setTerminalOpen] = useState(false);
+  /** Mirror for the passes: while the window is open, every
+   *  build pass carries terminalOpen so terminal work is
+   *  standing context — no need to say "terminal" per ask. */
+  const terminalOpenRef = useRef(false);
+  terminalOpenRef.current = terminalOpen;
   const [terminalEverOpened, setTerminalEverOpened] = useState(false);
+  /** The tab the agent last acted in — the window switches to
+   *  it when it reveals, so an agent-opened/reused OpenCode tab
+   *  is the one on screen, not whichever tab was active. */
+  const [terminalFocus, setTerminalFocus] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
   const [terminalActivity, setTerminalActivity] = useState(false);
   const terminalSessionsQuery = useTerminalSessions();
   const terminalSessionCount =
@@ -1048,6 +1063,38 @@ export function App() {
   // cleared when the result lands.
   const speakResultRef = useRef(false);
 
+  // Background completion watcher: when the robot delegates work
+  // to a terminal tab (a write lands in applyTerminalResult),
+  // the watcher's cheap screen polls notice the tab's agent
+  // finish, and the robot reports back here unprompted — the
+  // avatar narration bubble carries it in canvas mode, voice
+  // speaks it when voice replies are on.
+  const pendingTermReportRef = useRef<string | null>(null);
+  const flushTermReportRef = useRef<() => void>(() => {});
+  const { registerTask: registerTerminalTask } = useTerminalWatch({
+    enabled: terminalSessionsQuery.data?.host.available ?? false,
+    onComplete: (task, screenText) => {
+      const lines = screenText
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const tail = lines.slice(-3).join(" ").slice(0, 240);
+      const text = tail
+        ? `The agent finished in the “${task.title}” tab: ${tail}`
+        : `The agent finished in the “${task.title}” tab — open the terminal to see its answer.`;
+      // Queue behind any avatar response already in flight —
+      // cutting across it (or overwriting its narration) is
+      // what tangled the first watcher reports. The flush
+      // itself is assigned below, beside the busy refs.
+      pendingTermReportRef.current = text;
+      setNotice({
+        kind: "ok",
+        text: `Terminal task finished (${task.title}) — reporting once the current reply finishes.`,
+      });
+      flushTermReportRef.current();
+    },
+  });
+
   // ---- The agent's drawn marks (tracking's drawing layer) ----
   const [drawings, setDrawings] = useState<DrawAnnotation[]>([]);
   const drawingsRef = useRef<DrawAnnotation[]>([]);
@@ -1089,6 +1136,40 @@ export function App() {
   // runner below uses).
   const tabsApiRef = useRef<DockTabsApi | null>(null);
   const placeBusyRef = useRef(false);
+  // The terminal watcher's report flush: delivers the queued
+  // completion report only once the avatar is idle (nothing
+  // speaking, no pass in flight), with a 30s force-flush so a
+  // report can never get stuck behind a stuck response.
+  flushTermReportRef.current = () => {
+    const deliver = (force: boolean) => {
+      const text = pendingTermReportRef.current;
+      if (!text) return true;
+      if (
+        !force &&
+        (isVoiceSpeaking() || placeBusyRef.current || askBusyRef.current)
+      ) {
+        return false;
+      }
+      pendingTermReportRef.current = null;
+      setNarration(text);
+      if (voiceOnRef.current) speakVoice(text);
+      return true;
+    };
+    if (deliver(false)) return;
+    let done = false;
+    const finish = (force: boolean) => {
+      // Only stop waiting once the report actually delivered;
+      // a voice-end while a pass is still busy must not drop it.
+      if (done || !deliver(force)) return;
+      done = true;
+      unsub();
+      window.clearInterval(iv);
+      window.clearTimeout(forceTimer);
+    };
+    const unsub = subscribeVoiceEnded(() => finish(false));
+    const iv = window.setInterval(() => finish(false), 1000);
+    const forceTimer = window.setTimeout(() => finish(true), 30_000);
+  };
   // ---- The follow-up pass (the first multi-step chain) ----
   // True while a camera-order chain is between its two passes:
   // the first pass ordered the camera on (or flipped the lens)
@@ -1989,6 +2070,53 @@ export function App() {
       }
     },
     [execLibraryAction, registerChain, refreshLibraryTab],
+  );
+
+  /** The terminal channel's landing (see terminalLines in
+   *  actions/terminal.ts): the server already executed the
+   *  action under the approval gates — this only reveals the
+   *  work: open the terminal window on the tab that ran and
+   *  refresh the session list (an executed `open` adds a tab).
+   *  Refused/absent actions land null and reveal nothing. */
+  const applyTerminalResult = useCallback(
+    (data: {
+      terminalAction?: {
+        op: string;
+        id?: string;
+        text?: string;
+        submit?: boolean;
+        command?: string;
+        title?: string;
+      } | null;
+    }) => {
+      if (!data.terminalAction) return;
+      if (
+        data.terminalAction.op === "write" &&
+        data.terminalAction.id &&
+        data.terminalAction.text
+      ) {
+        const knownTitle =
+          terminalSessionsQuery.data?.sessions.find(
+            (s) => s.id === data.terminalAction!.id,
+          )?.title ?? "terminal";
+        registerTerminalTask(
+          data.terminalAction.id,
+          knownTitle,
+          data.terminalAction.text,
+        );
+      }
+      if (data.terminalAction.id) {
+        setTerminalFocus((prev) => ({
+          id: data.terminalAction!.id!,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+      openTerminal();
+      void queryClient.invalidateQueries({
+        queryKey: ["terminal-sessions"],
+      });
+    },
+    [openTerminal, queryClient, registerTerminalTask, terminalSessionsQuery.data],
   );
 
   /** Erase the window from its icon: the × on the pinched-small
@@ -4127,6 +4255,7 @@ export function App() {
     occCanvasRef,
     trackingOnRef,
     activeTrackerRef,
+    terminalOpenRef,
     applyTrackingOrderRef,
     applyTrackingOrder,
     applyTrackerOrder,
@@ -4174,6 +4303,7 @@ export function App() {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    applyTerminalResult,
     applyWallpaperResult,
   });
 
@@ -4419,8 +4549,12 @@ export function App() {
       // finger was starting (a tap, a pan) is cancelled.
       tapRef.current = null;
       panRef.current = null;
+      // While the terminal window is open canvas pinch is OFF:
+      // two-finger touches belong to the terminal (selection,
+      // scrolling), and a pinch starting there would zoom/pan
+      // the canvas behind the user's back.
       const [a, b] = [...pointers.values()];
-      if (a && b) {
+      if (a && b && !terminalOpen) {
         const v = viewRef.current;
         const cx = (a.x + b.x) / 2;
         const cy = (a.y + b.y) / 2;
@@ -5223,7 +5357,9 @@ export function App() {
       openTerminal();
       setNotice({
         kind: "ok",
-        text: "Terminal window up — tabs are sessions. In this Space there's no terminal host, so the tabs are remembered for your computer version, where they run live.",
+        text: terminalSessionsQuery.data?.host.available
+          ? "Terminal window up — tabs are live sessions on this machine."
+          : "Terminal window up — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
       });
       return;
     }
@@ -5892,6 +6028,15 @@ export function App() {
         askQuick(text, viaVoice);
         return;
       }
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Terminal work rides the placement pass (the terminalAction
+    // channel lives there and on drawFrame — never on askScene,
+    // which is where an unmatched camera-on ask would otherwise
+    // fall through and never reach a terminal at all).
+    if (isTerminalAsk(text)) {
       placeOverlay(text, viaVoice);
       return;
     }
@@ -7160,7 +7305,7 @@ export function App() {
         return (
           <MenuRowShell
             label={def.label}
-            sub={`The phone's select / copy / paste menu on the canvas · ${saved}`}
+            sub={`The phone's select / copy / paste menu on the canvas and in the terminal (long-press + drag to select there) · ${saved}`}
           >
             <MenuSwitch
               label="Toggle the phone's clipboard menu on the canvas"
@@ -7824,6 +7969,8 @@ export function App() {
             open={terminalOpen}
             onPutAway={putTerminalAway}
             onActivity={() => setTerminalActivity(true)}
+            focusRequest={terminalFocus}
+            clipboardAllowed={canvasClipboardOn}
           />
         )}
 
