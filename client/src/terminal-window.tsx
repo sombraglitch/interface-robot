@@ -88,6 +88,11 @@ type SessionHandle = {
   send: (data: string) => void;
   focus: () => void;
   applicationCursorKeys: () => boolean;
+  setFontSize: (px: number) => void;
+  getSelection: () => string;
+  findNext: (query: string) => boolean;
+  findPrevious: (query: string) => boolean;
+  clearSearch: () => void;
 };
 
 // ---- The tutorial overlay layer (foundation) ----
@@ -192,28 +197,60 @@ export function TerminalOverlayLayer({
 function TerminalSessionView({
   session,
   active,
+  fontSize,
+  selectionMode,
   ctrlRef,
   onCtrlConsumed,
+  onCtrlF,
   onOutput,
   onStatus,
+  onSearchResults,
   registerHandle,
 }: {
   session: TerminalSession;
   active: boolean;
+  fontSize: number;
+  /** The Settings → Canvas clipboard toggle: while on, a touch
+   *  long-press + drag in the terminal selects text (the Copy
+   *  key then copies it); while off, touch drags scroll as usual. */
+  selectionMode: boolean;
   /** Sticky Ctrl from the phone key row: the next typed
    *  character goes out as its control code. */
   ctrlRef: RefObject<boolean>;
   onCtrlConsumed: () => void;
+  onCtrlF?: () => void;
+  onSearchResults: (id: string, index: number, count: number) => void;
   onOutput: (id: string) => void;
   onStatus: (id: string, status: SessionConn, detail?: string) => void;
   registerHandle: (id: string, handle: SessionHandle | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const callbacksRef = useRef({ onOutput, onStatus, onCtrlConsumed });
-  callbacksRef.current = { onOutput, onStatus, onCtrlConsumed };
+  const callbacksRef = useRef({
+    onOutput,
+    onStatus,
+    onCtrlConsumed,
+    onCtrlF,
+    onSearchResults,
+  });
+  callbacksRef.current = {
+    onOutput,
+    onStatus,
+    onCtrlConsumed,
+    onCtrlF,
+    onSearchResults,
+  };
   const fitRef = useRef<(() => void) | null>(null);
   const focusRef = useRef<(() => void) | null>(null);
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
+  const selectionModeRef = useRef(selectionMode);
+  selectionModeRef.current = selectionMode;
+  const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
   const sessionId = session.id;
+
+  useEffect(() => {
+    if (!selectionMode) termRef.current?.clearSelection();
+  }, [selectionMode]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -224,6 +261,8 @@ function TerminalSessionView({
     let reconnectTimer: number | null = null;
     let attempt = 0;
     let term: import("@xterm/xterm").Terminal | null = null;
+    let searchAddon: import("@xterm/addon-search").SearchAddon | null = null;
+    const touchCleanupLocal: Array<() => void> = [];
     let resizeObserver: ResizeObserver | null = null;
     let lastCols = 0;
     let lastRows = 0;
@@ -358,15 +397,17 @@ function TerminalSessionView({
       // Lazy: xterm.js (and its CSS) load only when a live
       // session tab first mounts — the phone bundle doesn't
       // pay for the terminal until the window earns it.
-      const [{ Terminal }, { FitAddon }] = await Promise.all([
+      const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
+        import("@xterm/addon-search"),
         import("@xterm/xterm/css/xterm.css"),
       ]);
       if (disposed) return;
       term = new Terminal({
         cursorBlink: true,
-        fontSize: 13,
+        allowProposedApi: true,
+        fontSize: fontSizeRef.current,
         lineHeight: 1.15,
         fontFamily:
           "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
@@ -381,7 +422,13 @@ function TerminalSessionView({
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
+      searchAddon = new SearchAddon();
+      term.loadAddon(searchAddon);
+      searchAddon.onDidChangeResults((e) => {
+        callbacksRef.current.onSearchResults(sessionId, e.resultIndex, e.resultCount);
+      });
       term.open(container);
+      termRef.current = term;
       const doFit = () => {
         try {
           fit.fit();
@@ -393,6 +440,12 @@ function TerminalSessionView({
       fitRef.current = doFit;
       doFit();
       term.onData((data) => {
+        if (data === "\x06") {
+          // Ctrl+F opens scrollback search instead of reaching
+          // the shell (almost never wanted as a literal).
+          callbacksRef.current.onCtrlF?.();
+          return;
+        }
         if (ctrlRef.current && data.length === 1) {
           const code = data.toUpperCase().charCodeAt(0) & 0x1f;
           ctrlRef.current = false;
@@ -408,7 +461,98 @@ function TerminalSessionView({
         focus: () => term?.focus(),
         applicationCursorKeys: () =>
           term?.modes.applicationCursorKeysMode ?? false,
+        setFontSize: (px) => {
+          if (!term) return;
+          term.options.fontSize = px;
+          doFit();
+        },
+        getSelection: () => term?.getSelection() ?? "",
+        findNext: (q) => searchAddon?.findNext(q) ?? false,
+        findPrevious: (q) => searchAddon?.findPrevious(q) ?? false,
+        clearSearch: () => searchAddon?.clearDecorations(),
       });
+      // Touch select-to-copy (Settings → Canvas clipboard on):
+      // long-press still, then drag — the drag becomes a text
+      // selection instead of a scroll. Capture-phase touch
+      // handlers on the container intercept moves only after
+      // the long-press lands, so plain flicks still scroll and
+      // plain taps still focus the terminal/raise the keyboard.
+      const touchCleanup = touchCleanupLocal;
+      {
+        let lpTimer: number | null = null;
+        let selecting = false;
+        let startCell: { col: number; row: number } | null = null;
+        const cellOf = (x: number, y: number) => {
+          const rect = container.getBoundingClientRect();
+          const cols = Math.max(1, term?.cols ?? 80);
+          const rows = Math.max(1, term?.rows ?? 24);
+          const clamp = (v: number, hi: number) =>
+            Math.min(hi, Math.max(0, v));
+          return {
+            col: clamp(Math.floor(((x - rect.left) / rect.width) * cols), cols - 1),
+            row: clamp(Math.floor(((y - rect.top) / rect.height) * rows), rows - 1),
+          };
+        };
+        const absRow = (viewportRow: number) => {
+          const buf = term?.buffer.active as
+            | { baseY?: number; viewportY?: number }
+            | undefined;
+          return (buf?.viewportY ?? buf?.baseY ?? 0) + viewportRow;
+        };
+        const applySelection = (cur: { col: number; row: number }) => {
+          if (!term || !startCell) return;
+          const a = absRow(startCell.row) * term.cols + startCell.col;
+          const b = absRow(cur.row) * term.cols + cur.col;
+          const from = a <= b ? startCell : cur;
+          term.select(from.col, absRow(from.row), Math.abs(b - a) + 1);
+        };
+        const onTouchStart = (e: TouchEvent) => {
+          if (!selectionModeRef.current || e.touches.length !== 1) return;
+          const touch = e.touches[0];
+          if (!touch) return;
+          const origin = { x: touch.clientX, y: touch.clientY };
+          startCell = cellOf(touch.clientX, touch.clientY);
+          if (lpTimer != null) window.clearTimeout(lpTimer);
+          lpTimer = window.setTimeout(() => {
+            selecting = true;
+            term?.focus();
+            if (startCell) applySelection(startCell);
+          }, 300);
+          const onMoveEarly = (ev: TouchEvent) => {
+            const t = ev.touches[0];
+            if (t && Math.hypot(t.clientX - origin.x, t.clientY - origin.y) > 14) {
+              if (lpTimer != null) window.clearTimeout(lpTimer);
+              lpTimer = null;
+            }
+          };
+          container.addEventListener("touchmove", onMoveEarly, { capture: true, passive: true });
+          touchCleanup.push(() =>
+            container.removeEventListener("touchmove", onMoveEarly, { capture: true } as EventListenerOptions),
+          );
+        };
+        const onTouchMove = (e: TouchEvent) => {
+          if (!selecting) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const touch = e.touches[0];
+          if (touch) applySelection(cellOf(touch.clientX, touch.clientY));
+        };
+        const onTouchEnd = () => {
+          if (lpTimer != null) window.clearTimeout(lpTimer);
+          lpTimer = null;
+          selecting = false;
+        };
+        container.addEventListener("touchstart", onTouchStart, { capture: true });
+        container.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+        container.addEventListener("touchend", onTouchEnd, { capture: true });
+        container.addEventListener("touchcancel", onTouchEnd, { capture: true });
+        touchCleanup.push(
+          () => container.removeEventListener("touchstart", onTouchStart, { capture: true }),
+          () => container.removeEventListener("touchmove", onTouchMove, { capture: true }),
+          () => container.removeEventListener("touchend", onTouchEnd, { capture: true }),
+          () => container.removeEventListener("touchcancel", onTouchEnd, { capture: true }),
+        );
+      }
       resizeObserver = new ResizeObserver(() => doFit());
       resizeObserver.observe(container);
       connect();
@@ -427,7 +571,10 @@ function TerminalSessionView({
       } catch {
         // already closed
       }
+      for (const fn of touchCleanupLocal) fn();
+      searchAddon?.dispose();
       term?.dispose();
+      termRef.current = null;
     };
     // One mount per session id; callbacks ride refs so a
     // re-render never tears the socket down.
@@ -481,6 +628,8 @@ export function TerminalWindow({
   onPutAway,
   onActivity,
   overlaySlots,
+  focusRequest,
+  clipboardAllowed,
 }: {
   open: boolean;
   onPutAway: () => void;
@@ -490,6 +639,13 @@ export function TerminalWindow({
   /** Tutorial overlay slots over the viewport. Empty until a
    *  tutorial pass feeds the layer (next slice). */
   overlaySlots?: OverlaySlots;
+  /** Settings → Canvas clipboard: when on, touch long-press +
+   *  drag selects terminal text (selection mode). */
+  clipboardAllowed?: boolean;
+  /** The agent acted in this tab (opened/reused/typed/read):
+   *  switch to it when the session list contains it, once per
+   *  nonce, so the work the robot just did is on screen. */
+  focusRequest?: { id: string; nonce: number } | null;
 }) {
   const queryClient = useQueryClient();
   const sessionsQuery = useTerminalSessions();
@@ -507,6 +663,40 @@ export function TerminalWindow({
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const ctrlRef = useRef(false);
   const handlesRef = useRef(new Map<string, SessionHandle>());
+  // Font size: persisted on-device, applied to every live
+  // session (and as the starting size for tabs opened later).
+  const [fontSize, setFontSize] = useState<number>(() => {
+    try {
+      const v = Number(window.localStorage.getItem("interface-robot.terminal-font-size"));
+      return v >= 10 && v <= 20 ? v : 13;
+    } catch {
+      return 13;
+    }
+  });
+  const [copied, setCopied] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchStatus, setSearchStatus] = useState<{ index: number; count: number } | null>(null);
+  // Rename-in-place for the active tab and the folder the next
+  // new session opens in (persisted on-device; applied to every
+  // open path — presets, the + button, and the auto-opened tab).
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [newSessionCwd, setNewSessionCwd] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem("interface-robot.terminal-cwd") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("interface-robot.terminal-font-size", String(fontSize));
+    } catch {}
+    for (const handle of handlesRef.current.values()) {
+      handle.setFontSize(fontSize);
+    }
+  }, [fontSize]);
   const openRef = useRef(open);
   openRef.current = open;
   const activeIdRef = useRef(activeId);
@@ -531,6 +721,7 @@ export function TerminalWindow({
     mutationFn: (args: {
       title?: string;
       command?: string;
+      cwd?: string;
       owner?: "user" | "agent";
     }) => api.openTerminalSession(args),
     onSuccess: (data) => {
@@ -565,7 +756,33 @@ export function TerminalWindow({
     },
   });
 
-  // First open with an empty registry: one PowerShell tab,
+  const renameMutation = useMutation({
+    mutationFn: (v: { id: string; title: string }) =>
+      api.renameTerminalSession(v),
+    onSuccess: (data) => {
+      applyRegistry(data);
+      setEditingId(null);
+      setErrorLine(null);
+    },
+    onError: (e) => {
+      setErrorLine(
+        e instanceof Error ? e.message : "That rename didn't save — try again.",
+      );
+    },
+  });
+  const startRename = (s: TerminalSession) => {
+    setEditingId(s.id);
+    setRenameDraft(s.title);
+  };
+  const commitRename = (id: string) => {
+    if (editingId !== id) return;
+    const title = renameDraft.trim();
+    setEditingId(null);
+    if (!title) return;
+    renameMutation.mutate({ id, title });
+  };
+
+  // First open with an empty registry: one Shell tab,
   // the first slice's session type, so the window opens as a
   // terminal and not as an empty form. Once per mount — if
   // the owner closes every tab, the empty state (with presets)
@@ -574,7 +791,8 @@ export function TerminalWindow({
     if (!open || autoOpenedRef.current) return;
     if (!sessionsQuery.isSuccess) return;
     autoOpenedRef.current = true;
-    if (sessions.length === 0) openMutateRef.current({});
+    if (sessions.length === 0)
+      openMutateRef.current({ cwd: newSessionCwd || undefined });
   }, [open, sessionsQuery.isSuccess, sessions.length]);
 
   // Keep the active tab real as sessions come and go.
@@ -583,6 +801,21 @@ export function TerminalWindow({
       setActiveId(sessions[0]?.id ?? null);
     }
   }, [sessions, activeId]);
+
+  // Agent focus: switch to the tab the robot just acted in,
+  // once the (refreshed) session list contains it.
+  const appliedFocusRef = useRef(0);
+  useEffect(() => {
+    if (!focusRequest || focusRequest.nonce === appliedFocusRef.current) {
+      return;
+    }
+    if (!sessions.some((s) => s.id === focusRequest.id)) return;
+    appliedFocusRef.current = focusRequest.nonce;
+    setActiveId(focusRequest.id);
+    setTabActivity((prev) =>
+      prev[focusRequest.id] ? { ...prev, [focusRequest.id]: false } : prev,
+    );
+  }, [focusRequest, sessions]);
 
   const handleOutput = useCallback(
     (id: string) => {
@@ -614,6 +847,8 @@ export function TerminalWindow({
   );
 
   const pickTab = (id: string) => {
+    activeHandle()?.clearSearch();
+    setSearchStatus(null);
     setActiveId(id);
     setArmedCloseId(null);
     setTabActivity((prev) =>
@@ -640,6 +875,64 @@ export function TerminalWindow({
     if (!activeSession) return;
     handlesRef.current.get(activeSession.id)?.send(data);
   };
+
+  const copySelection = async () => {
+    const text = activeSession
+      ? (handlesRef.current.get(activeSession.id)?.getSelection() ?? "")
+      : "";
+    if (!text) {
+      setErrorLine("Nothing selected — touch-drag in the terminal to select text first.");
+      return;
+    }
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      // Insecure contexts (LAN HTTP) have no async clipboard:
+      // fall back to the legacy textarea copy.
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } else {
+      setErrorLine("Copy failed in this browser context — long-press the terminal to copy instead.");
+    }
+  };
+  const activeHandle = () =>
+    activeSession ? handlesRef.current.get(activeSession.id) : undefined;
+  const runFind = (dir: 1 | -1) => {
+    const handle = activeHandle();
+    if (!handle || !searchQuery) return;
+    if (dir > 0) handle.findNext(searchQuery);
+    else handle.findPrevious(searchQuery);
+  };
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setSearchStatus(null);
+    activeHandle()?.clearSearch();
+    activeHandle()?.focus();
+  };
+  const handleSearchResults = useCallback(
+    (id: string, index: number, count: number) => {
+      if (id !== activeIdRef.current) return;
+      setSearchStatus(count > 0 ? { index, count } : null);
+    },
+    [],
+  );
+
   const sendArrow = (letter: "A" | "B" | "C" | "D") => {
     if (!activeSession) return;
     const handle = handlesRef.current.get(activeSession.id);
@@ -680,7 +973,9 @@ export function TerminalWindow({
       type="button"
       aria-label={`Open a ${label} terminal session`}
       disabled={openMutation.isPending}
-      onClick={() => openMutation.mutate(args)}
+      onClick={() =>
+        openMutation.mutate({ ...args, cwd: newSessionCwd || undefined })
+      }
       className="rounded-full border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-60"
     >
       + {label}
@@ -709,7 +1004,7 @@ export function TerminalWindow({
           &gt;_
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold leading-tight">Terminal</p>
+          <p className="sr-only">Terminal</p>
           <p className="truncate font-mono text-[11px] leading-tight text-[var(--dim)]">
             {sessionsQuery.isPending
               ? "Loading sessions…"
@@ -720,10 +1015,61 @@ export function TerminalWindow({
         </div>
         <button
           type="button"
+          aria-label="Search terminal scrollback"
+          aria-pressed={searchOpen}
+          onClick={() =>
+            searchOpen ? closeSearch() : setSearchOpen(true)
+          }
+          className={`h-9 w-9 shrink-0 rounded-full border font-mono text-sm font-bold ${
+            searchOpen
+              ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
+              : "border-[var(--border)] bg-[var(--bg)] text-[var(--dim)]"
+          }`}
+        >
+          ⌕
+        </button>
+        <select
+          aria-label="Folder for the next new session"
+          title="Folder for the next new session"
+          value={newSessionCwd}
+          onChange={(e) => {
+            const v = e.target.value;
+            setNewSessionCwd(v);
+            try {
+              window.localStorage.setItem("interface-robot.terminal-cwd", v);
+            } catch {}
+          }}
+          className="h-9 max-w-28 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--dim)]"
+        >
+          <option value="">Project folder</option>
+          <option value="/tmp/opencode">/tmp/opencode</option>
+          <option value="/root">/root</option>
+          <option value="/data/data/com.termux/files/home">Termux home</option>
+        </select>
+        <button
+          type="button"
+          aria-label="Decrease terminal font size"
+          disabled={fontSize <= 10}
+          onClick={() => setFontSize((px) => Math.max(10, px - 1))}
+          className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-xs font-bold text-[var(--dim)] disabled:opacity-45"
+        >
+          A−
+        </button>
+        <button
+          type="button"
+          aria-label="Increase terminal font size"
+          disabled={fontSize >= 20}
+          onClick={() => setFontSize((px) => Math.min(20, px + 1))}
+          className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--dim)] disabled:opacity-45"
+        >
+          A+
+        </button>
+        <button
+          type="button"
           aria-label={
             host?.available
               ? "Put terminal away — sessions keep running"
-              : "Put terminal away — tabs stay remembered for your computer version"
+              : "Put terminal away — tabs stay remembered on the server"
           }
           onClick={onPutAway}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-base text-[var(--dim)]"
@@ -731,6 +1077,69 @@ export function TerminalWindow({
           <span aria-hidden>⌄</span>
         </button>
       </div>
+
+      {searchOpen && activeSession && (
+        <div className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--surface)] px-2 py-1.5">
+          <input
+            autoFocus
+            value={searchQuery}
+            aria-label="Search terminal scrollback"
+            placeholder="Search scrollback…"
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearchQuery(v);
+              const handle = activeHandle();
+              if (v) handle?.findNext(v);
+              else {
+                handle?.clearSearch();
+                setSearchStatus(null);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                runFind(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                closeSearch();
+              }
+            }}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
+          <span aria-live="polite" className="shrink-0 font-mono text-[11px] text-[var(--dim)]">
+            {searchQuery
+              ? searchStatus
+                ? `${searchStatus.index + 1}/${searchStatus.count}`
+                : "0/0"
+              : ""}
+          </span>
+          <button
+            type="button"
+            aria-label="Previous search match"
+            disabled={!searchQuery}
+            onClick={() => runFind(-1)}
+            className="h-9 w-9 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            aria-label="Next search match"
+            disabled={!searchQuery}
+            onClick={() => runFind(1)}
+            className="h-9 w-9 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            aria-label="Close search"
+            onClick={closeSearch}
+            className="h-9 w-9 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)]"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Tab strip: tabs are sessions. */}
       <div className="flex items-stretch gap-1 overflow-x-auto border-b border-[var(--border)] bg-[rgba(13,19,14,0.9)] px-2 pt-1.5 [scrollbar-width:none]">
@@ -751,7 +1160,27 @@ export function TerminalWindow({
                 className="h-2 w-2 shrink-0 rounded-full"
                 style={{ background: stateDot(s) }}
               />
-              <button
+              {editingId === s.id ? (
+                <input
+                  autoFocus
+                  value={renameDraft}
+                  aria-label={`Rename ${s.title} session`}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      commitRename(s.id);
+                    } else if (e.key === "Escape") {
+                      setEditingId(null);
+                    }
+                  }}
+                  onBlur={() => commitRename(s.id)}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="w-28 rounded bg-black px-1 font-mono text-xs font-bold text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
+                />
+              ) : (
+                <>
+                  <button
                 type="button"
                 aria-label={`Terminal session ${s.title}${s.owner === "agent" ? " (agent)" : ""}`}
                 aria-pressed={isActive}
@@ -774,6 +1203,19 @@ export function TerminalWindow({
                   />
                 )}
               </button>
+                  {isActive && (
+                    <button
+                      type="button"
+                      aria-label={`Rename ${s.title} session`}
+                      onPointerDown={(e) => e.preventDefault()}
+                      onClick={() => startRename(s)}
+                      className="shrink-0 rounded px-1 font-mono text-[11px] font-bold text-[var(--dim)]"
+                    >
+                      ✎
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 aria-label={
@@ -796,9 +1238,11 @@ export function TerminalWindow({
         })}
         <button
           type="button"
-          aria-label="New PowerShell terminal session"
+          aria-label="New shell terminal session"
           disabled={openMutation.isPending}
-          onClick={() => openMutation.mutate({})}
+          onClick={() =>
+            openMutation.mutate({ cwd: newSessionCwd || undefined })
+          }
           className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] text-base font-bold text-[var(--accent)] disabled:opacity-60"
         >
           <span aria-hidden>+</span>
@@ -814,8 +1258,12 @@ export function TerminalWindow({
               key={s.id}
               session={s}
               active={activeSession?.id === s.id}
+              fontSize={fontSize}
+              selectionMode={!!clipboardAllowed}
               ctrlRef={ctrlRef}
               onCtrlConsumed={() => setCtrlArmed(false)}
+              onCtrlF={() => setSearchOpen(true)}
+              onSearchResults={handleSearchResults}
               onOutput={handleOutput}
               onStatus={handleStatus}
               registerHandle={registerHandle}
@@ -879,13 +1327,12 @@ export function TerminalWindow({
                   </div>
                 </dl>
                 <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
-                  On your laptop this same window streams the real
-                  session — OpenCode in one tab, the agent writing
-                  in its own tab beside it. Tabs you add here are
-                  saved in the registry for that relaunch.
+                  Tabs saved here relaunch when the terminal
+                  host is on — OpenCode in one tab, the agent in
+                  its own tab beside it.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {presetButton("PowerShell", {})}
+                  {presetButton("Shell", {})}
                   {presetButton("OpenCode", {
                     title: "OpenCode",
                     command: "opencode",
@@ -901,7 +1348,7 @@ export function TerminalWindow({
                     "Open a session tab to start the registry."}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {presetButton("PowerShell", {})}
+                  {presetButton("Shell", {})}
                   {presetButton("OpenCode", {
                     title: "OpenCode",
                     command: "opencode",
@@ -983,6 +1430,16 @@ export function TerminalWindow({
           }`}
         >
           Ctrl
+        </button>
+        <button
+          type="button"
+          aria-label="Copy selected terminal text"
+          disabled={!keysLive}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={() => void copySelection()}
+          className="h-9 min-w-11 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
+        >
+          {copied ? "Copied" : "Copy"}
         </button>
         <span aria-hidden className="flex-1" />
         {(

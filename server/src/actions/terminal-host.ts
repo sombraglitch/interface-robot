@@ -38,13 +38,15 @@
 //    loadApprovalGates (actions/settings.ts) and asks first
 //    while gates are on. the owner's own typing is never gated.
 
+import { createPtyTerminalHost } from "../adapters/terminal-pty";
+
 /** One terminal session as the registry describes it — the
  *  JSON management layer. The PTY process behind it (when a
  *  host exists) is the editable-code side of the split. */
 export type TerminalSessionMeta = {
   /** Stable id; also the WS path segment: /terminal/<id>. */
   id: string;
-  /** Tab label ("PowerShell", "OpenCode", "Agent"). */
+  /** Tab label ("Shell", "OpenCode", "Agent"). */
   title: string;
   /** What the session runs — a shell, opencode, anything.
    *  Nothing is hardcoded to OpenCode; it is just a command. */
@@ -68,7 +70,7 @@ export type TerminalHostStatus = {
   /** Why not, in words the window can show as-is. Null when
    *  available. */
   reason: string | null;
-  /** The host's default shell name ("PowerShell"), when it
+  /** The host's default shell name ("bash"), when it
    *  has one to name. */
   shell: string | null;
 };
@@ -129,7 +131,7 @@ const stubHost: TerminalHost = {
     return {
       available: false,
       reason:
-        "Terminals run on your computer version — this Space has no terminal host, so sessions here are remembered tabs only, ready to relaunch on your laptop.",
+        "The terminal host is off on this server — sessions here are remembered tabs only. Set TERMINAL_HOST=pty in the server .env and restart to run them live.",
       shell: null,
     };
   },
@@ -143,7 +145,5 @@ const stubHost: TerminalHost = {
 // explicit env opt-in so every other environment keeps the stub
 // above bit-for-bit. The standalone phone/Linux setup sets
 // TERMINAL_HOST=pty in .env (see .env.example).
-import { createPtyTerminalHost } from "../adapters/terminal-pty";
-
 export const terminalHost: TerminalHost =
   process.env.TERMINAL_HOST === "pty" ? createPtyTerminalHost() : stubHost;

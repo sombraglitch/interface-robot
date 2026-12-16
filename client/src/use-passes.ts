@@ -162,6 +162,10 @@ export interface UsePassesDeps {
   occCanvasRef: RefObject<HTMLCanvasElement | null>;
   trackingOnRef: RefObject<boolean>;
   activeTrackerRef: RefObject<TrackerId>;
+  /** The terminal window is open in front of the user: sent
+   *  with every build pass as standing context so terminal
+   *  work needs no magic word (see terminalLines server-side). */
+  terminalOpenRef: RefObject<boolean>;
   applyTrackingOrderRef: RefObject<
     (order: "on" | "off" | null) => void
   >;
@@ -324,6 +328,7 @@ export function usePasses(deps: UsePassesDeps) {
     occCanvasRef,
     trackingOnRef,
     activeTrackerRef,
+    terminalOpenRef,
     applyTrackingOrderRef,
     applyTrackingOrder,
     applyTrackerOrder,
@@ -1001,6 +1006,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -1170,6 +1176,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -1836,6 +1843,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),

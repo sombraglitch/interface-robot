@@ -13,11 +13,13 @@
 //    replayed on connect, never persisted.
 //  - onClose kills the process tree; closeAll runs at shutdown.
 //  - Agent-owned sessions honor approval gates (slice 1 form):
-//    while gates are ON (the default) an agent tab spawns locked —
-//    a shell that prints the notice and waits — instead of a live
-//    shell. The ask-first UI for agent writes is a later slice.
+//    while gates are ON an agent tab spawns locked — a shell
+//    that prints the notice and waits — instead of a live
+//    shell. (Gates now default OFF; see loadApprovalGates.)
 //    The owner's own sessions are never gated.
 
+import { homedir } from "node:os";
+import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { loadApprovalGates } from "../actions/settings";
 import { createCtx } from "../ctx";
 import type {
@@ -103,6 +105,16 @@ function scrubbedEnv(): Record<string, string> {
     env[key] = value;
   }
   env.TERM = "xterm-256color";
+  // Dev tools stay reachable in tabs however the server itself
+  // was launched (a supervisor restart may not carry the PATH
+  // prefix this shell exports): guarantee bun/opencode bins.
+  const currentPath = env.PATH ?? "";
+  const extraBins = [`${homedir()}/.bun/bin`, `${homedir()}/.opencode/bin`].filter(
+    (p) => !currentPath.split(":").includes(p),
+  );
+  if (extraBins.length > 0) {
+    env.PATH = [...extraBins, ...(currentPath ? [currentPath] : [])].join(":");
+  }
   return env;
 }
 
@@ -118,7 +130,23 @@ type Runtime = {
   chunks: Uint8Array[];
   buffered: number;
   sockets: Set<TerminalSocketLike>;
+  /** Headless screen reconstruction (the same xterm.js the client
+   *  renders with): PTY output is replayed into it so snapshot()
+   *  returns the rendered screen lines — full-screen TUIs like
+   *  OpenCode draw with cursor addressing, which a stripped byte
+   *  tail cannot represent. */
+  screen?: InstanceType<typeof XtermTerminal>;
 };
+
+
+// Loaded lazily on first spawn: importing @xterm/xterm at module
+// level keeps short-lived Bun processes (field-props generator,
+// migrations) alive after their work is done. Type-only import
+// above keeps the screen field typed without the runtime load.
+let xtermModule: Promise<typeof import("@xterm/xterm")> | undefined;
+function loadXterm() {
+  return (xtermModule ??= import("@xterm/xterm"));
+}
 
 export function createPtyTerminalHost(): TerminalHost {
   const sessions = new Map<string, Runtime>();
@@ -145,6 +173,12 @@ export function createPtyTerminalHost(): TerminalHost {
   };
 
   const appendScrollback = (rt: Runtime, chunk: Uint8Array) => {
+    try {
+      rt.screen?.write(chunk);
+    } catch {
+      // Emulator unavailable for this session; snapshots fall
+      // back to the stripped byte tail below.
+    }
     rt.chunks.push(chunk);
     rt.buffered += chunk.byteLength;
     while (rt.buffered > MAX_SCROLLBACK && rt.chunks.length > 1) {
@@ -168,6 +202,15 @@ export function createPtyTerminalHost(): TerminalHost {
     const shell = hostShell();
     let cmd: string[];
     const raw = meta.command.trim();
+    // "shell" (the current default) and "" mean the host shell
+    // itself — for BOTH owners, or agent tabs would try to
+    // execute a nonexistent `shell` binary via bash -lc. Legacy
+    // "powershell"/"pwsh" commands saved by older registries are
+    // kept as aliases so those tabs still relaunch.
+    const isHostShell =
+      raw === "" ||
+      raw.toLowerCase() === "shell" ||
+      /^(powershell|pwsh)(\.exe)?$/i.test(raw);
     if (meta.owner === "agent") {
       const gates = await loadApprovalGates(createCtx());
       if (gates.enabled) {
@@ -176,20 +219,29 @@ export function createPtyTerminalHost(): TerminalHost {
           "-lc",
           `printf '%s\\n' '${LOCKED_NOTICE}'; exec sleep 3600`,
         ];
+      } else if (isHostShell) {
+        cmd = [shell];
       } else {
-        cmd = [shell, "-lc", raw || shell];
+        cmd = [shell, "-lc", raw];
       }
-    } else if (
-      raw === "" ||
-      /^(powershell|pwsh)(\.exe)?$/i.test(raw)
-    ) {
-      // The registry's default command is PowerShell (Windows);
-      // on this Linux host it means the host shell itself.
+    } else if (isHostShell) {
       cmd = [shell];
     } else {
       cmd = [shell, "-lc", raw];
     }
 
+    let screen: InstanceType<typeof XtermTerminal> | undefined;
+    try {
+      const { Terminal: XtermTerminal } = await loadXterm();
+      screen = new XtermTerminal({
+        cols: meta.cols,
+        rows: meta.rows,
+        scrollback: 1000,
+        allowProposedApi: true,
+      });
+    } catch {
+      screen = undefined;
+    }
     const rt: Runtime = {
       meta,
       proc: undefined as unknown as PtyProcess,
@@ -197,6 +249,7 @@ export function createPtyTerminalHost(): TerminalHost {
       chunks: [],
       buffered: 0,
       sockets: new Set(),
+      screen,
     };
     rt.proc = spawnPty(cmd, {
       cols: meta.cols,
@@ -229,6 +282,9 @@ export function createPtyTerminalHost(): TerminalHost {
       } catch {}
     }
     rt.sockets.clear();
+    try {
+      rt.screen?.dispose();
+    } catch {}
     try {
       rt.proc.terminal.close?.();
     } catch {}
@@ -312,6 +368,23 @@ export function createPtyTerminalHost(): TerminalHost {
     snapshot(id, maxChars = 6000) {
       const rt = sessions.get(id);
       if (!rt) return null;
+      const cap = Math.max(200, Math.min(20_000, maxChars));
+      if (rt.screen) {
+        try {
+          const buf = rt.screen.buffer.active;
+          const lines: string[] = [];
+          for (let y = 0; y < buf.baseY + buf.length; y++) {
+            lines.push(buf.getLine(y)?.translateToString(true) ?? "");
+          }
+          while (lines.length > 0 && lines[lines.length - 1] === "") {
+            lines.pop();
+          }
+          const text = lines.join("\n");
+          return text.length > cap ? text.slice(-cap) : text;
+        } catch {
+          // Fall through to the stripped byte tail.
+        }
+      }
       const merged = new Uint8Array(rt.buffered);
       let offset = 0;
       for (const chunk of rt.chunks) {
@@ -319,7 +392,6 @@ export function createPtyTerminalHost(): TerminalHost {
         offset += chunk.byteLength;
       }
       const text = toPlainText(merged);
-      const cap = Math.max(200, Math.min(20_000, maxChars));
       return text.length > cap ? text.slice(-cap) : text;
     },
     handleMessage(id, socket, data) {
@@ -347,6 +419,9 @@ export function createPtyTerminalHost(): TerminalHost {
         rt.meta = { ...rt.meta, cols, rows };
         try {
           rt.proc.terminal.resize?.(cols, rows);
+        } catch {}
+        try {
+          rt.screen?.resize(cols, rows);
         } catch {}
       } else if (msg.type === "ping") {
         try {
