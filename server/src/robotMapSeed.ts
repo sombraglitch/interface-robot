@@ -85,7 +85,7 @@ export const SEED_NODES: SeedNode[] = [
   N("tool-timer", "Timer", "tool", "Countdown timer and stopwatch. Ops: start, set, stopwatch, pause, reset, read. A timer with a purpose gets a chain scripted ahead of time."),
   N("tool-weather", "Weather", "tool", "Live weather for Springdale, Arkansas, fetched by the app itself from Open-Meteo. Ops: check, refresh, read. Never state a temperature unseen."),
   N("tool-media", "Media", "tool", "Opens the user's own files (image, video, audio) and plays YouTube/Vimeo links. Ops: load, open, stop, analyze, ask, read. Analysis on request only."),
-  N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the terminal window — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). Gated by approval gates; injected only when the terminal is in play and executed server-side, then the outcome rides the follow-up pass."),
+  N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the terminal window — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). An explicit user terminal ask approves its own action (unasked actions stay gated); injected only when the terminal is in play and executed server-side, then outcomes ride follow-up passes (up to three rounds per ask)."),
 
   // ---- Senses: client-side engines that feed the brain. ----
   N("sense-camera", "Camera feed", "sense", "Front/rear camera as a sense, not just a display: live feed, hidden feed, or off. The composite snapshot is what the brain sees each pass."),

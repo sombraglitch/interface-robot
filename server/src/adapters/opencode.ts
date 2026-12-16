@@ -291,13 +291,22 @@ export function createOpencodeAdapter(env: Env): InferenceClient {
       }
 
       try {
-        await call("POST", `/api/session/${sessionId}/prompt`, {
-          text: `${system}\n\n${prompt}`,
-          files: (options.images ?? []).map((image) => ({
-            uri: `data:${image.mimeType ?? "image/jpeg"};base64,${image.dataBase64}`,
-            source: { type: "inline" },
-          })),
-        });
+        await call(
+          "POST",
+          `/api/session/${sessionId}/prompt`,
+          {
+            text: `${system}\n\n${prompt}`,
+            files: (options.images ?? []).map((image) => ({
+              uri: `data:${image.mimeType ?? "image/jpeg"};base64,${image.dataBase64}`,
+              source: { type: "inline" },
+            })),
+          },
+          // The prompt POST is queued async on this service, but
+          // honor the pass's own timeout budget if a deployment
+          // blocks until generation completes — the 15s default
+          // would abort passes that asked for 60–90s.
+          Math.max(15_000, deadline - Date.now()),
+        );
 
         let reply = "";
         let completed = false;

@@ -188,9 +188,9 @@ export function saveReactSetting(on: boolean): void {
 // ---- Approval gates: ask before external actions ----
 // Marco, 2026-12-15: the approval prompts from the laptop
 // capability layer get annoying, so the gates get a toggle
-// that remembers its state. ON (default) = the agent asks
-// before external / computer actions (edits, shell, web,
-// browser); OFF = it runs without asking. The state of
+// that remembers its state. OFF (default) = the agent runs
+// external / computer actions (edits, shell, web,
+// browser) without asking; ON = it asks first. The state of
 // record is SERVER-side (approval_gate_state, read through
 // getApprovalGates / loadApprovalGates) so capability
 // routing on the standalone server honors the same choice;
@@ -202,9 +202,9 @@ const APPROVAL_GATES_KEY = "interface-robot.approval-gates.v1";
 
 export function loadApprovalGatesMirror(): boolean {
   try {
-    return window.localStorage.getItem(APPROVAL_GATES_KEY) !== "off";
+    return window.localStorage.getItem(APPROVAL_GATES_KEY) === "on";
   } catch {
-    return true;
+    return false;
   }
 }
 

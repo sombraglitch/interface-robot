@@ -43,6 +43,15 @@ let replyUrl: string | null = null;
 // Monotonic token: a newer speak/stop supersedes anything still
 // being synthesized or loaded for an older one.
 let seq = 0;
+// True while a reply is actually sounding (API audio playing or
+// device voice speaking). Background reporters (the terminal
+// watcher) queue behind this instead of cutting across the
+// avatar's current response.
+let speaking = false;
+
+export function isVoiceSpeaking(): boolean {
+  return speaking;
+}
 
 let failureListener: ((message: string) => void) | null = null;
 // Every avatar running a state machine — the full-screen
@@ -85,6 +94,7 @@ function getEl(): HTMLAudioElement {
  * browser refused.
  */
 export function primeVoice(): void {
+  void ensureVoices();
   if (unlocked || unlockInFlight) return;
   const audio = getEl();
   if (!audio.paused) return; // A reply is playing; leave it alone.
@@ -117,6 +127,7 @@ export function primeVoice(): void {
 /** Stop any reply mid-playback. */
 export function stopVoice(): void {
   seq += 1; // Supersede a reply still being synthesized.
+  speaking = false;
   if (el) {
     el.onended = null;
     try {
@@ -137,42 +148,101 @@ export function stopVoice(): void {
  *  Resolves true when the utterance played to its end (the
  *  speech-end subscribers fire exactly as for API audio).
  *  A superseded utterance resolves false quietly. */
-function speakWithDeviceVoice(text: string, mySeq: number): Promise<boolean> {
-  return new Promise((resolve) => {
+let voicesPromise: Promise<SpeechSynthesisVoice[]> | null = null;
+
+/** Voices load async in every browser — getVoices() is often
+ *  empty on first use, and speaking with no voice loaded is a
+ *  silent no-op on some engines. Warm them at first gesture
+ *  (primeVoice) and wait (briefly) for voiceschanged here. */
+function ensureVoices(): Promise<SpeechSynthesisVoice[]> {
+  if (voicesPromise) return voicesPromise;
+  voicesPromise = (async () => {
     try {
-      if (
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window) ||
-        typeof SpeechSynthesisUtterance === "undefined"
-      ) {
-        resolve(false);
-        return;
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return [];
       }
       const synth = window.speechSynthesis;
-      synth.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      const voices = synth.getVoices();
-      const voice =
-        voices.find((v) => v.default) ??
-        voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
-      if (voice) {
-        utterance.voice = voice;
-        utterance.lang = voice.lang;
-      }
-      utterance.onend = () => {
-        if (mySeq === seq) {
-          for (const fn of [...endedSubscribers]) fn();
-          resolve(true);
-        } else {
-          resolve(false);
-        }
-      };
-      utterance.onerror = () => resolve(false);
-      synth.speak(utterance);
+      const first = synth.getVoices();
+      if (first.length > 0) return first;
+      return await new Promise<SpeechSynthesisVoice[]>((resolve) => {
+        const timer = window.setTimeout(
+          () => resolve(synth.getVoices()),
+          800,
+        );
+        synth.addEventListener(
+          "voiceschanged",
+          () => {
+            window.clearTimeout(timer);
+            resolve(synth.getVoices());
+          },
+          { once: true },
+        );
+      });
     } catch {
-      resolve(false);
+      return [];
     }
-  });
+  })();
+  return voicesPromise;
+}
+
+async function speakWithDeviceVoice(
+  text: string,
+  mySeq: number,
+): Promise<boolean> {
+  try {
+    if (
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      typeof SpeechSynthesisUtterance === "undefined"
+    ) {
+      return false;
+    }
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const voices = await ensureVoices();
+    if (mySeq !== seq) return false;
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voice =
+      voices.find((v) => v.default) ??
+      voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    }
+    return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(watchdog);
+        if (mySeq === seq) {
+          speaking = false;
+          if (ok) for (const fn of [...endedSubscribers]) fn();
+        }
+        resolve(ok && mySeq === seq);
+      };
+      // Watchdog: some engines never fire onend for an utterance
+      // (blocked autoplay, no voice). Estimate generously by
+      // length; on expiry cancel and treat as spoken so the
+      // speaking flag (and anything queued behind it) frees up.
+      const watchdog = window.setTimeout(
+        () => {
+          try {
+            synth.cancel();
+          } catch {}
+          finish(true);
+        },
+        Math.min(60_000, 1500 + text.length * 120),
+      );
+      utterance.onend = () => finish(true);
+      utterance.onerror = () => finish(false);
+      speaking = true;
+      synth.speak(utterance);
+    });
+  } catch {
+    if (mySeq === seq) speaking = false;
+    return false;
+  }
 }
 
 /**
@@ -192,6 +262,7 @@ export function speakVoice(
   const text = rawText.trim();
   if (!text) return;
   const mySeq = ++seq;
+  speaking = false;
   // Supersede whatever is playing right now.
   if (el) {
     el.onended = null;
@@ -236,6 +307,7 @@ export function speakVoice(
     replyUrl = url;
     audio.src = url;
     audio.onended = () => {
+      speaking = false;
       if (replyUrl === url) {
         URL.revokeObjectURL(url);
         replyUrl = null;
@@ -244,7 +316,9 @@ export function speakVoice(
     };
     try {
       await audio.play();
+      if (mySeq === seq) speaking = true;
     } catch (err) {
+      if (mySeq === seq) speaking = false;
       // A stop or a newer reply pausing us mid-start is not a
       // failure — only report a genuine block, and only if this
       // reply is still the current one.

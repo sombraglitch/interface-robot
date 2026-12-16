@@ -146,10 +146,10 @@
 //    asks before external / computer actions. The gate logic
 //    itself lives on the laptop-setup branch (capabilities);
 //    what lives here is the persisted state — one row in
-//    approval_gate_state, default ON — stored server-side so
+//    approval_gate_state, default OFF — stored server-side so
 //    the standalone server / capability routing reads the
 //    same choice the toggle shows (loadApprovalGates in
-//    actions/settings.ts). Off = run without asking; the
+//    actions/settings.ts). Off (the default) = run without asking; On = ask first. The
 //    choice survives sessions until flipped back.
 //  - Structured templates (2026-12-14, first slice): proven
 //    window shapes kept as editable code under
@@ -262,6 +262,7 @@ export const Actions = {
   listTerminalSessions: terminalActions.listTerminalSessions,
   openTerminalSession: terminalActions.openTerminalSession,
   closeTerminalSession: terminalActions.closeTerminalSession,
+  renameTerminalSession: terminalActions.renameTerminalSession,
   terminalWrite: terminalActions.terminalWrite,
   terminalRead: terminalActions.terminalRead,
 } satisfies ActionsModule;
