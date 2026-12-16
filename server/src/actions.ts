@@ -146,10 +146,10 @@
 //    asks before external / computer actions. The gate logic
 //    itself lives on the laptop-setup branch (capabilities);
 //    what lives here is the persisted state — one row in
-//    approval_gate_state, default ON — stored server-side so
+//    approval_gate_state, default OFF — stored server-side so
 //    the standalone server / capability routing reads the
 //    same choice the toggle shows (loadApprovalGates in
-//    actions/settings.ts). Off = run without asking; the
+//    actions/settings.ts). Off (the default) = run without asking; On = ask first. The
 //    choice survives sessions until flipped back.
 //  - Structured templates (2026-12-14, first slice): proven
 //    window shapes kept as editable code under
@@ -180,13 +180,17 @@
 //    there is no host, so the registry is remembered tabs
 //    ready to relaunch on the computer version and the
 //    window shows that unavailable state honestly. The full
-//    WS protocol is documented in actions/terminal.ts.
+//    WS protocol is documented in actions/terminal.ts. The
+//    agent capability channel (`terminalWrite` /
+//    `terminalRead`) types into live sessions and reads their
+//    scrollback back, gated by approval gates; it refuses
+//    honestly where no host runs.
 
 // ---- Where the code lives now ----
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 41 actions in their original order.
+// file registers all 43 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -258,4 +262,7 @@ export const Actions = {
   listTerminalSessions: terminalActions.listTerminalSessions,
   openTerminalSession: terminalActions.openTerminalSession,
   closeTerminalSession: terminalActions.closeTerminalSession,
+  renameTerminalSession: terminalActions.renameTerminalSession,
+  terminalWrite: terminalActions.terminalWrite,
+  terminalRead: terminalActions.terminalRead,
 } satisfies ActionsModule;

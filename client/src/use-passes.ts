@@ -162,6 +162,10 @@ export interface UsePassesDeps {
   occCanvasRef: RefObject<HTMLCanvasElement | null>;
   trackingOnRef: RefObject<boolean>;
   activeTrackerRef: RefObject<TrackerId>;
+  /** The terminal window is open in front of the user: sent
+   *  with every build pass as standing context so terminal
+   *  work needs no magic word (see terminalLines server-side). */
+  terminalOpenRef: RefObject<boolean>;
   applyTrackingOrderRef: RefObject<
     (order: "on" | "off" | null) => void
   >;
@@ -280,6 +284,16 @@ export interface UsePassesDeps {
     libraryOpenId?: string | null;
     libraryAction?: LibraryAction | null;
   }) => void;
+  applyTerminalResult: (data: {
+    terminalAction?: {
+      op: string;
+      id?: string;
+      text?: string;
+      submit?: boolean;
+      command?: string;
+      title?: string;
+    } | null;
+  }) => void;
   applyWallpaperResult: (data: {
     wallpaper?: WallpaperOrder | null;
   }) => void;
@@ -314,6 +328,7 @@ export function usePasses(deps: UsePassesDeps) {
     occCanvasRef,
     trackingOnRef,
     activeTrackerRef,
+    terminalOpenRef,
     applyTrackingOrderRef,
     applyTrackingOrder,
     applyTrackerOrder,
@@ -361,6 +376,7 @@ export function usePasses(deps: UsePassesDeps) {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    applyTerminalResult,
     applyWallpaperResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
@@ -990,6 +1006,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -1063,6 +1080,7 @@ export function usePasses(deps: UsePassesDeps) {
       // set, a note written, the weather checked, a video
       // loaded into the player).
       applyLibraryResult(data);
+      applyTerminalResult(data);
       // And a wallpaper restyle, when the user asked for one
       // (the server nulls the order on automatic passes).
       applyWallpaperResult(data);
@@ -1158,6 +1176,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),
@@ -1492,6 +1511,7 @@ export function usePasses(deps: UsePassesDeps) {
         // set, a note written, the weather checked, a video
         // loaded into the player).
         applyLibraryResult(data);
+      applyTerminalResult(data);
         // And a wallpaper restyle, when the user asked for
         // one — it lands with the job, behind the intro like
         // everything else the job carries.
@@ -1823,6 +1843,7 @@ export function usePasses(deps: UsePassesDeps) {
         targeting: buildTargetingPayload(),
         trackingOn: trackingOnRef.current,
         activeTracker: activeTrackerRef.current,
+        terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
         slots: mapSlotsPayload(),
         memory: buildMemoryPayload(),

@@ -1042,6 +1042,9 @@ export const FIELDS = {
     "activeTracker": {
       "name": "activeTracker"
     },
+    "terminalOpen": {
+      "name": "terminalOpen"
+    },
     "stage": {
       "w": {
         "name": "w",
@@ -1577,6 +1580,9 @@ export const FIELDS = {
     "activeTracker": {
       "name": "activeTracker"
     },
+    "terminalOpen": {
+      "name": "terminalOpen"
+    },
     "stage": {
       "w": {
         "name": "w",
@@ -2001,6 +2007,52 @@ export const FIELDS = {
       "minLength": 1,
       "required": true,
       "maxLength": 80
+    }
+  },
+  "renameTerminalSession": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "title": {
+      "name": "title",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 60
+    }
+  },
+  "terminalWrite": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "text": {
+      "name": "text",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 4000
+    },
+    "submit": {
+      "name": "submit"
+    }
+  },
+  "terminalRead": {
+    "id": {
+      "name": "id",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "maxChars": {
+      "name": "maxChars",
+      "type": "number",
+      "step": 1,
+      "min": 200,
+      "max": 20000
     }
   }
 };

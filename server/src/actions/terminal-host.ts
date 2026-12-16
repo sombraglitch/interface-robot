@@ -38,13 +38,15 @@
 //    loadApprovalGates (actions/settings.ts) and asks first
 //    while gates are on. Marco's own typing is never gated.
 
+import { createPtyTerminalHost } from "../adapters/terminal-pty";
+
 /** One terminal session as the registry describes it — the
  *  JSON management layer. The PTY process behind it (when a
  *  host exists) is the editable-code side of the split. */
 export type TerminalSessionMeta = {
   /** Stable id; also the WS path segment: /terminal/<id>. */
   id: string;
-  /** Tab label ("PowerShell", "OpenCode", "Agent"). */
+  /** Tab label ("Shell", "OpenCode", "Agent"). */
   title: string;
   /** What the session runs — a shell, opencode, anything.
    *  Nothing is hardcoded to OpenCode; it is just a command. */
@@ -68,10 +70,17 @@ export type TerminalHostStatus = {
   /** Why not, in words the window can show as-is. Null when
    *  available. */
   reason: string | null;
-  /** The host's default shell name ("PowerShell"), when it
+  /** The host's default shell name ("bash"), when it
    *  has one to name. */
   shell: string | null;
 };
+
+/** The slice of a WebSocket the data plane needs — satisfied by
+ *  Bun's ServerWebSocket and by test doubles alike. */
+export interface TerminalSocketLike {
+  send(data: string | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+}
 
 export interface TerminalHost {
   status(): TerminalHostStatus;
@@ -82,16 +91,47 @@ export interface TerminalHost {
   /** A session was closed: kill its process tree. The stub
    *  has nothing to kill. */
   onClose(id: string): Promise<void>;
+  /** Data plane (real hosts only): attach a socket to a live
+   *  session — replay-start, scrollback, replay-end, state.
+   *  Returns false for an unknown id (server closes 4404). */
+  attach?(id: string, socket: TerminalSocketLike): boolean;
+  /** Relaunch a remembered session whose process is not live
+   *  (e.g. after a server restart): spawn it again from its
+   *  registry metadata. Returns true when the id now names a
+   *  live session the socket can attach to; false for unknown
+   *  or already-exited ids (server closes 4404). */
+  relaunch?(id: string): Promise<boolean>;
+  detach?(id: string, socket: TerminalSocketLike): void;
+  /** One client frame: JSON {type:"input"|"resize"|"ping", …}
+   *  as text, or raw bytes to write to the PTY. */
+  handleMessage?(
+    id: string,
+    socket: TerminalSocketLike,
+    data: string | Uint8Array,
+  ): void;
+  /** Kill every session (server shutdown). */
+  closeAll?(): Promise<void>;
+  /** Capability channel (real hosts only): the agent types into
+   *  a live session through here — the server-side twin of a
+   *  client "input" frame. Returns false when no live session
+   *  backs the id on this host. Gating lives in the actions
+   *  layer (approval gates), not here. */
+  write?(id: string, data: string): boolean;
+  /** Capability channel: the session's recent output as plain
+   *  text (ANSI stripped, tail-bounded) so the agent can see
+   *  what is on screen. Null for an id with no session state on
+   *  this host; "" when live but silent so far. */
+  snapshot?(id: string, maxChars?: number): string | null;
 }
 
 /** Main's host: no PTY anywhere this code runs as the Space.
  *  The branch swaps this object for the real host. */
-export const terminalHost: TerminalHost = {
+const stubHost: TerminalHost = {
   status(): TerminalHostStatus {
     return {
       available: false,
       reason:
-        "Terminals run on your computer version — this Space has no terminal host, so sessions here are remembered tabs only, ready to relaunch on your laptop.",
+        "The terminal host is off on this server — sessions here are remembered tabs only. Set TERMINAL_HOST=pty in the server .env and restart to run them live.",
       shell: null,
     };
   },
@@ -100,3 +140,10 @@ export const terminalHost: TerminalHost = {
   },
   async onClose(): Promise<void> {},
 };
+
+// The real PTY host (adapters/terminal-pty.ts), selected only by
+// explicit env opt-in so every other environment keeps the stub
+// above bit-for-bit. The standalone phone/Linux setup sets
+// TERMINAL_HOST=pty in .env (see .env.example).
+export const terminalHost: TerminalHost =
+  process.env.TERMINAL_HOST === "pty" ? createPtyTerminalHost() : stubHost;

@@ -63,6 +63,7 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-dock", "Dock guide", "instruction", "DOCK_GUIDE — working with the dock: every saved window is readable (title, thumbnail, saved JSON); restore, update in place, or save the current window on order."),
   N("ins-library", "Library instructions", "instruction", "The catalog pattern: a one-line pointer per app rides every pass (spliced in at the {{app pointers}} line of this set's text); the full instructions for an app — carried on that tool piece itself — are injected only when that app is in play. Never rebuild a library app in the slots."),
   N("ins-templates", "Template catalog", "instruction", "TEMPLATE_GUIDE — proven window shapes kept as editable code under a JSON manifest (client/src/templates/); the agent may select a template and fill its fields instead of hand-writing slot code, and may always choose freeform instead. The catalog spliced into this set is generated from the manifest each pass; cutting this wire returns the robot to pure freeform."),
+  N("ins-terminal", "Terminal instructions", "instruction", "TERMINAL_GUIDE — the agent's terminal channel: type into live PTY sessions and read their screens back, through terminalAction. The full instructions live on the Terminal tool piece and are injected only when the terminal is in play (the ask names it), with the live session list and gates state; ordinary passes pay nothing for the capability."),
   N("ins-chat", "Chat-mode instructions", "instruction", "Chat mode's own instruction set: a separate plain chat page, read-only toward the canvas — answers about the app and the platform, builds nothing on the canvas, and lights up this wiring map when the talk turns to how the robot works."),
 
   // ---- Brain passes: the server actions that run inference. ----
@@ -84,6 +85,7 @@ export const SEED_NODES: SeedNode[] = [
   N("tool-timer", "Timer", "tool", "Countdown timer and stopwatch. Ops: start, set, stopwatch, pause, reset, read. A timer with a purpose gets a chain scripted ahead of time."),
   N("tool-weather", "Weather", "tool", "Live weather for Springdale, Arkansas, fetched by the app itself from Open-Meteo. Ops: check, refresh, read. Never state a temperature unseen."),
   N("tool-media", "Media", "tool", "Opens the user's own files (image, video, audio) and plays YouTube/Vimeo links. Ops: load, open, stop, analyze, ask, read. Analysis on request only."),
+  N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the terminal window — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). An explicit user terminal ask approves its own action (unasked actions stay gated); injected only when the terminal is in play and executed server-side, then outcomes ride follow-up passes (up to three rounds per ask)."),
 
   // ---- Senses: client-side engines that feed the brain. ----
   N("sense-camera", "Camera feed", "sense", "Front/rear camera as a sense, not just a display: live feed, hidden feed, or off. The composite snapshot is what the brain sees each pass."),
@@ -107,6 +109,7 @@ export const SEED_NODES: SeedNode[] = [
   N("found-voice", "Voice out", "foundation", "Spoken lines: server-synthesized reply audio plus device voice; listen buttons on cards read them aloud."),
   N("found-templates", "Template library", "foundation", "Editable code templates managed with JSON: each template is a folder of real HTML/CSS/JS with {{field}} holes, registered in manifest.json (enabled, order, typed fields with limits/defaults). The foundation validates a fill against the manifest and injects it deterministically; an invalid fill falls back to freeform. Always optional — enabled:false ships a template dark, and freeform stays first-class."),
   N("found-map", "Wiring map (in chat)", "foundation", "The robot's picture of its own brain, built into chat mode: every instruction set, brain pass, sense, tool, foundation piece and storage table as one pan-and-zoom diagram. Chat answers light up the pieces they mean; tap any piece for what it does and what it connects to, ask the robot about it, or edit the diagram — JSON underneath — without leaving chat. The map is live: instruction pieces carry their actual guide text, and their wires decide which passes receive them, so editing the map edits what the robot runs."),
+  N("found-terminal", "Terminal window", "foundation", "The dockable terminal window: tabs are live PTY sessions (WS /terminal/:id), owned by the PTY host on this machine; putting the window away keeps sessions streaming. The agent's channel into it is terminalAction (gated); the user's own typing is never gated."),
 
   // ---- Storage: the robot's own tables. ----
   N("store-captures", "captures", "storage", "Saved stills: tracked-rectangle captures, chain proof photos, and look pictures — image blobs with labels."),
@@ -116,6 +119,7 @@ export const SEED_NODES: SeedNode[] = [
   N("store-wallpaper", "wallpaper_state", "storage", "Intro and canvas wallpaper configs."),
   N("store-history", "region_questions", "storage", "History of questions asked about tracked regions."),
   N("store-map", "map_doc", "storage", "The wiring map itself: one JSON document (nodes, edges, positions, instruction texts) — the source of truth behind the diagram in chat AND the instruction ledger every brain pass loads its guides from."),
+  N("store-terminal", "terminal_registry", "storage", "The terminal window's session tabs as remembered metadata (id, title, command, cwd, owner, last state, size) — relaunched on the computer version after a restart; scrollback itself is never stored."),
 ];
 
 const E = (from: string, to: string, label?: string): SeedEdge =>
@@ -134,7 +138,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-avatar", "pass-place"), E("ins-wallpaper", "pass-place"),
   E("ins-balance", "pass-place"), E("ins-show", "pass-place"),
   E("ins-library", "pass-place"), E("ins-dock", "pass-place"),
-  E("ins-templates", "pass-place"),
+  E("ins-templates", "pass-place"), E("ins-terminal", "pass-place"),
   E("ins-charter", "pass-place"),
   E("ins-tracking", "pass-place"), E("ins-targeting", "pass-place"),
   E("ins-tracker", "pass-place", "tracking lines"),
@@ -143,7 +147,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-video", "pass-draw"), E("ins-next-step", "pass-draw"),
   E("ins-avatar", "pass-draw"), E("ins-wallpaper", "pass-draw"),
   E("ins-library", "pass-draw"), E("ins-dock", "pass-draw"),
-  E("ins-templates", "pass-draw"),
+  E("ins-templates", "pass-draw"), E("ins-terminal", "pass-draw"),
   E("ins-charter", "pass-draw"),
   E("ins-tracking", "pass-draw"), E("ins-tracker", "pass-draw"),
   E("ins-targeting", "pass-draw"),
@@ -178,6 +182,10 @@ export const SEED_EDGES: SeedEdge[] = [
   E("pass-place", "tool-timer", "libraryAction + chain"),
   E("pass-place", "tool-weather", "libraryAction"),
   E("pass-place", "tool-media", "libraryAction"),
+  E("pass-place", "tool-terminal", "terminalAction"),
+  E("pass-draw", "tool-terminal", "terminalAction"),
+  E("tool-terminal", "found-terminal", "types / reads"),
+  E("found-terminal", "store-terminal"),
   E("pass-analyze-media", "tool-media", "analysis panel"),
   E("pass-chat", "found-chatpage"),
   E("ins-chat", "found-map", "when to light it"),
@@ -234,5 +242,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 5, nodes, edges: SEED_EDGES };
+  return { version: 6, nodes, edges: SEED_EDGES };
 }

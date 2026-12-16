@@ -4,7 +4,9 @@
 // Run from the repo root: `bun run start` (after `bun run build`).
 // Migrations replay automatically on start (idempotent).
 
+import { networkInterfaces } from "node:os";
 import { Actions } from "./actions";
+import { terminalHost } from "./actions/terminal-host";
 import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
@@ -88,10 +90,89 @@ async function handleBlob(pathname: string): Promise<Response> {
   });
 }
 
-const server = Bun.serve({
+/** This device's own IPv4 addresses — terminal sockets are
+ *  accepted from loopback and from the device itself (the phone
+ *  browsing its own server over its LAN address), never from
+ *  other machines. A terminal socket is remote code execution
+ *  by design; see actions/terminal-host.ts. */
+function ownIpv4Addresses(): Set<string> {
+  const out = new Set<string>();
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const addr of addrs ?? []) {
+      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
+    }
+  }
+  return out;
+}
+
+function isAllowedTerminalPeer(ip: string | undefined): boolean {
+  if (!ip) return false;
+  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  return (
+    bare === "127.0.0.1" ||
+    bare === "::1" ||
+    ownIpv4Addresses().has(bare)
+  );
+}
+
+type TerminalWsData = { sessionId: string; ip?: string };
+
+const server: ReturnType<typeof Bun.serve> = Bun.serve({
   port: PORT,
-  async fetch(req) {
+  websocket: {
+    async open(ws) {
+      const { sessionId, ip } = ws.data as unknown as TerminalWsData;
+      if (!isAllowedTerminalPeer(ip)) {
+        ws.close(4403, "terminal sockets are loopback/own-device only");
+        return;
+      }
+      const socket = ws as unknown as Parameters<
+        NonNullable<typeof terminalHost.attach>
+      >[1];
+      let attached = terminalHost.attach?.(sessionId, socket);
+      if (!attached && terminalHost.relaunch) {
+        // Remembered tab, dead process (server restarted since):
+        // relaunch it from the registry, then attach. Unknown or
+        // exited ids still fall through to 4404 below.
+        const relaunched = await terminalHost
+          .relaunch(sessionId)
+          .catch(() => false);
+        if (relaunched) attached = terminalHost.attach?.(sessionId, socket);
+      }
+      if (!attached) ws.close(4404, "unknown terminal session");
+    },
+    message(ws, message) {
+      const { sessionId } = ws.data as unknown as TerminalWsData;
+      terminalHost.handleMessage?.(
+        sessionId,
+        ws as unknown as Parameters<
+          NonNullable<typeof terminalHost.handleMessage>
+        >[1],
+        message,
+      );
+    },
+    close(ws) {
+      const { sessionId } = ws.data as unknown as TerminalWsData;
+      terminalHost.detach?.(
+        sessionId,
+        ws as unknown as Parameters<
+          NonNullable<typeof terminalHost.detach>
+        >[1],
+      );
+    },
+  },
+  async fetch(req): Promise<Response | undefined> {
     const url = new URL(req.url);
+    if (url.pathname.startsWith("/terminal/")) {
+      const sessionId = decodeURIComponent(url.pathname.slice("/terminal/".length));
+      const peerIp = server.requestIP(req)?.address;
+      const upgraded = server.upgrade(req, {
+        data: { sessionId, ip: peerIp } satisfies TerminalWsData,
+      });
+      return upgraded
+        ? undefined
+        : new Response("WebSocket upgrade failed.", { status: 400 });
+    }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
     }
@@ -108,6 +189,16 @@ const server = Bun.serve({
     return new Response(Bun.file(`${CLIENT_DIR}/index.html`));
   },
 });
+
+// No orphan shells: terminal sessions die with the server.
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    void Promise.resolve(terminalHost.closeAll?.()).finally(() =>
+      process.exit(0),
+    );
+    setTimeout(() => process.exit(0), 1500).unref?.();
+  });
+}
 
 console.log(
   `Interface Robot listening on http://localhost:${server.port} ` +
