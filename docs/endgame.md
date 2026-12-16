@@ -102,13 +102,19 @@ One repo turns a stock Android phone into a self-hosting dev machine:
   zero deps) and treat tmux as the persistence layer only.
 
 ### Phase 4 — Companion app from source *(the independence step)*
-- Build our own Shizuku-class device agent **from source in this repo**
-  (small Kotlin app + Gradle build in the container): a user-installable
-  APK, built by `phone-setup.sh`, that provides the privileged shell
-  service currently borrowed from the F‑Droid Shizuku binary.
-- Until then Shizuku is a documented, acknowledged external step —
-  the only one. Everything else already comes from source or pinned
-  upstreams.
+- **Shizuku is open source** (Apache-2.0, RikkaApps/Shizuku on GitHub) —
+  verified 2026-12-16, and already downloaded from F‑Droid for the
+  interim. That makes the device layer *source-available end to end*:
+  we can pin an upstream release tag + checksum in setup, build it
+  from source with Gradle in the container, or fork/trim it down to
+  only what the bridge needs.
+- End state options, in escalating independence: (a) pinned upstream
+  release fetched by `phone-setup.sh`, (b) built from upstream source
+  at setup time, (c) our own Shizuku-class companion APK (small Kotlin
+  app) vendored in this repo.
+- Until then Shizuku-from-F‑Droid is a documented, acknowledged
+  external step — the only one. Everything else already comes from
+  source or pinned upstreams.
 
 ### Phase 5 — Reproducible bootstrap & hardening
 - Pin installer versions + checksums (Bun/OpenCode/`gh` currently float
@@ -145,7 +151,9 @@ One repo turns a stock Android phone into a self-hosting dev machine:
       the `gh` device flow from a browser. Then push **only**
       `phone-setup` (ahead 3 + this doc). `main` and `laptop-setup`
       stay untouched.
-- [ ] **Shizuku activation** on home Wi‑Fi (see Phase 1/2).
+- [ ] **Shizuku activation** on home Wi‑Fi (see Phase 1/2). Already
+      downloaded from F‑Droid (2026-12-16); Apache-2.0 upstream
+      (RikkaApps/Shizuku) — pin/build-from-source is Phase 4.
 - [ ] **OpenAI credits**: top up, then flip the brain to
       `gpt-6-luna` direct (`LLM_PROVIDER` unset, `LLM_MODEL=gpt-6-luna`;
       key already in `.env` for LLM + TTS). Astra 6.3 is the heavy
