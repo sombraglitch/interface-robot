@@ -70,7 +70,38 @@ installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
 in `phone-setup.sh`, or build from source (Gradle in container),
 per `docs/endgame.md` Phase 4.
 
-## 5. Reproducible bootstrap & hardening — Phase 5
+## 4. Pinned/source-built Shizuku — Phase 4
+
+Status: **waiting on 2** — once the bridge works against the currently
+installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
+in `phone-setup.sh`, or build from source (Gradle in container),
+per `docs/endgame.md` Phase 4.
+
+## 5. Roadmap: sidecar first, then file-backed windows (PRIORITY)
+
+Status: **suggestion, not started — START HERE** — build order in
+`docs/roadmap.md` (added 2026-12-17 at Marco's ask), blueprint in
+`docs/file-backed-windows.md`. Correct order, do not skip ahead:
+**Phase 1 sidecar server** (one small isolated server beside the
+main app hosting all little apps/cartridges, auto-start, shared
+process) → **Phase 2 file-backed windows** (folders + state,
+hosted by the sidecar) → Phase 3 detached canvas app and Phase 4
+avatar system (computer build; phone RAM too tight for heavy
+splits). Marco's rule: no backend work before the foundation is
+ready.
+
+First slice when picked up: Phase 1 sidecar — auto-starts with the
+app, serves + file-watches a hand-made test cartridge, hot-swaps
+on canvas. No cartridge backends, no dock migration, no detached
+canvas until their phases.
+
+Verify (Phase 1): sidecar auto-starts; test cartridge serves;
+editing its file updates canvas live; phone RAM/lag no worse.
+Then Phase 2 verify: robot builds a game → folder → edit `main.js`
+from terminal → canvas live → restart → game + state still there;
+swap cartridges, states separate.
+
+## 6. Reproducible bootstrap & hardening — Phase 5
 
 Status: **queued** (retrieved from `docs/endgame.md` 2026-12-17).
 Already in place: `phone-setup.sh` (`--install-tools`,
