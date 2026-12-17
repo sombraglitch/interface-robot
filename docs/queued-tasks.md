@@ -48,6 +48,25 @@ installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
 in `phone-setup.sh`, or build from source (Gradle in container),
 per `docs/endgame.md` Phase 4.
 
+## 4. File-backed windows (blueprint suggestion)
+
+Status: **suggestion, not started** — blueprint in
+`docs/file-backed-windows.md` (added 2026-12-17 at Marco's ask).
+Windows/games as folders on disk (manifest + slots + `state.json`,
+optional backend), streamed to the canvas overlay with file-watch
+hot-swap; dock becomes a view over a registry of folders. This is
+the "away from being a demo" step: builds survive restart, OpenCode
+edits real files live, each window's state isolated and swappable.
+
+First slice when picked up: cartridge store (create/list/read/write
++ folder jail) + canvas mount + state bridge. No backends, no dock
+migration until the slice proves out.
+
+Verify: robot builds a game → it lands as a folder → edit its
+`main.js` from a terminal tab → canvas updates live → restart the
+app → game and state still there; swap to a second cartridge and
+back, states separate.
+
 ---
 
 ## Parked locally (no Wi‑Fi needed, do anytime)
