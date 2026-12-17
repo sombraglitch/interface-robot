@@ -7,6 +7,7 @@
 import { z } from "../sdk-shim";
 import { parse as acornParse } from "acorn";
 import {
+  SLOT_CAPS,
   overlaySlots,
   slotEdit,
   slotEditResult,
@@ -385,7 +386,7 @@ export function guardJsEdit(
   const next = applySlotEditText(cur, edit.mode, edit.code, edit.find);
   if (!jsSlotSyntaxError(next)) return edit;
   const repaired = repairJsSlot(next);
-  if (repaired && repaired !== next && repaired.length <= 24_000) {
+  if (repaired && repaired !== next && repaired.length <= SLOT_CAPS.js) {
     return { mode: "replace", code: repaired, find: "" };
   }
   return { mode: "keep", code: "", find: "" };
@@ -408,10 +409,10 @@ export function cleanSlotEdits(
     }
     return { mode: "keep", code: "", find: "" };
   };
-  const htmlEdit = one(current.html, edits.html, 24_000);
+  const htmlEdit = one(current.html, edits.html, SLOT_CAPS.html);
   return {
     html: { ...htmlEdit, code: sanitizeSlotHtml(htmlEdit.code) },
-    css: one(current.css, edits.css, 16_000),
-    js: guardJsEdit(current.js, one(current.js, edits.js, 24_000)),
+    css: one(current.css, edits.css, SLOT_CAPS.css),
+    js: guardJsEdit(current.js, one(current.js, edits.js, SLOT_CAPS.js)),
   };
 }

@@ -534,7 +534,8 @@ same care as prompt changes, because that is what they are.
 - The 45 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
-- The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
+- The slot size caps (HTML 36,000 / CSS 24,000 / JS 48,000 chars —
+  `SLOT_CAPS` in `server/src/actions/shared.ts`).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that slot
   CSS never sets `position`, `inset`, `width`, or `height` on `#ov-root`.
 - The per-session-only conversation memory (never persisted server-side).

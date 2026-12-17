@@ -8,7 +8,7 @@ import { defineAction, z, type Ctx } from "../sdk-shim";
 import { desc, eq } from "drizzle-orm";
 import * as schema from "../schema";
 import type { GuideSet } from "./map";
-import { okResponse } from "./shared";
+import { SLOT_CAPS, okResponse } from "./shared";
 
 // A saved dock window's thumbnail, as the agent may set it when
 // the user asks for a thumbnail change: the window's id, one
@@ -156,9 +156,9 @@ export function assertDockWindowSlots(slotsJson: string): void {
     );
   }
   if (
-    slots.html.length > 24_000 ||
-    slots.css.length > 16_000 ||
-    slots.js.length > 24_000
+    slots.html.length > SLOT_CAPS.html ||
+    slots.css.length > SLOT_CAPS.css ||
+    slots.js.length > SLOT_CAPS.js
   ) {
     throw new Error("That window is too big to fit in the dock.");
   }

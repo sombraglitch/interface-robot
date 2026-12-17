@@ -36,19 +36,26 @@ the brief says otherwise.
 
 - **Write only inside `delegations/<task-id>/`.** That directory is your
   whole workspace. Creating it if missing is fine; writing anywhere
-  else is not.
+  else is not. (Sole exception: this skill file, when the owner
+  explicitly asks for a skill update.)
 - **Never modify app source or config:** `client/`, `server/`,
   `scripts/`, `docs/`, `.opencode/`, `opencode.jsonc`,
   `package.json`, `bun.lock`, `.gitignore`, `drizzle/`, or any other
   delegation's folder. If the build seems to need a source change, stop
-  and say so in your summary instead of making it.
+  and say so in your summary instead of making it. (Sole exception:
+  updating this skill file itself, only when the owner explicitly asks.)
 - **Never touch state or secrets:** `.env`, `data/`, `.git/`, databases,
   or any file outside the repo root.
 - **No installs, no network, no git operations.** Do not run package
   managers, `curl`, `git commit/push`, or anything that can pause at a
   permission prompt. If a command would ask for approval, don't run it
-  — finish without it and note the skip. (No build/syntax-check shell
-  commands: the importer syntax-checks your JS itself.)
+  — finish without it and note the skip. **One exception, and it is
+  mandatory, not optional:** read-only verification commands — `wc -c`
+  on the three slots and a JS parse check (`node --check slots.js`
+  when node is present). Those are not builds, installs, or processes;
+  they are the finish gate below. Never skip them silently: if a check
+  genuinely cannot run, say so in your summary and keep the files far
+  under the caps (conservative sizes, short JS).
 - **No other processes:** don't start servers, daemons, or background
   jobs. Write files, touch `DONE`, summarize, stop.
 
@@ -58,11 +65,48 @@ dump at the end. `DONE` is the contract that the build is finished.
 
 ## Hard limits (the importer enforces them)
 
-- HTML ≤ 24,000 chars · CSS ≤ 16,000 chars · JS ≤ 24,000 chars
+- HTML ≤ 36,000 chars · CSS ≤ 24,000 chars · JS ≤ 48,000 chars
+  (`SLOT_CAPS` in `server/src/actions/shared.ts`)
+  (enforced in `server/src/actions/shared.ts` slot schemas and the
+  `slots.ts` edit guards — over the cap, the slot is refused).
+- **Aim well under the caps:** HTML ≤ 30,000 · CSS ≤ 20,000 · JS ≤
+  40,000 chars. Headroom absorbs counting mistakes (emoji and other
+  multibyte characters, a late feature) without breaking the import.
 - JS must parse: no syntax errors (the importer tries the existing
-  brace-repair, then refuses). Keep it simple and lint mentally.
+  brace-repair, then refuses). Keep it simple and lint mentally —
+  and parse-check it in the finish gate; mental linting is not enough.
 - CSS must never set `position`, `inset`, `width`, or `height` on
   `#ov-root` — the root is positioned/sized by the app. Style children.
+
+### The empty-JS trap (learned 2026-12-17, Star Defender)
+
+A shipped `slots.js` of 27,011 chars — over the 24,000 cap — reached the
+canvas as an **empty JS slot**, so every button in the game was dead,
+even though the file sat complete on disk and looked fine when re-read.
+Eyeballing length ("~600 lines, should fit") is what failed; nobody
+measured. Rules that now prevent it:
+
+1. **Measure, never estimate.** Before `DONE`, run `wc -c slots.html
+   slots.css slots.js` in the delegation folder. Byte count ≥ char
+   count for UTF-8, so bytes-under-cap guarantees chars-under-cap. If
+   bytes exceed a cap only because of multibyte glyphs, confirm the
+   true char count (`python3 -c` reading the file as UTF-8 and printing
+   `len()`) before deciding — but trimming to pass on bytes alone is
+   always safe and usually easier.
+2. **Check mid-build too.** On any large JS (a game, a tool), run
+   `wc -c` when you write the second half, not only at the end.
+   Cutting 3,000 chars at the end means unpicking finished logic;
+   cutting early means dropping comments and blank lines.
+3. **Trim, don't hope.** Over target? Shorten before finishing:
+   strip comments/blank lines, factor repeated draw/update code into
+   helpers, replace per-entity verbose literals with tables, drop
+   polish features. Never rely on importer brace-repair, truncation,
+   or "it refused last time but the HTML still showed."
+4. **Empty JS + interactive HTML = failed build.** If the markup has
+   buttons, inputs, or a canvas game, `slots.js` must be non-empty and
+   must wire every control (listener, hold-handler, drag handler, or
+   `data-say`). A present-but-empty JS slot fails silently — dead UI
+   with no error anywhere. It is never DONE-able.
 
 ## Authoring rules
 
@@ -98,16 +142,39 @@ dump at the end. `DONE` is the contract that the build is finished.
 
 ## Finish protocol
 
-1. Write `slots.html`, `slots.css`, `slots.js` (all three, even if one
-   is empty — write an empty file).
-2. Re-read each file once for balance (unclosed tags/braces are the
-   top failure mode). No shell checks — see the boundaries above.
-3. Create the empty `DONE` file **last**.
-4. The importer automatically backs up the previous canvas to
+1. Write `slots.html`, `slots.css`, `slots.js` (all three files must
+   exist. An empty file is acceptable only for a genuinely static
+   piece with no controls — never for markup with buttons, inputs, or
+   a playable canvas; see "The empty-JS trap" above).
+2. **Measure and parse — the gate. `DONE` is forbidden until it passes.**
+   From the delegation folder, run:
+   - `wc -c slots.html slots.css slots.js` — must be under the caps
+     (36,000 / 24,000 / 48,000; targets 30,000 / 20,000 / 40,000).
+     Over target: trim and re-measure. Over a hard cap: do not finish.
+   - `node --check slots.js` if node is available (read-only; install
+     nothing if it isn't — say so in your summary instead, and keep
+     the JS conservative). A parse failure gets fixed, not shipped.
+3. **Cross-check the wiring.** Every `getElementById("…")` in the JS
+   must match an `id="…"` in the HTML, and every button/input/canvas
+   in the HTML must have a handler in the JS (or be a `data-say`
+   listen button). An id that exists on only one side is a dead
+   control waiting to happen.
+4. Re-read each file once for balance (unclosed tags/braces are the
+   other top failure mode) — this complements step 2, never replaces it.
+5. Create the empty `DONE` file **last**, only after steps 2–3 pass.
+6. The importer automatically backs up the previous canvas to
    `delegations/backup-<ts>/` before applying yours — nothing is lost,
-   and the robot can restore by importing that task id.
-5. In your reply here, summarize in 2–3 sentences: what you built, how
+   and the robot can restore by importing that task id. It also writes
+   **`IMPORT-RESULT.md`** into your delegation folder on every import
+   attempt — per-slot measured sizes, caps, and accepted/DROPPED
+   verdicts. If you are re-invoked on a task, **read
+   `IMPORT-RESULT.md` first**: a DROPPED or REJECTED line names the
+   exact slot to trim; fix it, re-run the gate, and touch `DONE` again
+   (the watcher re-imports on DONE).
+7. In your reply here, summarize in 2–3 sentences: what you built, how
    it interacts, and anything the robot should warn the user about.
+   **Include the measured slot sizes** (e.g. "html 3,009 · css 6,483 ·
+   js 19,204 chars, parse-checked") so the robot can see the gate ran.
    The robot reads this screen back and narrates from it — don't claim
    output you didn't produce.
 

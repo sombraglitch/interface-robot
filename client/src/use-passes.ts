@@ -814,9 +814,10 @@ export function usePasses(deps: UsePassesDeps) {
   // and a "keep" edit preserves them as they are.
   const mapSlotsPayload = useCallback(
     () => ({
-      html: (slotsRef.current.html ?? "").slice(0, 24_000),
-      css: (slotsRef.current.css ?? "").slice(0, 16_000),
-      js: (slotsRef.current.js ?? "").slice(0, 24_000),
+      // Keep in step with server SLOT_CAPS (shared.ts): 36k/24k/48k.
+      html: (slotsRef.current.html ?? "").slice(0, 36_000),
+      css: (slotsRef.current.css ?? "").slice(0, 24_000),
+      js: (slotsRef.current.js ?? "").slice(0, 48_000),
     }),
     [],
   );
