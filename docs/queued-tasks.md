@@ -52,6 +52,12 @@ per `docs/endgame.md` Phase 4.
 
 ## Parked locally (no Wi‑Fi needed, do anytime)
 
+- [ ] Detached terminal remembers the last session tab — reopening lands
+  on it instead of the first tab
+- [ ] Robot `>_` chip deep-links to the agent's last terminal tab
+  (open detached terminal focused on that session)
+- [ ] Reuse one detached terminal tab/window on open instead of
+  stacking a new tab every time
 - [ ] Split view for the detached terminal app (two tabs side by side)
 - [ ] Docs sweep tidy: API.md/HARNESS terminal wording
 - [ ] Extract duplicated session-creation logic in `terminal.ts`
