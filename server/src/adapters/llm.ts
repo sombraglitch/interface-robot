@@ -21,6 +21,7 @@ import {
   type InferenceCompleteOptions,
 } from "../sdk-shim";
 import { createStubInferenceClient } from "./stub";
+import { createOpencodeAdapter } from "./opencode";
 
 const MISSING_KEY_MESSAGE =
   "LLM_API_KEY is not set — the agent's brain needs an LLM/vision API key. " +
@@ -53,16 +54,38 @@ export function createLlmAdapter(env: Env): InferenceClient {
   const fallbackBaseUrl = (
     env.LLM_FALLBACK_BASE_URL ?? "https://opencode.ai/zen/v1"
   ).replace(/\/$/, "");
+  // Direct-API fallback credential: an explicit fallback key, else the
+  // OpenCode key for a different base URL, else the primary key only
+  // when the fallback shares the primary endpoint. (Sending the OpenAI
+  // key to Zen just earns a confusing 401 that masks the real error.)
   const fallbackApiKey =
-    env.LLM_FALLBACK_API_KEY ?? env.OPENCODE_API_KEY ?? apiKey;
-  const modelChain: { model: string; baseUrl: string; apiKey: string }[] = [
-    { model, baseUrl, apiKey },
-    ...fallbackModels.map((m) => ({
-      model: m,
-      baseUrl: fallbackBaseUrl,
-      apiKey: fallbackApiKey,
-    })),
+    env.LLM_FALLBACK_API_KEY ??
+    (fallbackBaseUrl === baseUrl
+      ? apiKey
+      : (env.OPENCODE_API_KEY ?? ""));
+  type ModelTarget =
+    | { kind: "direct"; model: string; baseUrl: string; apiKey: string }
+    | { kind: "opencode"; model: string };
+  const modelChain: ModelTarget[] = [
+    { kind: "direct", model, baseUrl, apiKey },
   ];
+  const skippedFallbacks: string[] = [];
+  for (const m of fallbackModels) {
+    if (m.startsWith("opencode/")) {
+      // Local OpenCode service transport (service-password auth on
+      // disk) — no Zen API key needed on this machine.
+      modelChain.push({ kind: "opencode", model: m });
+    } else if (fallbackApiKey) {
+      modelChain.push({
+        kind: "direct",
+        model: m,
+        baseUrl: fallbackBaseUrl,
+        apiKey: fallbackApiKey,
+      });
+    } else {
+      skippedFallbacks.push(m);
+    }
+  }
 
   async function completeOnce<T extends z.ZodType>(
     prompt: string,
@@ -70,7 +93,7 @@ export function createLlmAdapter(env: Env): InferenceClient {
     jsonSchema: unknown,
     correction: string | undefined,
     timeoutMs: number,
-    target: { model: string; baseUrl: string; apiKey: string },
+    target: Extract<ModelTarget, { kind: "direct" }>,
   ): Promise<z.infer<T>> {
     const system = [
       options.system,
@@ -170,8 +193,28 @@ export function createLlmAdapter(env: Env): InferenceClient {
       // once more fixes that class). On any other failure — transport,
       // HTTP error, empty/non-JSON reply — move to the next model in
       // the fallback chain (LLM_FALLBACK_MODELS) while time remains.
-      let lastError: unknown;
+      const failures: string[] = [];
       for (const target of modelChain) {
+        if (target.kind === "opencode") {
+          try {
+            const client = createOpencodeAdapter({
+              ...env,
+              OPENCODE_BRAIN_MODEL: target.model,
+            });
+            return await client.complete(prompt, {
+              ...options,
+              timeout_secs: Math.max(
+                1,
+                Math.ceil((deadline - Date.now()) / 1000),
+              ),
+            });
+          } catch (err) {
+            failures.push(
+              `${target.model}: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            continue;
+          }
+        }
         let correction = "";
         for (let attempt = 0; ; attempt++) {
           try {
@@ -184,18 +227,27 @@ export function createLlmAdapter(env: Env): InferenceClient {
               target,
             );
           } catch (err) {
-            lastError = err;
             if (attempt === 0 && InferenceSchemaError.is(err)) {
               correction = err.message;
               continue;
             }
+            failures.push(
+              `${target.model}: ${err instanceof Error ? err.message : String(err)}`,
+            );
             break;
           }
         }
       }
-      throw lastError instanceof Error
-        ? lastError
-        : new Error("LLM request failed on all configured models.");
+      // Surface the primary failure first — a fallback's auth error
+      // must never mask why the primary model failed.
+      const [first, ...rest] = failures;
+      throw new Error(
+        `LLM request failed. Primary: ${first ?? "unknown error"}` +
+          (rest.length ? ` Fallbacks also failed: ${rest.join(" | ")}` : "") +
+          (skippedFallbacks.length
+            ? ` Skipped unauthenticated direct fallbacks: ${skippedFallbacks.join(", ")}`
+            : ""),
+      );
     },
   };
 }
