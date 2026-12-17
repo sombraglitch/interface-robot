@@ -1,6 +1,11 @@
 # File-backed windows — cartridges on disk, streamed to the canvas
 
 _Blueprint / suggestion, written 2026-12-17 at the owner's ask. Not built.
+Sequencing: this is **Phase 2** in `docs/roadmap.md` — the sidecar
+server (Phase 1) is built first and hosts these cartridges; do not
+start cartridge/backend work before that foundation is verified.
+Detached canvas (Phase 3) and avatar (Phase 4) come after, as
+computer builds._
 This is the "next step away from being a demo" design: windows (games
 first) stop being ephemeral canvas slots and become real files in the
 background — own folder, own state, isolated, swappable like

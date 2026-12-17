@@ -48,24 +48,29 @@ installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
 in `phone-setup.sh`, or build from source (Gradle in container),
 per `docs/endgame.md` Phase 4.
 
-## 4. File-backed windows (blueprint suggestion)
+## 4. Roadmap: sidecar first, then file-backed windows
 
-Status: **suggestion, not started** — blueprint in
-`docs/file-backed-windows.md` (added 2026-12-17 at the owner's ask).
-Windows/games as folders on disk (manifest + slots + `state.json`,
-optional backend), streamed to the canvas overlay with file-watch
-hot-swap; dock becomes a view over a registry of folders. This is
-the "away from being a demo" step: builds survive restart, OpenCode
-edits real files live, each window's state isolated and swappable.
+Status: **suggestion, not started** — build order in
+`docs/roadmap.md` (added 2026-12-17 at the owner's ask), blueprint in
+`docs/file-backed-windows.md`. Correct order, do not skip ahead:
+**Phase 1 sidecar server** (one small isolated server beside the
+main app hosting all little apps/cartridges, auto-start, shared
+process) → **Phase 2 file-backed windows** (folders + state,
+hosted by the sidecar) → Phase 3 detached canvas app and Phase 4
+avatar system (computer build; phone RAM too tight for heavy
+splits). the owner's rule: no backend work before the foundation is
+ready.
 
-First slice when picked up: cartridge store (create/list/read/write
-+ folder jail) + canvas mount + state bridge. No backends, no dock
-migration until the slice proves out.
+First slice when picked up: Phase 1 sidecar — auto-starts with the
+app, serves + file-watches a hand-made test cartridge, hot-swaps
+on canvas. No cartridge backends, no dock migration, no detached
+canvas until their phases.
 
-Verify: robot builds a game → it lands as a folder → edit its
-`main.js` from a terminal tab → canvas updates live → restart the
-app → game and state still there; swap to a second cartridge and
-back, states separate.
+Verify (Phase 1): sidecar auto-starts; test cartridge serves;
+editing its file updates canvas live; phone RAM/lag no worse.
+Then Phase 2 verify: robot builds a game → folder → edit `main.js`
+from terminal → canvas live → restart → game + state still there;
+swap cartridges, states separate.
 
 ---
 
