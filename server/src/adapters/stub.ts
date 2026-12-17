@@ -146,8 +146,15 @@ export function fillSchema(schema: z.ZodType, depth = 0): unknown {
       return def.innerType
         ? fillSchema(def.innerType, depth + 1)
         : undefined;
-    case "pipe":
+    case "pipe": {
+      // A transform's output type is often `unknown` (fillSchema -> null,
+      // which then fails the pipe's input check, e.g. an array pipeline
+      // for chain steps). Fill from the input side when it is concrete —
+      // the stub must produce a value that parses *through* the pipe.
+      const fromIn = def.in ? fillSchema(def.in, depth + 1) : undefined;
+      if (fromIn !== undefined && fromIn !== null) return fromIn;
       return def.out ? fillSchema(def.out, depth + 1) : undefined;
+    }
     case "lazy":
       return def.getter ? fillSchema(def.getter(), depth + 1) : undefined;
     case "date":

@@ -1,4 +1,4 @@
-# API — the 41 actions
+# API — the 45 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
