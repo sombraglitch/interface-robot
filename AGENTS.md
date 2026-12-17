@@ -109,8 +109,9 @@ separate computer/server: the phone *is* the host. Work accordingly:
   (GPL-family) is fine used on-device (Termux, proot) but needs an
   owner decision before anything copyleft gets linked/shipped.
 - The repo working tree is usually dirty with the user's in-flight
-  work. Don't commit, push, or clean up unasked (the
-  `phone-setup` push is parked as queued task #1).
+  work. Don't commit, push, or clean up unasked. (GitHub state
+  2026-12-17: `main` and `phone-setup` both pushed and in sync with
+  origin via HTTPS/`gh`; local working branch is `main`.)
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
