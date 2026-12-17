@@ -721,7 +721,7 @@ export async function executeTerminalAction(
       return {
         ok: true,
         action: { ...action, id },
-        summary: `Opened terminal tab "${session.title}" (id ${id}, command "${command}") — state ${session.state}. The user can see it in the terminal window.`,
+        summary: `Opened terminal tab "${session.title}" (id ${id}, command "${command}") — state ${session.state}. It is running in the background with the >_ chip lit; the detached terminal UI opens only when the user taps the chip or asks to open it.`,
       };
     }
     const session = await requireTerminalSession(ctx, action.id!);
