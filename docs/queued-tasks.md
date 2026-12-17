@@ -70,13 +70,6 @@ installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
 in `phone-setup.sh`, or build from source (Gradle in container),
 per `docs/endgame.md` Phase 4.
 
-## 4. Pinned/source-built Shizuku — Phase 4
-
-Status: **waiting on 2** — once the bridge works against the currently
-installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
-in `phone-setup.sh`, or build from source (Gradle in container),
-per `docs/endgame.md` Phase 4.
-
 ## 5. Roadmap: sidecar first, then file-backed windows (PRIORITY)
 
 Status: **suggestion, not started — START HERE** — build order in
@@ -88,7 +81,9 @@ process) → **Phase 2 file-backed windows** (folders + state,
 hosted by the sidecar) → Phase 3 detached canvas app and Phase 4
 avatar system (computer build; phone RAM too tight for heavy
 splits). Marco's rule: no backend work before the foundation is
-ready.
+ready. `docs/roadmap.md` is now in the local checkout (synced from
+origin/phone-setup 2026-12-17) — read it before starting. Phase 1
+entry is Marco picking it up (origin's queued task 4 points here).
 
 First slice when picked up: Phase 1 sidecar — auto-starts with the
 app, serves + file-watches a hand-made test cartridge, hot-swaps
