@@ -179,13 +179,18 @@ export function createLlmAdapter(env: Env): InferenceClient {
       const timeoutMs = (options.timeout_secs ?? 60) * 1000;
       const deadline = Date.now() + timeoutMs;
       let jsonSchema: unknown;
-      try {
-        jsonSchema = z.toJSONSchema(options.schema);
-        if (jsonSchema && typeof jsonSchema === "object") {
-          delete (jsonSchema as Record<string, unknown>).$schema;
+      // Transforms throw by default; retry with unrepresentable:"any"
+      // so the model still gets the surrounding shape.
+      for (const opts of [undefined, { unrepresentable: "any" as const }]) {
+        try {
+          jsonSchema = z.toJSONSchema(options.schema, opts);
+          if (jsonSchema && typeof jsonSchema === "object") {
+            delete (jsonSchema as Record<string, unknown>).$schema;
+          }
+          break;
+        } catch {
+          jsonSchema = undefined;
         }
-      } catch {
-        jsonSchema = undefined;
       }
       // Per model: one corrective retry on a schema miss (some models
       // read "leave the slots alone" literally and omit the whole
@@ -196,24 +201,34 @@ export function createLlmAdapter(env: Env): InferenceClient {
       const failures: string[] = [];
       for (const target of modelChain) {
         if (target.kind === "opencode") {
-          try {
-            const client = createOpencodeAdapter({
-              ...env,
-              OPENCODE_BRAIN_MODEL: target.model,
-            });
-            return await client.complete(prompt, {
-              ...options,
-              timeout_secs: Math.max(
-                1,
-                Math.ceil((deadline - Date.now()) / 1000),
-              ),
-            });
-          } catch (err) {
-            failures.push(
-              `${target.model}: ${err instanceof Error ? err.message : String(err)}`,
-            );
-            continue;
+          const client = createOpencodeAdapter({
+            ...env,
+            OPENCODE_BRAIN_MODEL: target.model,
+          });
+          let correctedPrompt = prompt;
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await client.complete(correctedPrompt, {
+                ...options,
+                timeout_secs: Math.max(
+                  1,
+                  Math.ceil((deadline - Date.now()) / 1000),
+                ),
+              });
+            } catch (err) {
+              if (attempt === 0 && InferenceSchemaError.is(err)) {
+                correctedPrompt =
+                  `${prompt}\n\nCORRECTION: your previous reply failed validation — ${err.message}. ` +
+                  "Return the complete object again with every required property present.";
+                continue;
+              }
+              failures.push(
+                `${target.model}: ${err instanceof Error ? err.message : String(err)}`,
+              );
+              break;
+            }
           }
+          continue;
         }
         let correction = "";
         for (let attempt = 0; ; attempt++) {
