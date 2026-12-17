@@ -68,6 +68,20 @@ separate computer/server: the phone *is* the host. Work accordingly:
   is `client/src/cartridge-mount.tsx`, mounted via
   `?cartridge=<id>`; cartridge code runs sandboxed (iframe,
   allow-scripts only) so a cartridge crash never takes the app down.
+  **Phase 2 (cartridge store):** `server/src/cartridge-store.ts` is
+  the single storage layer both the sidecar and the tests use —
+  manifest.json + entry slots (default index.html/style.css/main.js,
+  legacy slots.* still read) + per-cartridge state.json, folder jail
+  (symlinks refused), atomic writes, and `registry.json` as shelf
+  ORDER only (folders are truth; `pinned` flags live there too).
+  The sidecar API manages them: `GET|POST /api/cartridges`,
+  `GET|DELETE /api/cartridge/:id`, `PUT /api/cartridge/:id/pin`,
+  `GET|PUT /api/cartridge/:id/state`, `GET .../file/*`,
+  `WS .../stream` (hot-swap + state echo to every mounted view).
+  The dock is deliberately NOT migrated to the registry yet
+  (roadmap: migrate only after the slice proves). Tests:
+  `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
+  scripts/cartridge-store.test.ts`.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
