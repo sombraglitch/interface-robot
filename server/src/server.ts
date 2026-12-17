@@ -15,6 +15,7 @@ import { terminalHost } from "./actions/terminal-host";
 import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
+import { startSidecar } from "./sidecar";
 
 const PORT = Number(process.env.PORT ?? 3000);
 const CLIENT_DIR = "./client/dist";
@@ -400,9 +401,29 @@ try {
   // Watching is best-effort live sugar; imports still work on demand.
 }
 
+// The sidecar (roadmap Phase 1): one small isolated server beside the
+// main app hosting all the little apps (cartridges). It starts with
+// the main server and stops with it; a sidecar failure is logged and
+// never prevented the main app from serving.
+const sidecar = await startSidecar().catch((err: unknown) => {
+  console.error(
+    "sidecar failed to start (main app unaffected):",
+    err instanceof Error ? err.message : err,
+  );
+  return null;
+});
+if (sidecar) {
+  console.log(
+    `Sidecar listening on http://127.0.0.1:${sidecar.port} (cartridges: GET /api/cartridges)`,
+  );
+}
+
 // No orphan shells: terminal sessions die with the server.
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
+    try {
+      sidecar?.stop();
+    } catch {}
     void Promise.resolve(terminalHost.closeAll?.()).finally(() =>
       process.exit(0),
     );
