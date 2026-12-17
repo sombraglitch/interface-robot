@@ -489,10 +489,10 @@ export const canvasActions = {
       // the response may carry a tracking order switching it.
       trackingOn: z.boolean().optional(),
       activeTracker: trackerId.optional(),
-      // The terminal window is open in front of the user right
-      // now: standing context that puts the terminal channel in
-      // play for this pass without the ask naming it (see
-      // terminalLines in actions/terminal.ts).
+      // Terminal standing context (legacy field name): the detached
+      // terminal app is separate now, so this stays false from the
+      // robot app; terminalLines still applies when the ask names
+      // terminal work (see terminalLines in actions/terminal.ts).
       terminalOpen: z.boolean().optional(),
       // The stage's real size in CSS pixels — the agent sizes
       // everything it builds to fit inside it.
@@ -871,10 +871,10 @@ export const canvasActions = {
       // it when the gate is off.
       trackingOn: z.boolean().optional(),
       activeTracker: trackerId.optional(),
-      // The terminal window is open in front of the user right
-      // now: standing context that puts the terminal channel in
-      // play for this pass without the ask naming it (see
-      // terminalLines in actions/terminal.ts).
+      // Terminal standing context (legacy field name): the detached
+      // terminal app is separate now, so this stays false from the
+      // robot app; terminalLines still applies when the ask names
+      // terminal work (see terminalLines in actions/terminal.ts).
       terminalOpen: z.boolean().optional(),
       // The stage's real size in CSS pixels — the agent sizes
       // everything it builds to fit inside it.
