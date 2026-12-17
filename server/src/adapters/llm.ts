@@ -7,6 +7,10 @@
 //
 // Env: LLM_API_KEY (required for live replies), LLM_BASE_URL
 // (default https://api.openai.com/v1), LLM_MODEL (default gpt-4o-mini).
+// Fallback chain: LLM_FALLBACK_MODELS (comma-separated) is tried in
+// order when the primary model request fails, against
+// LLM_FALLBACK_BASE_URL (default https://opencode.ai/zen/v1) with
+// LLM_FALLBACK_API_KEY (default OPENCODE_API_KEY, then LLM_API_KEY).
 // Without a key: throws a clear error, unless IR_STUB_AGENT=1, which
 // returns deterministic "[stub]"-marked responses (see ./stub.ts).
 
@@ -42,6 +46,23 @@ export function createLlmAdapter(env: Env): InferenceClient {
     "",
   );
   const model = env.LLM_MODEL ?? "gpt-4o-mini";
+  const fallbackModels = (env.LLM_FALLBACK_MODELS ?? "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m && m !== model);
+  const fallbackBaseUrl = (
+    env.LLM_FALLBACK_BASE_URL ?? "https://opencode.ai/zen/v1"
+  ).replace(/\/$/, "");
+  const fallbackApiKey =
+    env.LLM_FALLBACK_API_KEY ?? env.OPENCODE_API_KEY ?? apiKey;
+  const modelChain: { model: string; baseUrl: string; apiKey: string }[] = [
+    { model, baseUrl, apiKey },
+    ...fallbackModels.map((m) => ({
+      model: m,
+      baseUrl: fallbackBaseUrl,
+      apiKey: fallbackApiKey,
+    })),
+  ];
 
   async function completeOnce<T extends z.ZodType>(
     prompt: string,
@@ -49,6 +70,7 @@ export function createLlmAdapter(env: Env): InferenceClient {
     jsonSchema: unknown,
     correction: string | undefined,
     timeoutMs: number,
+    target: { model: string; baseUrl: string; apiKey: string },
   ): Promise<z.infer<T>> {
     const system = [
       options.system,
@@ -77,14 +99,14 @@ export function createLlmAdapter(env: Env): InferenceClient {
 
     let res: Response;
     try {
-      res = await fetch(`${baseUrl}/chat/completions`, {
+      res = await fetch(`${target.baseUrl}/chat/completions`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          authorization: `Bearer ${apiKey}`,
+          authorization: `Bearer ${target.apiKey}`,
         },
         body: JSON.stringify({
-          model,
+          model: target.model,
           messages: [
             { role: "system", content: system },
             { role: "user", content: userContent },
@@ -142,29 +164,38 @@ export function createLlmAdapter(env: Env): InferenceClient {
       } catch {
         jsonSchema = undefined;
       }
-      // One corrective retry on a schema miss: some models read
-      // "leave the slots alone" literally and omit the whole
-      // required slots object. Naming the missing property and
-      // asking once more fixes that class without a second
-      // provider round-trip for well-behaved replies.
-      let correction = "";
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await completeOnce(
-            prompt,
-            options,
-            jsonSchema,
-            attempt > 0 ? correction : undefined,
-            Math.max(1000, deadline - Date.now()),
-          );
-        } catch (err) {
-          if (attempt === 0 && InferenceSchemaError.is(err)) {
-            correction = err.message;
-            continue;
+      // Per model: one corrective retry on a schema miss (some models
+      // read "leave the slots alone" literally and omit the whole
+      // required slots object; naming the missing property and asking
+      // once more fixes that class). On any other failure — transport,
+      // HTTP error, empty/non-JSON reply — move to the next model in
+      // the fallback chain (LLM_FALLBACK_MODELS) while time remains.
+      let lastError: unknown;
+      for (const target of modelChain) {
+        let correction = "";
+        for (let attempt = 0; ; attempt++) {
+          try {
+            return await completeOnce(
+              prompt,
+              options,
+              jsonSchema,
+              attempt > 0 ? correction : undefined,
+              Math.max(1000, deadline - Date.now()),
+              target,
+            );
+          } catch (err) {
+            lastError = err;
+            if (attempt === 0 && InferenceSchemaError.is(err)) {
+              correction = err.message;
+              continue;
+            }
+            break;
           }
-          throw err;
         }
       }
+      throw lastError instanceof Error
+        ? lastError
+        : new Error("LLM request failed on all configured models.");
     },
   };
 }
