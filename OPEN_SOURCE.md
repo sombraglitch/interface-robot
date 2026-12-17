@@ -18,11 +18,9 @@ on-device (see below), we do not redistribute them modified.
 
 ## This project
 
-Interface Robot's own code: © the project owner. No license file
-has been chosen yet (repository has no `LICENSE` as of 2026-12-16);
-until one is picked, treat the project's own code as
-all-rights-reserved by the owner, and the third-party components
-below under their own licenses.
+Interface Robot's own code is licensed under the MIT License
+(see `LICENSE` in the repository root). Third-party components
+below remain under their own licenses.
 
 ## Shipped in the repo (npm dependencies, see `package.json`)
 
