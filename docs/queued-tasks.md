@@ -11,10 +11,32 @@ removed, not archived. Update Status lines in place as tasks change._
 
 ---
 
-## 1. Device automation bridge (repo scripts)
+## 1. Phase 1 — Device tools in setup (`docs/endgame.md`)
 
-Status: **active** — remaining: live-test `/text` and `/key` (minor;
-same transport as the proven tap).
+Status: **partly done, remainder queued** — retrieved from the
+endgame roadmap 2026-12-17. Already on the phone: `adb` 34.x, `gh`
+(logged in), git, bun, opencode. Still to do:
+
+- `phone-setup.sh --install-device-tools`: `adb`, `gh`, `tmux` via
+  apt in the container (tmux still missing today); verify-only
+  detection in native Termux.
+- Document the **Shizuku activation** walkthrough in
+  `docs/phone-setup.md` (the lived version: Wireless debugging on →
+  Shizuku → Start via Wireless debugging → pairing notification
+  code → service Running; battery Unrestricted for Shizuku +
+  Termux; per-app authorization; service stops on reboot and is
+  restartable). APK stays a download until Phase 4.
+
+Verify: fresh-checkout `--check-only` reports device tools present;
+the walkthrough section exists and matches the lived steps.
+
+## 2. Device automation bridge (repo scripts) — Phase 2
+
+Status: **active** — remaining: vendor the bridge into the repo
+(`scripts/`, per endgame Phase 2 — today it lives only at
+`~/bridge.py`), add the `/open` intent endpoint, fold the proven
+Chrome devtools forward in as a bridge capability, and live-test
+`/text` and `/key` (minor; same transport as the proven tap).
 
 Current setup to resume from:
 
@@ -34,19 +56,38 @@ Current setup to resume from:
 Verify: `/text` types into a focused field and `/key` sends the
 keyevent, each read back from `/ui` or the target app.
 
-## 2. tmux persistence (apt install + host evaluation)
+## 3. tmux persistence (apt install + host evaluation) — Phase 3
 
 Status: **waiting on network** — candidate `tmux 3.6a` available in the
 container's apt repos. Evaluate as the persistence layer behind
 `TerminalHost` (Phase 3 in `docs/endgame.md`); keep Bun PTY primary
 unless tmux clearly wins on restart survival.
 
-## 3. Pinned/source-built Shizuku (Phase 4/5)
+## 4. Pinned/source-built Shizuku — Phase 4
 
-Status: **waiting on 1** — once the bridge works against the currently
+Status: **waiting on 2** — once the bridge works against the currently
 installed GitHub v13.6.0 build, pin an upstream Shizuku tag + checksum
 in `phone-setup.sh`, or build from source (Gradle in container),
 per `docs/endgame.md` Phase 4.
+
+## 5. Reproducible bootstrap & hardening — Phase 5
+
+Status: **queued** (retrieved from `docs/endgame.md` 2026-12-17).
+Already in place: `phone-setup.sh` (`--install-tools`,
+`--check-only`, `--skip-install`) and `phone-start.sh`. Remaining:
+
+- Pin installer versions + checksums (Bun / OpenCode / `gh` currently
+  float on "latest" curl installers).
+- One-command fresh-phone path end-to-end: Termux → `pkg install git`
+  → clone → `scripts/phone-setup.sh --install-tools` →
+  `scripts/phone-start.sh` → Shizuku activation (guided) → bridge
+  verify.
+- Offline/low-trust fallbacks documented; `--check-only` stays the
+  audit mode.
+
+Verify: a fresh Termux install following only the docs reaches a
+running server + bridge, with every downloaded tool version-pinned
+and checksum-verified.
 
 ---
 
