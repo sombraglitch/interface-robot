@@ -774,7 +774,7 @@ export function usePasses(deps: UsePassesDeps) {
       .map((t) => ({
         id: t.id,
         num: all.indexOf(t) + 1,
-        ...(t.label ? { label: t.label } : {}),
+        ...(t.label ? { label: t.label.slice(0, 40) } : {}),
         x: clamp((t.box.x / pw) * 1000, 0, 1000),
         y: clamp((t.box.y / ph) * 1000, 0, 1000),
         w: clamp((t.box.w / pw) * 1000, 0, 1000),
@@ -788,11 +788,11 @@ export function usePasses(deps: UsePassesDeps) {
   const mapDrawingsPayload = useCallback(
     () =>
       drawingsRef.current.map((a) => ({
-        id: a.id,
+        id: a.id.slice(0, 40),
         shape: a.shape,
         color: a.color,
-        label: a.label,
-        note: a.note,
+        label: a.label.slice(0, 60),
+        note: a.note.slice(0, 200),
         anchorTrackIds: a.anchorTrackIds,
         bodyPart: a.bodyPart,
         bodyIndex: a.bodyIndex,
@@ -804,11 +804,19 @@ export function usePasses(deps: UsePassesDeps) {
     [],
   );
 
+  // The slots ride every pass, so they must never be able to
+  // lock the chat out: a restored window can carry a missing
+  // slot field, and a long-lived window's slots can grow past
+  // the server caps through applied edits (the save caps stop
+  // persistence, not the live in-memory copy). Coerce missing
+  // fields to "" and trim over-cap slots to the caps for the
+  // PASS PAYLOAD only — the client's real slots stay untouched,
+  // and a "keep" edit preserves them as they are.
   const mapSlotsPayload = useCallback(
     () => ({
-      html: slotsRef.current.html,
-      css: slotsRef.current.css,
-      js: slotsRef.current.js,
+      html: (slotsRef.current.html ?? "").slice(0, 24_000),
+      css: (slotsRef.current.css ?? "").slice(0, 16_000),
+      js: (slotsRef.current.js ?? "").slice(0, 24_000),
     }),
     [],
   );
@@ -1187,7 +1195,7 @@ export function usePasses(deps: UsePassesDeps) {
         bodyParts: buildBodyPayload(),
         facing:
           sourceRef.current === "camera" ? facingRef.current : undefined,
-        instruction: vars.instruction,
+        instruction: vars.instruction.slice(0, 1000),
         ...(vars.look
           ? {
               look: {
@@ -1572,7 +1580,7 @@ export function usePasses(deps: UsePassesDeps) {
         }
         performLookRef.current?.({
           reason: "agent",
-          instruction: vars.instruction,
+          instruction: vars.instruction.slice(0, 1000),
           ...(vars.entryId != null ? { entryId: vars.entryId } : {}),
           wantSpeak,
           ...(vars.chainStep ? { chainStep: vars.chainStep } : {}),
@@ -1582,7 +1590,7 @@ export function usePasses(deps: UsePassesDeps) {
         if (camChain) {
           if (chain) chain.followUpUsed = true;
           runFollowUpRef.current?.({
-            instruction: vars.instruction,
+            instruction: vars.instruction.slice(0, 1000),
             ...(vars.entryId != null ? { entryId: vars.entryId } : {}),
             order: data.camera,
             wantSpeak,
@@ -1854,7 +1862,7 @@ export function usePasses(deps: UsePassesDeps) {
         bodyParts: buildBodyPayload(),
         facing:
           sourceRef.current === "camera" ? facingRef.current : undefined,
-        instruction: vars.instruction,
+        instruction: vars.instruction.slice(0, 1000),
       });
       const prevSlots = slotsRef.current;
       const nextSlots = applySlotEdits(prevSlots, data.slots);

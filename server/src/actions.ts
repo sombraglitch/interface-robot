@@ -246,6 +246,7 @@ export const Actions = {
   deleteCapture: cameraActions.deleteCapture,
   getCanvasMemory: canvasStateActions.getCanvasMemory,
   saveCanvasMemory: canvasStateActions.saveCanvasMemory,
+  importDelegationSlots: canvasStateActions.importDelegationSlots,
   clearCanvasMemory: canvasStateActions.clearCanvasMemory,
   getWallpaper: wallpaperActions.getWallpaper,
   setWallpaper: wallpaperActions.setWallpaper,

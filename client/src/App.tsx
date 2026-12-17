@@ -171,7 +171,6 @@ useLook,
 import { usePasses } from "./use-passes";
 import {
 TerminalChip,
-TerminalWindow,
 useTerminalSessions,
 } from "./terminal-window";
 import {
@@ -421,10 +420,17 @@ export function App() {
   const conversationHistory = (excludeId?: number) =>
     chatLog
       .filter(
-        (e) => e.status === "answered" && !!e.answer && e.id !== excludeId,
+        (e) =>
+          e.status === "answered" &&
+          !!e.answer &&
+          !!e.question &&
+          e.id !== excludeId,
       )
       .slice(-8)
-      .map((e) => ({ question: e.question, answer: e.answer ?? "" }));
+      .map((e) => ({
+        question: e.question.slice(0, 1000),
+        answer: (e.answer ?? "").slice(0, 2000),
+      }));
   // Keep the newest exchange in view as entries land — and when
   // the transcript is brought back from minimized.
   useEffect(() => {
@@ -779,16 +785,28 @@ export function App() {
 
   // ---- Intro animation ----
   // The interface robot's boot-up (RobotIntro) plays once per
-  // session when the app opens. When it finishes (or is
+  // browser session when the app opens. When it finishes (or is
   // skipped), the robot does not disappear: `introDone` flips
   // and the render below swaps the intro overlay for the
   // robot's idle perch (IntroIdleBot) — the same robot, settled
   // on the stage for the rest of the session, running its idle
-  // state machine. Plain component state: a camera restart or
-  // an agent pass never replays it, and nothing is persisted —
-  // a fresh app open is a fresh session.
-  const [introDone, setIntroDone] = useState(false);
-  const dismissIntro = useCallback(() => setIntroDone(true), []);
+  // state machine. Completion is kept in sessionStorage so switching
+  // to/from the detached terminal (even if the webview reloads)
+  // does not replay the boot show on every return; a fresh browser
+  // session still gets the intro once.
+  const [introDone, setIntroDone] = useState(() => {
+    try {
+      return window.sessionStorage.getItem("interface-robot.intro-seen-v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const dismissIntro = useCallback(() => {
+    try {
+      window.sessionStorage.setItem("interface-robot.intro-seen-v1", "1");
+    } catch {}
+    setIntroDone(true);
+  }, []);
 
   // ---- The wallpapers ----
   // The intro's and the blank canvas's saved wallpaper configs
@@ -924,39 +942,62 @@ export function App() {
   // lights the chip's activity dot. The approval gates above
   // govern the agent's terminal channel on the laptop; the owner's
   // own typing is never gated.
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  /** Mirror for the passes: while the window is open, every
-   *  build pass carries terminalOpen so terminal work is
-   *  standing context — no need to say "terminal" per ask. */
+  const [terminalOpen] = useState(false);
+  // Embedded terminal retired: the robot app no longer mounts a terminal
+  // window. The familiar >_ chip opens the detached terminal app instead;
+  // stage/pinch plumbing simply reads "no embedded terminal" (false).
+  const terminalMode = false;
+  const terminalModeRef = useRef(terminalMode);
+  terminalModeRef.current = terminalMode;
+  const termLongPressRef = useRef<{
+    timer: number;
+    x: number;
+    y: number;
+    id: number;
+  } | null>(null);
+  const clearTermLongPress = () => {
+    const lp = termLongPressRef.current;
+    if (lp) {
+      window.clearTimeout(lp.timer);
+      termLongPressRef.current = null;
+    }
+  };
+  /** Open the detached terminal app in its own tab/task. The robot app
+   *  keeps the original >_ chip (session badge + activity dot); the
+   *  terminal UI itself now lives only in terminal-main.tsx. */
+  function openDetachedTerminal(mode?: "termux") {
+    try {
+      window.open(
+        `/terminal.html${mode === "termux" ? "#termux" : ""}`,
+        "_blank",
+        "noopener,noreferrer",
+      );
+    } catch {}
+    try {
+      navigator.vibrate?.(mode === "termux" ? 40 : 20);
+    } catch {}
+  }
+  // Stage long-press used to enter the embedded Termux mode; now it
+  // opens the detached terminal straight in Termux mode.
+  const enterTerminalMode = () => openDetachedTerminal("termux");
+  /** Mirror for the passes: the embedded window is retired, so this
+   *  stays false — terminal work is named per ask or arrives as an
+   *  explicit terminalAction, and applyTerminalResult lights the
+   *  >_ chip's activity dot when the agent works in a tab. */
   const terminalOpenRef = useRef(false);
   terminalOpenRef.current = terminalOpen;
-  const [terminalEverOpened, setTerminalEverOpened] = useState(false);
-  /** The tab the agent last acted in — the window switches to
-   *  it when it reveals, so an agent-opened/reused OpenCode tab
-   *  is the one on screen, not whichever tab was active. */
-  const [terminalFocus, setTerminalFocus] = useState<{
-    id: string;
-    nonce: number;
-  } | null>(null);
   const [terminalActivity, setTerminalActivity] = useState(false);
   const terminalSessionsQuery = useTerminalSessions();
   const terminalSessionCount =
     terminalSessionsQuery.data?.sessions.length ?? 0;
-  const openTerminal = useCallback(() => {
-    setTerminalEverOpened(true);
-    setTerminalOpen(true);
-    setTerminalActivity(false);
+
+  // The embedded Termux-mode persisted flag is retired with the
+  // embedded window; the detached app owns its display mode.
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem("interface-robot.terminal-mode");
+    } catch {}
   }, []);
-  const putTerminalAway = useCallback(() => {
-    setTerminalOpen(false);
-  }, []);
-  const toggleTerminal = useCallback(() => {
-    if (terminalOpen) {
-      setTerminalOpen(false);
-    } else {
-      openTerminal();
-    }
-  }, [terminalOpen, openTerminal]);
 
   // ---- Zoom view: a big live crop that follows one track ----
   const [zoomId, setZoomId] = useState<number | null>(null);
@@ -1401,8 +1442,15 @@ export function App() {
   // Load the agent's saved canvas (slots + build log) once. The
   // saved slots come back onto the canvas if this session hasn't
   // built anything yet; the build log feeds every agent pass.
+  const repairSweepDoneRef = useRef(false);
   const canvasMemory = useQuery({
     queryKey: ["canvasMemory"],
+    // Light polling is the server->client bridge for delegated
+    // imports: the coding agent writes slot files, the server
+    // imports them into canvas memory, and this refetch is how
+    // an already-open app sees them land (see the delegated-
+    // import watcher effect below). Local server, tiny payload.
+    refetchInterval: 15_000,
     queryFn: async () => {
       // Heal first: a saved script with a syntax error (one
       // missing closing brace is the classic) runs nothing at
@@ -1411,10 +1459,13 @@ export function App() {
       // checks the saved canvas and dock windows server-side
       // and restores provably-missing braces before the slots
       // are loaded, so a game saved broken comes back working.
-      try {
-        await api.repairSavedScripts({});
-      } catch {
-        // Best-effort: a failed repair never blocks the load.
+      if (!repairSweepDoneRef.current) {
+        repairSweepDoneRef.current = true;
+        try {
+          await api.repairSavedScripts({});
+        } catch {
+          // Best-effort: a failed repair never blocks the load.
+        }
       }
       return api.getCanvasMemory({});
     },
@@ -1481,6 +1532,47 @@ export function App() {
     memoryReadyRef.current = true;
   }, [canvasMemory.data]);
 
+  // Server-change bridge: when canvas memory on the server
+  // differs from what we last persisted/applied, another writer
+  // changed the slots — a delegated import (final or mid-authoring
+  // preview from the coding agent) landing via the SSE/refetch
+  // below. Our own saves update lastPersistedRef first, so their
+  // echo is a no-op here and local edits are never clobbered by
+  // ordinary polls; only genuine external changes apply live.
+  useEffect(() => {
+    if (!memoryRestoredRef.current) return;
+    const saved = canvasMemory.data?.slots;
+    if (!saved) return;
+    const last = lastPersistedRef.current;
+    if (
+      last &&
+      last.html === saved.html &&
+      last.css === saved.css &&
+      last.js === saved.js
+    ) {
+      return;
+    }
+    lastPersistedRef.current = saved;
+    setSlots(saved);
+    if (canvasMemory.data?.creations) {
+      setCreations(canvasMemory.data.creations);
+    }
+  }, [canvasMemory.data]);
+
+  // SSE push of the same bridge: the server streams canvas-change
+  // events (delegated imports/previews landing, saves from other
+  // surfaces); each one just invalidates the memory query and the
+  // effect above applies the difference. The 15s poll remains as a
+  // fallback if the stream drops.
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    const source = new EventSource("/events/canvas");
+    source.addEventListener("canvas", () => {
+      void queryClient.invalidateQueries({ queryKey: ["canvasMemory"] });
+    });
+    return () => source.close();
+  }, [queryClient]);
+
   // Persist slot changes that didn't come from an agent pass —
   // the user's own edits in the code panel, "Clear overlay" —
   // debounced so typing doesn't save per keystroke. Agent passes
@@ -1545,7 +1637,10 @@ export function App() {
   /** The agent's build log as a pass payload: recent summaries,
    *  most recent first — its memory of what it made. */
   const buildMemoryPayload = useCallback(
-    () => creationsRef.current.slice(0, 10).map((c) => c.summary),
+    () =>
+      creationsRef.current
+        .slice(0, 10)
+        .map((c) => c.summary.slice(0, 300)),
     [],
   );
 
@@ -2074,10 +2169,12 @@ export function App() {
 
   /** The terminal channel's landing (see terminalLines in
    *  actions/terminal.ts): the server already executed the
-   *  action under the approval gates — this only reveals the
-   *  work: open the terminal window on the tab that ran and
-   *  refresh the session list (an executed `open` adds a tab).
-   *  Refused/absent actions land null and reveal nothing. */
+   *  action under the approval gates. The robot works in its
+   *  tabs whether or not the window is up — the view belongs
+   *  to the user — so this only marks chip activity, focuses
+   *  the tab the action ran in for the next open, and refreshes
+   *  the session list (an executed `open` adds a tab).
+   *  Refused/absent actions land null and mark nothing. */
   const applyTerminalResult = useCallback(
     (data: {
       terminalAction?: {
@@ -2105,18 +2202,12 @@ export function App() {
           data.terminalAction.text,
         );
       }
-      if (data.terminalAction.id) {
-        setTerminalFocus((prev) => ({
-          id: data.terminalAction!.id!,
-          nonce: (prev?.nonce ?? 0) + 1,
-        }));
-      }
-      openTerminal();
+      setTerminalActivity(true);
       void queryClient.invalidateQueries({
         queryKey: ["terminal-sessions"],
       });
     },
-    [openTerminal, queryClient, registerTerminalTask, terminalSessionsQuery.data],
+    [queryClient, registerTerminalTask, terminalSessionsQuery.data],
   );
 
   /** Erase the window from its icon: the × on the pinched-small
@@ -4544,9 +4635,32 @@ export function App() {
     } else {
       controlPointersRef.current.delete(e.pointerId);
     }
+    // Long-press a still finger on any non-interactive stage
+    // surface (wallpaper included — onControl above counts those
+    // as controls, so this gate is interactive-only): enter the
+    // in-app Termux mode (full-viewport terminal + robot chip).
+    // Moving, lifting, or a second finger cancels.
+    if (pointers.size === 1 && !terminalModeRef.current) {
+      const onInteractive = !!target.closest(
+        "button, input, textarea, select, a, [data-touch]",
+      );
+      if (!onInteractive) {
+        const timer = window.setTimeout(() => {
+          termLongPressRef.current = null;
+          enterTerminalMode();
+        }, 850);
+        termLongPressRef.current = {
+          timer,
+          x: e.clientX,
+          y: e.clientY,
+          id: e.pointerId,
+        };
+      }
+    }
     if (pointers.size === 2) {
       // Second finger down: a pinch begins. Whatever the first
       // finger was starting (a tap, a pan) is cancelled.
+      clearTermLongPress();
       tapRef.current = null;
       panRef.current = null;
       // While the terminal window is open canvas pinch is OFF:
@@ -4582,6 +4696,14 @@ export function App() {
   const onStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const pointers = stagePointersRef.current;
     if (!pointers.has(e.pointerId)) return;
+    const lp = termLongPressRef.current;
+    if (
+      lp &&
+      lp.id === e.pointerId &&
+      Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 14
+    ) {
+      clearTermLongPress();
+    }
     const p = stagePoint(e);
     pointers.set(e.pointerId, p);
     const pinch = pinchRef.current;
@@ -4643,6 +4765,7 @@ export function App() {
     e: ReactPointerEvent<HTMLDivElement>,
     cancelled: boolean,
   ) => {
+    clearTermLongPress();
     const pointers = stagePointersRef.current;
     const wasPinching = pinchRef.current !== null;
     pointers.delete(e.pointerId);
@@ -4658,6 +4781,7 @@ export function App() {
         tap &&
         !tap.moved &&
         !wasPinching &&
+        !terminalModeRef.current &&
         tap.pointerId === e.pointerId
       ) {
         handleStageTap(tap.clientX, tap.clientY);
@@ -5346,20 +5470,21 @@ export function App() {
       return;
     }
 
-    // Terminal window up / away: its own window, not a
-    // transcript mode. Opening it here is the same door as
-    // the chip and the menu row; putting it away leaves the
-    // sessions running behind the chip.
+    // Detached terminal app up / away: opening it here is the same
+    // door as the >_ chip and the menu row. It lives in its own
+    // tab/task, so "close" only clears the chip's activity dot —
+    // the app and its sessions keep running until you switch away.
     if (
       /\b(open|show|bring up|pull up)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(open|up)\b/.test(t)
     ) {
-      openTerminal();
+      setTerminalActivity(false);
+      openDetachedTerminal();
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Terminal window up — tabs are live sessions on this machine."
-          : "Terminal window up — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
+          ? "Detached terminal app opening — tabs are live sessions on this machine."
+          : "Detached terminal app opening — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
       });
       return;
     }
@@ -5367,12 +5492,12 @@ export function App() {
       /\b(close|hide|put away)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(close|away|down)\b/.test(t)
     ) {
-      putTerminalAway();
+      setTerminalActivity(false);
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Terminal put away — its sessions keep running behind the chip."
-          : "Terminal put away — its tabs stay remembered for your computer version, where they run live.",
+          ? "Detached terminal stays open in its own tab — switch back when you want it; its sessions keep running."
+          : "Detached terminal stays open in its own tab — its tabs stay remembered for your computer version, where they run live.",
       });
       return;
     }
@@ -7018,15 +7143,12 @@ export function App() {
             }
           >
             <MenuSwitch
-              label={
-                terminalOpen
-                  ? "Terminal window is up — put it away"
-                  : "Terminal window is away — bring it up"
-              }
-              on={terminalOpen}
+              label="Open detached terminal app"
+              on={false}
               onToggle={() => {
                 setMenuOpen(false);
-                toggleTerminal();
+                setTerminalActivity(false);
+                openDetachedTerminal();
               }}
             />
           </MenuRowShell>
@@ -7647,7 +7769,7 @@ export function App() {
         className={`relative min-h-0 flex-1 touch-none overflow-hidden bg-black${canvasClipboardOn ? "" : " canvas-no-clipboard"}`}
         style={
           canvasClipboardOn
-            ? undefined
+            ? { touchAction: terminalOpen ? "auto" : "none" }
             : {
                 // Belt-and-braces alongside .canvas-no-clipboard:
                 // iOS Safari reads the callout / selection off
@@ -7655,6 +7777,9 @@ export function App() {
                 WebkitTouchCallout: "none",
                 WebkitUserSelect: "none",
                 userSelect: "none",
+                // The terminal owns its screen gestures. Its extra-key
+                // strips keep native horizontal scrolling in either layout.
+                touchAction: terminalOpen ? "auto" : "none",
               }
         }
         onContextMenu={(e) => {
@@ -7953,26 +8078,10 @@ export function App() {
             })}
 
 
-        {/* The terminal window: its own dockable window at
-            z-17, above the HTML overlay canvas (z-15) so a
-            full-stage canvas window can't bury it, under the
-            stage chips (z-18). Inside, its own overlay layer
-            rides above the viewport — slots there,
-            pointer-events none by default — the tutorial
-            foundation for pointing at the terminal itself.
-            Mounted once first opened and kept mounted hidden
-            after, so putting it away never tears a session
-            down; the chip below pulls it back with
-            scrollback intact. */}
-        {terminalEverOpened && (
-          <TerminalWindow
-            open={terminalOpen}
-            onPutAway={putTerminalAway}
-            onActivity={() => setTerminalActivity(true)}
-            focusRequest={terminalFocus}
-            clipboardAllowed={canvasClipboardOn}
-          />
-        )}
+        {/* Embedded terminal retired: TerminalWindow now mounts only
+            in the detached terminal app (terminal-main.tsx). The >_
+            chip below opens that app; robot delegation still runs
+            server-side against the same PTY host. */}
 
         {/* The look's scan sweep: while the robot looks, the
             feed is hidden and this sweep crosses the blank
@@ -9364,21 +9473,23 @@ export function App() {
             chip, it appears only once the intro settles. See
             renderChatChip above. */}
         {introDone && renderChatChip()}
-        {/* Terminal chip: the terminal window's home on the
-            stage, fixed under the dock chip's mid-left spot,
-            built like the other chips. Tap pops the window
-            up; tap again puts it away (sessions keep
-            running). Its badge counts sessions; the amber
-            dot is output that landed while the window was
-            away — the agent visibly working outside the
-            interface. Like the dock chip, it appears only
-            once the intro settles. */}
+        {/* Terminal chip: the original >_ chip, kept as the door to
+            the detached terminal app. Tap opens the detached app;
+            long-press opens it in Termux mode. Its badge counts
+            sessions; the amber dot is agent output in a tab — the
+            agent visibly working outside the interface. Like the
+            dock chip, it appears only once the intro settles. */}
         {introDone && (
           <TerminalChip
-            open={terminalOpen}
+            detached
+            open={false}
             sessionCount={terminalSessionCount}
             activity={terminalActivity}
-            onToggle={toggleTerminal}
+            onToggle={() => {
+              setTerminalActivity(false);
+              openDetachedTerminal();
+            }}
+            onLongPress={() => openDetachedTerminal("termux")}
           />
         )}
         {/* Thinking chip — the FALLBACK working line: while a
@@ -10354,7 +10465,7 @@ export function App() {
           just this bar and the canvas. No transcript bar, no info
           lines, no working-line row — the Thinking state floats
           over the stage instead. */}
-      <div className="z-20 border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe">
+      <div className={`${menuOpen ? "z-[60]" : "z-20"} border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe`}>
         {/* App menu sheet — the four-tab menu (Option A,
             the owner's pick, 2026-12-13), rendered from the control
             registry: status line on top, then Controls / Camera
@@ -10743,7 +10854,7 @@ export function App() {
 
       {/* History overlay */}
       {showHistory && (
-        <div className="absolute inset-0 z-30 flex flex-col bg-[var(--bg)] pt-safe">
+        <div className="absolute inset-0 z-[60] flex flex-col bg-[var(--bg)] pt-safe">
           <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
             <h2 className="text-base font-semibold">Asked regions</h2>
             <button
@@ -10817,7 +10928,7 @@ export function App() {
 
       {/* Saved captures overlay */}
       {showCaptures && (
-        <div className="absolute inset-0 z-30 flex flex-col bg-[var(--bg)] pt-safe">
+        <div className="absolute inset-0 z-[60] flex flex-col bg-[var(--bg)] pt-safe">
           <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
             <h2 className="text-base font-semibold">Saved captures</h2>
             <button

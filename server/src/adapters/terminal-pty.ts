@@ -19,6 +19,7 @@
 //    The owner's own sessions are never gated.
 
 import { homedir } from "node:os";
+import { TerminalInputModes } from "./terminal-modes";
 import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { loadApprovalGates } from "../actions/settings";
 import { createCtx } from "../ctx";
@@ -130,6 +131,7 @@ type Runtime = {
   chunks: Uint8Array[];
   buffered: number;
   sockets: Set<TerminalSocketLike>;
+  inputModes: TerminalInputModes;
   /** Headless screen reconstruction (the same xterm.js the client
    *  renders with): PTY output is replayed into it so snapshot()
    *  returns the rendered screen lines — full-screen TUIs like
@@ -173,6 +175,7 @@ export function createPtyTerminalHost(): TerminalHost {
   };
 
   const appendScrollback = (rt: Runtime, chunk: Uint8Array) => {
+    rt.inputModes.write(chunk);
     try {
       rt.screen?.write(chunk);
     } catch {
@@ -249,6 +252,7 @@ export function createPtyTerminalHost(): TerminalHost {
       chunks: [],
       buffered: 0,
       sockets: new Set(),
+      inputModes: new TerminalInputModes(),
       screen,
     };
     rt.proc = spawnPty(cmd, {
@@ -321,6 +325,10 @@ export function createPtyTerminalHost(): TerminalHost {
         }
         socket.send(merged);
       }
+      // Startup input-mode escapes may no longer be in the 256 KB tail.
+      // Restore the authoritative state after replay, without sending
+      // anything to the user's PTY or changing its dimensions/process.
+      socket.send(rt.inputModes.restore());
       socket.send(JSON.stringify({ type: "replay-end" }));
       socket.send(
         JSON.stringify({

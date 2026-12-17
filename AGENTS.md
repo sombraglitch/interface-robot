@@ -1,5 +1,107 @@
 # Interface Robot — standalone repo
 
+## Environment — read this first (live memory, added 2026-12-16)
+
+This whole stack runs **on the user's Android phone** (model T702W,
+Android 15, aarch64), inside **Termux** with a **proot-distro Linux**
+(Ubuntu userland, kernel string `6.17.0-PRoot-Distro`). There is no
+separate computer/server: the phone *is* the host. Work accordingly:
+
+- Repo: `/root/interface-robot`. Phone-setup work and its live-memory
+  task list live in the sibling repo `/root/interface-robot-phone-setup`
+  (see its `docs/queued-tasks.md` — the active-memory file for parked
+  tasks waiting on Wi-Fi/auth; update it in place as tasks complete,
+  and remove finished tasks so it only carries what's still queued).
+- Server: Bun (`bun run start` → `server/src/server.ts`) on
+  `127.0.0.1:3000` (**loopback only** — bound in `server.ts`,
+  hardened 2026-12-17; not reachable from the LAN), SQLite at
+  `data/app.db`, blobs at `data/blobs/`.
+  Toolchain on PATH: `bun` (`~/.bun/bin`), `opencode` v2.5.x
+  (`~/.opencode/bin`), `git`, `gh`. **No tmux, no systemd** — proot
+  has no init system; long-running processes are started detached
+  (`setsid nohup bun run start > /tmp/opencode/ir-server.log 2>&1 </dev/null &`
+  — plain nohup/background-shell starts get killed with the shell
+  session in this setup; setsid survives).
+  Background shells from an agent session die with the session, so
+  never leave the server in one. To restart: find the PID numerically
+  (`pgrep -f "server[.]ts"`) and `kill <pid>` — pattern kills like
+  `pkill -f server.ts` match the agent's own shell command line too.
+- proot quirks that have already bitten us (don't rediscover them):
+  recursive `fs.watch` does **not** see directories created after the
+  watch starts (hence the mtime poll in `server.ts` for delegation
+  hot-reload — keep it); file writes from agent tools can lag in
+  visibility; scratch space is `/tmp/opencode`.
+- Resources are phone-class: ~5.7 GB RAM total (mostly used), disk at
+  ~88% (13 GB free of 105 GB — don't hoard build artifacts/caches).
+  The client is served from `client/dist/`, so after any client change
+  run `bun run build` and tell the user to refresh the app.
+- Network exists (OpenAI API, Open-Meteo, GitHub via `gh`/git), but
+  several phone-setup tasks are deliberately parked awaiting home
+  Wi-Fi or browser auth — check `queued-tasks.md` before assuming
+  something is broken vs. simply parked.
+- Shizuku + shell access (verified 2026-12-16, recovery re-verified
+  2026-12-17): Shizuku v13.6.0 is installed and runs via Wireless
+  debugging (it stops on reboot — restart it from the app each
+  boot). Shell access from the container is via the system adbd in
+  TCP mode on loopback port 5555: `adb connect 127.0.0.1:5555`
+  registers a device (serial may appear as `127.0.0.1:5555` or
+  `emulator-5554` depending on adb server vintage) whose
+  `adb -s <serial> shell` is uid 2000. **Per-boot recovery:**
+  (1) start server+bridge (setsid, above), (2) user enables
+  Wireless debugging + starts Shizuku in its app (pairing
+  notification flow), (3) `adb connect 127.0.0.1:5555` from the
+  container — the bridge's dynamic discovery then finds it with no
+  bridge restart. Don't fight the Android wireless-pairing dialog
+  from here — its code/port reset every time it opens. Note:
+  starting Shizuku leaves adbd listening on LAN :5555 (plaintext,
+  but new adb keys need on-device authorization; ours is already
+  authorized and persists) — never approve unknown debugging
+  prompts. `~/rish` (+ dex, from the Shizuku APK assets,
+  writable-check removed for proot) is the alternate transport
+  (binder-based; needs battery Unrestricted for Termux + Shizuku).
+- Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
+  serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
+  `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
+  except `/health` requires header `X-Bridge-Token` matching
+  `~/.bridge-token` (mode 600; loopback alone is not a trust
+  boundary — any local app or website POST could otherwise reach
+  `/shell`). It discovers the Shizuku adb
+  device **dynamically** (parses `adb devices`, probes candidates,
+  caches, re-discovers on failure) — never hardcode `emulator-5554`:
+  the serial/port can change when Shizuku restarts. Read `~/bridge.py`
+  before using these endpoints. Decision (2026-12-16): the bridge is
+  **harness/OpenCode-owned, deliberately NOT wired into the robot's
+  tool definitions** — the robot stays avatar + chat + canvas +
+  task delegation (it reaches device work by delegating to OpenCode
+  through the terminal, like slot builds). The bridge itself is
+  verified: /health, /ui hierarchy, PNG screenshot, and a supervised
+  Calculator tap loop (7+5=12 via POST /tap from hierarchy bounds);
+  browser DOM works via `adb -s <dynamic serial> forward tcp:9222
+  localabstract:chrome_devtools_remote` + CDP (`/json/list`,
+  Runtime.evaluate, DOM.getDocument — Bun has a global WebSocket).
+  It dies with
+  the Shizuku service; restart via
+  `setsid nohup python3 ~/bridge.py > /tmp/opencode/bridge.log 2>&1 </dev/null &`.
+  UI regression pattern (proven 2026-12-16): forward devtools
+  (tcp:9222), CDP `Page.bringToFront` on the localhost:3000 target,
+  DOM-focus the chat input + `Input.insertText`, click Send, then
+  poll DOM text for the expected reply and absence of
+  "Invalid arguments", and confirm with a bridge screenshot.
+- Brain/model setup (2026-12-16): robot brain = direct OpenAI adapter
+  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`);
+  OpenCode default model = `openai/gpt-5.6-luna` (`opencode.jsonc`),
+  credential stored via `opencode auth`. Keys live only in `.env` /
+  the OpenCode credential store — never print or commit them.
+- Open source: free to use, properly documented — `OPEN_SOURCE.md`
+  (repo root) is the register. Add a row there for every new
+  dependency *before* it ships (name, version, license, upstream);
+  binary distributions must carry the license notices. Copyleft
+  (GPL-family) is fine used on-device (Termux, proot) but needs an
+  owner decision before anything copyleft gets linked/shipped.
+- The repo working tree is usually dirty with the user's in-flight
+  work. Don't commit, push, or clean up unasked (the
+  `phone-setup` push is parked as queued task #1).
+
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
 `server/src/actions.ts` (entry) and `server/src/actions/` (domain
@@ -11,7 +113,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The Spaces version and this version share one codebase: same client,
-same 36 actions, same prompts and schemas. The harness adapter is the
+same 45 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. The actions entry and modules differ from the Space version only in
@@ -49,7 +151,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 36 actions.
+for the contracts and `API.md` for the 45 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
@@ -189,7 +291,7 @@ never reject over-long history; either can lock a conversation out.
 
 ## Don't break
 
-- The 36 action names and their zod request/response schemas.
+- The 45 action names and their zod request/response schemas.
 - The ledger contract: instruction text lives in the map document,
   wires decide delivery, `*_GUIDE` constants are only defaults, and
   the seed map stays one-to-one with the code's composition.

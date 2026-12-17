@@ -33,8 +33,8 @@
 // there, pointer-events none by default with explicit
 // tutorial controls opting back in, so "how do I do this on
 // the terminal" can be answered on the terminal itself
-// without blocking typing. The window itself sits at z-17
-// on the stage, ABOVE the HTML overlay canvas (z-15): a
+// without blocking typing. The window itself sits at z-35
+// on the stage, ABOVE the HTML overlay canvas and avatar chrome: a
 // full-stage canvas window would otherwise bury the
 // terminal whole (verified in the sandbox — chip tapped,
 // nothing visibly changed). Canvas pieces therefore stay
@@ -52,6 +52,15 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import type { OverlaySlots } from "./app-shared";
+import {
+  applyTerminalModifiers,
+  bindTerminalTouchInput,
+  resetTerminalInputState,
+  restoreTerminalMouse,
+  setTerminalKeyboard,
+  terminalBinaryBytes,
+  terminalNavigationKey,
+} from "./terminal-input";
 
 export type TerminalSession = ApiResponse<
   typeof api,
@@ -87,6 +96,10 @@ type SessionConn =
 type SessionHandle = {
   send: (data: string) => void;
   focus: () => void;
+  setKeyboardOpen: (open: boolean) => void;
+  keyboardOpen: () => boolean;
+  resetInputState: (opts: { termuxMode: boolean }) => void;
+  restoreMouse: () => void;
   applicationCursorKeys: () => boolean;
   setFontSize: (px: number) => void;
   getSelection: () => string;
@@ -199,8 +212,11 @@ function TerminalSessionView({
   active,
   fontSize,
   selectionMode,
+  termuxMode,
   ctrlRef,
+  altRef,
   onCtrlConsumed,
+  onAltConsumed,
   onCtrlF,
   onOutput,
   onStatus,
@@ -214,10 +230,15 @@ function TerminalSessionView({
    *  long-press + drag in the terminal selects text (the Copy
    *  key then copies it); while off, touch drags scroll as usual. */
   selectionMode: boolean;
+  /** Termux mode keeps xterm interactive for selection and scrolling,
+   *  but suppresses the browser's automatic soft keyboard. */
+  termuxMode: boolean;
   /** Sticky Ctrl from the phone key row: the next typed
    *  character goes out as its control code. */
   ctrlRef: RefObject<boolean>;
+  altRef: RefObject<boolean>;
   onCtrlConsumed: () => void;
+  onAltConsumed: () => void;
   onCtrlF?: () => void;
   onSearchResults: (id: string, index: number, count: number) => void;
   onOutput: (id: string) => void;
@@ -229,6 +250,7 @@ function TerminalSessionView({
     onOutput,
     onStatus,
     onCtrlConsumed,
+    onAltConsumed,
     onCtrlF,
     onSearchResults,
   });
@@ -236,15 +258,17 @@ function TerminalSessionView({
     onOutput,
     onStatus,
     onCtrlConsumed,
+    onAltConsumed,
     onCtrlF,
     onSearchResults,
   };
   const fitRef = useRef<(() => void) | null>(null);
-  const focusRef = useRef<(() => void) | null>(null);
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
   const selectionModeRef = useRef(selectionMode);
   selectionModeRef.current = selectionMode;
+  const termuxModeRef = useRef(termuxMode);
+  termuxModeRef.current = termuxMode;
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
   const sessionId = session.id;
 
@@ -262,7 +286,7 @@ function TerminalSessionView({
     let attempt = 0;
     let term: import("@xterm/xterm").Terminal | null = null;
     let searchAddon: import("@xterm/addon-search").SearchAddon | null = null;
-    const touchCleanupLocal: Array<() => void> = [];
+    let cleanupTouch = () => {};
     let resizeObserver: ResizeObserver | null = null;
     let lastCols = 0;
     let lastRows = 0;
@@ -429,6 +453,13 @@ function TerminalSessionView({
       });
       term.open(container);
       termRef.current = term;
+      if (term.textarea) {
+        // In Termux mode a tap is allowed to reach xterm for
+        // scrolling and selection, but must not summon the phone
+        // keyboard. The explicit ⌨ key temporarily changes this
+        // back to "text".
+        term.textarea.inputMode = termuxModeRef.current ? "none" : "";
+      }
       const doFit = () => {
         try {
           fit.fit();
@@ -440,25 +471,47 @@ function TerminalSessionView({
       fitRef.current = doFit;
       doFit();
       term.onData((data) => {
+        const key = applyTerminalModifiers(data, {
+          ctrl: ctrlRef.current, alt: altRef.current,
+        });
+        if (key.ctrlUsed) {
+          ctrlRef.current = false;
+          callbacksRef.current.onCtrlConsumed();
+        }
+        if (key.altUsed) {
+          altRef.current = false;
+          callbacksRef.current.onAltConsumed();
+        }
+        data = key.data;
         if (data === "\x06") {
           // Ctrl+F opens scrollback search instead of reaching
           // the shell (almost never wanted as a literal).
           callbacksRef.current.onCtrlF?.();
           return;
         }
-        if (ctrlRef.current && data.length === 1) {
-          const code = data.toUpperCase().charCodeAt(0) & 0x1f;
-          ctrlRef.current = false;
-          callbacksRef.current.onCtrlConsumed();
-          sendInput(String.fromCharCode(code));
-          return;
-        }
         sendInput(data);
       });
-      focusRef.current = () => term?.focus();
+      term.onBinary((data) => {
+        // Legacy/X10 mouse reports are emitted here, not onData. Sending
+        // them as JSON strings/UTF-8 corrupts coordinates above column 95.
+        if (ws?.readyState === WebSocket.OPEN) ws.send(terminalBinaryBytes(data));
+      });
       registerHandle(sessionId, {
         send: sendInput,
         focus: () => term?.focus(),
+        setKeyboardOpen: (open) => {
+          if (term) setTerminalKeyboard(term, open);
+        },
+        keyboardOpen: () => !!term?.textarea &&
+          document.activeElement === term.textarea && term.textarea.inputMode !== "none",
+        resetInputState: ({ termuxMode }) => {
+          if (!term) return;
+          searchAddon?.clearDecorations();
+          resetTerminalInputState(term, termuxMode, doFit);
+        },
+        restoreMouse: () => {
+          if (term) restoreTerminalMouse(term);
+        },
         applicationCursorKeys: () =>
           term?.modes.applicationCursorKeysMode ?? false,
         setFontSize: (px) => {
@@ -471,88 +524,9 @@ function TerminalSessionView({
         findPrevious: (q) => searchAddon?.findPrevious(q) ?? false,
         clearSearch: () => searchAddon?.clearDecorations(),
       });
-      // Touch select-to-copy (Settings → Canvas clipboard on):
-      // long-press still, then drag — the drag becomes a text
-      // selection instead of a scroll. Capture-phase touch
-      // handlers on the container intercept moves only after
-      // the long-press lands, so plain flicks still scroll and
-      // plain taps still focus the terminal/raise the keyboard.
-      const touchCleanup = touchCleanupLocal;
-      {
-        let lpTimer: number | null = null;
-        let selecting = false;
-        let startCell: { col: number; row: number } | null = null;
-        const cellOf = (x: number, y: number) => {
-          const rect = container.getBoundingClientRect();
-          const cols = Math.max(1, term?.cols ?? 80);
-          const rows = Math.max(1, term?.rows ?? 24);
-          const clamp = (v: number, hi: number) =>
-            Math.min(hi, Math.max(0, v));
-          return {
-            col: clamp(Math.floor(((x - rect.left) / rect.width) * cols), cols - 1),
-            row: clamp(Math.floor(((y - rect.top) / rect.height) * rows), rows - 1),
-          };
-        };
-        const absRow = (viewportRow: number) => {
-          const buf = term?.buffer.active as
-            | { baseY?: number; viewportY?: number }
-            | undefined;
-          return (buf?.viewportY ?? buf?.baseY ?? 0) + viewportRow;
-        };
-        const applySelection = (cur: { col: number; row: number }) => {
-          if (!term || !startCell) return;
-          const a = absRow(startCell.row) * term.cols + startCell.col;
-          const b = absRow(cur.row) * term.cols + cur.col;
-          const from = a <= b ? startCell : cur;
-          term.select(from.col, absRow(from.row), Math.abs(b - a) + 1);
-        };
-        const onTouchStart = (e: TouchEvent) => {
-          if (!selectionModeRef.current || e.touches.length !== 1) return;
-          const touch = e.touches[0];
-          if (!touch) return;
-          const origin = { x: touch.clientX, y: touch.clientY };
-          startCell = cellOf(touch.clientX, touch.clientY);
-          if (lpTimer != null) window.clearTimeout(lpTimer);
-          lpTimer = window.setTimeout(() => {
-            selecting = true;
-            term?.focus();
-            if (startCell) applySelection(startCell);
-          }, 300);
-          const onMoveEarly = (ev: TouchEvent) => {
-            const t = ev.touches[0];
-            if (t && Math.hypot(t.clientX - origin.x, t.clientY - origin.y) > 14) {
-              if (lpTimer != null) window.clearTimeout(lpTimer);
-              lpTimer = null;
-            }
-          };
-          container.addEventListener("touchmove", onMoveEarly, { capture: true, passive: true });
-          touchCleanup.push(() =>
-            container.removeEventListener("touchmove", onMoveEarly, { capture: true } as EventListenerOptions),
-          );
-        };
-        const onTouchMove = (e: TouchEvent) => {
-          if (!selecting) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const touch = e.touches[0];
-          if (touch) applySelection(cellOf(touch.clientX, touch.clientY));
-        };
-        const onTouchEnd = () => {
-          if (lpTimer != null) window.clearTimeout(lpTimer);
-          lpTimer = null;
-          selecting = false;
-        };
-        container.addEventListener("touchstart", onTouchStart, { capture: true });
-        container.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
-        container.addEventListener("touchend", onTouchEnd, { capture: true });
-        container.addEventListener("touchcancel", onTouchEnd, { capture: true });
-        touchCleanup.push(
-          () => container.removeEventListener("touchstart", onTouchStart, { capture: true }),
-          () => container.removeEventListener("touchmove", onTouchMove, { capture: true }),
-          () => container.removeEventListener("touchend", onTouchEnd, { capture: true }),
-          () => container.removeEventListener("touchcancel", onTouchEnd, { capture: true }),
-        );
-      }
+      cleanupTouch = bindTerminalTouchInput(
+        container, term, () => selectionModeRef.current,
+      );
       resizeObserver = new ResizeObserver(() => doFit());
       resizeObserver.observe(container);
       connect();
@@ -562,7 +536,6 @@ function TerminalSessionView({
       disposed = true;
       registerHandle(sessionId, null);
       fitRef.current = null;
-      focusRef.current = null;
       if (pingTimer != null) window.clearInterval(pingTimer);
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       resizeObserver?.disconnect();
@@ -571,7 +544,7 @@ function TerminalSessionView({
       } catch {
         // already closed
       }
-      for (const fn of touchCleanupLocal) fn();
+      cleanupTouch();
       searchAddon?.dispose();
       term?.dispose();
       termRef.current = null;
@@ -581,10 +554,23 @@ function TerminalSessionView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
+  // Mode changes do not remount a live session. Reset the helper
+  // textarea when Termux mode changes, and dismiss a keyboard that
+  // was already open when the user entered that mode.
+  useEffect(() => {
+    const textarea = termRef.current?.textarea;
+    if (!textarea) return;
+    textarea.inputMode = termuxMode ? "none" : "";
+    if (termuxMode) termRef.current?.blur();
+  }, [termuxMode]);
+
   // Coming forward: the grid may have changed while hidden
   // (rotation, keyboard) — refit and tell the PTY.
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      termRef.current?.blur();
+      return;
+    }
     const raf = requestAnimationFrame(() => fitRef.current?.());
     return () => cancelAnimationFrame(raf);
   }, [active]);
@@ -597,19 +583,9 @@ function TerminalSessionView({
       className="absolute inset-0 overflow-hidden px-1.5 py-1"
       style={{
         visibility: active ? undefined : "hidden",
-        touchAction: "pan-y",
-      }}
-      // Tap-to-type: focusing xterm's hidden textarea in the tap
-      // gesture is what opens the phone keyboard. Xterm also
-      // focuses on its own mousedown; this covers taps landing
-      // on the container padding/canvas edge. Both pointerdown
-      // and click try: some mobile browsers only honor the
-      // keyboard-opening focus from a click handler.
-      onPointerDown={() => {
-        if (active) focusRef.current?.();
-      }}
-      onClick={() => {
-        if (active) focusRef.current?.();
+        // Gestures are translated above; browser panning cancels the
+        // touch stream before xterm can send the matching mouse release.
+        touchAction: "none",
       }}
     />
   );
@@ -618,10 +594,9 @@ function TerminalSessionView({
 // ---- The window itself ----
 // Mounted once first opened and kept mounted (hidden) after,
 // so putting it away never tears a session down — the chip
-// pulls it back with scrollback intact. z-17: above the HTML
-// overlay canvas (z-15) so a full-stage canvas window can't
-// bury it, under the stage chips (z-18) so the toggle chip
-// stays tappable while the window is up. The tutorial
+// pulls it back with scrollback intact. z-35: above canvas
+// chrome/avatars (up to z-31), below its toggle and chat chips
+// (z-36). Explicit app sheets/pages still outrank it. The tutorial
 // overlay layer inside renders slots above the viewport.
 export function TerminalWindow({
   open,
@@ -630,6 +605,8 @@ export function TerminalWindow({
   overlaySlots,
   focusRequest,
   clipboardAllowed,
+  fullscreen,
+  termuxMode,
 }: {
   open: boolean;
   onPutAway: () => void;
@@ -639,6 +616,16 @@ export function TerminalWindow({
   /** Tutorial overlay slots over the viewport. Empty until a
    *  tutorial pass feeds the layer (next slice). */
   overlaySlots?: OverlaySlots;
+  /** Full-screen terminal (chip long-press): the window fills
+   *  the stage instead of floating inset, so phone-terminal text
+   *  gets every pixel. Session/UI state, toggled by long-press. */
+  fullscreen?: boolean;
+  /** Termux mode (stage long-press): the window goes full-viewport
+   *  pure black with no app chrome at all — no header, no tab strip —
+   *  just the terminal + a Termux-style extra-keys row. The only
+   *  app UI left on screen is the small robot chip the App renders
+   *  above this layer to toggle back. */
+  termuxMode?: boolean;
   /** Settings → Canvas clipboard: when on, touch long-press +
    *  drag selects terminal text (selection mode). */
   clipboardAllowed?: boolean;
@@ -662,6 +649,10 @@ export function TerminalWindow({
   const [errorLine, setErrorLine] = useState<string | null>(null);
   const [ctrlArmed, setCtrlArmed] = useState(false);
   const ctrlRef = useRef(false);
+  // Sticky Alt (Termux extra-keys): prefixes ESC to the next key
+  // sent through sendKey/sendArrow, then disarms.
+  const [altArmed, setAltArmed] = useState(false);
+  const altRef = useRef(false);
   const handlesRef = useRef(new Map<string, SessionHandle>());
   // Font size: persisted on-device, applied to every live
   // session (and as the starting size for tabs opened later).
@@ -700,11 +691,11 @@ export function TerminalWindow({
   const openRef = useRef(open);
   openRef.current = open;
   const activeIdRef = useRef(activeId);
-  activeIdRef.current = activeId;
   const autoOpenedRef = useRef(false);
 
   const activeSession =
     sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null;
+  activeIdRef.current = activeSession?.id ?? null;
   const activeConn = activeSession
     ? (conn[activeSession.id]?.status ??
       (host?.available ? "connecting" : "unavailable"))
@@ -873,7 +864,46 @@ export function TerminalWindow({
 
   const sendKey = (data: string) => {
     if (!activeSession) return;
-    handlesRef.current.get(activeSession.id)?.send(data);
+    const key = applyTerminalModifiers(data, {
+      ctrl: ctrlRef.current, alt: altRef.current,
+    });
+    if (key.ctrlUsed) {
+      ctrlRef.current = false;
+      setCtrlArmed(false);
+    }
+    if (key.altUsed) {
+      altRef.current = false;
+      setAltArmed(false);
+    }
+    handlesRef.current.get(activeSession.id)?.send(key.data);
+  };
+  const toggleKeyboard = () => {
+    if (!activeSession) return;
+    const handle = handlesRef.current.get(activeSession.id);
+    handle?.setKeyboardOpen(!handle.keyboardOpen());
+  };
+  const restoreMouse = () => {
+    if (!activeSession) return;
+    const confirmed = window.confirm(
+      "Restore mouse clicks for the terminal app currently running in this tab? " +
+      "Use this while OpenCode or another mouse-enabled app is on screen, not at a shell prompt.",
+    );
+    if (confirmed) handlesRef.current.get(activeSession.id)?.restoreMouse();
+  };
+  const resetControls = () => {
+    if (!activeSession) return;
+    ctrlRef.current = false;
+    setCtrlArmed(false);
+    altRef.current = false;
+    setAltArmed(false);
+    setArmedCloseId(null);
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchStatus(null);
+    setErrorLine(null);
+    const handle = handlesRef.current.get(activeSession.id);
+    handle?.clearSearch();
+    handle?.resetInputState({ termuxMode: !!termuxMode });
   };
 
   const copySelection = async () => {
@@ -939,19 +969,18 @@ export function TerminalWindow({
     if (!handle) return;
     // TUIs in application-cursor mode (OpenCode included)
     // expect SS3 arrows; plain shells expect CSI.
-    handle.send(
-      handle.applicationCursorKeys()
-        ? `\x1bO${letter}`
-        : `\x1b[${letter}`,
-    );
+    const seq = terminalNavigationKey(letter, handle.applicationCursorKeys());
+    sendKey(seq);
+  };
+  const sendHomeEnd = (letter: "H" | "F") => {
+    const application = activeSession &&
+      handlesRef.current.get(activeSession.id)?.applicationCursorKeys();
+    sendKey(terminalNavigationKey(letter, !!application));
   };
   const toggleCtrl = () => {
     const next = !ctrlRef.current;
     ctrlRef.current = next;
     setCtrlArmed(next);
-    if (activeSession) {
-      handlesRef.current.get(activeSession.id)?.focus();
-    }
   };
 
   const keysLive = !!host?.available && activeConn === "live";
@@ -990,13 +1019,25 @@ export function TerminalWindow({
       aria-label="Terminal window"
       aria-hidden={!open}
       inert={!open}
-      className="absolute inset-x-2 bottom-14 top-12 z-[17] flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[rgba(5,8,7,0.97)] shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-sm sm:inset-x-6 md:left-1/2 md:right-auto md:top-16 md:w-[min(880px,94vw)] md:-translate-x-1/2"
-      style={{ visibility: open ? undefined : "hidden" }}
+      className={
+        termuxMode
+          ? "fixed inset-0 z-[38] flex flex-col overflow-hidden bg-black"
+          : fullscreen
+            ? "absolute inset-0 z-[35] flex flex-col overflow-hidden bg-[rgba(5,8,7,0.97)]"
+            : "absolute inset-x-2 bottom-14 top-12 z-[35] flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[rgba(5,8,7,0.97)] shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-sm sm:inset-x-6 md:left-1/2 md:right-auto md:top-16 md:w-[min(880px,94vw)] md:-translate-x-1/2"
+      }
+      style={{
+        visibility: open ? undefined : "hidden",
+        ...(termuxMode ? { overscrollBehavior: "none" as const } : {}),
+      }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {/* Header: what this is, whether a host answers, and the
           put-away control (sessions keep running). */}
-      <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+      <div
+        className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2"
+        style={termuxMode ? { display: "none" } : undefined}
+      >
         <span
           aria-hidden
           className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--accent-dim)] bg-black font-mono text-[13px] font-bold text-[var(--accent)]"
@@ -1142,7 +1183,10 @@ export function TerminalWindow({
       )}
 
       {/* Tab strip: tabs are sessions. */}
-      <div className="flex items-stretch gap-1 overflow-x-auto border-b border-[var(--border)] bg-[rgba(13,19,14,0.9)] px-2 pt-1.5 [scrollbar-width:none]">
+      <div
+        className="flex items-stretch gap-1 overflow-x-auto border-b border-[var(--border)] bg-[rgba(13,19,14,0.9)] px-2 pt-1.5 [scrollbar-width:none]"
+        style={termuxMode ? { display: "none" } : undefined}
+      >
         {sessions.map((s) => {
           const isActive = activeSession?.id === s.id;
           const armed = armedCloseId === s.id;
@@ -1257,11 +1301,14 @@ export function TerminalWindow({
             <TerminalSessionView
               key={s.id}
               session={s}
-              active={activeSession?.id === s.id}
+              active={open && activeSession?.id === s.id}
               fontSize={fontSize}
               selectionMode={!!clipboardAllowed}
+              termuxMode={!!termuxMode}
               ctrlRef={ctrlRef}
+              altRef={altRef}
               onCtrlConsumed={() => setCtrlArmed(false)}
+              onAltConsumed={() => setAltArmed(false)}
               onCtrlF={() => setSearchOpen(true)}
               onSearchResults={handleSearchResults}
               onOutput={handleOutput}
@@ -1389,6 +1436,88 @@ export function TerminalWindow({
         </p>
       )}
 
+      {/* Termux-mode extra keys: the real Termux extra-keys row,
+          one horizontally scrollable strip (ESC TAB CTRL ALT …
+          HOME/END/PGUP/PGDN, arrows, symbols) above the keyboard.
+          Replaces the standard phone key row below in this mode. */}
+      {termuxMode && (
+        <div
+          role="group"
+          aria-label="Termux extra keys"
+          className="flex items-center gap-1.5 overflow-x-auto border-t border-neutral-800 bg-black px-2 py-1.5 [scrollbar-width:none]"
+        >
+          {(
+            [
+              {
+                label: "⌨",
+                aria: "Toggle phone keyboard",
+                act: toggleKeyboard,
+              },
+              { label: "MOUSE", aria: "Restore application mouse clicks", act: restoreMouse },
+              { label: "RESET", aria: "Reset terminal controls", act: resetControls },
+              { label: "ENTER", aria: "Send Enter", act: () => sendKey("\r") },
+              { label: "COPY", aria: "Copy selected terminal text", act: () => void copySelection() },
+              { label: "ESC", aria: "Send Escape", act: () => sendKey("\x1b") },
+              { label: "TAB", aria: "Send Tab", act: () => sendKey("\t") },
+              {
+                label: "CTRL",
+                aria: "Sticky Control",
+                act: toggleCtrl,
+                armed: ctrlArmed,
+              },
+              {
+                label: "ALT",
+                aria: "Sticky Alt — prefixes the next key",
+                armed: altArmed,
+                act: () => {
+                  const next = !altRef.current;
+                  altRef.current = next;
+                  setAltArmed(next);
+                },
+              },
+              { label: "HOME", aria: "Send Home", act: () => sendHomeEnd("H") },
+              { label: "↑", aria: "Send Up arrow", act: () => sendArrow("A") },
+              { label: "END", aria: "Send End", act: () => sendHomeEnd("F") },
+              { label: "PGUP", aria: "Send Page Up", act: () => sendKey("\x1b[5~") },
+              { label: "↓", aria: "Send Down arrow", act: () => sendArrow("B") },
+              { label: "PGDN", aria: "Send Page Down", act: () => sendKey("\x1b[6~") },
+              { label: "←", aria: "Send Left arrow", act: () => sendArrow("D") },
+              { label: "→", aria: "Send Right arrow", act: () => sendArrow("C") },
+              { label: "-", aria: "Send minus", act: () => sendKey("-") },
+              { label: "/", aria: "Send slash", act: () => sendKey("/") },
+              { label: ":", aria: "Send colon", act: () => sendKey(":") },
+              { label: ";", aria: "Send semicolon", act: () => sendKey(";") },
+              { label: "|", aria: "Send pipe", act: () => sendKey("|") },
+              { label: "$", aria: "Send dollar sign", act: () => sendKey("$") },
+              { label: "%", aria: "Send percent", act: () => sendKey("%") },
+              { label: "'", aria: "Send single quote", act: () => sendKey("'") },
+              { label: '"', aria: "Send double quote", act: () => sendKey('"') },
+              { label: ".", aria: "Send period", act: () => sendKey(".") },
+              { label: ",", aria: "Send comma", act: () => sendKey(",") },
+            ] as const
+          ).map((k) => (
+            <button
+              key={k.label}
+              type="button"
+              aria-label={k.aria}
+              aria-pressed={"armed" in k ? k.armed : undefined}
+              disabled={!keysLive}
+              // Preserve focus, but activate only on click: starting a
+              // horizontal swipe over ESC must not send ESC to the TUI.
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={k.act}
+              className={`h-10 min-w-11 shrink-0 rounded-md border px-2.5 font-mono text-[13px] font-bold disabled:opacity-45 ${
+                "armed" in k && k.armed
+                  ? "border-[var(--accent)] bg-[var(--accent-dim)] text-white"
+                  : "border-neutral-800 bg-neutral-900 text-neutral-200 active:bg-neutral-700"
+              }`}
+            >
+              {k.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Phone key row: the keys phone keyboards lack. Buttons
           keep terminal focus (pointerdown preventDefault) and
           stay visible-but-disabled with no live session, so
@@ -1396,10 +1525,15 @@ export function TerminalWindow({
       <div
         role="group"
         aria-label="Terminal keys"
-        className="flex items-center gap-1.5 border-t border-[var(--border)] bg-[var(--surface)] px-2 py-2"
+        className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--surface)] px-2 py-2"
+        style={termuxMode ? { display: "none" } : undefined}
       >
         {(
           [
+            { label: "⌨", aria: "Toggle phone keyboard", act: toggleKeyboard },
+            { label: "Mouse", aria: "Restore application mouse clicks", act: restoreMouse },
+            { label: "Reset", aria: "Reset terminal controls", act: resetControls },
+            { label: "Enter", aria: "Send Enter key", act: () => sendKey("\r") },
             { label: "Esc", aria: "Send Escape key", act: () => sendKey("\x1b") },
             { label: "Tab", aria: "Send Tab key", act: () => sendKey("\t") },
           ] as const
@@ -1411,7 +1545,7 @@ export function TerminalWindow({
             disabled={!keysLive}
             onPointerDown={(e) => e.preventDefault()}
             onClick={k.act}
-            className="h-9 min-w-11 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
+            className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}
           </button>
@@ -1423,7 +1557,7 @@ export function TerminalWindow({
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
           onClick={toggleCtrl}
-          className={`h-9 min-w-11 rounded-lg border px-2 font-mono text-xs font-bold disabled:opacity-45 ${
+          className={`h-9 min-w-11 shrink-0 rounded-lg border px-2 font-mono text-xs font-bold disabled:opacity-45 ${
             ctrlArmed
               ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
               : "border-[var(--border)] bg-[var(--bg)] text-[var(--text)]"
@@ -1437,7 +1571,7 @@ export function TerminalWindow({
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
           onClick={() => void copySelection()}
-          className="h-9 min-w-11 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
+          className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -1457,7 +1591,7 @@ export function TerminalWindow({
             disabled={!keysLive}
             onPointerDown={(e) => e.preventDefault()}
             onClick={() => sendArrow(k.letter)}
-            className="h-9 w-10 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
+            className="h-9 w-10 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}
           </button>
@@ -1475,30 +1609,79 @@ export function TerminalWindow({
 // signal for work happening outside the interface.
 export function TerminalChip({
   open,
+  detached = false,
   sessionCount,
   activity,
   onToggle,
+  onLongPress,
 }: {
   open: boolean;
+  /** Launcher for the detached terminal app: tap opens it, long-press
+   *  opens Termux mode. The familiar >_ chip icon/badge stay the same. */
+  detached?: boolean;
   sessionCount: number;
   activity: boolean;
   onToggle: () => void;
+  /** Long-press (550ms). The click that follows a long-press is
+   *  swallowed, so holding the chip never also triggers its tap. */
+  onLongPress?: () => void;
 }) {
+  const lpTimerRef = useRef<number | null>(null);
+  const lpFiredRef = useRef(false);
+  const clearLp = () => {
+    if (lpTimerRef.current != null) {
+      window.clearTimeout(lpTimerRef.current);
+      lpTimerRef.current = null;
+    }
+  };
   return (
     <button
       type="button"
       aria-label={
-        open
-          ? "Put the terminal window away"
-          : activity
-            ? "Open the terminal window — new output while it was away"
-            : "Open the terminal window"
+        detached
+          ? activity
+            ? "Open detached terminal app — new output while it was away"
+            : "Open detached terminal app"
+          : open
+            ? "Put the terminal window away"
+            : activity
+              ? "Open the terminal window — new output while it was away"
+              : "Open the terminal window"
       }
-      aria-expanded={open}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={onToggle}
-      className={`absolute left-3 top-[calc(50%+3.5rem)] z-[18] flex h-10 w-10 -translate-y-1/2 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
-        open ? "border-[var(--accent)]" : "border-[var(--border)]"
+      aria-expanded={detached ? undefined : open}
+      title={
+        detached
+          ? "Tap: detached terminal · Long-press: Termux mode"
+          : undefined
+      }
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        lpFiredRef.current = false;
+        clearLp();
+        if (onLongPress) {
+          lpTimerRef.current = window.setTimeout(() => {
+            lpFiredRef.current = true;
+            try {
+              navigator.vibrate?.(30);
+            } catch {}
+            onLongPress();
+          }, 550);
+        }
+      }}
+      onPointerUp={clearLp}
+      onPointerLeave={clearLp}
+      onPointerCancel={clearLp}
+      onClick={() => {
+        if (lpFiredRef.current) {
+          lpFiredRef.current = false;
+          return;
+        }
+        onToggle();
+      }}
+      className={`absolute left-3 top-[calc(50%+3.5rem)] z-[36] flex h-10 w-10 -translate-y-1/2 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+        open || (detached && activity)
+          ? "border-[var(--accent)]"
+          : "border-[var(--border)]"
       }`}
     >
       <span

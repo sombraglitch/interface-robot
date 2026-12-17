@@ -1,4 +1,4 @@
-// Smoke test: exercises all 36 actions over HTTP against a running
+// Smoke test: exercises all 45 actions over HTTP against a running
 // standalone server and checks each returns a schema-valid response
 // (the server validates responses, so HTTP 200 + no `error` field
 // means the round-trip held).
