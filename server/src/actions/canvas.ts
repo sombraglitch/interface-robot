@@ -30,6 +30,7 @@ import {
 } from "./search";
 import {
   MAX_TARGETS,
+  cappedString,
   cameraAction,
   cameraState,
   cleanTargeting,
@@ -83,6 +84,17 @@ const KEEP_ALL_EDITS = {
   css: { mode: "keep" as const, code: "", find: "" },
   js: { mode: "keep" as const, code: "", find: "" },
 };
+
+/** Replace edits landing a delegated build the coding agent
+ *  wrote to delegations/<taskId>/ (imported server-side during
+ *  the terminal rounds; cleanSlotEdits still sanitizes/guards). */
+function replaceEdits(slots: { html: string; css: string; js: string }) {
+  return {
+    html: { mode: "replace" as const, code: slots.html, find: "" },
+    css: { mode: "replace" as const, code: slots.css, find: "" },
+    js: { mode: "replace" as const, code: slots.js, find: "" },
+  };
+}
 
 function slotsChanged(slots: {
   html: { mode: string };
@@ -204,7 +216,7 @@ export const drawResponse = z.object({
 // its step — the client stops the chain there and reports it
 // honestly instead of pressing on or hanging.
 export const placeResponse = drawResponse.extend({
-  chainSteps: z.array(z.string().min(1).max(300)).max(6),
+  chainSteps: z.array(z.string().min(1).max(1000)).max(6),
   stepFailed: z.boolean(),
   // The show response's intro (see introSpec above): when set,
   // the app performs it first; the pass's job rides its chain
@@ -441,7 +453,11 @@ export const canvasActions = {
       // prefers drawing inside or around it.
       focusTrackId: z.number().int().nullable(),
       // A free-form drawing instruction from the user, if any.
-      instruction: z.string().trim().min(1).max(300).optional(),
+      instruction: z
+        .string()
+        .transform((t) => t.trim().slice(0, 1000))
+        .pipe(z.string().min(1))
+        .optional(),
       // Body parts the on-device tracker is following right now, in
       // the same 0-1000 frame grid: the user's face and up to two
       // hands (biggest first). Marks can anchor to these so overlays
@@ -578,16 +594,16 @@ export const canvasActions = {
       const runDrawPass = (extraLines: string[]) =>
         ctx.inference.complete([...lines, ...extraLines].join("\n"), {
           schema: z.object({
-            narration: z.string().min(1).max(400),
-            voice: z.string().max(400).optional(),
+            narration: cappedString(1200, 1),
+            voice: cappedString(1200).optional(),
             camera: cameraAction.optional(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
         tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
             avatar: avatarSpec.nullable().optional(),
-            lookupQuery: z.string().max(200).optional(),
-            videoQuery: z.string().max(200).optional(),
+            lookupQuery: cappedString(400).optional(),
+            videoQuery: cappedString(400).optional(),
             dockThumb: z
               .object({
                 id: z.number().int(),
@@ -673,6 +689,10 @@ export const canvasActions = {
       // approval: an action on a pass whose ask named terminal
       // work runs gates or no gates (see executeTerminalAction).
       let executedTerminal: TerminalAction | null = null;
+      let importedDelegation: {
+        taskId: string;
+        slots: { html: string; css: string; js: string };
+      } | null = null;
       let terminalAttempted = false;
       let drawTerminal = cleanTerminalAction(
         args.instruction ? result.terminalAction : null,
@@ -703,6 +723,7 @@ export const canvasActions = {
             terminalInPlay(args.instruction) || !!args.terminalOpen,
         });
         if (outcome.action) executedTerminal = outcome.action;
+        if (outcome.importedSlots) importedDelegation = outcome.importedSlots;
         const lastRound = round === 2;
         result = await runDrawPass([
           `TERMINAL ACTION OUTCOME: ${outcome.summary}`,
@@ -770,7 +791,9 @@ export const canvasActions = {
         slots: cleanSlotEdits(
           args.slots,
           terminalAttempted
-            ? KEEP_ALL_EDITS
+            ? importedDelegation
+              ? replaceEdits(importedDelegation.slots)
+              : KEEP_ALL_EDITS
             : renderedTemplate
               ? renderedTemplate.edits
               : result.slots,
@@ -825,7 +848,14 @@ export const canvasActions = {
       // The agent's build log — what it created or changed on the
       // canvas in earlier passes and sessions, most recent first —
       // so it remembers its own work instead of starting fresh.
-      memory: z.array(z.string().min(1).max(300)).max(12).default([]),
+      // Trim, never reject: a build-log summary can legitimately
+      // run past 300 chars (saveCanvasMemory allows 400), and one
+      // over-long summary in the newest ten would otherwise fail
+      // EVERY placement pass until it rotated out of the log.
+      memory: z
+        .array(z.string().transform((t) => t.slice(0, 300)))
+        .max(12)
+        .default([]),
       // The camera hardware's current state — the response may
       // carry a camera order (turn it on or off, flip the lens,
       // work the flashlight) alongside the placement.
@@ -854,8 +884,15 @@ export const canvasActions = {
       // follow-ups resolve — the same per-session memory the ask
       // actions receive.
       history: z.array(conversationTurn).max(8).default([]),
-      // The user's own words: what to put on the screen.
-      instruction: z.string().trim().min(1).max(300),
+      // The user's own words: what to put on the screen. Trim to
+      // the cap instead of rejecting: the chat bar accepts long
+      // messages, and a >300-char ask must not lock the chat out
+      // with a validation error — the pass works on the first
+      // 1000 chars, exactly like over-long history turns trim.
+      instruction: z
+        .string()
+        .transform((t) => t.trim().slice(0, 1000))
+        .pipe(z.string().min(1)),
       // True when this pass is the automatic follow-up of a
       // two-step chain: the previous pass ordered the camera on
       // (or flipped the lens) so it could look, the app carried
@@ -873,7 +910,11 @@ export const canvasActions = {
       // standalone order, exactly as the planning pass wrote it.
       chainStep: z.number().int().min(2).max(8).optional(),
       chainTotal: z.number().int().min(2).max(8).optional(),
-      chainOriginal: z.string().trim().min(1).max(300).optional(),
+      chainOriginal: z
+        .string()
+        .transform((t) => t.trim().slice(0, 1000))
+        .pipe(z.string().min(1))
+        .optional(),
       // True when the chain this step belongs to OPENED with a
       // show response's intro (the plan's first task was the
       // greeting): the completing step then also returns the
@@ -1016,8 +1057,8 @@ export const canvasActions = {
       const runPlacePass = (extraLines: string[]) =>
         ctx.inference.complete([...lines, ...extraLines].join("\n"), {
           schema: z.object({
-            narration: z.string().min(1).max(400),
-            voice: z.string().max(400).optional(),
+            narration: cappedString(1200, 1),
+            voice: cappedString(1200).optional(),
             camera: cameraAction.optional(),
             avatar: avatarSpec.nullable().optional(),
             // The show response's intro (see SHOW_GUIDE): a
@@ -1035,8 +1076,8 @@ export const canvasActions = {
             tracking: trackingOrder.nullable().optional(),
         tracker: trackerId.nullable().optional(),
             targeting: targetingStateFromModel.nullable().optional(),
-            lookupQuery: z.string().max(200).optional(),
-            videoQuery: z.string().max(200).optional(),
+            lookupQuery: cappedString(400).optional(),
+            videoQuery: cappedString(400).optional(),
             dockThumb: z
               .object({
                 id: z.number().int(),
@@ -1060,7 +1101,13 @@ export const canvasActions = {
             // still to run after this one (see the multi-step
             // guide in the prompt); on a chain-step pass, always
             // empty — a step never re-plans.
-            steps: z.array(z.string().min(1).max(300)).max(6).optional(),
+            // Trim-not-reject (cappedString + slice): a step
+            // past 300 chars — or a seventh step — must not
+            // kill the whole reply for one long chain line.
+            steps: z
+              .array(cappedString(1000, 1))
+              .transform((a) => a.slice(0, 6))
+              .optional(),
             // True when this pass could not complete its step:
             // the client stops the chain on the agent's word.
             failed: z.boolean().optional(),
@@ -1133,6 +1180,10 @@ export const canvasActions = {
       // intro-only pass (the job rides its chain steps instead,
       // like every other job) and on automatic passes.
       let executedTerminal: TerminalAction | null = null;
+      let importedDelegation: {
+        taskId: string;
+        slots: { html: string; css: string; js: string };
+      } | null = null;
       let terminalAttempted = false;
       let placeTerminal = cleanTerminalAction(
         args.instruction ? result.terminalAction : null,
@@ -1164,6 +1215,7 @@ export const canvasActions = {
             !!args.terminalOpen,
         });
         if (outcome.action) executedTerminal = outcome.action;
+        if (outcome.importedSlots) importedDelegation = outcome.importedSlots;
         const lastRound = round === 2;
         result = await runPlacePass([
           `TERMINAL ACTION OUTCOME: ${outcome.summary}`,
@@ -1280,7 +1332,9 @@ export const canvasActions = {
         slots: cleanSlotEdits(
           args.slots,
           terminalAttempted
-            ? KEEP_ALL_EDITS
+            ? importedDelegation
+              ? replaceEdits(importedDelegation.slots)
+              : KEEP_ALL_EDITS
             : renderedTemplate
               ? renderedTemplate.edits
               : result.slots,

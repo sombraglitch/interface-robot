@@ -238,7 +238,7 @@ export const gridPose = gridBox.extend({
 export const scenarioOffer = z.object({
   scenario: z.string().min(1).max(160),
   tool: z.string().min(1).max(80),
-  instruction: z.string().min(1).max(300),
+  instruction: z.string().min(1).max(1000),
 });
 
 // ---- The targeting system: the tracker as the agent's tool ----
@@ -511,6 +511,19 @@ export const HISTORY_ANSWER_CAP = 2000;
 
 export const trimForHistory = (cap: number) => (text: string) =>
   text.length <= cap ? text : `${text.slice(0, cap - 1)}…`;
+
+/** A model-output string that trims to its cap instead of
+ *  failing the whole pass: one over-long chain step (steps.0
+ *  past 300 chars) used to reject an otherwise complete reply.
+ *  The inference schemas are the lenient side of the boundary —
+ *  parsed output is clamped here, and the strict response
+ *  schemas downstream still hold. Same pattern as the lenient
+ *  targetingStateFromModel twin. */
+export const cappedString = (max: number, min = 0) =>
+  z
+    .string()
+    .transform((t) => t.slice(0, max))
+    .pipe(z.string().min(min).max(max));
 
 export const conversationTurn = z.object({
   question: z

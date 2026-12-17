@@ -14,10 +14,7 @@ export const FIELDS = {
   },
   "chatReply": {
     "message": {
-      "name": "message",
-      "minLength": 1,
-      "required": true,
-      "maxLength": 1000
+      "name": "message"
     },
     "history": {
       "question": {
@@ -97,10 +94,7 @@ export const FIELDS = {
   "resetMap": {},
   "quickReply": {
     "message": {
-      "name": "message",
-      "minLength": 1,
-      "required": true,
-      "maxLength": 500
+      "name": "message"
     },
     "history": {
       "question": {
@@ -660,9 +654,7 @@ export const FIELDS = {
       "step": 1
     },
     "instruction": {
-      "name": "instruction",
-      "minLength": 1,
-      "maxLength": 300
+      "name": "instruction"
     },
     "bodyParts": {
       "face": {
@@ -1527,9 +1519,7 @@ export const FIELDS = {
       "name": "facing"
     },
     "memory": {
-      "name": "memory",
-      "minLength": 1,
-      "maxLength": 300
+      "name": "memory"
     },
     "cameraState": {
       "feed": {
@@ -1608,10 +1598,7 @@ export const FIELDS = {
       }
     },
     "instruction": {
-      "name": "instruction",
-      "minLength": 1,
-      "required": true,
-      "maxLength": 300
+      "name": "instruction"
     },
     "followUp": {
       "name": "followUp"
@@ -1631,9 +1618,7 @@ export const FIELDS = {
       "max": 8
     },
     "chainOriginal": {
-      "name": "chainOriginal",
-      "minLength": 1,
-      "maxLength": 300
+      "name": "chainOriginal"
     },
     "chainIntro": {
       "name": "chainIntro"
@@ -1799,6 +1784,11 @@ export const FIELDS = {
       "type": "number",
       "step": 1,
       "min": 1
+    }
+  },
+  "importDelegationSlots": {
+    "taskId": {
+      "name": "taskId"
     }
   },
   "clearCanvasMemory": {},

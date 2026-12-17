@@ -38,8 +38,11 @@
 //   any input, and again whenever the window's grid changes.
 //
 //   Server → client, BINARY frames: raw PTY output bytes,
-//   exactly as the process wrote them (ANSI and all — xterm.js
-//   renders; nobody parses). Scrollback replay and live output
+//   as the process wrote them (ANSI and all — xterm.js renders).
+//   After scrollback replay, one final binary frame restores input
+//   modes tracked across the full output stream, since the bounded
+//   ring may have trimmed the TUI's original mouse-enable escapes.
+//   Scrollback replay and live output
 //   are the same kind of frame, told apart only by the
 //   control frames around the replay.
 //
@@ -79,12 +82,16 @@ import { eq } from "drizzle-orm";
 import * as schema from "../schema";
 import {
   terminalHost,
+  type TerminalHostStatus,
   type TerminalSessionMeta,
 } from "./terminal-host";
 import { ptyHooks } from "../adapters/terminal-pty";
 import { loadApprovalGates } from "./settings";
 import type { GuideSet } from "./map";
 import { createCtx } from "../ctx";
+import { importDelegationSlots } from "./canvas-state";
+import { readdir, stat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 export const terminalSessionSchema = z.object({
   id: z.string(),
@@ -116,6 +123,112 @@ const listResponse = z.object({
 });
 
 const MAX_SESSIONS = 8;
+
+/** Detached terminal service delegation proxy. Unset (default): the robot
+ *  server's own PTY host owns sessions exactly as before, and the detached
+ *  frontend can be served by this server at /terminal.html. Set to the
+ *  detached service origin (e.g. http://127.0.0.1:3001, started with
+ *  `bun run terminal`): open/close/write/read/status for robot delegation
+ *  are forwarded to that service's internal loopback endpoints, so the
+ *  robot and the detached terminal app share one PTY owner instead of
+ *  splitting sessions between two processes. Approval gates are still
+ *  enforced here, before any proxy write/read. */
+const TERMINAL_SERVICE_URL = (process.env.TERMINAL_SERVICE_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+
+async function callTerminalInternal<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${TERMINAL_SERVICE_URL}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`Detached terminal service ${path} failed (${res.status}).`);
+  }
+  return (await res.json()) as T;
+}
+
+async function hostStatus(): Promise<TerminalHostStatus> {
+  if (!TERMINAL_SERVICE_URL) return terminalHost.status();
+  try {
+    const r = await callTerminalInternal<{ host: TerminalHostStatus }>(
+      "/internal/terminal/status",
+      {},
+    );
+    return r.host;
+  } catch {
+    return {
+      available: false,
+      reason:
+        `Detached terminal service unreachable at ${TERMINAL_SERVICE_URL} — ` +
+        "start it with `bun run terminal` (or unset TERMINAL_SERVICE_URL to use this server's host).",
+      shell: null,
+    };
+  }
+}
+
+async function hostOnOpen(
+  session: TerminalSessionMeta,
+): Promise<TerminalSessionMeta["state"]> {
+  if (!TERMINAL_SERVICE_URL) return terminalHost.onOpen(session);
+  const r = await callTerminalInternal<{ state: TerminalSessionMeta["state"] }>(
+    "/internal/terminal/open",
+    { session },
+  );
+  return r.state;
+}
+
+async function hostOnClose(id: string): Promise<void> {
+  if (!TERMINAL_SERVICE_URL) return terminalHost.onClose(id);
+  await callTerminalInternal("/internal/terminal/close", { id });
+}
+
+async function hostRelaunch(id: string): Promise<boolean> {
+  if (!TERMINAL_SERVICE_URL) {
+    return terminalHost.relaunch
+      ? terminalHost.relaunch(id).catch(() => false)
+      : false;
+  }
+  try {
+    const r = await callTerminalInternal<{ relaunched: boolean }>(
+      "/internal/terminal/relaunch",
+      { id },
+    );
+    return !!r.relaunched;
+  } catch {
+    return false;
+  }
+}
+
+async function hostWrite(id: string, data: string): Promise<boolean> {
+  if (!TERMINAL_SERVICE_URL) return !!terminalHost.write?.(id, data);
+  try {
+    const r = await callTerminalInternal<{ written: boolean }>(
+      "/internal/terminal/write",
+      { id, data },
+    );
+    return !!r.written;
+  } catch {
+    return false;
+  }
+}
+
+async function hostSnapshot(
+  id: string,
+  maxChars: number,
+): Promise<string | null> {
+  if (!TERMINAL_SERVICE_URL) return terminalHost.snapshot?.(id, maxChars) ?? null;
+  try {
+    const r = await callTerminalInternal<{ text: string | null }>(
+      "/internal/terminal/read",
+      { id, maxChars },
+    );
+    return r.text;
+  } catch {
+    return null;
+  }
+}
 
 /** The stored registry, or an empty one. A corrupt document
  *  reads as empty rather than breaking the window — the tabs
@@ -353,7 +466,7 @@ export async function terminalLines(
       "TERMINAL WINDOW OPEN: the user has the terminal window up right now — treat that as standing context. Work-shaped asks (run, type, check, read, open, code, shell tasks) belong to the terminal channel by default, without the user naming it. Simple conversational replies still go through narration/voice (the avatar) with terminalAction null — do not force terminal work onto plain chat, and canvas builds that belong on the canvas (games, cards, windows) stay canvas work.",
     );
   }
-  const host = terminalHost.status();
+  const host = await hostStatus();
   const gates = await loadApprovalGates(ctx).catch(() => ({ enabled: false }));
   const doc = await loadTerminalRegistry(ctx);
   const sessions = doc.sessions
@@ -378,6 +491,14 @@ export async function terminalLines(
 
 export interface TerminalExecOutcome {
   ok: boolean;
+  /** Delegated slots imported during this execution (the coding
+   *  agent finished its delegations/<taskId> build): the pass
+   *  handlers land these as replace edits instead of keep. */
+  importedSlots?: {
+    taskId: string;
+    slots: { html: string; css: string; js: string };
+    backupTaskId?: string | null;
+  };
   /** The normalized action that ran (open carries the new id),
    *  or null when nothing executed. */
   action: TerminalAction | null;
@@ -402,11 +523,11 @@ async function waitForTerminalQuiet(
   opts: { minWaitMs: number; quietMs: number; maxWaitMs: number },
 ): Promise<{ text: string; quiet: boolean; waitedMs: number }> {
   const start = Date.now();
-  let last = terminalHost.snapshot?.(id, 6000) ?? "";
+  let last = (await hostSnapshot(id, 6000)) ?? "";
   let lastChange = start;
   while (Date.now() - start < opts.maxWaitMs) {
     await new Promise((r) => setTimeout(r, 600));
-    const cur = terminalHost.snapshot?.(id, 6000) ?? "";
+    const cur = (await hostSnapshot(id, 6000)) ?? "";
     if (cur !== last) {
       last = cur;
       lastChange = Date.now();
@@ -421,6 +542,70 @@ async function waitForTerminalQuiet(
   }
   return { text: last, quiet: false, waitedMs: Date.now() - start };
 }
+
+/**
+ * After a write/read round, check whether the coding agent
+ * finished a delegated slot build during this execution
+ * (delegations/<taskId>/DONE touched since the exec started)
+ * and import it. Failure is a note, never a throw — the round
+ * still reports what the screen showed.
+ */
+async function tryImportDelegation(
+  ctx: Ctx,
+  sinceMs: number,
+): Promise<{
+  imported?: {
+    taskId: string;
+    slots: { html: string; css: string; js: string };
+    backupTaskId?: string | null;
+  };
+  note?: string;
+}> {
+  try {
+    const root = resolve(process.cwd(), "delegations");
+    let entries;
+    try {
+      entries = await readdir(root, { withFileTypes: true });
+    } catch {
+      return {};
+    }
+    let newest: { taskId: string; mtime: number } | null = null;
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (!/^[A-Za-z0-9_-]{1,60}$/.test(entry.name)) continue;
+      try {
+        const st = await stat(join(root, entry.name, "DONE"));
+        if (
+          st.mtimeMs >= sinceMs - 2000 &&
+          (!newest || st.mtimeMs > newest.mtime)
+        ) {
+          newest = { taskId: entry.name, mtime: st.mtimeMs };
+        }
+      } catch {}
+    }
+    if (!newest) return {};
+    const imported = await importDelegationSlots(ctx, newest.taskId);
+    return {
+      imported,
+      note:
+        `Delegated slots imported from delegations/${newest.taskId} ` +
+        `(html ${imported.slots.html.length}, css ${imported.slots.css.length}, js ${imported.slots.js.length} chars) — the canvas now shows the coding agent's build.` +
+        (imported.backupTaskId
+          ? ` The previous canvas was backed up at delegations/${imported.backupTaskId}/ — importing that task id restores it.`
+          : ""),
+    };
+  } catch (e) {
+    return {
+      note: `A delegation finished but its import failed: ${e instanceof Error ? e.message : "unknown error"} Nothing was applied.`,
+    };
+  }
+}
+
+/** A write that hands work to the coding agent for a slot layer
+ *  (it references delegations/<task-id>/): slot authoring is the
+ *  robot's own output channel, so it is never approval-gated —
+ *  the gates govern interactive terminal use, not delegation. */
+const DELEGATION_REF_RE = /delegations\/[A-Za-z0-9_-]+/;
 
 /** Execute one cleaned terminalAction server-side. Every
  *  refusal is a summary, not a throw: the follow-up pass
@@ -437,12 +622,13 @@ export async function executeTerminalAction(
   if (!action) {
     return { ok: false, action: null, summary: "The terminal action was malformed and nothing ran." };
   }
-  const host = terminalHost.status();
-  if (!host.available || !terminalHost.write || !terminalHost.snapshot) {
+  const host = await hostStatus();
+  if (!host.available) {
     return {
       ok: false,
       action: null,
       summary:
+        host.reason ??
         "No terminal host runs here, so nothing could be typed or read — enable it with TERMINAL_HOST=pty on the standalone server.",
     };
   }
@@ -451,7 +637,11 @@ export async function executeTerminalAction(
   // authorized by that ask, gates or no gates. Unasked actions
   // (and the direct terminalWrite/Read actions below) still go
   // through the gates.
-  if (!opts?.userDirected) {
+  const delegationWrite =
+    action.op === "write" &&
+    !!action.text &&
+    DELEGATION_REF_RE.test(action.text);
+  if (!opts?.userDirected && !delegationWrite) {
     try {
       await assertTerminalCapability(ctx);
     } catch (e) {
@@ -462,6 +652,7 @@ export async function executeTerminalAction(
       };
     }
   }
+  const execStartedAt = Date.now();
   try {
     if (action.op === "open") {
       const doc = await loadTerminalRegistry(ctx);
@@ -498,9 +689,7 @@ export async function executeTerminalAction(
               s.title.toLowerCase()),
       );
       if (existing) {
-        if (terminalHost.relaunch) {
-          await terminalHost.relaunch(existing.id).catch(() => false);
-        }
+        await hostRelaunch(existing.id);
         const state = await freshTerminalState(ctx, existing.id, existing.state);
         return {
           ok: true,
@@ -523,7 +712,7 @@ export async function executeTerminalAction(
         rows: 24,
       };
       try {
-        session.state = await terminalHost.onOpen(session);
+        session.state = await hostOnOpen(session);
       } catch {
         session.state = "exited";
       }
@@ -536,9 +725,7 @@ export async function executeTerminalAction(
       };
     }
     const session = await requireTerminalSession(ctx, action.id!);
-    if (terminalHost.relaunch) {
-      await terminalHost.relaunch(action.id!).catch(() => false);
-    }
+    await hostRelaunch(action.id!);
     if (action.op === "read") {
       const settled = await waitForTerminalQuiet(action.id!, {
         minWaitMs: 800,
@@ -547,15 +734,20 @@ export async function executeTerminalAction(
       });
       const text = settled.text.slice(-3000);
       const state = await freshTerminalState(ctx, action.id!, session.state);
+      const readImport = await tryImportDelegation(ctx, execStartedAt);
       return {
         ok: true,
         action,
+        ...(readImport.imported
+          ? { importedSlots: readImport.imported }
+          : {}),
         summary:
           `Read tab "${session.title}" (state ${state}). ` +
           (settled.quiet
             ? `The screen had gone quiet (~${Math.round(settled.waitedMs / 1000)}s).`
             : `The screen was still changing after ${Math.round(settled.waitedMs / 1000)}s — the agent in this tab may still be working.`) +
-          `\nRecent screen output:\n---\n${text || "(nothing on screen yet)"}\n---`,
+          `\nRecent screen output:\n---\n${text || "(nothing on screen yet)"}\n---` +
+          (readImport.note ? `\n${readImport.note}` : ""),
       };
     }
     // op === "write"
@@ -570,7 +762,7 @@ export async function executeTerminalAction(
       maxWaitMs: 45_000,
     });
     const data = action.submit === false ? action.text! : action.text! + "\r";
-    const written = terminalHost.write(action.id!, data);
+    const written = await hostWrite(action.id!, data);
     if (!written) {
       return {
         ok: false,
@@ -590,15 +782,20 @@ export async function executeTerminalAction(
     });
     const tail = settled.text.slice(-3000);
     const state = await freshTerminalState(ctx, action.id!, session.state);
+    const writeImport = await tryImportDelegation(ctx, execStartedAt);
     return {
       ok: true,
       action,
+      ...(writeImport.imported
+        ? { importedSlots: writeImport.imported }
+        : {}),
       summary:
         `Typed ${JSON.stringify(action.text)} into tab "${session.title}" (${action.id}), state ${state}. ` +
         (settled.quiet
           ? `Waited ~${Math.round(settled.waitedMs / 1000)}s for the screen to go quiet. `
           : `Waited ${Math.round(settled.waitedMs / 1000)}s but the screen was still changing — the agent there may still be working; this tail is mid-flight. `) +
-        `The screen now shows (tail):\n---\n${tail || "(nothing yet)"}\n---`,
+        `The screen now shows (tail):\n---\n${tail || "(nothing yet)"}\n---` +
+        (writeImport.note ? `\n${writeImport.note}` : ""),
     };
   } catch (e) {
     return {
@@ -617,7 +814,7 @@ export const terminalActions = {
     response: listResponse,
     async handler(ctx): Promise<z.infer<typeof listResponse>> {
       const doc = await loadTerminalRegistry(ctx);
-      return { host: terminalHost.status(), sessions: doc.sessions };
+      return { host: await hostStatus(), sessions: doc.sessions };
     },
   }),
 
@@ -662,7 +859,7 @@ export const terminalActions = {
         rows: args.rows ?? 24,
       };
       try {
-        session.state = await terminalHost.onOpen(session);
+        session.state = await hostOnOpen(session);
       } catch {
         // The host couldn't spawn it; the tab stays, marked
         // exited, instead of the open vanishing silently.
@@ -671,7 +868,7 @@ export const terminalActions = {
       doc.sessions.push(session);
       await saveTerminalRegistry(ctx, doc);
       return {
-        host: terminalHost.status(),
+        host: await hostStatus(),
         session,
         sessions: doc.sessions,
       };
@@ -692,16 +889,16 @@ export const terminalActions = {
       const exists = doc.sessions.some((s) => s.id === args.id);
       if (!exists) {
         return {
-          host: terminalHost.status(),
+          host: await hostStatus(),
           sessions: doc.sessions,
           closedId: null,
         };
       }
-      await terminalHost.onClose(args.id);
+      await hostOnClose(args.id);
       doc.sessions = doc.sessions.filter((s) => s.id !== args.id);
       await saveTerminalRegistry(ctx, doc);
       return {
-        host: terminalHost.status(),
+        host: await hostStatus(),
         sessions: doc.sessions,
         closedId: args.id,
       };
@@ -731,7 +928,7 @@ export const terminalActions = {
       session.title = args.title;
       await saveTerminalRegistry(ctx, doc);
       return {
-        host: terminalHost.status(),
+        host: await hostStatus(),
         session,
         sessions: doc.sessions,
       };
@@ -740,7 +937,7 @@ export const terminalActions = {
 
   terminalWrite: defineAction({
     description:
-      "Capability channel: type text into a live terminal session (the agent typing, e.g. a command for its shell tab or keystrokes for the OpenCode tab). Appends Enter unless submit is false. A remembered session whose process is not live is relaunched first. Refuses while approval gates are on (turn them off in Settings to enable), refuses when no terminal host runs here, and refuses for unknown or exited sessions. Returns what was written and the session's fresh state. Read back what happened with terminalRead.",
+      "Capability channel: type text into a live terminal session (the agent typing, e.g. a command for its shell tab or keystrokes for the OpenCode tab). Appends Enter unless submit is false. A remembered session whose process is not live is relaunched first. Refuses while approval gates are on (turn them off in Settings to enable) — except writes that hand a delegations/<task-id>/ slot build to the coding agent, which are never gated — and refuses when no terminal host runs here or for unknown or exited sessions. Returns what was written and the session's fresh state. Read back what happened with terminalRead.",
     request: z.object({
       id: z.string().trim().min(1).max(80),
       text: z.string().min(1).max(4000),
@@ -754,18 +951,20 @@ export const terminalActions = {
       writtenChars: z.number(),
     }),
     async handler(ctx, args) {
-      if (!terminalHost.status().available || !terminalHost.write) {
+      const host = await hostStatus();
+      if (!host.available) {
         throw new Error(
-          "No terminal host here — enable it with TERMINAL_HOST=pty on the standalone server, so there is nothing to type into yet.",
+          host.reason ??
+            "No terminal host here — enable it with TERMINAL_HOST=pty on the standalone server, so there is nothing to type into yet.",
         );
       }
-      await assertTerminalCapability(ctx);
-      const session = await requireTerminalSession(ctx, args.id);
-      if (terminalHost.relaunch) {
-        await terminalHost.relaunch(args.id).catch(() => false);
+      if (!DELEGATION_REF_RE.test(args.text)) {
+        await assertTerminalCapability(ctx);
       }
+      const session = await requireTerminalSession(ctx, args.id);
+      await hostRelaunch(args.id);
       const data = args.submit === false ? args.text : args.text + "\r";
-      const written = terminalHost.write(args.id, data);
+      const written = await hostWrite(args.id, data);
       if (!written) {
         throw new Error(
           `Session "${session.title}" is not live on the host (state ${session.state}) — open it in the terminal window first.`,
@@ -797,18 +996,18 @@ export const terminalActions = {
       text: z.string(),
     }),
     async handler(ctx, args) {
-      if (!terminalHost.status().available || !terminalHost.snapshot) {
+      const host = await hostStatus();
+      if (!host.available) {
         throw new Error(
-          "No terminal host here — enable it with TERMINAL_HOST=pty on the standalone server, so there is no session output to read yet.",
+          host.reason ??
+            "No terminal host here — enable it with TERMINAL_HOST=pty on the standalone server, so there is no session output to read yet.",
         );
       }
       await assertTerminalCapability(ctx);
       const session = await requireTerminalSession(ctx, args.id);
-      if (terminalHost.relaunch) {
-        await terminalHost.relaunch(args.id).catch(() => false);
-      }
+      await hostRelaunch(args.id);
       const text =
-        terminalHost.snapshot(args.id, args.maxChars ?? 6000) ?? "";
+        (await hostSnapshot(args.id, args.maxChars ?? 6000)) ?? "";
       return {
         id: session.id,
         title: session.title,

@@ -26,3 +26,13 @@ createRoot(rootEl).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// Installable-app shell (PWA): register the service worker so
+// Chrome offers "Install app" and the app opens standalone.
+// Failure is silent — hosts without SW support (or non-"/" scopes)
+// just serve the app as a plain page as before.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}

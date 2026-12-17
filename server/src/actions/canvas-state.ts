@@ -8,7 +8,10 @@ import { defineAction, z, type Ctx } from "../sdk-shim";
 import { desc, eq, lt } from "drizzle-orm";
 import * as schema from "../schema";
 import { overlaySlots } from "./shared";
-import { jsSlotSyntaxError, repairJsSlot } from "./slots";
+import { cleanSlotEdits, jsSlotSyntaxError, repairJsSlot } from "./slots";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { emitCanvasChanged } from "../canvas-events";
+import { join, resolve, sep } from "node:path";
 
 // The agent's canvas memory: the overlay slots as it last left
 // them (null when nothing was ever saved) plus its build log —
@@ -145,6 +148,193 @@ export function memoryLines(memory: string[]): string[] {
   ];
 }
 
+const DELEGATION_TASK_ID = /^[A-Za-z0-9_-]{1,60}$/;
+
+/**
+ * Strip layout-breaking declarations from #ov-root rules: the
+ * root is positioned/sized by the app, so a delegated sheet that
+ * sets position/inset/width/height/top/right/bottom/left there
+ * breaks the whole interface layout. Other selectors untouched.
+ */
+function stripOvRootBannedCss(css: string): string {
+  return css.replace(
+    /(#ov-root[^{]*\{)([^}]*)(\})/g,
+    (_m, open: string, body: string, close: string) => {
+      const kept = body
+        .split(";")
+        .map((d) => d.trim())
+        .filter(
+          (d) =>
+            d &&
+            !/^(position|inset|width|height|top|right|bottom|left)\s*:/i.test(d),
+        );
+      return open + kept.join(";") + (kept.length ? ";" : "") + close;
+    },
+  );
+}
+
+/**
+ * Import a delegated slot build: the OpenCode coding agent (the
+ * external agent the robot delegates to, see the interface-slots
+ * skill) writes slots.html/css/js under delegations/<taskId>/ and
+ * touches DONE when finished. This reads those files, validates
+ * them against the same caps/syntax gates as model-authored
+ * slots, and persists them as the canvas memory — the exact save
+ * path saveCanvasMemory uses. Honors the dock link the same way
+ * (kept unless the canvas ends up empty).
+ */
+const previewBackupByTask = new Map<string, string | null>();
+
+export async function importDelegationSlots(
+  ctx: Ctx,
+  taskId: string,
+  opts?: { preview?: boolean },
+): Promise<{
+  taskId: string;
+  slots: { html: string; css: string; js: string };
+  backupTaskId: string | null;
+}> {
+  if (!DELEGATION_TASK_ID.test(taskId)) {
+    throw new Error(`Invalid delegation task id "${taskId}".`);
+  }
+  const root = resolve(process.cwd(), "delegations");
+  const dir = resolve(root, taskId);
+  if (!dir.startsWith(root + sep)) {
+    throw new Error(`Invalid delegation task id "${taskId}".`);
+  }
+  const readSlot = async (name: string, required: boolean) => {
+    try {
+      return await readFile(join(dir, name), "utf8");
+    } catch {
+      if (required) {
+        throw new Error(
+          `Delegation ${taskId} is missing ${name} — the agent may not have finished writing it.`,
+        );
+      }
+      return "";
+    }
+  };
+  const html = await readSlot("slots.html", true);
+  const css = await readSlot("slots.css", false);
+  let js = await readSlot("slots.js", false);
+  const slots = overlaySlots.parse({ html, css, js });
+  const syntaxError = jsSlotSyntaxError(slots.js);
+  if (syntaxError) {
+    const repaired = repairJsSlot(slots.js);
+    if (repaired && !jsSlotSyntaxError(repaired)) {
+      slots.js = repaired;
+    }
+    // Unrepairable JS is auto-fixed downstream: cleanSlotEdits'
+    // guard drops the JS edit (keep) rather than breaking the
+    // canvas — the HTML/CSS still land.
+  }
+  // Backup before overwrite: the current canvas slots are saved
+  // as a restorable pseudo-delegation (delegations/backup-<ts>/
+  // slots.* + DONE) so any import can be undone by importing the
+  // backup task id instead. Best-effort: a backup failure never
+  // blocks the import itself.
+  const previousSlots = (await loadCanvasMemory(ctx)).slots ?? {
+    html: "",
+    css: "",
+    js: "",
+  };
+  let backupTaskId: string | null = null;
+  try {
+    const previous = previousSlots;
+    if (previewBackupByTask.has(taskId)) {
+      // A preview import already backed up the pre-delegation
+      // canvas for this task — that first backup stays the
+      // restore point; later previews/final must not replace it
+      // with mid-authoring states.
+      backupTaskId = previewBackupByTask.get(taskId) ?? null;
+    } else if (previous && (previous.html || previous.css || previous.js)) {
+      backupTaskId = `backup-${Date.now().toString(36)}`;
+      const backupDir = join(root, backupTaskId);
+      await mkdir(backupDir, { recursive: true });
+      await writeFile(join(backupDir, "slots.html"), previous.html, "utf8");
+      await writeFile(join(backupDir, "slots.css"), previous.css, "utf8");
+      await writeFile(join(backupDir, "slots.js"), previous.js, "utf8");
+      await writeFile(join(backupDir, "DONE"), "", "utf8");
+      if (opts?.preview) previewBackupByTask.set(taskId, backupTaskId);
+    } else if (opts?.preview) {
+      previewBackupByTask.set(taskId, null);
+    }
+  } catch {
+    backupTaskId = previewBackupByTask.get(taskId) ?? null;
+  }
+  // Same sanitizers model-authored slots get: HTML sanitized, JS
+  // brace-guarded/repaired (unrepairable JS drops to keep instead
+  // of breaking the canvas), banned #ov-root layout stripped.
+  slots.css = stripOvRootBannedCss(slots.css);
+  const cleaned = cleanSlotEdits(previousSlots, {
+    html: { mode: "replace", code: slots.html, find: "" },
+    css: { mode: "replace", code: slots.css, find: "" },
+    js: { mode: "replace", code: slots.js, find: "" },
+  });
+  slots.html = cleaned.html.code;
+  slots.css = cleaned.css.code;
+  slots.js = cleaned.js.code;
+  const db = ctx.db<typeof schema>();
+  const now = new Date();
+  const slotsEmpty = !slots.html && !slots.css && !slots.js;
+  let dockWindowId: number | null = null;
+  if (!slotsEmpty) {
+    const cur = await db
+      .select({ dockWindowId: schema.canvasState.dockWindowId })
+      .from(schema.canvasState)
+      .where(eq(schema.canvasState.id, 1))
+      .limit(1);
+    dockWindowId = cur[0]?.dockWindowId ?? null;
+    if (dockWindowId != null) {
+      const rows = await db
+        .select({ id: schema.dockWindows.id })
+        .from(schema.dockWindows)
+        .where(eq(schema.dockWindows.id, dockWindowId))
+        .limit(1);
+      if (rows.length === 0) dockWindowId = null;
+    }
+  }
+  await db
+    .insert(schema.canvasState)
+    .values({
+      id: 1,
+      html: slots.html,
+      css: slots.css,
+      js: slots.js,
+      dockWindowId,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: schema.canvasState.id,
+      set: {
+        html: slots.html,
+        css: slots.css,
+        js: slots.js,
+        dockWindowId,
+        updatedAt: now,
+      },
+    });
+  if (!opts?.preview) {
+    await db
+      .insert(schema.canvasCreations)
+      .values({ summary: `Delegated build imported (${taskId})` });
+  }
+  const keep = await db
+    .select({ id: schema.canvasCreations.id })
+    .from(schema.canvasCreations)
+    .orderBy(desc(schema.canvasCreations.id))
+    .limit(40);
+  const oldestKept = keep[keep.length - 1];
+  if (oldestKept && keep.length >= 40) {
+    await db
+      .delete(schema.canvasCreations)
+      .where(lt(schema.canvasCreations.id, oldestKept.id));
+  }
+  ctx.invalidateQueries();
+  emitCanvasChanged(opts?.preview ? "delegated-preview" : "delegated-import");
+  return { taskId, slots, backupTaskId };
+}
+
 export const canvasStateActions = {
   getCanvasMemory: defineAction({
     description:
@@ -242,7 +432,29 @@ export const canvasStateActions = {
         }
       }
       ctx.invalidateQueries();
+      emitCanvasChanged("save");
       return loadCanvasMemory(ctx);
+    },
+  }),
+
+  importDelegationSlots: defineAction({
+    description:
+      "Imports a delegated slot build: reads delegations/<taskId>/slots.html|css|js written by the external coding agent (see the interface-slots skill), validates the slot caps and JS syntax, and saves them as the canvas memory exactly like saveCanvasMemory — returning the refreshed memory. This is the landing path for delegate-to-OpenCode builds; the terminal exec loop also imports automatically when a delegation's DONE marker lands during a terminal round.",
+    request: z.object({
+      taskId: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9_-]{1,60}$/),
+    }),
+    response: canvasMemoryResponse.extend({
+      // The previous canvas, saved as delegations/<backupTaskId>/
+      // before the overwrite (null when there was nothing to save).
+      backupTaskId: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const imported = await importDelegationSlots(ctx, args.taskId);
+      const memory = await loadCanvasMemory(ctx);
+      return { ...memory, backupTaskId: imported.backupTaskId };
     },
   }),
 

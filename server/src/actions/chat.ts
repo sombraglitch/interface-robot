@@ -8,7 +8,7 @@ import { defineAction, z } from "../sdk-shim";
 import { privileged } from "../privileged";
 import { introSpec } from "./avatar";
 import { guideSetFromMap, loadGuides, robotMapForChat, robotMapLines } from "./map";
-import { conversationLines, conversationTurn } from "./shared";
+import { cappedString, conversationLines, conversationTurn } from "./shared";
 
 export const speechResponse = z.object({
   audioBase64: z.string(),
@@ -33,7 +33,11 @@ export const chatReplyResponse = z.object({
 });
 
 // What the model itself returns; the handler adds the labels.
-export const chatReplyInference = chatReplyResponse.omit({ mapFocusLabels: true });
+// The reply field trims to the response cap instead of failing
+// the whole chat pass on one long answer.
+export const chatReplyInference = chatReplyResponse
+  .omit({ mapFocusLabels: true })
+  .extend({ reply: cappedString(1500, 1) });
 
 // The fast lane's reply (see the quickReply action): a simple
 // conversational message answered in ONE pass — the answer
@@ -49,7 +53,7 @@ export const chatReplyInference = chatReplyResponse.omit({ mapFocusLabels: true 
 // simple response gets the same intro, and that's the whole
 // thing.)
 export const quickReplyResponse = z.object({
-  answer: z.string().min(1).max(2000),
+  answer: cappedString(6000, 1),
   intro: introSpec,
 });
 
@@ -75,7 +79,10 @@ export const chatActions = {
     description:
       "Answers one message in the app's chat mode — a separate, plain chat page with its own instruction set, and home of the robot's wiring map. Chat mode is READ-ONLY toward the canvas: it answers questions about this app (Interface Robot) and about the Muse / Spaces platform it runs on, as one turn of a continuing conversation (the request carries this session's earlier exchanges; the client holds them and sends them per call, so the chat is fresh every session and no conversation is stored server-side). It has NO connection to the canvas side: it cannot see the camera, run commands, draw, or change anything there — when the user asks it to do something on the canvas, it says so plainly and points them to the canvas page's chat bar. What it CAN do is show itself: it reads the stored wiring-map document (map_doc — the same JSON the diagram in chat edits) and, when the talk turns to how the robot works, returns showMap with the map node ids its answer is about, so the client opens the diagram in chat and lights those pieces and their wires while the reply explains them. Ids are filtered server-side to pieces that exist in the stored map.",
     request: z.object({
-      message: z.string().trim().min(1).max(1000),
+      message: z
+        .string()
+        .transform((t) => t.trim().slice(0, 2000))
+        .pipe(z.string().min(1)),
       // This session's earlier chat-mode exchanges (oldest
       // first), so follow-ups resolve against what was already
       // said. Session-only: the client holds the chat and sends
@@ -123,7 +130,10 @@ export const chatActions = {
     description:
       "The fast lane for a SIMPLE conversational message in the canvas chat bar (a greeting, thanks, 'how fast can you respond', 'are you there'): ONE inference pass returns the answer — at whatever length the agent judges it honestly needs — plus the same intro performance a show response opens with (a short line, an avatar with a movement plan, a travel mode), which the app performs as the reply lands: the avatar moves and says the short answer. The intro is the whole delivery — no second inquiry, no chain, no job, no closing, no canvas work. The client routes only messages its conservative matcher recognizes as simple conversation here; anything that builds, looks, fetches, or needs real detail goes through the placement pass and its balance triage instead. Nothing is persisted; the exchange lives in the client's session transcript, whose recent turns ride along as history.",
     request: z.object({
-      message: z.string().trim().min(1).max(500),
+      message: z
+        .string()
+        .transform((t) => t.trim().slice(0, 1000))
+        .pipe(z.string().min(1)),
       // This session's earlier exchanges (oldest first), so a
       // follow-up ("and you?") still resolves. Session-only,
       // like every conversation in this app.

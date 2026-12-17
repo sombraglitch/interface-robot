@@ -4,7 +4,12 @@
 // Run from the repo root: `bun run start` (after `bun run build`).
 // Migrations replay automatically on start (idempotent).
 
+import { watch } from "node:fs";
+import { mkdir, readdir, stat } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { subscribeCanvasChanges } from "./canvas-events";
+import { importDelegationSlots } from "./actions/canvas-state";
 import { Actions } from "./actions";
 import { terminalHost } from "./actions/terminal-host";
 import { getBlobStore } from "./blobs";
@@ -48,9 +53,20 @@ async function handleAction(req: Request): Promise<Response> {
     ) => { success: boolean; data?: unknown; error?: { issues: unknown[] } }
   )(body.args ?? {});
   if (!parsedArgs.success) {
+    // Name the offending fields: a bare "invalid arguments" left
+    // the user (and us) unable to tell which payload field broke
+    // — e.g. one over-long chat-bar message locking the place
+    // pass out with no hint which limit it crossed.
+    const issues = (
+      parsedArgs.error?.issues ?? []
+    ) as { path: (string | number)[]; message: string }[];
+    const detail = issues
+      .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("; ")
+      .slice(0, 300);
     return Response.json(
       {
-        error: `Invalid arguments for action "${name}".`,
+        error: `Invalid arguments for action "${name}"${detail ? `: ${detail}` : ""}`,
         issues: parsedArgs.error?.issues ?? [],
       },
       { status: 400 },
@@ -115,10 +131,38 @@ function isAllowedTerminalPeer(ip: string | undefined): boolean {
   );
 }
 
+/** Localhost-service guard for the browser-reachable surfaces
+ *  (actions, the canvas event stream, terminal sockets): reject
+ *  cross-origin browser requests and non-local Host headers.
+ *  Without this, any website the user visits while the server runs
+ *  could fire-and-forget POSTs at 127.0.0.1:3000 (the request
+ *  executes server-side even though SOP hides the response) —
+ *  spending credits or wiping canvas state. Non-browser clients
+ *  (curl, the harness) send no Origin and pass via the Host check. */
+function browserRequestAllowed(req: Request): boolean {
+  const host = req.headers.get("host") ?? "";
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  return (
+    origin === `http://127.0.0.1:${PORT}` ||
+    origin === `http://localhost:${PORT}` ||
+    origin === `http://[::1]:${PORT}`
+  );
+}
+
 type TerminalWsData = { sessionId: string; ip?: string };
 
 const server: ReturnType<typeof Bun.serve> = Bun.serve({
+  // Loopback only: the app, bridge, and terminals are all consumed
+  // on this phone. Binding every interface would expose the robot
+  // (and its API credits) to the whole LAN.
+  hostname: "127.0.0.1",
   port: PORT,
+  // The /events/canvas SSE stream is deliberately long-lived;
+  // Bun's default 10s idle timeout would kill it (the client
+  // auto-reconnects, but churn is waste). Local app: disable.
+  idleTimeout: 0,
   websocket: {
     async open(ws) {
       const { sessionId, ip } = ws.data as unknown as TerminalWsData;
@@ -163,7 +207,15 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
   },
   async fetch(req): Promise<Response | undefined> {
     const url = new URL(req.url);
-    if (url.pathname.startsWith("/terminal/")) {
+    if (
+      (url.pathname.startsWith("/actions") ||
+        url.pathname === "/events/canvas" ||
+        url.pathname.startsWith("/terminal/")) &&
+      !browserRequestAllowed(req)
+    ) {
+      return new Response("Forbidden.", { status: 403 });
+    }
+    if (/^\/terminal\/[^/]+$/.test(url.pathname)) {
       const sessionId = decodeURIComponent(url.pathname.slice("/terminal/".length));
       const peerIp = server.requestIP(req)?.address;
       const upgraded = server.upgrade(req, {
@@ -172,6 +224,44 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
       return upgraded
         ? undefined
         : new Response("WebSocket upgrade failed.", { status: 400 });
+    }
+    if (url.pathname === "/events/canvas") {
+      // Server-sent canvas change events: the client refetches
+      // canvas memory on each event (delegated imports land
+      // live this way, including mid-authoring previews).
+      const encoder = new TextEncoder();
+      let unsubscribe = () => {};
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const send = (reason: string) => {
+            try {
+              controller.enqueue(
+                encoder.encode(
+                  `event: canvas\ndata: ${JSON.stringify({ reason })}\n\n`,
+                ),
+              );
+            } catch {}
+          };
+          send("ready");
+          unsubscribe = subscribeCanvasChanges(send);
+          req.signal.addEventListener("abort", () => {
+            unsubscribe();
+            try {
+              controller.close();
+            } catch {}
+          });
+        },
+        cancel() {
+          unsubscribe();
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          "content-type": "text/event-stream",
+          "cache-control": "no-cache",
+          connection: "keep-alive",
+        },
+      });
     }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
@@ -182,6 +272,11 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     if (url.pathname.startsWith("/blobs/")) {
       return handleBlob(url.pathname);
     }
+    // Detached terminal app shell (also served at "/" by the standalone
+    // terminal service on its own port).
+    if (url.pathname === "/terminal" || url.pathname === "/terminal/") {
+      return new Response(Bun.file(`${CLIENT_DIR}/terminal.html`));
+    }
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
@@ -189,6 +284,121 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     return new Response(Bun.file(`${CLIENT_DIR}/index.html`));
   },
 });
+
+// Delegation hot-reload: watch delegations/<task-id>/ — slot
+// file writes become preview imports (canvas updates while the
+// coding agent authors), DONE becomes the final import (backup
+// + build log). Debounced per task; failures are silent here
+// (mid-write partial files are normal) and surface only if a
+// later explicit import/read asks.
+//
+// The recursive fs.watch alone is NOT enough: on Linux it
+// watches the directories that exist when the watch starts, so
+// a delegation folder created afterwards (the normal case —
+// the coding agent creates delegations/<task-id>/ fresh) is
+// never seen and its build silently never imports. A 1s poll
+// of the slot files' mtimes is the safety net that catches new
+// folders; the watch keeps pre-existing folders instant. The
+// poll seeds its baseline at startup without importing, so a
+// restart never clobbers the canvas with an old delegation.
+try {
+  const delegationsRoot = resolve(process.cwd(), "delegations");
+  await mkdir(delegationsRoot, { recursive: true });
+  const pending = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; final: boolean }
+  >();
+  const lastFinalAt = new Map<string, number>();
+  const scheduleImport = (taskId: string, final: boolean) => {
+    if (final) {
+      // The watch and the poll can both spot the same DONE;
+      // import it once, not twice (a second final import would
+      // add a duplicate build-log entry).
+      const last = lastFinalAt.get(taskId) ?? 0;
+      if (Date.now() - last < 5000) return;
+      lastFinalAt.set(taskId, Date.now());
+    }
+    const existing = pending.get(taskId);
+    if (existing) clearTimeout(existing.timer);
+    const isFinal = final || existing?.final === true;
+    pending.set(taskId, {
+      final: isFinal,
+      timer: setTimeout(() => {
+        pending.delete(taskId);
+        void importDelegationSlots(
+          createCtx(),
+          taskId,
+          isFinal ? {} : { preview: true },
+        ).catch(() => {});
+      }, 600),
+    });
+  };
+  const SLOT_FILES = ["slots.html", "slots.css", "slots.js", "DONE"] as const;
+  const seen = new Map<string, Map<string, string>>();
+  const TASK_DIR = /^[A-Za-z0-9_-]{1,60}$/;
+  const scanDelegations = async (seedOnly: boolean) => {
+    let entries;
+    try {
+      entries = await readdir(delegationsRoot, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !TASK_DIR.test(entry.name)) continue;
+      const cur = new Map<string, string>();
+      for (const file of SLOT_FILES) {
+        try {
+          const st = await stat(join(delegationsRoot, entry.name, file));
+          cur.set(file, `${st.mtimeMs}:${st.size}`);
+        } catch {}
+      }
+      if (!cur.size) continue;
+      const prev = seen.get(entry.name);
+      seen.set(entry.name, cur);
+      if (seedOnly) continue;
+      if (!prev) {
+        // Folder first seen after startup — the case fs.watch
+        // misses. Import whatever state it is already in.
+        scheduleImport(entry.name, cur.has("DONE"));
+        continue;
+      }
+      if (cur.get("DONE") && cur.get("DONE") !== prev.get("DONE")) {
+        scheduleImport(entry.name, true);
+        continue;
+      }
+      const slotChanged = SLOT_FILES.slice(0, 3).some(
+        (f) => cur.get(f) !== prev.get(f),
+      );
+      if (slotChanged) scheduleImport(entry.name, false);
+    }
+  };
+  await scanDelegations(true);
+  const poll = setInterval(() => {
+    void scanDelegations(false);
+  }, 1000);
+  (poll as unknown as { unref?: () => void }).unref?.();
+  (watch as (path: string, opts: { recursive: boolean }, fn: (event: string, filename: string | null) => void) => unknown)(
+    delegationsRoot,
+    { recursive: true },
+    (_event, filename) => {
+    if (!filename) return;
+    const parts = filename.split(sep);
+    if (parts.length < 2) return;
+    const [taskId, file] = parts;
+    if (!taskId || !file) return;
+    if (
+      file !== "slots.html" &&
+      file !== "slots.css" &&
+      file !== "slots.js" &&
+      file !== "DONE"
+    ) {
+      return;
+    }
+    scheduleImport(taskId, file === "DONE");
+  });
+} catch {
+  // Watching is best-effort live sugar; imports still work on demand.
+}
 
 // No orphan shells: terminal sessions die with the server.
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
