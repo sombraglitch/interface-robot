@@ -7,7 +7,7 @@
   // OPENCODE_API_KEY in your own environment. No keys live here.
   // Set for this environment: the model that is actually available
   // and authenticated here (see `opencode models`).
-  "model": "opencode/muse-ember-1.1-free",
+  "model": "openai/gpt-5.6-luna",
 
   // Primary agent for coding work in this repo. The robot-driver
   // agent below stays available as an @-mentioned specialist for

@@ -34,6 +34,7 @@
     "generate:field-props": "bun ./scripts/generate-field-props.ts",
     "migrate": "bun ./server/src/migrate.ts",
     "start": "bun ./server/src/server.ts",
+    "terminal": "TERMINAL_HOST=pty bun ./server/src/terminal-service.ts",
     "typecheck": "bun run generate:field-props && bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json"
   },
   "type": "module"

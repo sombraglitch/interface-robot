@@ -6,19 +6,20 @@
 // field-props file first so the bundle never drifts from the server's
 // request schemas.
 
-import { rm } from "node:fs/promises";
+import { cp, rm } from "node:fs/promises";
 import { basename } from "node:path";
 import tailwindPlugin from "bun-plugin-tailwind";
 import { generateFieldProps } from "../scripts/generate-field-props.ts";
 
 const ENTRY = "./client/index.html";
+const TERMINAL_ENTRY = "./client/terminal.html";
 const OUTDIR = "./client/dist";
 
 await generateFieldProps();
 
 await rm(OUTDIR, { force: true, recursive: true });
 const result = await Bun.build({
-  entrypoints: [ENTRY],
+  entrypoints: [ENTRY, TERMINAL_ENTRY],
   outdir: OUTDIR,
   minify: true,
   define: {
@@ -58,3 +59,15 @@ for (const output of result.outputs) {
   }
   if (changed) await Bun.write(output.path, text);
 }
+
+// Static public files (PWA manifest, service worker, icons) are
+// ALSO copied to stable paths at the dist root — Bun.build emits
+// the href-referenced copies as hashed assets, but the manifest's
+// icon entries and the SW registration need stable
+// /manifest.webmanifest, /sw.js, /icons/* URLs. Without this the
+// installable-app shell would vanish on the rm -rf of OUTDIR.
+await cp("./client/manifest.webmanifest", `${OUTDIR}/manifest.webmanifest`);
+await cp("./client/terminal.webmanifest", `${OUTDIR}/terminal.webmanifest`);
+await cp("./client/sw.js", `${OUTDIR}/sw.js`);
+await cp("./client/terminal-sw.js", `${OUTDIR}/terminal-sw.js`);
+await cp("./client/icons", `${OUTDIR}/icons`, { recursive: true });

@@ -28,3 +28,10 @@ data/
 .harness/
 audits/
 *.tsbuildinfo*
+*.tsbuildinfo
+*.tsbuildinfo.*
+.tsbuildinfo
+.tsbuildinfo.*
+
+# Delegated slot-authoring workspaces (agent-written, local only)
+delegations/

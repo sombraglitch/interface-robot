@@ -359,12 +359,56 @@ function addTerminalPieces(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 6, nodes, edges };
 }
 
+/** Audit fix (pre-open-source): the seed's pass set listed speakReply
+ *  (TTS, no inference) and omitted saveCapture (vision inference), and
+ *  storage omitted the approval_gate_state table. Version 7 replaces
+ *  pass-speak with pass-save and adds store-approvals on read, once. */
+const CAPTURE_PASS_PIECES = ["pass-save", "store-approvals"];
+
+function addCapturePassAndApprovals(map: RobotMapDoc): RobotMapDoc {
+  const withoutSpeakNode = map.nodes.filter((n) => n.id !== "pass-speak");
+  const withoutSpeakEdges = map.edges.filter(
+    (e) => e.from !== "pass-speak" && e.to !== "pass-speak",
+  );
+  const nodes = [...withoutSpeakNode];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of CAPTURE_PASS_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...withoutSpeakEdges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!CAPTURE_PASS_PIECES.includes(e.from) && !CAPTURE_PASS_PIECES.includes(e.to))
+      continue;
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+  }
+  return { ...map, version: 7, nodes, edges };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 6) return map;
-  if (map.version >= 5) return addTerminalPieces(map);
-  if (map.version >= 4) return addTerminalPieces(addTemplatePieces(map));
+  if (map.version >= 7) return map;
+  if (map.version >= 6) return addCapturePassAndApprovals(map);
+  if (map.version >= 5)
+    return addCapturePassAndApprovals(addTerminalPieces(map));
+  if (map.version >= 4)
+    return addCapturePassAndApprovals(
+      addTerminalPieces(addTemplatePieces(map)),
+    );
   if (map.version >= 2)
-    return addTerminalPieces(addTemplatePieces(stripRemovedPieces(map)));
+    return addCapturePassAndApprovals(
+      addTerminalPieces(addTemplatePieces(stripRemovedPieces(map))),
+    );
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
   );
@@ -383,8 +427,10 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return addTerminalPieces(
-    addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges })),
+  return addCapturePassAndApprovals(
+    addTerminalPieces(
+      addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges })),
+    ),
   );
 }
 

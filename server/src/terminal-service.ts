@@ -1,0 +1,307 @@
+// Detached terminal service: its own loopback process/port for the
+// standalone terminal PWA. It intentionally reuses the existing terminal
+// registry actions and PTY host implementation, but exposes only the
+// terminal control plane plus the /terminal/:sessionId data plane.
+//
+// Run from the repo root after `bun run build`:
+//   bun run terminal
+// Environment: TERMINAL_PORT (default 3001), TERMINAL_HOST=pty (set by the
+// package script), DATABASE_URL as in db.ts. The robot server proxies its
+// delegation calls here when TERMINAL_SERVICE_URL is set on that process;
+// these internal endpoints call this process's PTY host directly.
+import { networkInterfaces } from "node:os";
+import { Actions } from "./actions";
+import {
+  terminalHost,
+  type TerminalSessionMeta,
+} from "./actions/terminal-host";
+import { createCtx } from "./ctx";
+import { migrateDb } from "./db";
+
+const PORT = Number(process.env.TERMINAL_PORT ?? 3001);
+const CLIENT_DIR = "./client/dist";
+
+const ALLOWED_ACTIONS = new Set([
+  "listTerminalSessions",
+  "openTerminalSession",
+  "closeTerminalSession",
+  "renameTerminalSession",
+  "terminalWrite",
+  "terminalRead",
+]);
+
+await migrateDb();
+
+type ActionBody = { action?: unknown; args?: unknown };
+
+async function handleAction(req: Request): Promise<Response> {
+  let body: ActionBody;
+  try {
+    body = (await req.json()) as ActionBody;
+  } catch {
+    return Response.json({ error: "Request body must be JSON." }, { status: 400 });
+  }
+  const name = typeof body.action === "string" ? body.action : "";
+  if (!ALLOWED_ACTIONS.has(name)) {
+    return Response.json(
+      { error: `Action "${name}" is not available in the detached terminal service.` },
+      { status: 404 },
+    );
+  }
+  const definition = (Actions as Record<string, unknown>)[name] as
+    | {
+        request: { safeParse: (v: unknown) => unknown };
+        response: { safeParse: (v: unknown) => unknown };
+        handler: (
+          ctx: ReturnType<typeof createCtx>,
+          args: never,
+        ) => Promise<unknown>;
+      }
+    | undefined;
+  if (!definition) {
+    return Response.json({ error: `Unknown action "${name}".` }, { status: 404 });
+  }
+  const parsedArgs = (
+    definition.request.safeParse as (
+      v: unknown,
+    ) => { success: boolean; data?: unknown; error?: { issues: unknown[] } }
+  )(body.args ?? {});
+  if (!parsedArgs.success) {
+    return Response.json(
+      {
+        error: `Invalid arguments for action "${name}".`,
+        issues: parsedArgs.error?.issues ?? [],
+      },
+      { status: 400 },
+    );
+  }
+  let result: unknown;
+  try {
+    result = await definition.handler(createCtx(), parsedArgs.data as never);
+  } catch (err) {
+    return Response.json(
+      { error: err instanceof Error ? err.message : "Action failed." },
+      { status: 500 },
+    );
+  }
+  const parsedResponse = (
+    definition.response.safeParse as (
+      v: unknown,
+    ) => { success: boolean; data?: unknown }
+  )(result);
+  if (!parsedResponse.success) {
+    return Response.json(
+      { error: `Action "${name}" returned an invalid response.` },
+      { status: 500 },
+    );
+  }
+  return Response.json(parsedResponse.data);
+}
+
+/** Robot-server -> terminal-service capability proxy. Loopback/no-Origin
+ *  only (enforced by the fetch guard plus the Origin check here); the main
+ *  server enforces approval gates before write/read, and this service's
+ *  public /actions handlers enforce them again for browser callers. */
+async function handleInternal(
+  req: Request,
+  pathname: string,
+): Promise<Response> {
+  if (req.headers.get("origin")) {
+    return new Response("Forbidden.", { status: 403 });
+  }
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return Response.json({ error: "Request body must be JSON." }, { status: 400 });
+  }
+  const id = typeof body.id === "string" ? body.id : "";
+  switch (pathname) {
+    case "/internal/terminal/status":
+      return Response.json({ host: terminalHost.status() });
+    case "/internal/terminal/open": {
+      const raw = body.session as Partial<TerminalSessionMeta> | undefined;
+      if (!raw || typeof raw.id !== "string" || !raw.id) {
+        return Response.json({ error: "session.id is required." }, { status: 400 });
+      }
+      const session: TerminalSessionMeta = {
+        id: raw.id,
+        title: typeof raw.title === "string" && raw.title ? raw.title : "Shell",
+        command: typeof raw.command === "string" && raw.command ? raw.command : "shell",
+        cwd: typeof raw.cwd === "string" ? raw.cwd : "",
+        owner: raw.owner === "agent" ? "agent" : "user",
+        state: "starting",
+        cols: Number.isFinite(raw.cols) ? Math.min(300, Math.max(20, Number(raw.cols))) : 80,
+        rows: Number.isFinite(raw.rows) ? Math.min(100, Math.max(5, Number(raw.rows))) : 24,
+      };
+      let state: TerminalSessionMeta["state"];
+      try {
+        state = await terminalHost.onOpen(session);
+      } catch {
+        state = "exited";
+      }
+      return Response.json({ state });
+    }
+    case "/internal/terminal/close":
+      if (!id) return Response.json({ error: "id is required." }, { status: 400 });
+      await terminalHost.onClose(id);
+      return Response.json({ ok: true });
+    case "/internal/terminal/relaunch":
+      if (!id) return Response.json({ error: "id is required." }, { status: 400 });
+      return Response.json({
+        relaunched: terminalHost.relaunch
+          ? await terminalHost.relaunch(id).catch(() => false)
+          : false,
+      });
+    case "/internal/terminal/write":
+      if (!id || typeof body.data !== "string") {
+        return Response.json({ error: "id and data are required." }, { status: 400 });
+      }
+      return Response.json({ written: !!terminalHost.write?.(id, body.data) });
+    case "/internal/terminal/read": {
+      if (!id) return Response.json({ error: "id is required." }, { status: 400 });
+      const maxChars = Number.isFinite(body.maxChars)
+        ? Math.min(20_000, Math.max(200, Number(body.maxChars)))
+        : 6000;
+      return Response.json({ text: terminalHost.snapshot?.(id, maxChars) ?? null });
+    }
+    default:
+      return Response.json({ error: "Unknown internal endpoint." }, { status: 404 });
+  }
+}
+
+function ownIpv4Addresses(): Set<string> {
+  const out = new Set<string>();
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const addr of addrs ?? []) {
+      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
+    }
+  }
+  return out;
+}
+
+function isAllowedTerminalPeer(ip: string | undefined): boolean {
+  if (!ip) return false;
+  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  return (
+    bare === "127.0.0.1" ||
+    bare === "::1" ||
+    ownIpv4Addresses().has(bare)
+  );
+}
+
+function browserRequestAllowed(req: Request): boolean {
+  const host = req.headers.get("host") ?? "";
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
+  const origin = req.headers.get("origin");
+  if (!origin) return true;
+  return (
+    origin === `http://127.0.0.1:${PORT}` ||
+    origin === `http://localhost:${PORT}` ||
+    origin === `http://[::1]:${PORT}`
+  );
+}
+
+type TerminalWsData = { sessionId: string; ip?: string };
+
+const server: ReturnType<typeof Bun.serve> = Bun.serve({
+  hostname: "127.0.0.1",
+  port: PORT,
+  idleTimeout: 0,
+  websocket: {
+    async open(ws) {
+      const { sessionId, ip } = ws.data as unknown as TerminalWsData;
+      if (!isAllowedTerminalPeer(ip)) {
+        ws.close(4403, "terminal sockets are loopback/own-device only");
+        return;
+      }
+      const socket = ws as unknown as Parameters<
+        NonNullable<typeof terminalHost.attach>
+      >[1];
+      let attached = terminalHost.attach?.(sessionId, socket);
+      if (!attached && terminalHost.relaunch) {
+        const relaunched = await terminalHost
+          .relaunch(sessionId)
+          .catch(() => false);
+        if (relaunched) attached = terminalHost.attach?.(sessionId, socket);
+      }
+      if (!attached) ws.close(4404, "unknown terminal session");
+    },
+    message(ws, message) {
+      const { sessionId } = ws.data as unknown as TerminalWsData;
+      terminalHost.handleMessage?.(
+        sessionId,
+        ws as unknown as Parameters<
+          NonNullable<typeof terminalHost.handleMessage>
+        >[1],
+        message,
+      );
+    },
+    close(ws) {
+      const { sessionId } = ws.data as unknown as TerminalWsData;
+      terminalHost.detach?.(
+        sessionId,
+        ws as unknown as Parameters<
+          NonNullable<typeof terminalHost.detach>
+        >[1],
+      );
+    },
+  },
+  async fetch(req): Promise<Response | undefined> {
+    const url = new URL(req.url);
+    if (
+      (url.pathname === "/actions" ||
+        url.pathname.startsWith("/internal/terminal/") ||
+        /^\/terminal\/[^/]+$/.test(url.pathname)) &&
+      !browserRequestAllowed(req)
+    ) {
+      return new Response("Forbidden.", { status: 403 });
+    }
+    if (/^\/terminal\/[^/]+$/.test(url.pathname)) {
+      const sessionId = decodeURIComponent(url.pathname.slice("/terminal/".length));
+      const peerIp = server.requestIP(req)?.address;
+      const upgraded = server.upgrade(req, {
+        data: { sessionId, ip: peerIp } satisfies TerminalWsData,
+      });
+      return upgraded
+        ? undefined
+        : new Response("WebSocket upgrade failed.", { status: 400 });
+    }
+    if (url.pathname.startsWith("/internal/terminal/") && req.method === "POST") {
+      return handleInternal(req, url.pathname);
+    }
+    if (url.pathname === "/actions" && req.method === "POST") {
+      return handleAction(req);
+    }
+    if (url.pathname === "/health") {
+      return Response.json({ ok: true, service: "interface-terminal" });
+    }
+    if (url.pathname === "/" || url.pathname === "/terminal" || url.pathname === "/terminal/") {
+      return new Response(Bun.file(`${CLIENT_DIR}/terminal.html`));
+    }
+    let rel: string;
+    try {
+      rel = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response("Bad path.", { status: 400 });
+    }
+    if (rel.includes("..")) return new Response("Not found.", { status: 404 });
+    const file = Bun.file(`${CLIENT_DIR}${rel}`);
+    if (await file.exists()) return new Response(file);
+    return new Response(Bun.file(`${CLIENT_DIR}/terminal.html`));
+  },
+});
+
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    void Promise.resolve(terminalHost.closeAll?.()).finally(() =>
+      process.exit(0),
+    );
+    setTimeout(() => process.exit(0), 1500).unref?.();
+  });
+}
+
+console.log(
+  `Interface Terminal listening on http://127.0.0.1:${server.port} ` +
+    `(terminal host: ${process.env.TERMINAL_HOST === "pty" ? "pty" : "unavailable — set TERMINAL_HOST=pty"})`,
+);

@@ -77,7 +77,7 @@ export const SEED_NODES: SeedNode[] = [
   N("pass-analyze-section", "analyzeSection", "pass", "Analyzes one recorded section of the live feed — the section mode of the Live AI loop, toggled in the camera chip's menu."),
   N("pass-analyze-media", "analyzeMedia", "pass", "Analyzes a file the user opened in Media — only when asked. Stills sampled from the file; the write-up lands in Media's panel."),
   N("pass-react", "reactToNoticed", "pass", "The avatar's reaction to a thing the camera just noticed: names it honestly, one short line in the slightly-rude gangster register, roast as the joke."),
-  N("pass-speak", "speakReply", "pass", "Synthesizes reply text into spoken audio in Muse's default voice (MP3) so the app can play replies aloud."),
+  N("pass-save", "saveCapture", "pass", "Labels a still captured from a tracked rectangle with vision inference (a short label plus an honest note), stores the image blob, and lists it in Saved captures."),
 
   // ---- Tools: the library shelf, agent-operable via libraryAction. ----
   N("tool-calculator", "Calculator", "tool", "A real four-function calculator on the canvas. Ops: calculate (expression), clear. The agent works it instead of doing long math in its head."),
@@ -85,7 +85,7 @@ export const SEED_NODES: SeedNode[] = [
   N("tool-timer", "Timer", "tool", "Countdown timer and stopwatch. Ops: start, set, stopwatch, pause, reset, read. A timer with a purpose gets a chain scripted ahead of time."),
   N("tool-weather", "Weather", "tool", "Live weather for Springdale, Arkansas, fetched by the app itself from Open-Meteo. Ops: check, refresh, read. Never state a temperature unseen."),
   N("tool-media", "Media", "tool", "Opens the user's own files (image, video, audio) and plays YouTube/Vimeo links. Ops: load, open, stop, analyze, ask, read. Analysis on request only."),
-  N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the terminal window — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). An explicit user terminal ask approves its own action (unasked actions stay gated); injected only when the terminal is in play and executed server-side, then outcomes ride follow-up passes (up to three rounds per ask)."),
+  N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the detached terminal app — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). An explicit user terminal ask approves its own action (unasked actions stay gated); injected only when the terminal is in play and executed server-side, then outcomes ride follow-up passes (up to three rounds per ask)."),
 
   // ---- Senses: client-side engines that feed the brain. ----
   N("sense-camera", "Camera feed", "sense", "Front/rear camera as a sense, not just a display: live feed, hidden feed, or off. The composite snapshot is what the brain sees each pass."),
@@ -109,7 +109,7 @@ export const SEED_NODES: SeedNode[] = [
   N("found-voice", "Voice out", "foundation", "Spoken lines: server-synthesized reply audio plus device voice; listen buttons on cards read them aloud."),
   N("found-templates", "Template library", "foundation", "Editable code templates managed with JSON: each template is a folder of real HTML/CSS/JS with {{field}} holes, registered in manifest.json (enabled, order, typed fields with limits/defaults). The foundation validates a fill against the manifest and injects it deterministically; an invalid fill falls back to freeform. Always optional — enabled:false ships a template dark, and freeform stays first-class."),
   N("found-map", "Wiring map (in chat)", "foundation", "The robot's picture of its own brain, built into chat mode: every instruction set, brain pass, sense, tool, foundation piece and storage table as one pan-and-zoom diagram. Chat answers light up the pieces they mean; tap any piece for what it does and what it connects to, ask the robot about it, or edit the diagram — JSON underneath — without leaving chat. The map is live: instruction pieces carry their actual guide text, and their wires decide which passes receive them, so editing the map edits what the robot runs."),
-  N("found-terminal", "Terminal window", "foundation", "The dockable terminal window: tabs are live PTY sessions (WS /terminal/:id), owned by the PTY host on this machine; putting the window away keeps sessions streaming. The agent's channel into it is terminalAction (gated); the user's own typing is never gated."),
+  N("found-terminal", "Detached terminal app", "foundation", "The standalone terminal app/PWA: tabs are live PTY sessions (WS /terminal/:id), owned by the PTY host on this machine (the robot server by default, or the detached terminal service when TERMINAL_SERVICE_URL proxies delegation to it); its >_ chip in the robot app opens it in its own tab/task. The agent's channel into it is terminalAction (gated); the user's own typing is never gated."),
 
   // ---- Storage: the robot's own tables. ----
   N("store-captures", "captures", "storage", "Saved stills: tracked-rectangle captures, chain proof photos, and look pictures — image blobs with labels."),
@@ -119,7 +119,8 @@ export const SEED_NODES: SeedNode[] = [
   N("store-wallpaper", "wallpaper_state", "storage", "Intro and canvas wallpaper configs."),
   N("store-history", "region_questions", "storage", "History of questions asked about tracked regions."),
   N("store-map", "map_doc", "storage", "The wiring map itself: one JSON document (nodes, edges, positions, instruction texts) — the source of truth behind the diagram in chat AND the instruction ledger every brain pass loads its guides from."),
-  N("store-terminal", "terminal_registry", "storage", "The terminal window's session tabs as remembered metadata (id, title, command, cwd, owner, last state, size) — relaunched on the computer version after a restart; scrollback itself is never stored."),
+  N("store-terminal", "terminal_registry", "storage", "The detached terminal app's session tabs as remembered metadata (id, title, command, cwd, owner, last state, size) — relaunched on the computer version after a restart; scrollback itself is never stored."),
+  N("store-approvals", "approval_gate_state", "storage", "Approval-gates toggle state: whether the agent must ask before external/computer actions and terminal delegation. Saved server-side; the Settings toggle and the 'approval gates on/off' commands read and write it."),
 ];
 
 const E = (from: string, to: string, label?: string): SeedEdge =>
@@ -192,7 +193,8 @@ export const SEED_EDGES: SeedEdge[] = [
   E("pass-chat", "found-map", "lights the pieces"),
   E("found-chatpage", "found-map", "map panel"),
   E("found-map", "pass-chat", "ask about this piece"),
-  E("pass-speak", "found-voice", "MP3"),
+  E("sense-edge", "pass-save", "rectangle still"),
+  E("pass-save", "store-captures", "labeled still"),
   E("found-chatbar", "pass-place", "build ask"),
   E("found-chatbar", "pass-quick", "simple ask"),
   E("found-chatbar", "sense-look", "'look at this'"),
@@ -224,6 +226,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("found-wallpaper", "store-wallpaper"),
   E("pass-region", "store-history"),
   E("found-map", "store-map", "JSON underneath"),
+  E("found-chatbar", "store-approvals", "approval gates"),
 ];
 
 const COLUMN_X: Record<NodeKind, number> = {

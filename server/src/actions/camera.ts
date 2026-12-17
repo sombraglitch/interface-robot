@@ -18,6 +18,7 @@ import {
 } from "./search";
 import {
   MAX_TARGETS,
+  cappedString,
   cameraState,
   cleanTargeting,
   conversationLines,
@@ -657,7 +658,7 @@ export const cameraActions = {
         ].join("\n"),
         {
           schema: z.object({
-            narration: z.string().min(1).max(400),
+            narration: cappedString(1200, 1),
             focusTrackId: z.number().int().nullable(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
@@ -912,7 +913,7 @@ export const cameraActions = {
         ].join("\n"),
         {
           schema: z.object({
-            narration: z.string().min(1).max(400),
+            narration: cappedString(1200, 1),
             focusTrackId: z.number().int().nullable(),
             offer: scenarioOffer.nullable().optional(),
             tracking: trackingOrder.nullable().optional(),
