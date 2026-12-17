@@ -59,6 +59,15 @@ separate computer/server: the phone *is* the host. Work accordingly:
   prompts. `~/rish` (+ dex, from the Shizuku APK assets,
   writable-check removed for proot) is the alternate transport
   (binder-based; needs battery Unrestricted for Termux + Shizuku).
+- Sidecar server (roadmap Phase 1, `docs/roadmap.md` in the
+  phone-setup repo): `server/src/sidecar.ts`, started by `server.ts`
+  alongside the main app, loopback-only on `127.0.0.1:3002`
+  (`SIDECAR_PORT`). Cartridges are jailed folders under
+  `data/cartridges/` (`SIDECAR_DIR`): served, file-watched (hot
+  swap), with an atomic state bridge (`state.json`). The client view
+  is `client/src/cartridge-mount.tsx`, mounted via
+  `?cartridge=<id>`; cartridge code runs sandboxed (iframe,
+  allow-scripts only) so a cartridge crash never takes the app down.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
