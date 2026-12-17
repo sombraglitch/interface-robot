@@ -463,7 +463,7 @@ export async function terminalLines(
   if (full) lines.push(full);
   if (opts?.windowOpen) {
     lines.push(
-      "TERMINAL WINDOW OPEN: the user has the terminal window up right now — treat that as standing context. Work-shaped asks (run, type, check, read, open, code, shell tasks) belong to the terminal channel by default, without the user naming it. Simple conversational replies still go through narration/voice (the avatar) with terminalAction null — do not force terminal work onto plain chat, and canvas builds that belong on the canvas (games, cards, windows) stay canvas work.",
+      "TERMINAL IN PLAY: terminal work is standing context for this pass. Work-shaped asks (run, type, check, read, open, code, shell tasks) belong to the terminal channel by default, without the user naming it. Simple conversational replies still go through narration/voice (the avatar) with terminalAction null — do not force terminal work onto plain chat, and canvas builds that belong on the canvas (games, cards, windows) stay canvas work.",
     );
   }
   const host = await hostStatus();
