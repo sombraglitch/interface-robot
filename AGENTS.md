@@ -88,9 +88,19 @@ separate computer/server: the phone *is* the host. Work accordingly:
   poll DOM text for the expected reply and absence of
   "Invalid arguments", and confirm with a bridge screenshot.
 - Brain/model setup (2026-12-16): robot brain = direct OpenAI adapter
-  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`);
-  OpenCode default model = `openai/gpt-5.6-luna` (`opencode.jsonc`),
-  credential stored via `opencode auth`. Keys live only in `.env` /
+  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`),
+  with a built-in fallback chain in the adapter:
+  `LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free` — on primary
+  failure (quota/auth/transport) the same pass retries via the local
+  OpenCode service within the pass's time budget, silently. (Verified
+  2026-12-17 with a deliberately invalid primary key: Muse answered
+  in ~2s.)
+  OpenCode default model = `opencode/muse-ember-1.1-free`
+  (`opencode.jsonc`; switched back from `openai/gpt-5.6-luna` for
+  OpenCode on 2026-12-17 at the owner's word — the Luna fallback
+  inside OpenCode didn't work, Muse is the reliable default there.
+  The OpenAI credential is still stored via `opencode auth` for
+  on-demand `--model openai/gpt-5.6-luna` use). Keys live only in `.env` /
   the OpenCode credential store — never print or commit them.
 - Open source: free to use, properly documented — `OPEN_SOURCE.md`
   (repo root) is the register. Add a row there for every new
@@ -296,7 +306,11 @@ never reject over-long history; either can lock a conversation out.
   wires decide delivery, `*_GUIDE` constants are only defaults, and
   the seed map stays one-to-one with the code's composition.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
-- The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
+- The slot size caps (HTML 36,000 / CSS 24,000 / JS 48,000 chars —
+  `SLOT_CAPS` in `server/src/actions/shared.ts`, raised 2026-12-17
+  from 24k/16k/24k now that slot sizes are discoverable in pass
+  prompts and per-import verdicts; keep every enforcement point on
+  the constant).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that
   slot CSS never sets `position`, `inset`, `width`, or `height` on
   `#ov-root`.

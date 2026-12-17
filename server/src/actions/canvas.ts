@@ -30,6 +30,7 @@ import {
 } from "./search";
 import {
   MAX_TARGETS,
+  SLOT_CAPS,
   cappedString,
   cameraAction,
   cameraState,
@@ -354,7 +355,16 @@ export function sceneContext(input: {
       : "(no marks yet)";
   const fence = (label: string, code: string) =>
     code.trim() ? `${label}:\n\`\`\`\n${code}\n\`\`\`` : `${label}: (empty)`;
+  // Sizes against the caps, stated every pass: an edit over a cap
+  // is silently dropped (the slot keeps its current code), and the
+  // model otherwise has no way to know it is near one — a 27k JS
+  // build once arrived empty and every button on it was dead.
+  const slotSizes =
+    `Slot sizes (chars; caps HTML ${SLOT_CAPS.html.toLocaleString()} / CSS ${SLOT_CAPS.css.toLocaleString()} / JS ${SLOT_CAPS.js.toLocaleString()}): ` +
+    `HTML ${input.slots.html.length.toLocaleString()}, CSS ${input.slots.css.length.toLocaleString()}, JS ${input.slots.js.length.toLocaleString()}. ` +
+    `Keep every edit UNDER its cap — an over-cap edit is dropped and the slot keeps its current code.`;
   const slotsText = [
+    slotSizes,
     fence("HTML slot — the overlay root's current innerHTML", input.slots.html),
     fence("CSS slot — the overlay's current stylesheet", input.slots.css),
     fence(
