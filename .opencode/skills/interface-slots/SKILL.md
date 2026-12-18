@@ -108,6 +108,48 @@ measured. Rules that now prevent it:
    `data-say`). A present-but-empty JS slot fails silently — dead UI
    with no error anywhere. It is never DONE-able.
 
+### The app-chrome leak trap (learned 2026-12-18, Contra)
+
+A slot's CSS does **not** land in a shadow DOM or an iframe when the
+piece shows as a canvas tab: `TabOverlay` injects it into a `<style>`
+in the main app page, and `scopeOvCss` (`client/src/dock.ts`) rewrites
+only `#ov-root` selectors to the tab's `data-ov-root`. Every other
+selector is **app-global while the tab is displayed** (a background
+tab's sheet is disabled, so the leak appears exactly when the piece
+is up — and vanishes when the tab is toggled away or removed, which
+is the tell). Symptom seen in the wild: the app's own chat/input bar
+below the stage seemed to disappear while the game was up and came
+back on toggle, with no code change in between. No id/class collision
+with the app was found that time, so treat a one-off vanishing bar as
+a probable transient — but never ship a piece that *could* restyle
+the app:
+
+1. **Scope every selector.** Prefix each rule with the piece's unique
+   root id/class (`#contra-app .hud-box {…}`) or with `#ov-root`.
+   No bare `*`, element, or generic-class selectors (`.active`,
+   `.hidden`, `.pad`, `.top`, `button`, `:root`), and no generic ids
+   standing alone (`#stage`, `#controls`, `#hud`, `#overlay`,
+   `#game`, `#banner` — names the app itself uses for its chrome).
+   The library apps prefix everything with `#ov-root` for this
+   reason; do the same. (In a cartridge iframe the root id still
+   scopes correctly, so this works in both mounts.)
+2. **Stay inside the stage.** The root is already `absolute inset-0`
+   in the stage: give your piece `width:100%;height:100%` (or flex
+   fill) with `min-height:0` and `overflow:hidden`. Never size the
+   piece with `100dvh`/`100vw`/fixed positioning or large px heights
+   — that can push the stage's siblings (tab strip, chat bar) off
+   screen, and removing the piece "fixes" it.
+3. **Guard global key handlers.** Slot JS runs in page scope. A
+   `window` keydown listener must ignore events from `input`,
+   `textarea`, `select`, and contentEditable targets, and must not
+   `preventDefault()` Space/arrows globally — the user types commands
+   into the app's chat bar while a game tab is up, and a game that
+   eats those keys reads as a broken input bar.
+4. **Audit selectors in the finish gate** (see Finish protocol): list
+   every selector in `slots.css` and confirm each one starts with
+   your root id/class or `#ov-root`. One unscoped rule is enough to
+   restyle the app.
+
 ## Authoring rules
 
 - **Self-contained.** The JS runs against the live overlay DOM inside
@@ -178,7 +220,12 @@ the app-side flow instead.
    must match an `id="…"` in the HTML, and every button/input/canvas
    in the HTML must have a handler in the JS (or be a `data-say`
    listen button). An id that exists on only one side is a dead
-   control waiting to happen.
+   control waiting to happen. Also audit the CSS selectors: every
+   rule must be scoped under your root id/class or `#ov-root` (see
+   "The app-chrome leak trap"), and any `window` key handler must
+   bail out when the event target is a text field — an unscoped
+   selector or an unguarded key listener can take the app's chat
+   bar with it.
 4. Re-read each file once for balance (unclosed tags/braces are the
    other top failure mode) — this complements step 2, never replaces it.
 5. Create the empty `DONE` file **last**, only after steps 2–3 pass.
