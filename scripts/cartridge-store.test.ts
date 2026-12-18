@@ -22,10 +22,25 @@ import {
 
 const root = CARTRIDGE_ROOT;
 
+// Safety gate BEFORE anything touches the disk (review note): these
+// tests wipe their root, and the store resolves it from SIDECAR_DIR at
+// import time. Without the env var that root is the app's real
+// data/cartridges — refuse to run rather than delete real cartridges.
+if (!process.env.SIDECAR_DIR || !root.includes("cartridge-test")) {
+  throw new Error(
+    `Refusing to run: cartridge root resolved to "${root}". ` +
+      "Set SIDECAR_DIR to an isolated test dir, e.g. " +
+      "SIDECAR_DIR=/tmp/opencode/cartridge-test bun test scripts/cartridge-store.test.ts",
+  );
+}
+
 test("root is the isolated test dir", async () => {
+  // Assert first, delete second (review note): prove this is the
+  // throwaway dir before the rm can wipe anything.
+  expect(root).not.toBe(`${process.cwd()}/data/cartridges`);
+  expect(root.includes("cartridge-test")).toBe(true);
   await rm(root, { recursive: true, force: true });
   await mkdir(root, { recursive: true });
-  expect(root.includes("cartridge-test")).toBe(true);
 });
 
 test("write creates a real folder: manifest, entry slots, state", async () => {
