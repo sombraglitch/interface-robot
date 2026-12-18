@@ -82,6 +82,25 @@ separate computer/server: the phone *is* the host. Work accordingly:
   (roadmap: migrate only after the slice proves). Tests:
   `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
   scripts/cartridge-store.test.ts`.
+
+  **Where we left off (2026-12-18) — pick up here:**
+  - Read the roadmap + active task list before doing anything:
+    `/root/interface-robot-phone-setup/docs/roadmap.md` and
+    `/root/interface-robot-phone-setup/docs/queued-tasks.md`
+    (both on the `phone-setup` branch; queued-tasks is the live
+    memory of what's still queued).
+  - Review briefings and the helper's verdicts live on GitHub
+    issue #1 (`gh api repos/sombraglitch/interface-robot/issues/1/comments`).
+  - Status: Phase 1 and Phase 2 are merged to `main` and pushed
+    (`b398b70` + review fixes; skill cartridge docs `8f02c91`).
+    The chat cartridge explainer (`ins-cartridge` guide wired to
+    `pass-chat`, ledger in step) is committed on branch
+    `feat/cartridge-chat-guide` (`53170f8`) — NOT pushed/merged yet.
+  - Still DEFERRED per the roadmap (do not start unasked):
+    per-cartridge backends and the dock→registry migration.
+  - Local cartridge test assets: `data/cartridges/`
+    `{testcart, space-shooter, reaction-orb}`. Mount one with
+    `?cartridge=<id>`; shelf via `GET 127.0.0.1:3002/api/cartridges`.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
