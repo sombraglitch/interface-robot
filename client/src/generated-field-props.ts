@@ -637,15 +637,15 @@ export const FIELDS = {
     "slots": {
       "html": {
         "name": "html",
-        "maxLength": 24000
+        "maxLength": 36000
       },
       "css": {
         "name": "css",
-        "maxLength": 16000
+        "maxLength": 24000
       },
       "js": {
         "name": "js",
-        "maxLength": 24000
+        "maxLength": 48000
       }
     },
     "focusTrackId": {
@@ -1178,15 +1178,15 @@ export const FIELDS = {
     "slots": {
       "html": {
         "name": "html",
-        "maxLength": 24000
+        "maxLength": 36000
       },
       "css": {
         "name": "css",
-        "maxLength": 16000
+        "maxLength": 24000
       },
       "js": {
         "name": "js",
-        "maxLength": 24000
+        "maxLength": 48000
       }
     },
     "focusTrackId": {
@@ -1763,15 +1763,15 @@ export const FIELDS = {
     "slots": {
       "html": {
         "name": "html",
-        "maxLength": 24000
+        "maxLength": 36000
       },
       "css": {
         "name": "css",
-        "maxLength": 16000
+        "maxLength": 24000
       },
       "js": {
         "name": "js",
-        "maxLength": 24000
+        "maxLength": 48000
       }
     },
     "summary": {
@@ -1817,15 +1817,15 @@ export const FIELDS = {
       "slots": {
         "html": {
           "name": "html",
-          "maxLength": 24000
+          "maxLength": 36000
         },
         "css": {
           "name": "css",
-          "maxLength": 16000
+          "maxLength": 24000
         },
         "js": {
           "name": "js",
-          "maxLength": 24000
+          "maxLength": 48000
         }
       },
       "dockWindowId": {

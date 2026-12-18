@@ -59,6 +59,29 @@ separate computer/server: the phone *is* the host. Work accordingly:
   prompts. `~/rish` (+ dex, from the Shizuku APK assets,
   writable-check removed for proot) is the alternate transport
   (binder-based; needs battery Unrestricted for Termux + Shizuku).
+- Sidecar server (roadmap Phase 1, `docs/roadmap.md` in the
+  phone-setup repo): `server/src/sidecar.ts`, started by `server.ts`
+  alongside the main app, loopback-only on `127.0.0.1:3002`
+  (`SIDECAR_PORT`). Cartridges are jailed folders under
+  `data/cartridges/` (`SIDECAR_DIR`): served, file-watched (hot
+  swap), with an atomic state bridge (`state.json`). The client view
+  is `client/src/cartridge-mount.tsx`, mounted via
+  `?cartridge=<id>`; cartridge code runs sandboxed (iframe,
+  allow-scripts only) so a cartridge crash never takes the app down.
+  **Phase 2 (cartridge store):** `server/src/cartridge-store.ts` is
+  the single storage layer both the sidecar and the tests use —
+  manifest.json + entry slots (default index.html/style.css/main.js,
+  legacy slots.* still read) + per-cartridge state.json, folder jail
+  (symlinks refused), atomic writes, and `registry.json` as shelf
+  ORDER only (folders are truth; `pinned` flags live there too).
+  The sidecar API manages them: `GET|POST /api/cartridges`,
+  `GET|DELETE /api/cartridge/:id`, `PUT /api/cartridge/:id/pin`,
+  `GET|PUT /api/cartridge/:id/state`, `GET .../file/*`,
+  `WS .../stream` (hot-swap + state echo to every mounted view).
+  The dock is deliberately NOT migrated to the registry yet
+  (roadmap: migrate only after the slice proves). Tests:
+  `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
+  scripts/cartridge-store.test.ts`.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
@@ -88,9 +111,19 @@ separate computer/server: the phone *is* the host. Work accordingly:
   poll DOM text for the expected reply and absence of
   "Invalid arguments", and confirm with a bridge screenshot.
 - Brain/model setup (2026-12-16): robot brain = direct OpenAI adapter
-  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`);
-  OpenCode default model = `openai/gpt-5.6-luna` (`opencode.jsonc`),
-  credential stored via `opencode auth`. Keys live only in `.env` /
+  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`),
+  with a built-in fallback chain in the adapter:
+  `LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free` — on primary
+  failure (quota/auth/transport) the same pass retries via the local
+  OpenCode service within the pass's time budget, silently. (Verified
+  2026-12-17 with a deliberately invalid primary key: Muse answered
+  in ~2s.)
+  OpenCode default model = `opencode/muse-ember-1.1-free`
+  (`opencode.jsonc`; switched back from `openai/gpt-5.6-luna` for
+  OpenCode on 2026-12-17 at the owner's word — the Luna fallback
+  inside OpenCode didn't work, Muse is the reliable default there.
+  The OpenAI credential is still stored via `opencode auth` for
+  on-demand `--model openai/gpt-5.6-luna` use). Keys live only in `.env` /
   the OpenCode credential store — never print or commit them.
 - Open source: free to use, properly documented — `OPEN_SOURCE.md`
   (repo root) is the register. Add a row there for every new
@@ -99,8 +132,9 @@ separate computer/server: the phone *is* the host. Work accordingly:
   (GPL-family) is fine used on-device (Termux, proot) but needs an
   owner decision before anything copyleft gets linked/shipped.
 - The repo working tree is usually dirty with the user's in-flight
-  work. Don't commit, push, or clean up unasked (the
-  `phone-setup` push is parked as queued task #1).
+  work. Don't commit, push, or clean up unasked. (GitHub state
+  2026-12-17: `main` and `phone-setup` both pushed and in sync with
+  origin via HTTPS/`gh`; local working branch is `main`.)
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
@@ -296,7 +330,11 @@ never reject over-long history; either can lock a conversation out.
   wires decide delivery, `*_GUIDE` constants are only defaults, and
   the seed map stays one-to-one with the code's composition.
 - The 0–1000 coordinate grid; the 3-target / 3-track hard caps.
-- The slot size caps (HTML 24,000 / CSS 16,000 / JS 24,000 chars).
+- The slot size caps (HTML 36,000 / CSS 24,000 / JS 48,000 chars —
+  `SLOT_CAPS` in `server/src/actions/shared.ts`, raised 2026-12-17
+  from 24k/16k/24k now that slot sizes are discoverable in pass
+  prompts and per-import verdicts; keep every enforcement point on
+  the constant).
 - The slot edit modes (`keep` / `replace` / `patch`) and the rule that
   slot CSS never sets `position`, `inset`, `width`, or `height` on
   `#ov-root`.
