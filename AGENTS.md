@@ -91,6 +91,8 @@ separate computer/server: the phone *is* the host. Work accordingly:
     memory of what's still queued).
   - Review briefings and the helper's verdicts live on GitHub
     issue #1 (`gh api repos/sombraglitch/interface-robot/issues/1/comments`).
+  - Environment improvement backlog (active memory, clear items as
+    they finish): `/root/interface-robot-phone-setup/docs/environment-improvements.md`.
   - Status: Phase 1 and Phase 2 are merged to `main` and pushed
     (`b398b70` + review fixes; skill cartridge docs `8f02c91`).
     The chat cartridge explainer (`ins-cartridge` guide wired to
