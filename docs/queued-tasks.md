@@ -129,9 +129,16 @@ and checksum-verified.
 - [ ] Docs sweep tidy: API.md/HARNESS terminal wording
 - [ ] Extract duplicated session-creation logic in `terminal.ts`
 - [ ] Delete stray `EMPTY` in the main worktree root (still untracked)
-- [ ] Termux:Boot autostart — **blocked**: GitHub debug APK signature
-  mismatches the release-signed main Termux
-  (`INSTALL_FAILED_SHARED_USER_INCOMPATIBLE`); boot script ready at
-  `~/.termux/boot/01-interface-robot`, needs F-Droid-signed Boot (and
-  matching F-Droid Termux) or other matching-signing source — migration
-  decision pending, do not rush (Termux data at stake)
+- [ ] Termux:Boot autostart — **installed 2026-12-18, reboot test
+  pending**: installed Termux is F-Droid-signed, so F-Droid Boot 0.8.1
+  matched with no migration (GitHub debug Boot was the mismatch).
+  Backups + certs verified before install (details in
+  `docs/environment-improvements.md` #1); corrected idempotent script
+  in native `~/.termux/boot/`; cold-start payload verified live.
+  Reboot test 2026-12-18 FAILED: script never fired (no native
+  `opencode-logs/`, container logs pre-reboot) — receiver-side
+  (stopped-state/autostart/battery suspects), script now logs to
+  `boot.log` so the next boot is diagnosable. adb-side diagnosis
+  parked on Wi-Fi (Shizuku needs it); manual meanwhile: open the
+  Termux:Boot app once + Battery → Unrestricted for it. Details in
+  `docs/environment-improvements.md` #1.
