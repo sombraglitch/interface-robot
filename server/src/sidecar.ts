@@ -41,9 +41,13 @@ import {
 import { SLOT_CAPS } from "./actions/shared";
 
 const PORT = Number(process.env.SIDECAR_PORT ?? 3002);
+// The main app's port, derived exactly as server.ts derives it (review
+// note): hardcoding 3000 silently broke the cartridge view under a
+// different PORT.
+const APP_PORT = Number(process.env.PORT ?? 3000);
 const APP_ORIGINS = new Set([
-  "http://127.0.0.1:3000",
-  "http://localhost:3000",
+  `http://127.0.0.1:${APP_PORT}`,
+  `http://localhost:${APP_PORT}`,
 ]);
 
 /** The environment for anything the sidecar ever spawns on a

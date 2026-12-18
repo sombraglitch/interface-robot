@@ -353,7 +353,7 @@ export function CartridgeMount() {
         <iframe
           ref={iframeRef}
           title={`Cartridge ${cartridgeId}`}
-          sandbox="allow-scripts allow-forms"
+          sandbox="allow-scripts"
           srcDoc={srcDoc}
           className="min-h-0 flex-1 border-0 bg-black"
         />
