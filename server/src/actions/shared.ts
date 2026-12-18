@@ -150,10 +150,19 @@ export const drawAnnotation = z.object({
 // for new text (`code`) — so the overlay can be overwritten,
 // updated, or adjusted in small pieces. The feed itself is
 // never replaced — this is an AR layer on top of it.
+/** Slot size caps (chars). Raised 2026-12-17 (24k/16k/24k →
+ *  36k/24k/48k) now that slot sizes are discoverable at authoring
+ *  time — pass prompts state current sizes vs caps and every
+ *  delegation import writes an IMPORT-RESULT.md verdict — so a
+ *  bigger cap gives games headroom without silent empty-slot
+ *  failures. Single source of truth: every enforcement point
+ *  references SLOT_CAPS instead of literals. */
+export const SLOT_CAPS = { html: 36_000, css: 24_000, js: 48_000 } as const;
+
 export const overlaySlots = z.object({
-  html: z.string().max(24_000),
-  css: z.string().max(16_000),
-  js: z.string().max(24_000),
+  html: z.string().max(SLOT_CAPS.html),
+  css: z.string().max(SLOT_CAPS.css),
+  js: z.string().max(SLOT_CAPS.js),
 });
 
 // One edit to one slot, as returned to the client.
@@ -173,7 +182,7 @@ export const slotEdits = z.object({
 // by cleanSlotEdits).
 export const slotEditResult = z.object({
   mode: z.enum(["keep", "replace", "patch"]).default("keep"),
-  code: z.string().max(24_000).default(""),
+  code: z.string().max(SLOT_CAPS.js).default(""),
   find: z.string().max(6_000).default(""),
 });
 

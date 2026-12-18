@@ -47,13 +47,13 @@ function allowsNull(schema: JsonSchema, root: JsonSchema): boolean {
   return !!variants?.some((v) => allowsNull(v, root));
 }
 
-function defaultFor(schema: JsonSchema, root: JsonSchema): unknown {
+function defaultFor(schema: JsonSchema, root: JsonSchema, depth = 0): unknown {
   const s = resolveRef(root, schema);
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
   const variants = (s.anyOf ?? s.oneOf) as JsonSchema[] | undefined;
   if (variants) {
     const nonNull = variants.find((v) => !allowsNull(v, root));
-    if (nonNull) return defaultFor(nonNull, root);
+    if (nonNull) return defaultFor(nonNull, root, depth);
   }
   switch (s.type) {
     case "string": {
@@ -68,11 +68,20 @@ function defaultFor(schema: JsonSchema, root: JsonSchema): unknown {
     case "array": {
       const minItems = typeof s.minItems === "number" ? s.minItems : 0;
       return Array.from({ length: minItems }, () =>
-        defaultFor((s.items as JsonSchema) ?? {}, root),
+        defaultFor((s.items as JsonSchema) ?? {}, root, depth + 1),
       );
     }
-    case "object":
-      return {};
+    case "object": {
+      // Fill nested defaults (e.g. a missing `slots` object becomes
+      // {html:{mode:"keep",...}}) instead of {} — a bare {} still fails
+      // the nested required keys. Depth-capped for recursive schemas.
+      if (depth > 4) return {};
+      const out: Record<string, unknown> = {};
+      for (const [key, prop] of Object.entries((s.properties ?? {}) as Record<string, JsonSchema>)) {
+        out[key] = defaultFor(prop, root, depth + 1);
+      }
+      return out;
+    }
     default:
       return "";
   }
@@ -143,13 +152,20 @@ function matchesType(value: unknown, schema: JsonSchema): boolean {
 }
 
 function toJsonSchema(schema: z.ZodType): JsonSchema | undefined {
-  try {
-    const out = z.toJSONSchema(schema) as JsonSchema;
-    delete out.$schema;
-    return out;
-  } catch {
-    return undefined;
+  // Transforms (capped strings, trimmed chain steps) cannot be
+  // represented exactly; retry with unrepresentable:"any" so the model
+  // still gets the surrounding shape and repair() can fill defaults,
+  // instead of dropping schema guidance entirely.
+  for (const opts of [undefined, { unrepresentable: "any" as const }]) {
+    try {
+      const out = z.toJSONSchema(schema, opts) as JsonSchema;
+      delete out.$schema;
+      return out;
+    } catch {
+      // try the next representation
+    }
   }
+  return undefined;
 }
 
 const DENY_TOOLS = [

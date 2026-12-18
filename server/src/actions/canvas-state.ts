@@ -7,7 +7,7 @@
 import { defineAction, z, type Ctx } from "../sdk-shim";
 import { desc, eq, lt } from "drizzle-orm";
 import * as schema from "../schema";
-import { overlaySlots } from "./shared";
+import { SLOT_CAPS, overlaySlots } from "./shared";
 import { cleanSlotEdits, jsSlotSyntaxError, repairJsSlot } from "./slots";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { emitCanvasChanged } from "../canvas-events";
@@ -217,7 +217,44 @@ export async function importDelegationSlots(
   const html = await readSlot("slots.html", true);
   const css = await readSlot("slots.css", false);
   let js = await readSlot("slots.js", false);
-  const slots = overlaySlots.parse({ html, css, js });
+  let slots: z.infer<typeof overlaySlots>;
+  try {
+    slots = overlaySlots.parse({ html, css, js });
+  } catch (err) {
+    // Discoverable rejection: leave a per-slot verdict in the
+    // delegation folder before rethrowing, so the building agent
+    // (and the robot reading over its shoulder) can see exactly
+    // which slot was over cap instead of a silent no-op import.
+    try {
+      const over = [
+        { slot: "HTML", len: html.length, cap: SLOT_CAPS.html },
+        { slot: "CSS", len: css.length, cap: SLOT_CAPS.css },
+        { slot: "JS", len: js.length, cap: SLOT_CAPS.js },
+      ]
+        .map(
+          (s) =>
+            `| ${s.slot} | ${s.len.toLocaleString()} | ${s.cap.toLocaleString()} | ${s.len > s.cap ? "**OVER CAP — rejected**" : "within cap"} |`,
+        )
+        .join("\n");
+      await writeFile(
+        join(dir, "IMPORT-RESULT.md"),
+        [
+          `# Import result — ${taskId}`,
+          ``,
+          `Attempted: ${new Date().toISOString()} (${opts?.preview ? "preview" : "final"})`,
+          ``,
+          `**IMPORT REJECTED — nothing landed.** A slot over its cap fails validation for the whole import (this is the empty-JS trap: an over-cap JS slot once reached the canvas empty and every button died). Trim the flagged slot under its cap and touch DONE again.`,
+          ``,
+          `| Slot | Yours (chars) | Cap | Result |`,
+          `|---|---|---|---|`,
+          over,
+          ``,
+        ].join("\n"),
+        "utf8",
+      );
+    } catch {}
+    throw err;
+  }
   const syntaxError = jsSlotSyntaxError(slots.js);
   if (syntaxError) {
     const repaired = repairJsSlot(slots.js);
@@ -274,6 +311,34 @@ export async function importDelegationSlots(
   slots.html = cleaned.html.code;
   slots.css = cleaned.css.code;
   slots.js = cleaned.js.code;
+  // Discoverable outcome for the building agent: a per-slot verdict
+  // in the delegation folder (accepted / sanitized / dropped),
+  // instead of a silent keep when a slot edit is refused.
+  try {
+    const verdict = (raw: string, landed: string, cap: number) =>
+      raw.length > cap
+        ? `DROPPED — over the ${cap.toLocaleString()} cap; previous canvas kept. Trim under the cap and re-touch DONE.`
+        : landed === raw
+          ? "accepted"
+          : "accepted (sanitized/repaired)";
+    await writeFile(
+      join(dir, "IMPORT-RESULT.md"),
+      [
+        `# Import result — ${taskId}`,
+        ``,
+        `Imported: ${new Date().toISOString()} (${opts?.preview ? "preview" : "final"})`,
+        `Backup of previous canvas: ${backupTaskId ?? "(none — canvas was empty)"}`,
+        ``,
+        `| Slot | Yours (chars) | Cap | Result |`,
+        `|---|---|---|---|`,
+        `| HTML | ${html.length.toLocaleString()} | ${SLOT_CAPS.html.toLocaleString()} | ${verdict(html, slots.html, SLOT_CAPS.html)} |`,
+        `| CSS | ${css.length.toLocaleString()} | ${SLOT_CAPS.css.toLocaleString()} | ${verdict(css, slots.css, SLOT_CAPS.css)} |`,
+        `| JS | ${js.length.toLocaleString()} | ${SLOT_CAPS.js.toLocaleString()} | ${verdict(js, slots.js, SLOT_CAPS.js)}${syntaxError ? ` (syntax error: ${syntaxError})` : ""} |`,
+        ``,
+      ].join("\n"),
+      "utf8",
+    );
+  } catch {}
   const db = ctx.db<typeof schema>();
   const now = new Date();
   const slotsEmpty = !slots.html && !slots.css && !slots.js;

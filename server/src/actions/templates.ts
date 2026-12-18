@@ -36,6 +36,7 @@
 
 import { z } from "../sdk-shim";
 import type { GuideSet } from "./map";
+import { SLOT_CAPS } from "./shared";
 import { jsSlotSyntaxError, sanitizeSlotHtml } from "./slots";
 
 import manifestRaw from "../../../client/src/templates/manifest.json" with { type: "text" };
@@ -408,7 +409,12 @@ export function renderTemplate(
   const css = inject("css", tpl.css, entry, fields, sayText);
   const js = inject("js", tpl.js, entry, fields, sayText);
   if (html === null || css === null || js === null) return null;
-  if (html.length > 24_000 || css.length > 16_000 || js.length > 24_000) return null;
+  if (
+    html.length > SLOT_CAPS.html ||
+    css.length > SLOT_CAPS.css ||
+    js.length > SLOT_CAPS.js
+  )
+    return null;
   if (cssBreaksRootRule(css)) return null;
   if (jsSlotSyntaxError(js)) return null;
   return {

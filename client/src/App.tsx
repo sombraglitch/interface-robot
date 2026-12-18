@@ -4723,9 +4723,11 @@ export function App() {
         v.ty = cy - pinch.anchorY * v.scale;
         clampView();
         applyView();
-        // A pinch in motion is moving the window — the orb
-        // dock peeks up for the length of the gesture.
-        setWindowDraggingRef.current(true);
+        // Only a pinch SHRINKING toward the icon threshold peeks
+        // the dock (the put-away path: below 60% the window becomes
+        // its mini-card and the dock opens). Zoom-in/resize pinches
+        // must not light the dock up over a game.
+        if (v.scale < 0.85) setWindowDraggingRef.current(true);
       }
       return;
     }
@@ -4735,10 +4737,13 @@ export function App() {
         Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 10
       ) {
         tap.moved = true;
-        // A drag across the window — even at home scale, where
-        // the drag itself doesn't move it — counts as moving
-        // the window: the orb dock peeks up while it lasts.
-        setWindowDraggingRef.current(true);
+        // No dock peek here: a drag at home scale doesn't move the
+        // window (the pan below only bites when zoomed), and most
+        // such drags are game controls (steering, drag-the-ship).
+        // The peek lit the orb dock up over games for nothing —
+        // saving still works via pinch-shrink (below 60% opens the
+        // dock + mini-card, dragged onto the orb by its own
+        // handlers).
       }
     }
     const pan = panRef.current;
@@ -4752,9 +4757,9 @@ export function App() {
         v.ty += p.y - pan.lastY;
         clampView();
         applyView();
-        // The window is being dragged — the orb dock peeks up
-        // while it moves, so it can be put away from the drag.
-        setWindowDraggingRef.current(true);
+        // No dock peek while panning a zoomed view either: put-away
+        // is the pinch-shrink + mini-card drop, which has its own
+        // signals. Panning over a zoomed game must stay quiet.
       }
       pan.lastX = p.x;
       pan.lastY = p.y;

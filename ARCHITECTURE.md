@@ -98,8 +98,8 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   frames across a video, with follow-up questions answered from session
   history held client-side. Embeds can't be analyzed; audio is played,
   not listened to (no speech-to-text in this app).
-- **Slots** — three code slots (HTML ≤ 24,000 chars, CSS ≤ 16,000, JS ≤
-  24,000). Each pass the agent returns one edit per slot: `keep`, `replace`,
+- **Slots** — three code slots (HTML ≤ 36,000 chars, CSS ≤ 24,000, JS ≤
+  48,000 — `SLOT_CAPS` in `server/src/actions/shared.ts`). Each pass the agent returns one edit per slot: `keep`, `replace`,
   or `patch` (one exact snippet). JS runs against the live overlay DOM with
   access to tracked rectangles, face, hands, fingertips, and pinch state.
   Every agent-written script is parse-checked before shipping; a provably
