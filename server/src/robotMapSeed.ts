@@ -65,6 +65,7 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-templates", "Template catalog", "instruction", "TEMPLATE_GUIDE — proven window shapes kept as editable code under a JSON manifest (client/src/templates/); the agent may select a template and fill its fields instead of hand-writing slot code, and may always choose freeform instead. The catalog spliced into this set is generated from the manifest each pass; cutting this wire returns the robot to pure freeform."),
   N("ins-terminal", "Terminal instructions", "instruction", "TERMINAL_GUIDE — the agent's terminal channel: type into live PTY sessions and read their screens back, through terminalAction. The full instructions live on the Terminal tool piece and are injected only when the terminal is in play (the ask names it), with the live session list and gates state; ordinary passes pay nothing for the capability."),
   N("ins-chat", "Chat-mode instructions", "instruction", "Chat mode's own instruction set: a separate plain chat page, read-only toward the canvas — answers about the app and the platform, builds nothing on the canvas, and lights up this wiring map when the talk turns to how the robot works."),
+  N("ins-cartridge", "Cartridge explainer", "instruction", "CARTRIDGE_GUIDE — what a cartridge is (a folder with manifest, entry files, and its own state, served by the sidecar), how it differs from the orb dock's stored windows, and that the window→cartridge migration has not happened yet."),
 
   // ---- Brain passes: the server actions that run inference. ----
   N("pass-place", "placeOverlay", "pass", "The main build pass: put something on the screen at the user's request (or take a named piece off). Composes the most guides of any pass; opens as a show."),
@@ -153,7 +154,7 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-tracking", "pass-draw"), E("ins-tracker", "pass-draw"),
   E("ins-targeting", "pass-draw"),
   E("ins-avatar", "pass-quick"), E("ins-quick-intro", "pass-quick"),
-  E("ins-chat", "pass-chat"),
+  E("ins-chat", "pass-chat"), E("ins-cartridge", "pass-chat"),
   E("ins-charter", "pass-analyze-frame"), E("ins-next-step", "pass-analyze-frame"),
   E("ins-tracking", "pass-analyze-frame"), E("ins-tracker", "pass-analyze-frame"),
   E("ins-targeting", "pass-analyze-frame"),

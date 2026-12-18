@@ -14,6 +14,7 @@ import {
   AVATAR_GUIDE,
   BALANCE_GUIDE,
   CAMERA_CHARTER,
+  CARTRIDGE_GUIDE,
   CHAT_GUIDE,
   DOCK_GUIDE,
   LIBRARY_GUIDE,
@@ -203,6 +204,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-terminal": TERMINAL_GUIDE,
   "tool-terminal": TERMINAL_FULL_GUIDE,
   "ins-chat": CHAT_GUIDE,
+  "ins-cartridge": CARTRIDGE_GUIDE,
   ...Object.fromEntries(
     LIBRARY_CATALOG.map((a) => [`tool-${a.id}`, a.instructions]),
   ),
@@ -236,6 +238,7 @@ export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-templates": ["pass-place", "pass-draw"],
   "ins-terminal": ["pass-place", "pass-draw"],
   "ins-chat": ["pass-chat"],
+  "ins-cartridge": ["pass-chat"],
 };
 
 export const GUIDE_WIRE_LABELS: Record<string, string> = {
