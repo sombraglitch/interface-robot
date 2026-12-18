@@ -140,6 +140,26 @@ measured. Rules that now prevent it:
 - **No fake terminals.** If the task is terminal work, do that in the
   terminal — never build a mock terminal UI as a slot.
 
+## Cartridges (the sidecar shelf) — read-only context
+
+The app also stores overlay pieces as **cartridges**: folders under
+`data/cartridges/<id>/` served by the sidecar (`server/src/sidecar.ts`,
+`127.0.0.1:3002`), not by this delegation flow. Knowing the format helps
+when a task mentions an existing cartridge (read it for context):
+
+- `manifest.json` — identity: `title`, `kind`, `entry` (which file is
+  html/css/js), `version`, optional backend/permissions fields.
+- Entry files, default `index.html` / `style.css` / `main.js` (older
+  folders may use `slots.html|css|js`).
+- `state.json` — that cartridge's own saved state (atomic writes).
+- `registry.json` at the cartridges root is **shelf order + pins
+  only**; folders are the truth. `_`-prefixed ids are scratch space.
+
+Rules: a cartridge folder is app state (`data/`) — **never write to it**
+from a delegation. Your output still goes to `delegations/<task-id>/`.
+If a task asks you to edit a cartridge in place, stop and say it needs
+the app-side flow instead.
+
 ## Finish protocol
 
 1. Write `slots.html`, `slots.css`, `slots.js` (all three files must
