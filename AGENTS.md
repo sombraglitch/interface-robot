@@ -7,25 +7,40 @@ Android 15, aarch64), inside **Termux** with a **proot-distro Linux**
 (Ubuntu userland, kernel string `6.17.0-PRoot-Distro`). There is no
 separate computer/server: the phone *is* the host. Work accordingly:
 
-- Repo: `/root/interface-robot`. Phone-setup work and its live-memory
-  task list live in the sibling repo `/root/interface-robot-phone-setup`
-  (see its `docs/queued-tasks.md` — the active-memory file for parked
-  tasks waiting on Wi-Fi/auth; update it in place as tasks complete,
-  and remove finished tasks so it only carries what's still queued).
+- Repo: `/root/interface-robot` — the ONE checkout (a second
+  worktree at `/root/interface-robot-phone-setup` existed until
+  2026-12-19; removed — don't recreate it). Phone-setup work and
+  its live-memory task list live on this repo's `phone-setup`
+  branch (see `docs/queued-tasks.md` there — the active-memory
+  file for parked tasks waiting on Wi-Fi/auth; update it in place
+  as tasks complete, and remove finished tasks so it only carries
+  what's still queued). Read branch files with
+  `git show phone-setup:<path>` or by switching branches.
 - Server: Bun (`bun run start` → `server/src/server.ts`) on
   `127.0.0.1:3000` (**loopback only** — bound in `server.ts`,
   hardened 2026-12-17; not reachable from the LAN), SQLite at
   `data/app.db`, blobs at `data/blobs/`.
   Toolchain on PATH: `bun` (`~/.bun/bin`), `opencode` v2.5.x
   (`~/.opencode/bin`), `git`, `gh`. **No tmux, no systemd** — proot
-  has no init system; long-running processes are started detached
-  (`setsid nohup bun run start > /tmp/opencode/ir-server.log 2>&1 </dev/null &`
-  — plain nohup/background-shell starts get killed with the shell
-  session in this setup; setsid survives).
-  Background shells from an agent session die with the session, so
-  never leave the server in one. To restart: find the PID numerically
-  (`pgrep -f "server[.]ts"`) and `kill <pid>` — pattern kills like
-  `pkill -f server.ts` match the agent's own shell command line too.
+  has no init system, so a **supervisor** owns the long-running
+  processes: `scripts/phone-supervisor.sh` (runtime copy in the
+  main tree at `/root/interface-robot/scripts/`; committed source
+  on this `phone-setup` branch) runs
+  inside the detached proot session launched by the native
+  Termux:Boot script (`~/.termux/boot/01-interface-robot`) or the
+  native Termux `~/.bashrc` hook, health-checks server+bridge
+  every few seconds, and relaunches either when it dies (logs:
+  `/tmp/opencode/phone-supervisor.log`). **Never start the server
+  from a foreground login/agent session** (proot `--kill-on-exit`
+  kills its ptrace-traced children when the session exits — setsid
+  does not escape tracing; this was the 2026-12-18 "server only
+  runs when the agent starts it" failure). To restart: kill the
+  PID numerically (`pgrep -f "server[.]ts"`, then `kill <pid>` —
+  pattern kills like `pkill -f server.ts` match the agent's own
+  shell command line) and the supervisor revives it within
+  seconds; verify with `GET /health`. If the supervisor itself is
+  down, reopen native Termux (bashrc hook relaunches it) — still
+  never foreground-start.
 - proot quirks that have already bitten us (don't rediscover them):
   recursive `fs.watch` does **not** see directories created after the
   watch starts (hence the mtime poll in `server.ts` for delegation
@@ -47,7 +62,9 @@ separate computer/server: the phone *is* the host. Work accordingly:
   registers a device (serial may appear as `127.0.0.1:5555` or
   `emulator-5554` depending on adb server vintage) whose
   `adb -s <serial> shell` is uid 2000. **Per-boot recovery:**
-  (1) start server+bridge (setsid, above), (2) user enables
+  (1) confirm server+bridge up (`curl 127.0.0.1:3000/health` —
+  opening native Termux auto-launches the supervisor via its
+  `.bashrc` hook; never foreground-start), (2) user enables
   Wireless debugging + starts Shizuku in its app (pairing
   notification flow), (3) `adb connect 127.0.0.1:5555` from the
   container — the bridge's dynamic discovery then finds it with no
@@ -82,6 +99,22 @@ separate computer/server: the phone *is* the host. Work accordingly:
   (roadmap: migrate only after the slice proves). Tests:
   `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
   scripts/cartridge-store.test.ts`.
+
+  **Where we left off (2026-12-19) — pick up here:** the full
+  live-memory block is in `/root/interface-robot/AGENTS.md` (same
+  section) — read it before doing anything. Headlines: server
+  supervision is live and verified (supervisor in the detached
+  session relaunches server+bridge; Termux:Boot + native
+  `~/.bashrc` hook relaunches on boot/Termux-open; kill→revive
+  ~5s). Closing/killing the Termux app kills the supervisor too
+  (Android app-kill) — reopen Termux to recover (~3s); Home/
+  backgrounding survives. Phase 1+2 merged/pushed; chat cartridge
+  explainer sits unpushed on `feat/cartridge-chat-guide`.
+  Consolidated to ONE checkout 2026-12-19: this branch stays
+  separate (no merge into main); supervisor runtime copy lives at
+  `/root/interface-robot/scripts/phone-supervisor.sh` and the
+  native boot script points there. Don't commit/push unasked
+  beyond what Marco approves.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
