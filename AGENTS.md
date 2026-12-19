@@ -2,14 +2,12 @@
 
 ## Environment — read this first (live memory, updated 2026-12-19)
 
-This stack now runs **on the user's computer** (Linux computer
-, Ubuntu 26.04.1 LTS, kernel `7.0.0-48-generic`, x86_64,
-GNOME/Wayland desktop, systemd running). It migrated off the Android
-phone (T702W / Termux / proot) on 2026-12-18; the phone-era operating
+This stack now runs **on the user's computer** (a Linux computer — discover the exact machine with `hostnamectl`, `uname -a`, and `cat /etc/os-release`). It migrated off the Android
+phone (Termux / proot) on 2026-12-18; the phone-era operating
 notes replaced here remain in git history. Do **not** apply
 phone/proot instructions on this machine. Work accordingly:
 
-- Repo: `$HOME/interface-robot` (user `owner`). There is **no**
+- Repo: the checkout you are in (`pwd`, `whoami`). There is **no**
   sibling phone-setup repo on this machine — its `docs/queued-tasks.md`
   and `docs/roadmap.md` are not present (checked 2026-12-19), so don't
   treat parked phone tasks as live here.
@@ -193,7 +191,7 @@ the library channel (`libraryOpenId` / `libraryAction` on `drawFrame` /
 surfaced only while displayed or asked about; the main set carries a
 one-line pointer per app. Never rebuild a library app in the slots — open
 or operate the built-in one. Notes persists in localStorage; Weather is
-your city-only via Open-Meteo (no key). Media: Open file shows the user's
+your location-only via Open-Meteo (no key). Media: Open file shows the user's
 own photos/videos and plays their audio from the device picker — nothing
 uploaded. Media analysis (on request only): the Analyze
 button / Ask box / `analyze` / `ask` ops run `analyzeMedia` on the

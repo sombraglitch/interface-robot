@@ -175,7 +175,7 @@
 //    are the control plane (the JSON session registry in
 //    terminal_registry); the data plane is WS
 //    /terminal/:sessionId, spoken by the client and
-//    implemented by the PTY host on the owner's laptop behind
+//    implemented by the PTY host on the user's laptop behind
 //    the seam in actions/terminal-host.ts. In the Space
 //    there is no host, so the registry is remembered tabs
 //    ready to relaunch on the computer version and the

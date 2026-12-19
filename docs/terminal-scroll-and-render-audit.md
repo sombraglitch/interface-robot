@@ -1,6 +1,6 @@
 # Terminal scroll + render audit (2026-12-19)
 
-Environment: Linux computer, Ubuntu 26.04, Bun server on 127.0.0.1:3000,
+Environment: a Linux computer (discover details locally), Bun server on 127.0.0.1:3000,
 xterm.js 6.0.0 in the detached terminal app (`/terminal.html`).
 All probes below were read-only against a throwaway terminal session
 (opened through `POST /actions`, closed afterwards).
@@ -113,7 +113,7 @@ commit `641723d` in the proot Ubuntu rootfs):
 | WebGL addon | loaded (falls back on context loss) | not verified this round |
 | Last terminal change | `f6438ea` | `2338b66` |
 
-Phone SSH (`user@192.0.2.1:8022`) worked earlier in the session but
+Phone SSH (the phone SSH address the user configured (discover it from their setup; never hardcode it)) worked earlier in the session but
 was refused during this audit (sshd no longer listening), so the phone
 column uses what was captured before it dropped. Note the phone ran
 stock xterm behavior with no keeper, on a much smaller grid, which is

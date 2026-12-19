@@ -3,11 +3,11 @@
 // instruction guides and which passes compose them, the library
 // catalog and its ops, the client tracker engines, and the storage
 // tables. It first shipped as its own Space (Interface Robot Map);
-// on 2026-12-12 the owner had it built INTO chat mode, so the map now
+// on 2026-12-12 the user had it built INTO chat mode, so the map now
 // lives inside this app: chat answers can light up the pieces they
 // are talking about, and the diagram (with its JSON underneath) is
 // edited right there in chat. Inserted once by seedMap, only when
-// no map exists yet; after that the stored JSON is the owner's to edit
+// no map exists yet; after that the stored JSON is the user's to edit
 // and this file is only the reset point. Since 2026-12-12 the map
 // is LIVE: instruction pieces carry their actual guide text in
 // the document (filled from the built-in defaults when read) and
@@ -58,7 +58,7 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-show", "Show guide", "instruction", "SHOW_GUIDE — open with an intro, then the work, then a close. Intro and job are separate passes; the closing beat seals the deal. Movement plan is freeform choreography."),
   N("ins-quick-intro", "Quick-intro guide", "instruction", "QUICK_INTRO_GUIDE — the same intro a show opens with, as the whole response: a line plus an avatar movement plan for simple conversational messages."),
   N("ins-visual-answer", "Visual-answer guide", "instruction", "VISUAL_ANSWER_GUIDE — a question that describes its layout is a build order: answer by building the described window, not with plain text."),
-  N("ins-video", "Video guide", "instruction", "VIDEO_GUIDE — real video from the internet: an embeddable player piece on the canvas; the owner's own channel is a channel card, not a player load."),
+  N("ins-video", "Video guide", "instruction", "VIDEO_GUIDE — real video from the internet: an embeddable player piece on the canvas; the user's configured channel is a channel card, not a player load."),
   N("ins-wallpaper", "Wallpaper guide", "instruction", "WALLPAPER_GUIDE — only when the user asks: restyle the boot-up intro and blank-canvas wallpapers (style, count, color, speed)."),
   N("ins-dock", "Dock guide", "instruction", "DOCK_GUIDE — working with the dock: every saved window is readable (title, thumbnail, saved JSON); restore, update in place, or save the current window on order."),
   N("ins-library", "Library instructions", "instruction", "The catalog pattern: a one-line pointer per app rides every pass (spliced in at the {{app pointers}} line of this set's text); the full instructions for an app — carried on that tool piece itself — are injected only when that app is in play. Never rebuild a library app in the slots."),
@@ -70,7 +70,7 @@ export const SEED_NODES: SeedNode[] = [
   N("pass-place", "placeOverlay", "pass", "The main build pass: put something on the screen at the user's request (or take a named piece off). Composes the most guides of any pass; opens as a show."),
   N("pass-draw", "drawFrame", "pass", "Drawing pass over one full-frame snapshot: freely chooses what to mark anywhere on screen and how — labels, outlines, pieces over the feed."),
   N("pass-quick", "quickReply", "pass", "The fast lane for a simple conversational message in the chat bar: one inference, an intro-style avatar reaction, no build."),
-  N("pass-chat", "chatReply", "pass", "Answers one message in chat mode — the separate chat page with its own instruction set. Runs on the ins-chat instruction set from the stored map document, and reads that same document, so its answers (and the pieces it lights up) follow the owner's edits to the diagram."),
+  N("pass-chat", "chatReply", "pass", "Answers one message in chat mode — the separate chat page with its own instruction set. Runs on the ins-chat instruction set from the stored map document, and reads that same document, so its answers (and the pieces it lights up) follow the user's edits to the diagram."),
   N("pass-region", "askAboutRegion", "pass", "Answers a question about a cropped region of the camera feed, as one turn of a continuing conversation."),
   N("pass-scene", "askAboutScene", "pass", "Answers a question about the whole camera scene — 'what is that?' with no rectangle picked."),
   N("pass-analyze-frame", "analyzeFrame", "pass", "Analyzes one full-frame snapshot: one-sentence narration, labels with relevance ratings for tracked rectangles, next-step offers."),
@@ -83,7 +83,7 @@ export const SEED_NODES: SeedNode[] = [
   N("tool-calculator", "Calculator", "tool", "A real four-function calculator on the canvas. Ops: calculate (expression), clear. The agent works it instead of doing long math in its head."),
   N("tool-notes", "Notes", "tool", "The user's notepad, saved on the phone. Ops: append, replace, read, clear. Proof photos pin above the pad beside the note they prove."),
   N("tool-timer", "Timer", "tool", "Countdown timer and stopwatch. Ops: start, set, stopwatch, pause, reset, read. A timer with a purpose gets a chain scripted ahead of time."),
-  N("tool-weather", "Weather", "tool", "Live weather for your city, fetched by the app itself from Open-Meteo. Ops: check, refresh, read. Never state a temperature unseen."),
+  N("tool-weather", "Weather", "tool", "Live weather for your location, fetched by the app itself from Open-Meteo. Ops: check, refresh, read. Never state a temperature unseen."),
   N("tool-media", "Media", "tool", "Opens the user's own files (image, video, audio) and plays YouTube/Vimeo links. Ops: load, open, stop, analyze, ask, read. Analysis on request only."),
   N("tool-terminal", "Terminal", "tool", "Live PTY sessions in the detached terminal app — a shell tab, the real OpenCode harness tab, the agent's own tab. Ops via terminalAction: write (type, optionally without Enter), read (screen output back — the awareness loop), open (new session). An explicit user terminal ask approves its own action (unasked actions stay gated); injected only when the terminal is in play and executed server-side, then outcomes ride follow-up passes (up to three rounds per ask)."),
 

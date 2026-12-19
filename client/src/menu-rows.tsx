@@ -12,7 +12,7 @@ import { type ReactNode } from "react";
 // left and the control on the right. A row whose availability
 // rule isn't met stays visible, dimmed, with the reason where
 // its state line would be: nothing hides until the camera is
-// on (the owner's call, 2026-12-13).
+// on (the user's call, 2026-12-13).
 
 export function MenuRowShell({
   label,

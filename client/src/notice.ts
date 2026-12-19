@@ -1,5 +1,5 @@
 // Noticing — the reaction foundation (step 1 of the scanner
-// build the owner outlined 2026-12-11: react first, scanner app
+// build the user outlined 2026-12-11: react first, scanner app
 // template next, minimize-and-label with autonomous tabs after
 // that).
 //

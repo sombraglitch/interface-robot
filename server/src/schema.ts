@@ -123,7 +123,7 @@ export const wallpaperState = sqliteTable("wallpaper_state", {
 // ({ version, nodes, edges, positions }): every instruction
 // set, brain pass, sense, tool, foundation piece and storage
 // table, and how they connect. The JSON is the source of truth
-// the owner edits — in the diagram (drag, rename, connect) or raw
+// the user edits — in the diagram (drag, rename, connect) or raw
 // in the JSON panel, both inside chat. Since 2026-12-12 it is
 // also the robot's instruction ledger: instruction pieces
 // (and library tools) carry their actual guide text in the
@@ -165,7 +165,7 @@ export const approvalGateState = sqliteTable("approval_gate_state", {
 // as map_doc. The registry is session METADATA only: which
 // terminal tabs exist, what each runs, whose it is. The live
 // PTY processes and their scrollback never live here — they
-// belong to the terminal host on the owner's laptop (see
+// belong to the terminal host on the user's laptop (see
 // actions/terminal-host.ts), scrollback is memory-only there,
 // and in the Space (no host) these rows are simply the
 // remembered tabs, ready to relaunch on the computer version.

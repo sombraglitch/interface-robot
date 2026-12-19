@@ -1,5 +1,5 @@
 // ---- The control registry: every control as plain data ----
-// the owner's call (2026-12-13): before the JSON-configurable
+// the user's call (2026-12-13): before the JSON-configurable
 // interface idea, the interface itself gets organized. The
 // audit found four overlapping control surfaces, controls that
 // only existed while the camera was on (inside Panels), and no

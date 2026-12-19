@@ -91,7 +91,7 @@ export const chatActions = {
     }),
     response: chatReplyResponse,
     async handler(ctx, args): Promise<z.infer<typeof chatReplyResponse>> {
-      // The wiring map this answer may light up: the owner's stored
+      // The wiring map this answer may light up: the user's stored
       // document when he has one (his edits are the truth), else
       // the extracted seed in memory. Answering writes nothing.
       const map = await robotMapForChat(ctx);

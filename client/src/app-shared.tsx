@@ -13,7 +13,7 @@ import {
 } from "./api";
 
 // ---- The trackers (one at a time) ----
-// Three trackers, exactly ONE running at a time (the owner's call,
+// Three trackers, exactly ONE running at a time (the user's call,
 // 2026-12-10): "objects" — the rectangle tracker (object
 // detector first, edge fallback); "hands" — hand + face
 // landmarks; "body" — the NEW full-body pose tracker (33-point
@@ -334,7 +334,7 @@ export interface SlotEdit {
 export const EMPTY_SLOTS: OverlaySlots = { html: "", css: "", js: "" };
 
 // ---- The look action: see without showing ----
-// The first step of the scanning concept (the owner, 2026-12-12):
+// The first step of the scanning concept (the user, 2026-12-12):
 // the robot takes a picture on request, or analyzes its
 // surroundings when it is curious, and handles the image like
 // overlay HTML — it can live in a window and be saved into the

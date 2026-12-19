@@ -177,7 +177,7 @@ export async function finishAskWithLookup(
       `The user asks: "${args.question}"`,
       `When you looked at the image, this is what you noted: "${args.firstNote}"`,
       ...lookupFollowUpLines(args.lookupQuery, results),
-      "Now give the final answer, in your own voice, combining both sources: say briefly what the camera shows when it matters, then give the looked-up answer plainly — the way a present, helpful agent would say it out loud ('Can't see outside from this dining room, so I checked: it's 54° and sunny in your city, heading up to 68 this afternoon.'). Two or three short sentences, plain language, no filler, no 'as an AI'. Name the place the results actually describe when the question is place-dependent.",
+      "Now give the final answer, in your own voice, combining both sources: say briefly what the camera shows when it matters, then give the looked-up answer plainly — the way a present, helpful agent would say it out loud ('Can't see outside from this dining room, so I checked: it's 54° and sunny in your location, heading up to 68 this afternoon.'). Two or three short sentences, plain language, no filler, no 'as an AI'. Name the place the results actually describe when the question is place-dependent.",
       "Also give a short label (2-4 words) naming the answer's main subject.",
       "linkIndices: the indices of up to 3 results this answer rests on — the ones the user would most want to open. Empty when the search came up empty.",
       ...args.guides.extras(args.passId, []),

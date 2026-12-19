@@ -2,7 +2,7 @@
 // terminal slice): the session registry and the three actions
 // that manage it — list / open / close session METADATA.
 //
-// The shape (the owner's direction): not a transcript toggle. The
+// The shape (the user's direction): not a transcript toggle. The
 // terminal is its own dockable window, popped up from a chip,
 // and its tabs are sessions — one tab can hold the real
 // OpenCode harness live, another is the agent's own tab it
@@ -10,7 +10,7 @@
 // to OpenCode: a session is just a command + cwd.
 //
 // Where sessions actually run: a PTY host on the standalone
-// server (the owner's laptop), behind the seam in
+// server (the user's laptop), behind the seam in
 // terminal-host.ts. Main ships the unavailable stub — the
 // Space sandbox has no PTY — so here these actions manage the
 // remembered registry (titles/commands ready to relaunch on
@@ -64,14 +64,14 @@
 //   4404 stop retrying for good. Input typed while the socket
 //   is down is dropped, never queued into a later session.
 //
-// Approval gates: the owner's own typing (the WS data plane) is
+// Approval gates: the user's own typing (the WS data plane) is
 // never gated. The agent channel has two doors: the direct
 // terminalWrite / terminalRead actions (the harness over
 // POST /actions) check loadApprovalGates (actions/settings.ts)
 // and refuse while gates are on; the brain-pass channel
 // (terminalAction) treats the user's own explicit terminal
 // ask as the approval for that one job — asking = approval
-// (the owner's call) — so an instructed pass runs gates or no
+// (the user's call) — so an instructed pass runs gates or no
 // gates, while an unasked terminalAction is refused. That
 // readback is how the robot stays aware of what the terminal
 // is doing. On a hostless install both doors say so honestly
@@ -632,7 +632,7 @@ export async function executeTerminalAction(
         "No terminal host runs here, so nothing could be typed or read — enable it with TERMINAL_HOST=pty on the standalone server.",
     };
   }
-  // Asking = approval (the owner's call): a terminalAction returned
+  // Asking = approval (the user's call): a terminalAction returned
   // on a pass whose user's own ask named terminal work is
   // authorized by that ask, gates or no gates. Unasked actions
   // (and the direct terminalWrite/Read actions below) still go
@@ -664,7 +664,7 @@ export async function executeTerminalAction(
         };
       }
       const command = action.command?.trim() || "shell";
-      // Reuse, don't duplicate (the owner, on-device): an `open` for a
+      // Reuse, don't duplicate (the user, on-device): an `open` for a
       // command that already has a live tab — the running
       // OpenCode tab for OpenCode asks, the shell tab for shell
       // commands — lands on that tab instead of spawning a fresh

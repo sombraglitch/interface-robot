@@ -272,7 +272,7 @@ export const introSpec = z.object({
 // sits, the moment the build lands, speaking the line aloud:
 // the intro opens the interaction, the build delivers it, the
 // closing answers it. A LOOK seals the same way (2026-12-12,
-// the owner: the recreation landed but the avatar never hosted
+// the user: the recreation landed but the avatar never hosted
 // it — it sat idle while the window appeared): the app plays
 // a small opening reaction while it looks, and the look pass
 // returns a closing presenting what it saw. The handler only

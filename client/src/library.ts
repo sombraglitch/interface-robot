@@ -809,7 +809,7 @@ render();
 
 const WEATHER_HTML = `<div class="lib-wrap"><div class="lib-card" data-lib-app="weather">
 <div class="lib-head"><span class="lib-glyph">🌦️</span><span class="lib-title">Weather</span><span class="lib-sub">Library</span></div>
-<p class="wx-place">your city</p>
+<p class="wx-place">your location</p>
 <div class="wx-main"><span id="wx-glyph">🌡️</span><span id="wx-temp">…</span></div>
 <p id="wx-cond">Loading the live weather…</p>
 <div class="wx-grid">
@@ -854,7 +854,7 @@ var CODES = { 0: ['Clear', '☀️'], 1: ['Mostly clear', '🌤️'], 2: ['Partl
 function codeInfo(c) { return CODES[c] || ['—', '🌡️']; }
 function load() {
   condEl.textContent = 'Loading the live weather…';
-  fetch('https://api.open-meteo.com/v1/forecast?latitude=36.19&longitude=-94.13&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FChicago&forecast_days=4')
+  navigator.geolocation.getCurrentPosition(function(pos){ fetch('https://api.open-meteo.com/v1/forecast?latitude='+pos.coords.latitude+'&longitude='+pos.coords.longitude+'&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&forecast_days=4')
     .then(function (r) { if (!r.ok) throw new Error('bad response'); return r.json(); })
     .then(function (d) {
       var c = d.current;
@@ -878,15 +878,15 @@ function load() {
     .catch(function () {
       condEl.textContent = 'The live weather did not load — check the connection and tap Refresh.';
       updEl.textContent = 'Live data from Open-Meteo';
-    });
+    }); }, function(){ condEl.textContent='Allow location access to load your weather.'; });
 }
 root.querySelector('#wx-refresh').addEventListener('click', load);
 root.__lib = {
   id: 'weather',
   exec: function (a) {
-    if (a.op === 'refresh' || a.op === 'check') { load(); return 'Refreshing the live weather for your city.'; }
-    if (a.op === 'read') { return tempEl.textContent !== '…' ? 'your city right now: ' + tempEl.textContent + ', ' + condEl.textContent + ', feels like ' + feelsEl.textContent + '.' : 'The weather is still loading.'; }
-    return 'The weather for your city is open.';
+    if (a.op === 'refresh' || a.op === 'check') { load(); return 'Refreshing the live weather for your location.'; }
+    if (a.op === 'read') { return tempEl.textContent !== '…' ? 'your location right now: ' + tempEl.textContent + ', ' + condEl.textContent + ', feels like ' + feelsEl.textContent + '.' : 'The weather is still loading.'; }
+    return 'The weather for your location is open.';
   }
 };
 load();
@@ -1318,9 +1318,9 @@ export const LIBRARY_APPS: LibraryAppDef[] = [
     color: "#38bdf8",
     anim: "sway",
     name: "Weather",
-    blurb: "your city, AR · tap to open",
+    blurb: "your location, AR · tap to open",
     agentOps:
-      "check / refresh (the app fetches the live your city weather itself and shows it — current conditions and the next days), read (hear the conditions it is currently showing)",
+      "check / refresh (the app fetches the live your location weather itself and shows it — current conditions and the next days), read (hear the conditions it is currently showing)",
     slots: { html: WEATHER_HTML, css: WEATHER_CSS, js: WEATHER_JS },
   },
   {
