@@ -32,6 +32,9 @@ type TouchPorts = {
   selectionEnabled: () => boolean;
   tap: (point: TerminalPoint) => void;
   scroll: (point: TerminalPoint, lines: number) => void;
+  /** Synchronous notice of each scroll chunk (same sign as
+   *  `scroll`), before the scroll itself is applied. */
+  scrollIntent?: (lines: number) => void;
   select: (col: number, row: number, length: number) => void;
   // Injectable clock keeps gesture regression tests independent of a browser.
   after: (ms: number, callback: () => void) => () => void;
@@ -77,6 +80,7 @@ export function createTerminalTouchController(ports: TouchPorts) {
       Math.trunc((current.lastY - point.y) / cellHeight)));
     if (!lines) return;
     current.lastY -= lines * cellHeight;
+    ports.scrollIntent?.(lines);
     ports.scroll(point, lines);
   };
 
@@ -196,6 +200,154 @@ export function applyTerminalModifiers(
   return { data: altUsed ? `\x1b${data}` : data, ctrlUsed, altUsed };
 }
 
+// ---- Scroll keeper: pause follow-output while scrolled up ----
+// Reading scrollback must hold its place while the process keeps
+// writing. xterm alone mostly does this, but user input snaps the
+// viewport to the bottom (scrollOnUserInput — disabled where the
+// keeper runs) and a scroll gesture can lose a same-frame race
+// with fresh output. The keeper remembers the line the user
+// scrolled to — from scroll events plus synchronous gesture
+// intent, before xterm processes the gesture — flags output that
+// arrives while pinned (the "new output" affordance), restores
+// the pinned line if a write snapped the viewport down, and
+// releases the pin when the user scrolls back to the bottom or
+// jumps there explicitly.
+export type TerminalScrollKeeperPorts = {
+  /** Current viewport position. `alternate` marks the fullscreen
+   *  buffer (no scrollback of its own), so a pin from the shell's
+   *  buffer never leaks into a TUI or out of it. */
+  viewport: () => { viewportY: number; baseY: number; alternate?: boolean };
+  scrollToLine: (line: number) => void;
+  scrollToBottom: () => void;
+  onStateChange: (state: { pinned: boolean; newOutput: boolean }) => void;
+  now?: () => number;
+};
+
+export type TerminalScrollKeeper = ReturnType<typeof createTerminalScrollKeeper>;
+
+/** How long a down-gesture still counts as "heading to the
+ *  bottom" when the viewport reports bottom: long enough for the
+ *  gesture's own scroll event to land, short enough that a later
+ *  output snap is not mistaken for it. */
+const SCROLL_DOWN_INTENT_MS = 400;
+
+export function createTerminalScrollKeeper(ports: TerminalScrollKeeperPorts) {
+  const now = ports.now ?? (() => Date.now());
+  let desiredY: number | null = null;
+  let newOutput = false;
+  let lastBaseY = 0;
+  let writeDepth = 0;
+  let intentDownAt = Number.NEGATIVE_INFINITY;
+  let disposed = false;
+  let emitted = "";
+
+  const emit = () => {
+    const state = { pinned: desiredY != null, newOutput };
+    const key = `${state.pinned}/${state.newOutput}`;
+    if (key === emitted) return;
+    emitted = key;
+    ports.onStateChange(state);
+  };
+  const noteBase = (baseY: number) => {
+    if (desiredY != null && baseY > lastBaseY) newOutput = true;
+    lastBaseY = baseY;
+  };
+  const release = () => {
+    desiredY = null;
+    newOutput = false;
+  };
+
+  return {
+    /** term.onScroll: the buffer-reported viewport moved. */
+    handleScroll() {
+      if (disposed) return;
+      const { viewportY, baseY, alternate } = ports.viewport();
+      noteBase(baseY);
+      if (alternate) {
+        // Fullscreen apps own the screen and have no scrollback to
+        // hold: a shell-buffer pin must not outlive the switch, or
+        // the jump button lies over (and after) the TUI.
+        release();
+      } else if (viewportY < baseY) {
+        desiredY = viewportY;
+      } else if (desiredY != null &&
+          (now() - intentDownAt <= SCROLL_DOWN_INTENT_MS || writeDepth === 0)) {
+        // Bottom reached on purpose, or an explicit
+        // scroll-to-bottom outside a write (the reset button):
+        // resume following. A snap during a write keeps the pin
+        // and endWrite restores the line.
+        release();
+      }
+      emit();
+    },
+    /** Synchronous up-gesture (wheel, touch swipe, PageUp),
+     *  before xterm processes it: remember the target line so a
+     *  same-frame output snap cannot lose the gesture. */
+    scrollUpIntent(linesUp: number) {
+      if (disposed) return;
+      const { viewportY, baseY, alternate } = ports.viewport();
+      noteBase(baseY);
+      // Whole lines only: xterm's scrollToLine rejects fractions,
+      // and the wheel hands us pixel deltas (fractional line counts).
+      const target = Math.max(0, Math.min(baseY,
+        Math.round(viewportY - Math.max(0, linesUp))));
+      if (!alternate && target < baseY) desiredY = target;
+      emit();
+    },
+    /** Synchronous down-gesture timestamp. handleScroll releases
+     *  the pin only when the viewport actually reaches the bottom. */
+    scrollDownIntent() {
+      if (!disposed) intentDownAt = now();
+    },
+    /** Around each term.write: begin before, end in its callback
+     *  (after the chunk has parsed). */
+    beginWrite() {
+      if (!disposed) writeDepth++;
+    },
+    endWrite() {
+      if (disposed) return;
+      writeDepth = Math.max(0, writeDepth - 1);
+      const { viewportY, baseY, alternate } = ports.viewport();
+      noteBase(baseY);
+      if (alternate) {
+        release();
+      } else if (desiredY != null && desiredY < baseY && viewportY >= baseY) {
+        // Defense in depth: the pin is whole-lined at its source,
+        // but xterm's scrollToLine throws on anything fractional.
+        ports.scrollToLine(Math.trunc(desiredY));
+      }
+      emit();
+    },
+    /** The "new output" jump: release the pin and follow again. */
+    jumpToBottom() {
+      if (disposed) return;
+      desiredY = null;
+      newOutput = false;
+      intentDownAt = now();
+      ports.scrollToBottom();
+      emit();
+    },
+    /** Forget the pin without scrolling (replay reset, explicit
+     *  control reset — those paths scroll or rebuild themselves). */
+    clear() {
+      if (disposed) return;
+      desiredY = null;
+      newOutput = false;
+      intentDownAt = Number.NEGATIVE_INFINITY;
+      try {
+        lastBaseY = ports.viewport().baseY;
+      } catch {
+        // terminal mid-dispose; the next handleScroll re-syncs
+      }
+      emit();
+    },
+    isPinned: () => desiredY != null,
+    dispose() {
+      disposed = true;
+    },
+  };
+}
+
 type TouchTerminal = Pick<Terminal,
   "element" | "textarea" | "cols" | "rows" | "buffer" | "modes" |
   "focus" | "select" | "clearSelection" | "scrollLines"
@@ -205,6 +357,7 @@ export function bindTerminalTouchInput(
   container: HTMLElement,
   term: TouchTerminal,
   selectionEnabled: () => boolean,
+  onScrollIntent?: (lines: number) => void,
 ) {
   const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
   const view = container.ownerDocument.defaultView;
@@ -220,6 +373,7 @@ export function bindTerminalTouchInput(
       };
     },
     selectionEnabled,
+    scrollIntent: onScrollIntent,
     tap: (point) => {
       term.clearSelection();
       if (term.modes.mouseTrackingMode === "none") {

@@ -97,3 +97,14 @@ html canvas {
 [data-generated-space-root]::-webkit-scrollbar {
   display: none;
 }
+
+/* Terminal scrollbar: xterm's own slider (VSCode-style
+   .scrollable-element, Auto visibility). Leave its visible /
+   invisible state machine alone: forcing a hidden bar back to a
+   ghost leaves a dead, non-interactive slider on screen even
+   where xterm hides it on purpose (fullscreen apps). Only soften
+   the fade-out so it doesn't blink away; becoming visible keeps
+   xterm's own quick fade. */
+.xterm .xterm-scrollable-element > .scrollbar.invisible {
+  transition: opacity 1200ms linear !important;
+}

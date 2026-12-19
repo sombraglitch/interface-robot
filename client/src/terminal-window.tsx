@@ -48,6 +48,7 @@ import {
   useRef,
   useState,
   type RefObject,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
@@ -55,6 +56,7 @@ import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
   bindTerminalTouchInput,
+  createTerminalScrollKeeper,
   resetTerminalInputState,
   restoreTerminalMouse,
   setTerminalKeyboard,
@@ -270,6 +272,10 @@ function TerminalSessionView({
   const termuxModeRef = useRef(termuxMode);
   termuxModeRef.current = termuxMode;
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
+  const keeperRef = useRef<ReturnType<typeof createTerminalScrollKeeper> | null>(null);
+  // True only while the user is scrolled up in this session AND
+  // output has arrived since — gates the "new output" jump button.
+  const [scrollResumeVisible, setScrollResumeVisible] = useState(false);
   const sessionId = session.id;
 
   useEffect(() => {
@@ -287,6 +293,9 @@ function TerminalSessionView({
     let term: import("@xterm/xterm").Terminal | null = null;
     let searchAddon: import("@xterm/addon-search").SearchAddon | null = null;
     let cleanupTouch = () => {};
+    let cleanupScrollIntents = () => {};
+    let keeper: ReturnType<typeof createTerminalScrollKeeper> | null = null;
+    let scrollSub: { dispose: () => void } | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let lastCols = 0;
     let lastRows = 0;
@@ -349,6 +358,9 @@ function TerminalSessionView({
             case "replay-start":
               // The host is about to replay scrollback: reset
               // so the screen rebuilds instead of duplicating.
+              // The rebuilt buffer starts at its bottom, so any
+              // scroll pin from before the disconnect is stale.
+              keeper?.clear();
               term?.reset();
               break;
             case "replay-end":
@@ -379,7 +391,11 @@ function TerminalSessionView({
             ? new Uint8Array(ev.data)
             : null;
         if (bytes && term) {
-          term.write(bytes);
+          // Keeper brackets the write: if this chunk's output
+          // snapped a scrolled-up viewport to the bottom, the
+          // callback restores the pinned line (see keeper).
+          keeper?.beginWrite();
+          term.write(bytes, () => keeper?.endWrite());
           callbacksRef.current.onOutput(sessionId);
         }
       };
@@ -436,12 +452,20 @@ function TerminalSessionView({
         fontFamily:
           "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 5000,
+        // Follow-output is the scroll keeper's job, not xterm's:
+        // with this on (the default), any typed key or mouse
+        // report while scrolled up reading scrollback yanks the
+        // viewport back to the bottom.
+        scrollOnUserInput: false,
         theme: {
           background: "#050807",
           foreground: "#d7f5df",
           cursor: "#3dff73",
           cursorAccent: "#050807",
           selectionBackground: "rgba(61,255,115,0.28)",
+          scrollbarSliderBackground: "rgba(61,255,115,0.35)",
+          scrollbarSliderHoverBackground: "rgba(61,255,115,0.5)",
+          scrollbarSliderActiveBackground: "rgba(61,255,115,0.65)",
         },
       });
       const fit = new FitAddon();
@@ -470,6 +494,84 @@ function TerminalSessionView({
       };
       fitRef.current = doFit;
       doFit();
+      // Scroll keeper: while the user has scrolled up reading
+      // scrollback, fresh output must not pull the viewport back
+      // to the bottom. It pins from xterm's scroll events, hears
+      // gestures synchronously (capture listeners below, before
+      // xterm's own handlers run), and restores the pinned line
+      // after any write that snapped it down. The "new output"
+      // jump button it drives lives in the JSX below.
+      keeper = createTerminalScrollKeeper({
+        viewport: () => term
+          ? {
+              viewportY: term.buffer.active.viewportY,
+              baseY: term.buffer.active.baseY,
+              alternate: term.buffer.active.type === "alternate",
+            }
+          : { viewportY: 0, baseY: 0 },
+        scrollToLine: (line) => term?.scrollToLine(line),
+        scrollToBottom: () => term?.scrollToBottom(),
+        onStateChange: (s) => {
+          const visible = s.pinned && s.newOutput;
+          setScrollResumeVisible((v) => (v === visible ? v : visible));
+        },
+      });
+      keeperRef.current = keeper;
+      scrollSub = term.onScroll(() => keeper?.handleScroll());
+      const screenEl = container.querySelector<HTMLElement>(".xterm-screen");
+      const onWheel = (ev: WheelEvent) => {
+        if (!keeper || !term) return;
+        const cellHeight = screenEl
+          ? screenEl.getBoundingClientRect().height / Math.max(1, term.rows)
+          : 0;
+        const lines = ev.deltaMode === 1 ? ev.deltaY
+          : ev.deltaMode === 2 ? ev.deltaY * term.rows
+          : cellHeight > 0 ? ev.deltaY / cellHeight : 0;
+        if (lines < 0) keeper.scrollUpIntent(-lines);
+        else if (lines > 0) keeper.scrollDownIntent();
+      };
+      const onKey = (ev: KeyboardEvent) => {
+        if (!keeper || !term) return;
+        if (ev.key === "PageUp") keeper.scrollUpIntent(term.rows - 1);
+        else if (ev.key === "PageDown" || ev.key === "End") keeper.scrollDownIntent();
+      };
+      // Scrollbar-slider drags: xterm's own drag handling is
+      // async through its scrollable element, so mirror the
+      // slider's position into a pin intent as it moves.
+      let dragSlider: HTMLElement | null = null;
+      const onPointerDown = (ev: PointerEvent) => {
+        const t = ev.target as HTMLElement | null;
+        const slider = t?.closest?.(".xterm-scrollable-element .slider") as HTMLElement | null;
+        dragSlider = slider && container.contains(slider) ? slider : null;
+      };
+      const onPointerMove = () => {
+        if (!keeper || !dragSlider || !term) return;
+        const track = dragSlider.parentElement;
+        if (!track) return;
+        const tr = track.getBoundingClientRect();
+        const sr = dragSlider.getBoundingClientRect();
+        const frac = Math.max(0, Math.min(1,
+          (sr.top - tr.top) / Math.max(1, tr.height - sr.height)));
+        const { viewportY, baseY } = term.buffer.active;
+        const targetY = Math.round(frac * baseY);
+        if (targetY < viewportY) keeper.scrollUpIntent(viewportY - targetY);
+        else if (targetY > viewportY) keeper.scrollDownIntent();
+      };
+      const onPointerUp = () => { dragSlider = null; };
+      container.addEventListener("wheel", onWheel, { capture: true, passive: true });
+      container.addEventListener("keydown", onKey, true);
+      container.addEventListener("pointerdown", onPointerDown, true);
+      container.addEventListener("pointermove", onPointerMove, true);
+      container.addEventListener("pointerup", onPointerUp, true);
+      container.addEventListener("pointercancel", onPointerUp, true);
+      cleanupScrollIntents = () => {
+        container.removeEventListener("wheel", onWheel, true);
+        container.removeEventListener("keydown", onKey, true);
+        container.removeEventListener("pointerdown", onPointerDown, true);
+        container.removeEventListener("pointermove", onPointerMove, true);
+        container.removeEventListener("pointerup", onPointerUp, true);
+        container.removeEventListener("pointercancel", onPointerUp, true);
+      };
       term.onData((data) => {
         const key = applyTerminalModifiers(data, {
           ctrl: ctrlRef.current, alt: altRef.current,
@@ -496,6 +598,35 @@ function TerminalSessionView({
         // them as JSON strings/UTF-8 corrupts coordinates above column 95.
         if (ws?.readyState === WebSocket.OPEN) ws.send(terminalBinaryBytes(data));
       });
+      // Desktop clipboard: Ctrl+Shift+C copies the selection and
+      // Ctrl+Shift+V pastes (plain Ctrl+C stays SIGINT). The phone
+      // key rows keep their own COPY key; this is the keyboard's
+      // standard pair. Middle-click paste is left to the browser's
+      // native primary-selection handling on Linux.
+      term.attachCustomKeyEventHandler((ev) => {
+        if (ev.type !== "keydown" || !ev.ctrlKey || !ev.shiftKey) return true;
+        if (ev.code === "KeyC") {
+          // Swallow the browser's own copy too: xterm's selection,
+          // not the DOM selection, is what should land on the clipboard.
+          ev.preventDefault();
+          const selection = term?.getSelection() ?? "";
+          if (selection) void navigator.clipboard?.writeText(selection).catch(() => {});
+          return false;
+        }
+        if (ev.code === "KeyV") {
+          // Without preventDefault the browser's native paste action
+          // also runs, and the text lands in the shell twice.
+          ev.preventDefault();
+          void navigator.clipboard
+            ?.readText()
+            .then((text) => {
+              if (text) term?.paste(text);
+            })
+            .catch(() => {});
+          return false;
+        }
+        return true;
+      });
       registerHandle(sessionId, {
         send: sendInput,
         focus: () => term?.focus(),
@@ -508,6 +639,9 @@ function TerminalSessionView({
           if (!term) return;
           searchAddon?.clearDecorations();
           resetTerminalInputState(term, termuxMode, doFit);
+          // The reset already scrolled to the bottom: drop any
+          // scroll pin so the next write doesn't restore it.
+          keeper?.clear();
         },
         restoreMouse: () => {
           if (term) restoreTerminalMouse(term);
@@ -526,6 +660,11 @@ function TerminalSessionView({
       });
       cleanupTouch = bindTerminalTouchInput(
         container, term, () => selectionModeRef.current,
+        (lines) => {
+          if (!keeper) return;
+          if (lines < 0) keeper.scrollUpIntent(-lines);
+          else if (lines > 0) keeper.scrollDownIntent();
+        },
       );
       resizeObserver = new ResizeObserver(() => doFit());
       resizeObserver.observe(container);
@@ -545,6 +684,15 @@ function TerminalSessionView({
         // already closed
       }
       cleanupTouch();
+      cleanupScrollIntents();
+      try {
+        scrollSub?.dispose();
+      } catch {
+        // already torn down with the terminal
+      }
+      keeper?.dispose();
+      if (keeperRef.current === keeper) keeperRef.current = null;
+      keeper = null;
       searchAddon?.dispose();
       term?.dispose();
       termRef.current = null;
@@ -571,23 +719,43 @@ function TerminalSessionView({
       termRef.current?.blur();
       return;
     }
-    const raf = requestAnimationFrame(() => fitRef.current?.());
+    const raf = requestAnimationFrame(() => {
+      fitRef.current?.();
+      // Desktop has a physical keyboard: a tab switch should
+      // leave the terminal ready to type. A phone keeps its
+      // keyboard down until the user asks for it.
+      if (window.matchMedia?.("(pointer: fine)").matches) {
+        termRef.current?.focus();
+      }
+    });
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
   return (
-    <div
-      ref={containerRef}
-      data-terminal-viewport={sessionId}
-      aria-label={`${session.title} terminal`}
-      className="absolute inset-0 overflow-hidden px-1.5 py-1"
-      style={{
-        visibility: active ? undefined : "hidden",
-        // Gestures are translated above; browser panning cancels the
-        // touch stream before xterm can send the matching mouse release.
-        touchAction: "none",
-      }}
-    />
+    <>
+      <div
+        ref={containerRef}
+        data-terminal-viewport={sessionId}
+        aria-label={`${session.title} terminal`}
+        className="absolute inset-0 overflow-hidden px-1.5 py-1"
+        style={{
+          visibility: active ? undefined : "hidden",
+          // Gestures are translated above; browser panning cancels the
+          // touch stream before xterm can send the matching mouse release.
+          touchAction: "none",
+        }}
+      />
+      {active && scrollResumeVisible && (
+        <button
+          type="button"
+          aria-label="Jump to latest terminal output"
+          onClick={() => keeperRef.current?.jumpToBottom()}
+          className="absolute bottom-2 right-3 z-[6] rounded-full border border-[var(--accent-dim)] bg-[rgba(5,8,7,0.92)] px-3 py-1.5 font-mono text-xs font-bold text-[var(--accent)] shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+        >
+          ↓ new output
+        </button>
+      )}
+    </>
   );
 }
 
@@ -1105,6 +1273,30 @@ export function TerminalWindow({
         >
           A+
         </button>
+        {/* Desktop recovery: the phone key row that carries Mouse /
+            Reset is hidden at md+, so keep just those two here. */}
+        <button
+          type="button"
+          aria-label="Restore application mouse clicks"
+          title="Restore mouse clicks"
+          disabled={!keysLive}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={restoreMouse}
+          className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
+        >
+          Mouse
+        </button>
+        <button
+          type="button"
+          aria-label="Reset terminal controls"
+          title="Reset controls (selection, scroll, keyboard hint)"
+          disabled={!keysLive}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={resetControls}
+          className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
+        >
+          Reset
+        </button>
         <button
           type="button"
           aria-label={
@@ -1617,6 +1809,13 @@ export function TerminalChip({
   activity,
   onToggle,
   onLongPress,
+  spot,
+  dragging,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  wasDragClick,
 }: {
   open: boolean;
   /** Launcher for the detached terminal app: tap opens it, long-press
@@ -1628,9 +1827,22 @@ export function TerminalChip({
   /** Long-press (550ms). The click that follows a long-press is
    *  swallowed, so holding the chip never also triggers its tap. */
   onLongPress?: () => void;
+  /** Saved stage spot (center, % of stage) once the user has dragged
+   *  the chip; null = original fixed home. The drag handlers come
+   *  from the App's movable-chip system (dock/camera/chat/terminal);
+   *  a real drag cancels the long-press above. */
+  spot?: { x: number; y: number } | null;
+  dragging?: boolean;
+  onPointerDown?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerMove?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerUp?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerCancel?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  /** True once when this click is the tail of a chip drag. */
+  wasDragClick?: () => boolean;
 }) {
   const lpTimerRef = useRef<number | null>(null);
   const lpFiredRef = useRef(false);
+  const lpDownRef = useRef<{ x: number; y: number } | null>(null);
   const clearLp = () => {
     if (lpTimerRef.current != null) {
       window.clearTimeout(lpTimerRef.current);
@@ -1654,11 +1866,13 @@ export function TerminalChip({
       aria-expanded={detached ? undefined : open}
       title={
         detached
-          ? "Tap: terminal in this tab · Long-press: Termux mode"
+          ? "Tap: terminal in this tab · Long-press: Termux mode · Drag to move"
           : undefined
       }
       onPointerDown={(e) => {
         e.stopPropagation();
+        onPointerDown?.(e);
+        lpDownRef.current = { x: e.clientX, y: e.clientY };
         lpFiredRef.current = false;
         clearLp();
         if (onLongPress) {
@@ -1671,21 +1885,41 @@ export function TerminalChip({
           }, 550);
         }
       }}
-      onPointerUp={clearLp}
+      onPointerMove={(e) => {
+        onPointerMove?.(e);
+        const d = lpDownRef.current;
+        if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6) clearLp();
+      }}
+      onPointerUp={(e) => {
+        onPointerUp?.(e);
+        lpDownRef.current = null;
+        clearLp();
+      }}
       onPointerLeave={clearLp}
-      onPointerCancel={clearLp}
+      onPointerCancel={(e) => {
+        onPointerCancel?.(e);
+        lpDownRef.current = null;
+        clearLp();
+      }}
       onClick={() => {
+        lpDownRef.current = null;
+        if (wasDragClick?.()) return; // A drag just ended, not a tap.
         if (lpFiredRef.current) {
           lpFiredRef.current = false;
           return;
         }
         onToggle();
       }}
-      className={`absolute left-3 top-[calc(50%+3.5rem)] z-[36] flex h-10 w-10 -translate-y-1/2 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+      className={`absolute z-[36] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+        spot
+          ? "-translate-x-1/2 -translate-y-1/2"
+          : "left-3 top-[calc(50%+3.5rem)] -translate-y-1/2"
+      } ${dragging ? "cursor-grabbing" : "cursor-grab"} ${
         open || (detached && activity)
           ? "border-[var(--accent)]"
           : "border-[var(--border)]"
       }`}
+      style={spot ? { left: `${spot.x}%`, top: `${spot.y}%` } : undefined}
     >
       <span
         aria-hidden

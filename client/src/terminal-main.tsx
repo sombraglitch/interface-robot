@@ -10,23 +10,52 @@ import "./host.css";
 import "./theme.css";
 
 const MODE_KEY = "interface-robot.terminal-app.mode";
+const CHIP_POS_KEY = "interface-robot.terminal-app.chip-pos";
+const CHIP_SIZE = 44;
+
+type ChipPos = { x: number; y: number };
+
+function clampChipPos(x: number, y: number): ChipPos {
+  const maxX = Math.max(0, window.innerWidth - CHIP_SIZE - 8);
+  const maxY = Math.max(0, window.innerHeight - CHIP_SIZE - 8);
+  return {
+    x: Math.min(Math.max(8, x), maxX),
+    y: Math.min(Math.max(8, y), maxY),
+  };
+}
+
+function initialChipPos(): ChipPos | null {
+  try {
+    const raw = window.localStorage.getItem(CHIP_POS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as Partial<ChipPos>;
+    if (typeof p.x !== "number" || typeof p.y !== "number") return null;
+    return clampChipPos(p.x, p.y);
+  } catch {
+    return null;
+  }
+}
 
 /** small = inset window with header/session tabs/controls,
  *  termux = clean fullscreen (no header/tabs) + extra keys. */
 type TerminalDisplayMode = "small" | "termux";
 
 function initialMode(): TerminalDisplayMode {
+  // A wide screen is a desktop: start windowed with tabs,
+  // header and controls. Phones keep the clean fullscreen.
+  const fallback = (): TerminalDisplayMode =>
+    window.innerWidth >= 768 ? "small" : "termux";
   // The robot app's >_ chip long-press opens #termux: start clean/black.
   if (window.location.hash === "#termux") return "termux";
   try {
     const saved = window.localStorage.getItem(MODE_KEY);
     if (saved === "small") return "small";
     // Earlier framed/fullscreen modes migrate to small (controls visible);
-    // anything else starts in the clean fullscreen the user asked for.
+    // anything else follows the screen's default.
     if (saved === "full" || saved === "framed") return "small";
-    return "termux";
+    return fallback();
   } catch {
-    return "termux";
+    return fallback();
   }
 }
 
@@ -55,7 +84,13 @@ function arrivedFromRobotSameTab(): boolean {
 
 function TerminalApp() {
   const [mode, setMode] = useState<TerminalDisplayMode>(initialMode);
-  const sizeLongPressRef = useRef<{ timer: number; fired: boolean } | null>(null);
+  const [chipPos, setChipPos] = useState<ChipPos | null>(initialChipPos);
+  const [chipDragging, setChipDragging] = useState(false);
+  const chipDragRef = useRef<{
+    startX: number; startY: number; origX: number; origY: number;
+    last: ChipPos; moved: boolean;
+  } | null>(null);
+  const chipDraggedRef = useRef(false);
   // Read once at mount (state initializer): how this doc was reached
   // does not change while it lives.
   const [navFromRobot] = useState(arrivedFromRobotSameTab);
@@ -66,62 +101,92 @@ function TerminalApp() {
     } catch {}
   }, [mode]);
 
-  // The one chip: tap returns to the robot app; long-press toggles
-  // clean fullscreen (Termux: no header/tabs) <-> small window with
-  // all controls.
-  const toggleCleanFullscreen = () =>
-    setMode((m) => (m === "termux" ? "small" : "termux"));
-
-  const clearSizeTimer = () => {
-    const lp = sizeLongPressRef.current;
-    if (lp) window.clearTimeout(lp.timer);
-  };
-
   return (
     <div className="relative h-dvh overflow-hidden bg-black">
       <TerminalWindow
         open
         // Standalone header ⌄ (visible only in small mode): expand
         // to clean fullscreen. In Termux mode the header is hidden
-        // and the ⌗ chip below carries the same switching.
+        // and the ⌃ button on top carries the way back to small.
         onPutAway={() => setMode("termux")}
         onActivity={() => {}}
         clipboardAllowed
         fullscreen={mode !== "small"}
         termuxMode={mode === "termux"}
       />
-      {/* One chip only, the same in both sizes: tap returns to the
-          robot app; long-press toggles clean fullscreen <-> small.
-          The PTY session keeps running server-side either way. */}
-      <div className="fixed left-3 top-1/2 z-[50] flex -translate-y-1/2 flex-col gap-2">
+      {/* Clean-fullscreen exit (replaces the old chip long-press):
+          back to the small window with all controls, mirroring the
+          ⌄ in the small header that expanded to fullscreen. */}
+      {mode === "termux" && (
         <button
           type="button"
-          aria-label="Terminal chip — tap to return to Interface Robot, long-press to toggle clean fullscreen or small window"
-          title="Tap: back to app · Long-press: clean fullscreen/small"
-          className="flex h-11 w-11 touch-none select-none items-center justify-center rounded-full border border-[var(--accent-dim)] bg-[rgba(0,0,0,0.55)] font-mono text-sm font-bold text-[var(--accent)] shadow-lg backdrop-blur-sm"
+          aria-label="Show terminal controls (small window)"
+          title="Show controls (small window)"
+          onClick={() => setMode("small")}
+          className="fixed right-3 top-3 z-[50] flex h-11 w-11 items-center justify-center rounded-full border border-[var(--accent-dim)] bg-[rgba(0,0,0,0.55)] font-mono text-base font-bold text-[var(--accent)] shadow-lg backdrop-blur-sm"
+        >
+          <span aria-hidden>⌃</span>
+        </button>
+      )}
+      {/* One chip only, the same in both sizes: tap returns to the
+          robot app; drag moves it and the position is saved. The
+          PTY session keeps running server-side either way. */}
+      <div
+        className="fixed z-[50] flex flex-col gap-2"
+        style={
+          chipPos
+            ? { left: chipPos.x, top: chipPos.y }
+            : { left: 12, top: "50%", transform: "translateY(-50%)" }
+        }
+      >
+        <button
+          type="button"
+          aria-label="Terminal chip — tap to return to Interface Robot, drag to move"
+          title="Tap: back to app · Drag to move (position saved)"
+          className={`flex h-11 w-11 touch-none select-none items-center justify-center rounded-full border border-[var(--accent-dim)] bg-[rgba(0,0,0,0.55)] font-mono text-sm font-bold text-[var(--accent)] shadow-lg backdrop-blur-sm ${chipDragging ? "cursor-grabbing" : "cursor-grab"}`}
           style={{ WebkitTouchCallout: "none" }}
           onPointerDown={(e) => {
             e.stopPropagation();
-            clearSizeTimer();
-            const timer = window.setTimeout(() => {
-              if (sizeLongPressRef.current) sizeLongPressRef.current.fired = true;
-              try {
-                navigator.vibrate?.(30);
-              } catch {}
-              toggleCleanFullscreen();
-            }, 550);
-            sizeLongPressRef.current = { timer, fired: false };
+            const rect = e.currentTarget.getBoundingClientRect();
+            const orig = chipPos ?? { x: rect.left, y: rect.top };
+            chipDragRef.current = {
+              startX: e.clientX, startY: e.clientY,
+              origX: orig.x, origY: orig.y, last: orig, moved: false,
+            };
+            e.currentTarget.setPointerCapture(e.pointerId);
           }}
-          onPointerUp={clearSizeTimer}
-          onPointerLeave={clearSizeTimer}
+          onPointerMove={(e) => {
+            const d = chipDragRef.current;
+            if (!d) return;
+            if (!d.moved && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <= 5) return;
+            d.moved = true;
+            setChipDragging(true);
+            d.last = clampChipPos(
+              d.origX + (e.clientX - d.startX),
+              d.origY + (e.clientY - d.startY),
+            );
+            setChipPos(d.last);
+          }}
+          onPointerUp={() => {
+            const d = chipDragRef.current;
+            chipDragRef.current = null;
+            setChipDragging(false);
+            if (d?.moved) {
+              chipDraggedRef.current = true;
+              try {
+                window.localStorage.setItem(CHIP_POS_KEY, JSON.stringify(d.last));
+              } catch {}
+            }
+          }}
           onPointerCancel={() => {
-            clearSizeTimer();
-            sizeLongPressRef.current = null;
+            chipDragRef.current = null;
+            setChipDragging(false);
           }}
           onClick={() => {
-            const lp = sizeLongPressRef.current;
-            sizeLongPressRef.current = null;
-            if (lp?.fired) return; // Long-press already toggled size.
+            if (chipDraggedRef.current) {
+              chipDraggedRef.current = false;
+              return; // That pointer-up ended a drag, not a tap.
+            }
             // Toggle back to the robot page in THIS tab instead of
             // spawning a new copy per cycle:
             if (navFromRobot) {
