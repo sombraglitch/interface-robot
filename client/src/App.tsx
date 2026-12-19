@@ -962,20 +962,26 @@ export function App() {
       termLongPressRef.current = null;
     }
   };
-  /** Open the detached terminal app in its own tab/task. The robot app
+  /** Toggle to the detached terminal app in THIS tab. The robot app
    *  keeps the original >_ chip (session badge + activity dot); the
-   *  terminal UI itself now lives only in terminal-main.tsx. */
+   *  terminal UI itself now lives only in terminal-main.tsx.
+   *  Same-tab navigation — instead of window.open() into a second
+   *  tab/task — so the toggle is one page morphing between Edge
+   *  Tracker and Terminal, never spawning a copy per cycle. The
+   *  sessionStorage flag tells the terminal doc it arrived this way,
+   *  so its chip returns via history.back() (BFCache-served where
+   *  available). PTY sessions + scrollback are server-side and
+   *  replay on reconnect either way. A long-press carries #termux so
+   *  the terminal starts in clean fullscreen. */
   function openDetachedTerminal(mode?: "termux") {
+    const url = `/terminal.html${mode === "termux" ? "#termux" : ""}`;
     try {
-      window.open(
-        `/terminal.html${mode === "termux" ? "#termux" : ""}`,
-        "_blank",
-        "noopener,noreferrer",
-      );
+      window.sessionStorage.setItem("interface-robot.terminal-nav", "1");
     } catch {}
     try {
       navigator.vibrate?.(mode === "termux" ? 40 : 20);
     } catch {}
+    window.location.href = url;
   }
   // Stage long-press used to enter the embedded Termux mode; now it
   // opens the detached terminal straight in Termux mode.
@@ -988,14 +994,23 @@ export function App() {
   terminalOpenRef.current = terminalOpen;
   const [terminalActivity, setTerminalActivity] = useState(false);
   const terminalSessionsQuery = useTerminalSessions();
-  const terminalSessionCount =
-    terminalSessionsQuery.data?.sessions.length ?? 0;
+  const terminalSessions = terminalSessionsQuery.data?.sessions ?? [];
+  const terminalSessionCount = terminalSessions.length;
 
   // The embedded Termux-mode persisted flag is retired with the
   // embedded window; the detached app owns its display mode.
   useEffect(() => {
     try {
       window.localStorage.removeItem("interface-robot.terminal-mode");
+    } catch {}
+  }, []);
+
+  // A stale same-tab flag must not survive into this doc: session
+  // storage is cloned into window.open'd tabs, and the terminal
+  // toggle re-sets the flag right before it navigates this page.
+  useEffect(() => {
+    try {
+      window.sessionStorage.removeItem("interface-robot.terminal-nav");
     } catch {}
   }, []);
 
@@ -5476,9 +5491,9 @@ export function App() {
     }
 
     // Detached terminal app up / away: opening it here is the same
-    // door as the >_ chip and the menu row. It lives in its own
-    // tab/task, so "close" only clears the chip's activity dot —
-    // the app and its sessions keep running until you switch away.
+    // door as the >_ chip and the menu row — it toggles in this same
+    // tab, so "close" only clears the chip's activity dot; the
+    // sessions keep running server-side either way.
     if (
       /\b(open|show|bring up|pull up)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(open|up)\b/.test(t)
@@ -5488,8 +5503,8 @@ export function App() {
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Detached terminal app opening — tabs are live sessions on this machine."
-          : "Detached terminal app opening — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
+          ? "Terminal opening in this tab — the session tabs are live on this machine."
+          : "Terminal opening in this tab — the session tabs are remembered only here. The terminal host is off, so they run live on your computer version; enable TERMINAL_HOST=pty on the server to run them here.",
       });
       return;
     }
@@ -5501,8 +5516,8 @@ export function App() {
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Detached terminal stays open in its own tab — switch back when you want it; its sessions keep running."
-          : "Detached terminal stays open in its own tab — its tabs stay remembered for your computer version, where they run live.",
+          ? "Terminal is one toggle away — tap >_ to switch to it in this tab; its sessions keep running either way."
+          : "Terminal is one toggle away — tap >_ to switch to it in this tab; its sessions stay remembered here and run live on your computer version.",
       });
       return;
     }
@@ -9479,11 +9494,10 @@ export function App() {
             renderChatChip above. */}
         {introDone && renderChatChip()}
         {/* Terminal chip: the original >_ chip, kept as the door to
-            the detached terminal app. Tap opens the detached app;
-            long-press opens it in Termux mode. Its badge counts
-            sessions; the amber dot is agent output in a tab — the
-            agent visibly working outside the interface. Like the
-            dock chip, it appears only once the intro settles. */}
+            the detached terminal app. Tap toggles to it in this
+            tab; long-press opens it in Termux mode. Its top badge counts
+            sessions (how many tabs are open) — the only dot on it.
+            Like the dock chip, it appears only once the intro settles. */}
         {introDone && (
           <TerminalChip
             detached
