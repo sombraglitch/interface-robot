@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
   applyTerminalModifiers,
   bindTerminalTouchInput,
+  createTerminalScrollKeeper,
   createTerminalTouchController,
   dispatchTerminalTap,
   resetTerminalInputState,
@@ -297,7 +298,7 @@ class BrowserEvent {
   stopImmediatePropagation() { this.stopped = true; }
 }
 
-function bindingHarness(mouseMode = "drag", bufferType = "alternate") {
+function bindingHarness(mouseMode = "drag", bufferType = "alternate", onScrollIntent?: (lines: number) => void) {
   const listeners = new Map<string, Set<(event: any) => void>>();
   const events: any[] = [];
   const focus: string[] = [];
@@ -328,7 +329,7 @@ function bindingHarness(mouseMode = "drag", bufferType = "alternate") {
     select: () => {},
     scrollLines: (n: number) => scroll.push(n),
   };
-  const cleanup = bindTerminalTouchInput(container as any, term as any, () => false);
+  const cleanup = bindTerminalTouchInput(container as any, term as any, () => false, onScrollIntent);
   const emit = (type: string, init: object = {}) => {
     const event = new BrowserEvent(type, { target: screen, ...init });
     for (const listener of listeners.get(type) ?? []) listener(event);
@@ -405,5 +406,219 @@ describe("production touch binding", () => {
     const h = bindingHarness();
     h.cleanup();
     expect([...h.listeners.values()].every((set) => set.size === 0)).toBe(true);
+  });
+
+  test("swipes report scroll intent synchronously with the scroll", () => {
+    const intents: number[] = [];
+    const h = bindingHarness("none", "normal", (lines) => intents.push(lines));
+    h.emit("touchstart", { touches: [h.touch(36, 104)] });
+    h.emit("touchend", { changedTouches: [h.touch(36, 44)] });
+    expect(h.scroll).toEqual([3]);
+    expect(intents).toEqual([3]);
+    h.emit("touchstart", { touches: [h.touch(36, 44)] });
+    h.emit("touchend", { changedTouches: [h.touch(36, 104)] });
+    expect(intents).toEqual([3, -3]);
+    h.cleanup();
+  });
+});
+
+function keeperHarness() {
+  const view = { viewportY: 100, baseY: 100, alternate: false };
+  let t = 1000;
+  const toLines: number[] = [];
+  const states: Array<{ pinned: boolean; newOutput: boolean }> = [];
+  let bottoms = 0;
+  const keeper = createTerminalScrollKeeper({
+    viewport: () => ({ ...view }),
+    scrollToLine: (line) => { toLines.push(line); view.viewportY = line; },
+    scrollToBottom: () => { bottoms++; view.viewportY = view.baseY; },
+    onStateChange: (s) => states.push({ ...s }),
+    now: () => t,
+  });
+  const last = () => states.at(-1);
+  return { keeper, view, toLines, states, last, bottoms: () => bottoms, advance: (ms: number) => { t += ms; } };
+}
+
+describe("terminal scroll keeper", () => {
+  test("following the bottom stays unpinned and never scrolls", () => {
+    const h = keeperHarness();
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
+    expect(h.toLines).toEqual([]);
+    expect(h.last()).toEqual({ pinned: false, newOutput: false });
+  });
+
+  test("scrolling up pins; held output flags new output without scrolling", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(true);
+    expect(h.last()).toEqual({ pinned: true, newOutput: false });
+
+    h.keeper.beginWrite();
+    h.view.baseY = 140;
+    h.view.viewportY = 60; // held by xterm while user-scrolling
+    h.keeper.handleScroll();
+    h.keeper.endWrite();
+    expect(h.toLines).toEqual([]);
+    expect(h.keeper.isPinned()).toBe(true);
+    expect(h.last()).toEqual({ pinned: true, newOutput: true });
+  });
+
+  test("a write snapping the viewport to the bottom restores the pinned line", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.beginWrite();
+    h.view.baseY = 130;
+    h.view.viewportY = 130; // snapped by the chunk's output
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(true); // snap during a write keeps the pin
+    h.keeper.endWrite();
+    expect(h.toLines).toEqual([60]);
+    expect(h.last()).toEqual({ pinned: true, newOutput: true });
+  });
+
+  test("scrolling back to the bottom resumes following", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.beginWrite();
+    h.view.baseY = 140;
+    h.keeper.handleScroll();
+    h.keeper.endWrite();
+    expect(h.last()).toEqual({ pinned: true, newOutput: true });
+
+    h.keeper.scrollDownIntent();
+    h.view.viewportY = 140;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
+    expect(h.last()).toEqual({ pinned: false, newOutput: false });
+  });
+
+  test("an explicit scroll-to-bottom outside a write unpins (reset path)", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.view.viewportY = h.view.baseY;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
+  });
+
+  test("a stale down-intent does not unpin on a mid-write snap", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.scrollDownIntent();
+    h.advance(1000); // intent has expired
+    h.keeper.beginWrite();
+    h.view.baseY = 120;
+    h.view.viewportY = 120;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(true);
+    h.keeper.endWrite();
+    expect(h.toLines).toEqual([60]);
+  });
+
+  test("scrollUpIntent pins the computed target before any scroll event lands", () => {
+    const h = keeperHarness();
+    h.keeper.scrollUpIntent(10);
+    expect(h.keeper.isPinned()).toBe(true);
+    expect(h.last()).toEqual({ pinned: true, newOutput: false });
+    // The gesture is then lost to a same-frame output snap:
+    h.keeper.beginWrite();
+    h.view.baseY = 110;
+    h.view.viewportY = 110;
+    h.keeper.handleScroll();
+    h.keeper.endWrite();
+    expect(h.toLines).toEqual([90]);
+  });
+
+  test("growth while unpinned is not reported as new output on pinning", () => {
+    const h = keeperHarness();
+    h.view.baseY = 150;
+    h.view.viewportY = 150;
+    h.keeper.handleScroll();
+    h.keeper.scrollUpIntent(10);
+    expect(h.last()).toEqual({ pinned: true, newOutput: false });
+  });
+
+  test("the alternate buffer (baseY 0) never pins", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 0;
+    h.view.baseY = 0;
+    h.keeper.scrollUpIntent(5);
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
+  });
+
+  test("jumpToBottom releases the pin and scrolls; clear only releases", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.jumpToBottom();
+    expect(h.bottoms()).toBe(1);
+    expect(h.keeper.isPinned()).toBe(false);
+    expect(h.last()).toEqual({ pinned: false, newOutput: false });
+
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.clear();
+    expect(h.bottoms()).toBe(1);
+    expect(h.keeper.isPinned()).toBe(false);
+    expect(h.last()).toEqual({ pinned: false, newOutput: false });
+  });
+
+  test("repeated identical states are emitted once", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    h.keeper.handleScroll();
+    h.keeper.handleScroll();
+    expect(h.states.filter((s) => s.pinned && !s.newOutput)).toHaveLength(1);
+  });
+
+  test("a fractional wheel target still restores a whole line", () => {
+    // Pixel-mode wheels give deltaY / cellHeight, e.g. 24.28 lines.
+    const h = keeperHarness();
+    h.keeper.scrollUpIntent(24.28);
+    h.keeper.beginWrite();
+    h.view.baseY = 130;
+    h.view.viewportY = 130; // the chunk snapped the viewport to the bottom
+    h.keeper.endWrite();
+    expect(h.toLines).toHaveLength(1);
+    expect(Number.isInteger(h.toLines[0])).toBe(true);
+    expect(h.toLines[0]).toBe(76);
+  });
+
+  test("the alternate buffer drops a pin from the shell buffer", () => {
+    const h = keeperHarness();
+    h.view.viewportY = 60;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(true);
+    // less/vim takes the screen: no scrollback of its own.
+    h.view.alternate = true;
+    h.view.baseY = 0;
+    h.view.viewportY = 0;
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
+    expect(h.last()).toEqual({ pinned: false, newOutput: false });
+    // Back in the shell, nothing stale is restored on the next write.
+    h.view.alternate = false;
+    h.view.baseY = 200;
+    h.view.viewportY = 200;
+    h.keeper.beginWrite();
+    h.keeper.endWrite();
+    expect(h.toLines).toEqual([]);
+  });
+
+  test("a pin never forms inside the alternate buffer", () => {
+    const h = keeperHarness();
+    h.view.alternate = true;
+    h.view.viewportY = 0;
+    h.view.baseY = 0;
+    h.keeper.scrollUpIntent(5);
+    h.keeper.handleScroll();
+    expect(h.keeper.isPinned()).toBe(false);
   });
 });

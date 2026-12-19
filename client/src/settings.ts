@@ -6,8 +6,8 @@
 import { type Track } from "./tracker";
 import { clamp } from "./app-shared";
 
-// ---- Movable stage chips (dock chip + camera chip + chat chip) ----
-// The three stage chips are the user's to place: each can be
+// ---- Movable stage chips (dock + camera + chat + terminal) ----
+// The stage chips are the user's to place: each can be
 // dragged anywhere on the stage, and where it lands is SAVED
 // (localStorage, so it survives the app closing and reopening
 // on this device) — the chips stay where the user put them
@@ -16,12 +16,13 @@ import { clamp } from "./app-shared";
 // scales with the stage. A null spot means "never moved": the
 // chip renders at its original fixed home (dock chip mid-left
 // edge, camera chip bottom-right corner, chat chip mid-right
-// edge).
+// edge, terminal chip mid-left below the dock chip).
 type ChipSpot = { x: number; y: number };
 export type ChipSpots = {
   dock: ChipSpot | null;
   camera: ChipSpot | null;
   chat: ChipSpot | null;
+  terminal: ChipSpot | null;
 };
 
 const CHIP_SPOTS_KEY = "interface-robot.chip-spots.v1";
@@ -29,9 +30,9 @@ const CHIP_SPOTS_KEY = "interface-robot.chip-spots.v1";
 export function loadChipSpots(): ChipSpots {
   try {
     const raw = window.localStorage.getItem(CHIP_SPOTS_KEY);
-    if (!raw) return { dock: null, camera: null, chat: null };
+    if (!raw) return { dock: null, camera: null, chat: null, terminal: null };
     const parsed = JSON.parse(raw) as Partial<
-      Record<"dock" | "camera" | "chat", unknown>
+      Record<"dock" | "camera" | "chat" | "terminal", unknown>
     >;
     const spot = (v: unknown): ChipSpot | null => {
       if (typeof v !== "object" || v === null) return null;
@@ -44,9 +45,10 @@ export function loadChipSpots(): ChipSpots {
       dock: spot(parsed.dock),
       camera: spot(parsed.camera),
       chat: spot(parsed.chat),
+      terminal: spot(parsed.terminal),
     };
   } catch {
-    return { dock: null, camera: null, chat: null };
+    return { dock: null, camera: null, chat: null, terminal: null };
   }
 }
 

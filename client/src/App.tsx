@@ -584,10 +584,10 @@ export function App() {
   chipSpotsRef.current = chipSpots;
   // Which chip is mid-drag right now (its ring lights up).
   const [chipDragging, setChipDragging] = useState<
-    "dock" | "camera" | "chat" | null
+    "dock" | "camera" | "chat" | "terminal" | null
   >(null);
   const chipDragRef = useRef<{
-    which: "dock" | "camera" | "chat";
+    which: "dock" | "camera" | "chat" | "terminal";
     pointerId: number;
     // Pointer position minus the chip's center, in stage px —
     // the grab offset, so the chip doesn't jump to the finger.
@@ -599,20 +599,20 @@ export function App() {
   } | null>(null);
   // Set when a drag ends: the click the browser fires right
   // after pointerup belongs to the drag, not to a tap.
-  const chipClickGuardRef = useRef<"dock" | "camera" | "chat" | null>(
+  const chipClickGuardRef = useRef<"dock" | "camera" | "chat" | "terminal" | null>(
     null,
   );
 
   // The element a chip drag is measured against: the chat chip
   // on the chat page drags within that page; everything else
   // drags within the stage.
-  const chipBoundsEl = (which: "dock" | "camera" | "chat") =>
+  const chipBoundsEl = (which: "dock" | "camera" | "chat" | "terminal") =>
     which === "chat" && page === "chat"
       ? pageRootRef.current
       : stageRef.current;
 
   const chipPointerDown =
-    (which: "dock" | "camera" | "chat") =>
+    (which: "dock" | "camera" | "chat" | "terminal") =>
     (e: ReactPointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       // A fresh press makes any leftover drag-click guard moot.
@@ -669,7 +669,9 @@ export function App() {
         ? { ...prev, dock: spot }
         : drag.which === "camera"
           ? { ...prev, camera: spot }
-          : { ...prev, chat: spot },
+          : drag.which === "terminal"
+            ? { ...prev, terminal: spot }
+            : { ...prev, chat: spot },
     );
   };
 
@@ -693,14 +695,16 @@ export function App() {
           ? "Dock chip moved — it will stay there."
           : drag.which === "camera"
             ? "Camera chip moved — it will stay there."
-            : "Chat chip moved — it will stay there.",
+            : drag.which === "terminal"
+              ? "Terminal chip moved — it will stay there."
+              : "Chat chip moved — it will stay there.",
     });
   };
 
   /** True (once) when this chip's click is really the tail of
    *  a drag that just ended — the caller swallows the click. */
   const chipClickWasDrag = (
-    which: "dock" | "camera" | "chat",
+    which: "dock" | "camera" | "chat" | "terminal",
   ): boolean => {
     if (chipClickGuardRef.current !== which) return false;
     chipClickGuardRef.current = null;
@@ -6798,7 +6802,7 @@ export function App() {
     setAnalysisMode("frame");
     setSectionSecs(SECTION_DEFAULT_SECS);
     setThreshold(DEFAULT_DETECT.threshold);
-    const home = { dock: null, camera: null, chat: null };
+    const home = { dock: null, camera: null, chat: null, terminal: null };
     setChipSpots(home);
     saveChipSpots(home);
     setDockMode("windows");
@@ -7659,20 +7663,20 @@ export function App() {
           />
         );
       case "chip-positions-reset": {
-        const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat);
+        const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat || chipSpots.terminal);
         return (
           <MenuActionRow
             label={def.label}
             sub={
               moved
-                ? "Dock, camera, and chat chips go back to their home spots"
+                ? "Dock, camera, chat, and terminal chips go back to their home spots"
                 : "Chips are at their home spots — drag them anywhere"
             }
             reason={moved ? null : "Nothing to reset"}
             buttonLabel="Reset"
-            buttonAriaLabel="Reset the dock, camera, and chat chip positions"
+            buttonAriaLabel="Reset the dock, camera, chat, and terminal chip positions"
             onAction={() => {
-              const home = { dock: null, camera: null, chat: null };
+              const home = { dock: null, camera: null, chat: null, terminal: null };
               setChipSpots(home);
               saveChipSpots(home);
               setNotice({
@@ -9497,7 +9501,9 @@ export function App() {
             the detached terminal app. Tap toggles to it in this
             tab; long-press opens it in Termux mode. Its top badge counts
             sessions (how many tabs are open) — the only dot on it.
-            Like the dock chip, it appears only once the intro settles. */}
+            Like the other stage chips it is draggable anywhere (spot
+            saved; a drag cancels the long-press), and it appears only
+            once the intro settles. */}
         {introDone && (
           <TerminalChip
             detached
@@ -9509,6 +9515,13 @@ export function App() {
               openDetachedTerminal();
             }}
             onLongPress={() => openDetachedTerminal("termux")}
+            spot={chipSpots.terminal}
+            dragging={chipDragging === "terminal"}
+            onPointerDown={chipPointerDown("terminal")}
+            onPointerMove={chipPointerMove}
+            onPointerUp={(e) => chipPointerEnd(e, false)}
+            onPointerCancel={(e) => chipPointerEnd(e, true)}
+            wasDragClick={() => chipClickWasDrag("terminal")}
           />
         )}
         {/* Thinking chip — the FALLBACK working line: while a
