@@ -72,29 +72,15 @@ per `docs/endgame.md` Phase 4.
 
 ## 5. Roadmap: sidecar first, then file-backed windows (PRIORITY)
 
-Status: **suggestion, not started — START HERE** — build order in
-`docs/roadmap.md` (added 2026-12-17 at the owner's ask), blueprint in
-`docs/file-backed-windows.md`. Correct order, do not skip ahead:
-**Phase 1 sidecar server** (one small isolated server beside the
-main app hosting all little apps/cartridges, auto-start, shared
-process) → **Phase 2 file-backed windows** (folders + state,
-hosted by the sidecar) → Phase 3 detached canvas app and Phase 4
-avatar system (computer build; phone RAM too tight for heavy
-splits). the owner's rule: no backend work before the foundation is
-ready. `docs/roadmap.md` is now in the local checkout (synced from
-origin/phone-setup 2026-12-17) — read it before starting. Phase 1
-entry is the owner picking it up (origin's queued task 4 points here).
-
-First slice when picked up: Phase 1 sidecar — auto-starts with the
-app, serves + file-watches a hand-made test cartridge, hot-swaps
-on canvas. No cartridge backends, no dock migration, no detached
-canvas until their phases.
-
-Verify (Phase 1): sidecar auto-starts; test cartridge serves;
-editing its file updates canvas live; phone RAM/lag no worse.
-Then Phase 2 verify: robot builds a game → folder → edit `main.js`
-from terminal → canvas live → restart → game + state still there;
-swap cartridges, states separate.
+Status: **Phases 1+2 DONE** — sidecar server and file-backed
+cartridge store built, merged to `main` and pushed (`b398b70` +
+review fixes; see AGENTS.md sidecar section). Remaining, per
+`docs/roadmap.md`: Phase 3 detached canvas app and Phase 4 avatar
+system — computer builds, not yet (phone RAM). the owner's rule still
+stands: no backend work before the foundation is ready;
+per-cartridge backends and the dock→registry migration stay
+deferred until the owner calls for them. This task is complete;
+roadmap detail lives in `docs/roadmap.md`.
 
 ## 6. Reproducible bootstrap & hardening — Phase 5
 
@@ -129,16 +115,4 @@ and checksum-verified.
 - [ ] Docs sweep tidy: API.md/HARNESS terminal wording
 - [ ] Extract duplicated session-creation logic in `terminal.ts`
 - [ ] Delete stray `EMPTY` in the main worktree root (still untracked)
-- [ ] Termux:Boot autostart — **installed 2026-12-18, reboot test
-  pending**: installed Termux is F-Droid-signed, so F-Droid Boot 0.8.1
-  matched with no migration (GitHub debug Boot was the mismatch).
-  Backups + certs verified before install (details in
-  `docs/environment-improvements.md` #1); corrected idempotent script
-  in native `~/.termux/boot/`; cold-start payload verified live.
-  Reboot test 2026-12-18 FAILED: script never fired (no native
-  `opencode-logs/`, container logs pre-reboot) — receiver-side
-  (stopped-state/autostart/battery suspects), script now logs to
-  `boot.log` so the next boot is diagnosable. adb-side diagnosis
-  parked on Wi-Fi (Shizuku needs it); manual meanwhile: open the
-  Termux:Boot app once + Battery → Unrestricted for it. Details in
-  `docs/environment-improvements.md` #1.
+

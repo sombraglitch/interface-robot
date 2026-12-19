@@ -16,7 +16,9 @@ Android phone
 Everything below is scriptable: `scripts/phone-setup.sh` detects where it
 is, checks/install-tools (opt-in), creates your local `.env` from the
 example (never overwriting, never printing it), installs dependencies and
-builds the client. `scripts/phone-start.sh` starts the server.
+builds the client. `scripts/phone-start.sh` makes sure the
+supervisor (`scripts/phone-supervisor.sh`) is running; the
+supervisor health-checks and relaunches the server and bridge.
 
 > **Secrets rule:** keys and auth live only in files that are git-ignored
 > (`.env`, `data/`, your OpenCode config directory). This branch contains
@@ -118,8 +120,17 @@ chat, issues, or commits. The setup script sets `.env` to mode `600`.
 ## 5. Start the app
 
 ```sh
-./scripts/phone-start.sh     # or: bun run build && bun run start
+./scripts/phone-start.sh     # launches the supervisor if needed
 ```
+
+On a phone set up with Termux:Boot + the native `~/.bashrc` hook
+(see `docs/environment-improvements.md`), opening Termux — at boot
+or any time after — auto-launches the supervisor in a detached
+container session; `phone-start.sh` is then just a status check.
+Never foreground-start the server (`bun run start` in a login
+session): proot's `--kill-on-exit` kills it when that session
+exits. To restart the server, kill its PID and the supervisor
+revives it within seconds.
 
 Then open **http://localhost:3000** in the phone browser (same device).
 Allow camera/mic when asked. The terminal window (chip on the stage)
@@ -144,7 +155,9 @@ proot-distro login ubuntu
 cd interface-robot
 git pull
 bun install && bun run build
-./scripts/phone-start.sh
+# restart the running server by PID (supervisor revives it):
+kill "$(pgrep -f 'server[.]ts' | head -1)"
+./scripts/phone-start.sh   # status check / supervisor launch if down
 ```
 
 Code changes made with the in-app terminal or OpenCode tabs land in the
@@ -178,4 +191,4 @@ working tree like any other edit — review with `git status` /
 | Terminal tab stuck after server restart | Tap the tab: remembered sessions relaunch on connect |
 | Port 3000 busy | Another server is running: stop it, or set `PORT=3001` in `.env` |
 | Keyboard won't open in terminal | Tap inside the black terminal area, or use the “Type a command…” field at the window's bottom |
-| Android killed the session | Reopen Termux, `proot-distro login ubuntu`, restart with `./scripts/phone-start.sh`; consider `termux-wake-lock` |
+| Android killed the session | Reopen native Termux — its `~/.bashrc` hook relaunches the supervisor (server+bridge revive in seconds); never foreground-start the server. Consider `termux-wake-lock` |
