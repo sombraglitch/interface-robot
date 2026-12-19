@@ -450,6 +450,11 @@ function TerminalSessionView({
         import("@xterm/xterm/css/xterm.css"),
       ]);
       if (disposed) return;
+      // A fine pointer is a desktop mouse/trackpad: keep xterm's
+      // stock scroll behavior there. The scroll keeper exists for
+      // the touch path, whose gestures xterm doesn't own.
+      const finePointer =
+        window.matchMedia?.("(pointer: fine)").matches ?? false;
       term = new Terminal({
         cursorBlink: true,
         allowProposedApi: true,
@@ -458,11 +463,10 @@ function TerminalSessionView({
         fontFamily:
           "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
         scrollback: 5000,
-        // Follow-output is the scroll keeper's job, not xterm's:
-        // with this on (the default), any typed key or mouse
-        // report while scrolled up reading scrollback yanks the
-        // viewport back to the bottom.
-        scrollOnUserInput: false,
+        // Touch: follow-output is the scroll keeper's job, not
+        // xterm's (any typed key while scrolled up would yank the
+        // viewport to the bottom). Desktop keeps xterm's default.
+        scrollOnUserInput: !finePointer,
         theme: {
           background: "#050807",
           foreground: "#d7f5df",
@@ -511,30 +515,32 @@ function TerminalSessionView({
       } catch {
         // No WebGL here: keep the DOM renderer.
       }
-      // Scroll keeper: while the user has scrolled up reading
-      // scrollback, fresh output must not pull the viewport back
-      // to the bottom. It pins from xterm's scroll events, hears
-      // gestures synchronously (capture listeners below, before
-      // xterm's own handlers run), and restores the pinned line
-      // after any write that snapped it down. The "new output"
+      // Scroll keeper (touch only): while the user has scrolled up
+      // reading scrollback, fresh output must not pull the viewport
+      // back to the bottom. It pins from xterm's scroll events,
+      // hears gestures synchronously (capture listeners below,
+      // before xterm's own handlers run), and restores the pinned
+      // line after any write that snapped it down. The "new output"
       // jump button it drives lives in the JSX below.
-      keeper = createTerminalScrollKeeper({
-        viewport: () => term
-          ? {
-              viewportY: term.buffer.active.viewportY,
-              baseY: term.buffer.active.baseY,
-              alternate: term.buffer.active.type === "alternate",
-            }
-          : { viewportY: 0, baseY: 0 },
-        scrollToLine: (line) => term?.scrollToLine(line),
-        scrollToBottom: () => term?.scrollToBottom(),
-        onStateChange: (s) => {
-          const visible = s.pinned && s.newOutput;
-          setScrollResumeVisible((v) => (v === visible ? v : visible));
-        },
-      });
-      keeperRef.current = keeper;
-      scrollSub = term.onScroll(() => keeper?.handleScroll());
+      if (!finePointer) {
+        keeper = createTerminalScrollKeeper({
+          viewport: () => term
+            ? {
+                viewportY: term.buffer.active.viewportY,
+                baseY: term.buffer.active.baseY,
+                alternate: term.buffer.active.type === "alternate",
+              }
+            : { viewportY: 0, baseY: 0 },
+          scrollToLine: (line) => term?.scrollToLine(line),
+          scrollToBottom: () => term?.scrollToBottom(),
+          onStateChange: (s) => {
+            const visible = s.pinned && s.newOutput;
+            setScrollResumeVisible((v) => (v === visible ? v : visible));
+          },
+        });
+        keeperRef.current = keeper;
+        scrollSub = term.onScroll(() => keeper?.handleScroll());
+      }
       const screenEl = container.querySelector<HTMLElement>(".xterm-screen");
       const onWheel = (ev: WheelEvent) => {
         if (!keeper || !term) return;
@@ -575,20 +581,22 @@ function TerminalSessionView({
         else if (targetY > viewportY) keeper.scrollDownIntent();
       };
       const onPointerUp = () => { dragSlider = null; };
-      container.addEventListener("wheel", onWheel, { capture: true, passive: true });
-      container.addEventListener("keydown", onKey, true);
-      container.addEventListener("pointerdown", onPointerDown, true);
-      container.addEventListener("pointermove", onPointerMove, true);
-      container.addEventListener("pointerup", onPointerUp, true);
-      container.addEventListener("pointercancel", onPointerUp, true);
-      cleanupScrollIntents = () => {
-        container.removeEventListener("wheel", onWheel, true);
-        container.removeEventListener("keydown", onKey, true);
-        container.removeEventListener("pointerdown", onPointerDown, true);
-        container.removeEventListener("pointermove", onPointerMove, true);
-        container.removeEventListener("pointerup", onPointerUp, true);
-        container.removeEventListener("pointercancel", onPointerUp, true);
-      };
+      if (keeper) {
+        container.addEventListener("wheel", onWheel, { capture: true, passive: true });
+        container.addEventListener("keydown", onKey, true);
+        container.addEventListener("pointerdown", onPointerDown, true);
+        container.addEventListener("pointermove", onPointerMove, true);
+        container.addEventListener("pointerup", onPointerUp, true);
+        container.addEventListener("pointercancel", onPointerUp, true);
+        cleanupScrollIntents = () => {
+          container.removeEventListener("wheel", onWheel, true);
+          container.removeEventListener("keydown", onKey, true);
+          container.removeEventListener("pointerdown", onPointerDown, true);
+          container.removeEventListener("pointermove", onPointerMove, true);
+          container.removeEventListener("pointerup", onPointerUp, true);
+          container.removeEventListener("pointercancel", onPointerUp, true);
+        };
+      }
       term.onData((data) => {
         const key = applyTerminalModifiers(data, {
           ctrl: ctrlRef.current, alt: altRef.current,
