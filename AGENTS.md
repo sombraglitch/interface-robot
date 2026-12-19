@@ -2,7 +2,7 @@
 
 ## Environment — read this first (live memory, added 2026-12-16)
 
-This whole stack runs **on the user's Android phone** (model T702W,
+This whole stack runs **on the user's Android phone** (discover the model with `getprop ro.product.model`,
 Android 15, aarch64), inside **Termux** with a **proot-distro Linux**
 (Ubuntu userland, kernel string `6.17.0-PRoot-Distro`). There is no
 separate computer/server: the phone *is* the host. Work accordingly:
@@ -46,8 +46,7 @@ separate computer/server: the phone *is* the host. Work accordingly:
   watch starts (hence the mtime poll in `server.ts` for delegation
   hot-reload — keep it); file writes from agent tools can lag in
   visibility; scratch space is `/tmp/opencode`.
-- Resources are phone-class: ~5.7 GB RAM total (mostly used), disk at
-  ~88% (13 GB free of 105 GB — don't hoard build artifacts/caches).
+- Resources are phone-class: phone-class — check `free -h` and `df -h` on the device; don't hoard build artifacts/caches.
   The client is served from `client/dist/`, so after any client change
   run `bun run build` and tell the user to refresh the app.
 - Network exists (OpenAI API, Open-Meteo, GitHub via `gh`/git), but
@@ -114,7 +113,7 @@ separate computer/server: the phone *is* the host. Work accordingly:
   separate (no merge into main); supervisor runtime copy lives at
   `/root/interface-robot/scripts/phone-supervisor.sh` and the
   native boot script points there. Don't commit/push unasked
-  beyond what the owner approves.
+  beyond what the user approves.
 - Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
   serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
   `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
@@ -256,7 +255,7 @@ the library channel (`libraryOpenId` / `libraryAction` on `drawFrame` /
 surfaced only while displayed or asked about; the main set carries a
 one-line pointer per app. Never rebuild a library app in the slots — open
 or operate the built-in one. Notes persists in localStorage; Weather is
-your city-only via Open-Meteo (no key). Media: Open file shows the user's
+configured-location via Open-Meteo (no key). Media: Open file shows the user's
 own photos/videos and plays their audio from the device picker — nothing
 uploaded. Media analysis (on request only): the Analyze
 button / Ask box / `analyze` / `ask` ops run `analyzeMedia` on the

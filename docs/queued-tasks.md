@@ -76,10 +76,10 @@ Status: **Phases 1+2 DONE** — sidecar server and file-backed
 cartridge store built, merged to `main` and pushed (`b398b70` +
 review fixes; see AGENTS.md sidecar section). Remaining, per
 `docs/roadmap.md`: Phase 3 detached canvas app and Phase 4 avatar
-system — computer builds, not yet (phone RAM). the owner's rule still
+system — computer builds, not yet (phone RAM). the user's rule still
 stands: no backend work before the foundation is ready;
 per-cartridge backends and the dock→registry migration stay
-deferred until the owner calls for them. This task is complete;
+deferred until the user calls for them. This task is complete;
 roadmap detail lives in `docs/roadmap.md`.
 
 ## 6. Reproducible bootstrap & hardening — Phase 5

@@ -1,6 +1,6 @@
 // Text-to-speech adapter for `speakReply`: any OpenAI-compatible
 // `/audio/speech` endpoint. Contract: "text in, MP3/base64 out".
-// The voice is the owner's later call — the default below is only a
+// The voice is the user's later call — the default below is only a
 // starting point, not Muse's voice (which cannot be reproduced
 // outside Muse).
 //

@@ -1,6 +1,6 @@
 // The terminal window (2026-12-15, first terminal slice).
 //
-// the owner's shape: not a transcript toggle — its own window
+// the user's shape: not a transcript toggle — its own window
 // that pops up from a chip, dockable like every other window
 // (put it away, pull it back, sessions keep running), with
 // its own tab strip where tabs are sessions. One tab can
@@ -11,7 +11,7 @@
 // (server/src/actions/terminal.ts).
 //
 // Where the terminal actually lives: PTY sessions on the
-// standalone server (the owner's laptop), behind the host seam
+// standalone server (the user's laptop), behind the host seam
 // (server/src/actions/terminal-host.ts). The Space has no
 // host, so here the window wears its honest unavailable
 // state — the registry still works (tabs are remembered for
@@ -27,7 +27,7 @@
 // the screen rebuilds instead of duplicating, exponential
 // backoff reconnect that gives up only on 4403/4404.
 //
-// Overlays over the terminal (the owner, same day): inside the
+// Overlays over the terminal (the user, same day): inside the
 // window, a dedicated overlay layer rides above the
 // viewport (TerminalOverlayLayer below) — slots render
 // there, pointer-events none by default with explicit
@@ -776,7 +776,7 @@ export function TerminalWindow({
   // First open with an empty registry: one Shell tab,
   // the first slice's session type, so the window opens as a
   // terminal and not as an empty form. Once per mount — if
-  // the owner closes every tab, the empty state (with presets)
+  // the user closes every tab, the empty state (with presets)
   // is his to refill.
   useEffect(() => {
     if (!open || autoOpenedRef.current) return;

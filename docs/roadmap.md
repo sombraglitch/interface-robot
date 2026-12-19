@@ -1,6 +1,6 @@
 # Roadmap — sidecar first, then cartridges, then separation
 
-_Written 2026-12-17 at the owner's ask. This is the build order for the
+_Written 2026-12-17 at the user's ask. This is the build order for the
 architecture direction he set that day, so the agent working in this
 environment starts in the correct order. The rule behind it, his
 words: don't start backend work when the foundation isn't ready.
@@ -29,7 +29,7 @@ included.
   lights when in use.
 - Shizuku bridge for phone browser/UI automation (outside repo,
   robot delegates through terminal).
-- Approval gates toggle: default OFF on phone (the owner's call);
+- Approval gates toggle: default OFF on phone (the user's call);
   gates govern the agent's *unasked* terminal channel.
 
 ## Phase 1 — Sidecar server (foundation, build FIRST)
@@ -49,7 +49,7 @@ server starts; no manual second step.
 - Health/lifecycle: starts with the main server, stops cleanly,
   crash of one cartridge never takes the sidecar or main app down.
 
-**Entry:** the owner picks it up (queued task 4 points here).
+**Entry:** the user picks it up (queued task 4 points here).
 **Exit / verify:** sidecar auto-starts with the app; serves a
 hand-made test cartridge folder; editing its file hot-swaps on the
 canvas; killing the cartridge view leaves sidecar + main app fine;
@@ -109,7 +109,7 @@ Face/voice detachable from brain and canvas, assembled by the
 environment like every other piece. Computer build, same placement
 logic as Phase 3.
 
-**Entry:** Phase 3 exit verified and the owner calls for it.
+**Entry:** Phase 3 exit verified and the user calls for it.
 **Exit / verify:** avatar runs as separate piece; swapping it
 doesn't touch brain, canvas, or cartridges.
 
@@ -128,10 +128,10 @@ doesn't touch brain, canvas, or cartridges.
 - Backend-per-window work before Phase 1 + static cartridges prove.
 - Detached splits on the phone before RAM measurements justify.
 - Waking/scheduling the agent on its own — no job for it yet;
-  autonomy needs a job first (the owner, 2026-12-17).
+  autonomy needs a job first (the user, 2026-12-17).
 - Packaging/installer polish before the environment shape settles.
 
-## Open questions (the owner's calls, when reached)
+## Open questions (the user's calls, when reached)
 
 - Cartridges private in `data/windows/` vs repo `windows/`
   (publish flow).

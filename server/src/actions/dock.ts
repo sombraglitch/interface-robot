@@ -345,11 +345,11 @@ export const LIBRARY_CATALOG: LibraryCatalogEntry[] = [
     id: "weather",
     name: "Weather",
     pointer:
-      "weather — live weather for your city. Ops: check, refresh, read.",
+      "weather — live weather for your location. Ops: check, refresh, read.",
     names: ["weather", "temperature", "forecast", "rain", "sunny", "cold", "hot"],
     ops: ["check", "refresh", "read"],
     instructions:
-      "WEATHER — FULL INSTRUCTIONS (this app is in play): the weather app shows the LIVE weather for the user's home, your city — current conditions, feels-like, humidity, wind, and the next four days — fetched by the app itself from Open-Meteo when it opens and when refreshed. To answer 'what's the weather?' / 'will it rain?' / 'how cold is it?', return libraryAction { appId: 'weather', op: 'check' } (op 'refresh' is the same) and let the app show the real numbers; your narration can say the app is showing your city's weather, and on a following pass you can read what's on it from the snapshot, or use op 'read' to have the app report the conditions it is currently showing. Never state a temperature or condition you haven't seen — not from memory, not from the season. The app's place is fixed to your city; if the user asks about another place, say the library's weather app covers your city and use a web lookup for the other place instead.",
+      "WEATHER — FULL INSTRUCTIONS (this app is in play): the weather app shows the LIVE weather for the user's home, your location — current conditions, feels-like, humidity, wind, and the next four days — fetched by the app itself from Open-Meteo when it opens and when refreshed. To answer 'what's the weather?' / 'will it rain?' / 'how cold is it?', return libraryAction { appId: 'weather', op: 'check' } (op 'refresh' is the same) and let the app show the real numbers; your narration can say the app is showing your location's weather, and on a following pass you can read what's on it from the snapshot, or use op 'read' to have the app report the conditions it is currently showing. Never state a temperature or condition you haven't seen — not from memory, not from the season. The app's place is fixed to your location; if the user asks about another place, say the library's weather app covers your location and use a web lookup for the other place instead.",
   },
   {
     id: "media",

@@ -1,5 +1,5 @@
 // The wiring map, built into chat mode (2026-12-12). It first
-// shipped as its own Space (Interface Robot Map) — the owner's call
+// shipped as its own Space (Interface Robot Map) — the user's call
 // was that it belongs in chat: ask the robot how it works and it
 // pulls up the diagram of its own brain, lighting the pieces the
 // answer is about. This component is that diagram, docked over

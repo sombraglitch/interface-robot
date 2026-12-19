@@ -1,6 +1,6 @@
 # File-backed windows — cartridges on disk, streamed to the canvas
 
-_Blueprint / suggestion, written 2026-12-17 at the owner's ask. Not built.
+_Blueprint / suggestion, written 2026-12-17 at the user's ask. Not built.
 Sequencing: this is **Phase 2** in `docs/roadmap.md` — the sidecar
 server (Phase 1) is built first and hosts these cartridges; do not
 start cartridge/backend work before that foundation is verified.
@@ -9,7 +9,7 @@ computer builds._
 This is the "next step away from being a demo" design: windows (games
 first) stop being ephemeral canvas slots and become real files in the
 background — own folder, own state, isolated, swappable like
-cartridges — streamed onto the canvas as an overlay. the owner's earlier
+cartridges — streamed onto the canvas as an overlay. the user's earlier
 capsule attempt (Python backend capsules streaming to the canvas)
 proved the shape and was rough; this is the structured version._
 
@@ -106,7 +106,7 @@ When a window needs more than the page:
   notice, it doesn't take the app down.
 - Approval gates apply: spawning a backend unasked is an agent
   action, governed by the same toggle as unasked terminal use.
-  the owner opening his own window is never gated.
+  the user opening his own window is never gated.
 
 ## Registry
 
@@ -127,7 +127,7 @@ The canvas overlay mounts a cartridge instead of holding slot text:
 2. Server watches the window folder (file-watch). When OpenCode or
    the robot edits a slot file, the server pushes the changed slot;
    the client hot-swaps that slot in place. This is the live-render
-   loop the owner already has — "tell the robot, OpenCode builds in the
+   loop the user already has — "tell the robot, OpenCode builds in the
    background, it renders live" — except the thing being edited is a
    durable file, so the result survives.
 3. State bridge: the page calls `window.cartridge.state.get()/set()`
@@ -202,7 +202,7 @@ Backends, dock-as-registry, and template fills come after the
 slice proves the loop. One folder, one game, live edit, survives
 restart — that's the demo line crossed.
 
-## Open questions (the owner's call, later)
+## Open questions (the user's call, later)
 
 - Where cartridges live long-term: `data/windows/` (private, like
   saves) vs a `windows/` folder in the repo (shareable, versioned).

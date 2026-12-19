@@ -1,6 +1,6 @@
 # Environment improvements — active memory
 
-_Opened 2026-12-18 at the owner's ask. ACTIVE MEMORY: work an item, verify its
+_Opened 2026-12-18 at the user's ask. ACTIVE MEMORY: work an item, verify its
 Done line, then REMOVE it from this file. Delete the file when empty.
 The boot-autostart reference below is DONE and kept as the record;
 numbered items are not started yet. Linked from `AGENTS.md`

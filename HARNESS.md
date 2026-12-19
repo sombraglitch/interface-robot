@@ -255,8 +255,8 @@ it ("how do I use the timer?"). Hidden by default, findable on ask, never
 sealed away.
 
 Notes on the apps themselves: Notes persists in the browser's localStorage
-on the phone; Weather fetches live your city conditions from
-Open-Meteo (no key, CORS-open) and covers your city only — other places
+on the phone; Weather fetches live your location conditions from
+Open-Meteo (no key, CORS-open) and covers your location only — other places
 go through a web lookup; Media shows the user's own photos and videos and
 plays their audio files from the device file picker (nothing uploaded or
 stored), and still loads YouTube / Vimeo links; re-opening the app

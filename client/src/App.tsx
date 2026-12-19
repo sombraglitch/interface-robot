@@ -878,7 +878,7 @@ export function App() {
 
   // ---- Approval gates: ask before external actions ----
   // The Settings toggle for the laptop capability layer's
-  // approval prompts (the owner, 2026-12-15 — they get annoying).
+  // approval prompts (the user, 2026-12-15 — they get annoying).
   // OFF (default) = the agent runs external / computer
   // actions without asking; ON = it asks first. The state of
   // record is server-side (approval_gate_state via
@@ -928,7 +928,7 @@ export function App() {
   );
 
   // ---- Terminal window: its own place, tabs are sessions ----
-  // the owner's shape (2026-12-15): not a transcript toggle — a
+  // the user's shape (2026-12-15): not a transcript toggle — a
   // dockable window popped up from its chip (or the menu, or
   // "open terminal"), tabs = sessions, the real OpenCode
   // harness in one tab and the agent writing in its own tab
@@ -940,7 +940,7 @@ export function App() {
   // away never tears a session down: it stays mounted,
   // hidden, streaming; output that lands while it is away
   // lights the chip's activity dot. The approval gates above
-  // govern the agent's terminal channel on the laptop; the owner's
+  // govern the agent's terminal channel on the laptop; the user's
   // own typing is never gated.
   const [terminalOpen] = useState(false);
   // Embedded terminal retired: the robot app no longer mounts a terminal
@@ -8965,7 +8965,7 @@ export function App() {
         {/* No voice caption overlay: spoken replies are audio
             only — their words live in the chat bubble and the
             transcript. (The animated 3D-letter caption that used
-            to ride the stage here was removed at the owner's word:
+            to ride the stage here was removed at the user's word:
             redundant once the agent answers through its bubble.) */}
 
         {/* Camera off: no start screen, no info text — the stage
@@ -9312,7 +9312,7 @@ export function App() {
             )}
         </div>
         {/* Tracker toggle: the manual tracker switch — a little
-            chip, and ONLY a chip (the owner's call, 2026-12-10): it
+            chip, and ONLY a chip (the user's call, 2026-12-10): it
             displays only once the camera is on (a feed is up —
             with no feed there is nothing to track, so the stage
             stays clean), and it carries nothing but an image —
@@ -10472,7 +10472,7 @@ export function App() {
           over the stage instead. */}
       <div className={`${menuOpen ? "z-[60]" : "z-20"} border-t border-[var(--border)] bg-[var(--surface)] px-3 pb-safe`}>
         {/* App menu sheet — the four-tab menu (Option A,
-            the owner's pick, 2026-12-13), rendered from the control
+            the user's pick, 2026-12-13), rendered from the control
             registry: status line on top, then Controls / Camera
             / Windows / Settings, one home per control.
             Unavailable controls stay visible, greyed with their

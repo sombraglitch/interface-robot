@@ -139,7 +139,7 @@ export async function writeRobotMap(
   };
 }
 
-/** The map document chatReply answers from: the owner's stored
+/** The map document chatReply answers from: the user's stored
  *  document when there is one (his edits are the truth), else
  *  the extracted seed in memory — answering never seeds or
  *  writes anything by itself. */
@@ -214,7 +214,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
  *  state rides along — but the wire is what lets it in at
  *  all). This is the extracted truth the seed map carries and
  *  the v1→v2 upgrade reconciles stored documents to; after
- *  that, the document's wires are the owner's to change. */
+ *  that, the document's wires are the user's to change. */
 export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-slot": ["pass-place", "pass-draw"],
   "ins-sense": ["pass-place", "pass-draw"],
@@ -248,9 +248,9 @@ export const GUIDE_WIRE_LABELS: Record<string, string> = {
  *  the guide, and missed others where it did. Reconcile those
  *  wires to the true composition once, in memory, so making
  *  the wires real changes nothing about how the robot runs —
- *  the corrected document is what chat shows, and the owner's
+ *  the corrected document is what chat shows, and the user's
  *  next save persists it. Custom pieces are untouched. */
-/** Pieces removed 2026-12-14 (the owner's calls): the parked
+/** Pieces removed 2026-12-14 (the user's calls): the parked
  *  marker grid (if 3D object-holding returns it gets built in
  *  isolation on a new baseline, then merged), and the stale
  *  identifyItem / webSearch passes (nothing called them; live
@@ -258,7 +258,7 @@ export const GUIDE_WIRE_LABELS: Record<string, string> = {
  *  Stored documents still carry them; strip them — and every
  *  wire touching them — on read so the diagram, chat answers,
  *  and guide loading all agree they are gone. Persisted on
- *  the owner's next save, like the v1 reconciliation below. */
+ *  the user's next save, like the v1 reconciliation below. */
 const REMOVED_PIECES = new Set([
   "ins-grid",
   "sense-markers",
@@ -289,9 +289,9 @@ function stripRemovedPieces(map: RobotMapDoc): RobotMapDoc {
  *  slice): the template catalog guide and the template library
  *  foundation. Stored documents predate them; add the pieces and
  *  their wires once, on read, so the catalog reaches the passes
- *  and the owner can cut its wire in the diagram. Version 5 marks
+ *  and the user can cut its wire in the diagram. Version 5 marks
  *  the addition done — deleting a piece after that sticks, like
- *  every other piece. Persisted on the owner's next save. */
+ *  every other piece. Persisted on the user's next save. */
 const TEMPLATE_PIECES = ["ins-templates", "found-templates"];
 
 function addTemplatePieces(map: RobotMapDoc): RobotMapDoc {
@@ -467,7 +467,7 @@ export interface GuideSet {
   line(passId: string, guideId: string): string[];
   /** Instruction pieces wired into this pass that the code
    *  does not compose there — a guide rewired somewhere new,
-   *  or a brand-new instruction piece the owner added — appended
+   *  or a brand-new instruction piece the user added — appended
    *  to the pass's prompt. `composedIds` names the guides the
    *  pass already handles (conditionally or not), so they are
    *  never doubled. */
@@ -523,7 +523,7 @@ export function guideSetFromMap(
   };
 }
 
-/** Load the instruction ledger for a pass: the owner's stored map
+/** Load the instruction ledger for a pass: the user's stored map
  *  document when there is one (his edits are what runs), else
  *  the extracted seed in memory — running a pass never seeds
  *  or writes anything by itself. */

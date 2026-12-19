@@ -493,7 +493,7 @@ const AVATAR_MAX_TAP_MOVES = 8;
 // the whole way, easing from wherever it sits — and the stage
 // figure takes over from it at matched size and spot. The eye
 // can follow it the whole way. The beat is deliberately SLOW
-// (the owner: the trip to the middle should linger, not jump):
+// (the user: the trip to the middle should linger, not jump):
 // the glide out, the crossfade, and the glide back home all
 // take their time.
 // HOW FAR an intro travels is the intro's mode (see the

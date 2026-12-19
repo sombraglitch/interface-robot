@@ -8,7 +8,7 @@ behavior only — how the app got here lives in git history.
 The dock's second list holds five built-in apps (`client/src/library.ts`):
 Calculator, Notes (persists in the browser's localStorage), Timer
 (countdown presets/custom + stopwatch, timestamp-based), Weather
-(live your city conditions from Open-Meteo — no key needed), and
+(live your location conditions from Open-Meteo — no key needed), and
 Media (Open file shows the user's own photos and videos and plays
 their audio from the device file picker — nothing uploaded or
 stored — and YouTube/Vimeo links load). The agent operates every app
@@ -22,7 +22,7 @@ wears the matching icon. Windows dragged onto the tool file into the
 library (`dock_windows.list`, migration 0008). Things that look like
 bugs but aren't: re-opening the live app is a deliberate no-op (a
 running timer or half-typed note is never wiped); Weather covers
-your city only — other places go through a web lookup; Media
+your location only — other places go through a web lookup; Media
 rejects links that aren't YouTube/Vimeo.
 
 ## Media analysis and section analysis

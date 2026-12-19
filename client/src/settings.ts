@@ -149,7 +149,7 @@ export function saveSectionSettings(mode: AnalysisMode, secs: number): void {
 }
 
 // ---- React to the camera: the reaction foundation ----
-// Step 1 of the scanner build (the owner, 2026-12-11): when the
+// Step 1 of the scanner build (the user, 2026-12-11): when the
 // camera notices anything — a thing entering the feed or held
 // up to it — the avatar is prompted to react as part of its
 // avatar reaction: it turns toward the thing, shows a bubble
@@ -186,7 +186,7 @@ export function saveReactSetting(on: boolean): void {
 }
 
 // ---- Approval gates: ask before external actions ----
-// the owner, 2026-12-15: the approval prompts from the laptop
+// the user, 2026-12-15: the approval prompts from the laptop
 // capability layer get annoying, so the gates get a toggle
 // that remembers its state. OFF (default) = the agent runs
 // external / computer actions (edits, shell, web,

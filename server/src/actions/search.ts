@@ -109,29 +109,18 @@ export type VideoResult = {
 
 export const YOUTUBE_ID = /^[A-Za-z0-9_-]{6,20}$/;
 
-// ---- The user's OWN YouTube channel ----
-// The user is a creator: his channel is channel (channel ID
-// UCswztDyJLxa5UIiu8iNlvSg). A plain web search for the name does
-// NOT surface his small channel — it returns similarly-named
-// channels instead (probed at build time: a name search surfaced
-// one Short at best, and a channel-ID search returned unrelated
-// channels entirely). So the app knows the channel directly: when
-// a video request is about HIS videos or channel, no search runs
-// at all — the follow-up hands the agent this channel URL
-// (verbatim, as given by the user) and it builds a channel card
-// linking straight there. The staged search in searchVideos below
-// is unchanged and still serves every other video request.
-export const USER_CHANNEL_NAME = "channel";
-
-export const USER_CHANNEL_URL =
-  "https://www.youtube.com/channel/UCswztDyJLxa5UIiu8iNlvSg";
+// ---- The user's OWN YouTube channel (optional) ----
+// Configure USER_CHANNEL_NAME and USER_CHANNEL_URL in .env; leave
+// unset for a general install. Never hardcode a person's channel.
+export const USER_CHANNEL_NAME = process.env.USER_CHANNEL_NAME ?? "";
+export const USER_CHANNEL_URL = process.env.USER_CHANNEL_URL ?? "";
 
 /** True when a video request is about the user's OWN channel or
  *  videos: it names the channel, or says "my channel", "my
  *  videos", "my uploads", "my youtube", "my own video", … */
 export function isOwnChannelRequest(text: string): boolean {
   const t = text.toLowerCase();
-  if (t.includes(USER_CHANNEL_NAME.toLowerCase())) return true;
+  if (USER_CHANNEL_NAME && t.includes(USER_CHANNEL_NAME.toLowerCase())) return true;
   return /\bmy (own )?(channel|videos?|uploads?|youtube)\b/.test(t);
 }
 

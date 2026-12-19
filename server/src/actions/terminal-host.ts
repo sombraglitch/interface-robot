@@ -3,7 +3,7 @@
 // A real terminal needs a PTY — OpenCode's TUI checks for a
 // TTY and degrades or refuses without one — so live sessions
 // can only run where a long-lived process can own them: the
-// standalone server on the owner's laptop. The Muse Space
+// standalone server on the user's laptop. The Muse Space
 // sandbox has no PTY and actions are request/response, so
 // here the host honestly reports unavailable and the terminal
 // window shows that state instead of pretending.
@@ -36,7 +36,7 @@
 //  - Approval gates govern the AGENT channel: opening or
 //    writing an owner:"agent" session checks
 //    loadApprovalGates (actions/settings.ts) and asks first
-//    while gates are on. the owner's own typing is never gated.
+//    while gates are on. the user's own typing is never gated.
 
 import { createPtyTerminalHost } from "../adapters/terminal-pty";
 
@@ -53,7 +53,7 @@ export type TerminalSessionMeta = {
   command: string;
   /** Working directory; "" = the host's default folder. */
   cwd: string;
-  /** Whose session: the owner's own tab, or the agent's tab it
+  /** Whose session: the user's own tab, or the agent's tab it
    *  visibly works in while his stays live beside it. */
   owner: "user" | "agent";
   /** Lifecycle as last reported by the host. "idle" is also

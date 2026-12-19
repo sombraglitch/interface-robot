@@ -74,7 +74,7 @@ export const cameraAction = z.enum([
 export const trackingOrder = z.enum(["on", "off"]);
 
 // The trackers cycle: exactly ONE tracker runs at a time
-// (the owner's call, 2026-12-10). "off" = no tracker; "objects" =
+// (the user's call, 2026-12-10). "off" = no tracker; "objects" =
 // the rectangle tracker (on-device object detector first, edge
 // fallback); "hands" = hand + face landmarks; "body" = the NEW
 // full-body pose tracker (33-landmark skeleton — shoulders,
@@ -380,7 +380,7 @@ export function facingLines(
 }
 
 // ---- The look action: see without showing ----
-// The first step of the scanning concept (the owner, 2026-12-12):
+// The first step of the scanning concept (the user, 2026-12-12):
 // the robot takes a picture on request, or analyzes its
 // surroundings when it is curious, and handles the image like
 // overlay HTML — it can live in a window and be saved into the
