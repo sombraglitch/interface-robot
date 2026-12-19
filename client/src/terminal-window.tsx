@@ -437,10 +437,16 @@ function TerminalSessionView({
       // Lazy: xterm.js (and its CSS) load only when a live
       // session tab first mounts — the phone bundle doesn't
       // pay for the terminal until the window earns it.
-      const [{ Terminal }, { FitAddon }, { SearchAddon }] = await Promise.all([
+      const [
+        { Terminal },
+        { FitAddon },
+        { SearchAddon },
+        { WebglAddon },
+      ] = await Promise.all([
         import("@xterm/xterm"),
         import("@xterm/addon-fit"),
         import("@xterm/addon-search"),
+        import("@xterm/addon-webgl"),
         import("@xterm/xterm/css/xterm.css"),
       ]);
       if (disposed) return;
@@ -494,6 +500,17 @@ function TerminalSessionView({
       };
       fitRef.current = doFit;
       doFit();
+      // GPU rendering: the DOM renderer chokes on the full-frame
+      // repaints a TUI like OpenCode emits. Falls back silently to
+      // the DOM renderer when WebGL is unavailable or the context
+      // is lost (many mounted tabs can exhaust contexts).
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        term.loadAddon(webgl);
+      } catch {
+        // No WebGL here: keep the DOM renderer.
+      }
       // Scroll keeper: while the user has scrolled up reading
       // scrollback, fresh output must not pull the viewport back
       // to the bottom. It pins from xterm's scroll events, hears
