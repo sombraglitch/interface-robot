@@ -8,7 +8,7 @@
  *   - API traffic (/actions, /events/*, /health, /blobs/*) and any
  *     non-GET: never intercepted.
  */
-const CACHE = "interface-robot-v1";
+const CACHE = "interface-robot-v2";
 const BYPASS_PREFIXES = ["/actions", "/events/", "/health", "/blobs/"];
 
 self.addEventListener("install", (event) => {

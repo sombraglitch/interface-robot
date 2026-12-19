@@ -35,9 +35,30 @@ function robotUrl(): string {
   return `${window.location.protocol}//${window.location.hostname}:3000/`;
 }
 
+/** True when this terminal page was reached by same-tab navigation
+ *  from the robot app (the normal >_ toggle in App.tsx): the robot
+ *  page is then the previous history entry in THIS tab. Deliberately
+ *  ONLY the sessionStorage flag the robot app sets before navigating
+ *  — a legacy window.open'd terminal tab also has the robot page as
+ *  its document.referrer, and mistaking that for same-tab arrival
+ *  made the chip history.back() into nowhere and then navigate this
+ *  tab onto a second robot copy. */
+function arrivedFromRobotSameTab(): boolean {
+  try {
+    return (
+      window.sessionStorage.getItem("interface-robot.terminal-nav") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function TerminalApp() {
   const [mode, setMode] = useState<TerminalDisplayMode>(initialMode);
   const sizeLongPressRef = useRef<{ timer: number; fired: boolean } | null>(null);
+  // Read once at mount (state initializer): how this doc was reached
+  // does not change while it lives.
+  const [navFromRobot] = useState(arrivedFromRobotSameTab);
 
   useEffect(() => {
     try {
@@ -101,8 +122,38 @@ function TerminalApp() {
             const lp = sizeLongPressRef.current;
             sizeLongPressRef.current = null;
             if (lp?.fired) return; // Long-press already toggled size.
-            // Carry the robot intro-seen flag (same-origin only in
-            // effect) so returning does not replay the boot intro.
+            // Toggle back to the robot page in THIS tab instead of
+            // spawning a new copy per cycle:
+            if (navFromRobot) {
+              // Arrived by same-tab navigation from the robot app
+              // (the normal >_ toggle): the robot page is the
+              // previous history entry in THIS tab — history.back()
+              // returns to it (BFCache-served where available), with
+              // a timed location fallback if the back navigation
+              // stalls.
+              try {
+                window.sessionStorage.removeItem(
+                  "interface-robot.terminal-nav",
+                );
+              } catch {}
+              window.history.back();
+              window.setTimeout(() => {
+                const p = window.location.pathname;
+                if (p === "/terminal.html" || p.startsWith("/terminal/")) {
+                  try {
+                    window.sessionStorage.setItem(
+                      "interface-robot.intro-seen-v1",
+                      "1",
+                    );
+                  } catch {}
+                  window.location.href = robotUrl();
+                }
+              }, 600);
+              return;
+            }
+            // Direct/legacy launch in its own tab: navigate THIS tab
+            // to the robot app (same-origin only in effect, so carry
+            // the intro-seen flag not to replay the boot intro).
             try {
               window.sessionStorage.setItem("interface-robot.intro-seen-v1", "1");
             } catch {}

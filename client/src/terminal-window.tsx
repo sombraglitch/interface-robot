@@ -1439,12 +1439,14 @@ export function TerminalWindow({
       {/* Termux-mode extra keys: the real Termux extra-keys row,
           one horizontally scrollable strip (ESC TAB CTRL ALT …
           HOME/END/PGUP/PGDN, arrows, symbols) above the keyboard.
-          Replaces the standard phone key row below in this mode. */}
+          Replaces the standard phone key row below in this mode.
+          Hidden on wide/desktop screens (md:hidden) — a physical
+          keyboard needs none of it; phone widths keep the row. */}
       {termuxMode && (
         <div
           role="group"
           aria-label="Termux extra keys"
-          className="flex items-center gap-1.5 overflow-x-auto border-t border-neutral-800 bg-black px-2 py-1.5 [scrollbar-width:none]"
+          className="flex items-center gap-1.5 overflow-x-auto border-t border-neutral-800 bg-black px-2 py-1.5 [scrollbar-width:none] md:hidden"
         >
           {(
             [
@@ -1521,11 +1523,13 @@ export function TerminalWindow({
       {/* Phone key row: the keys phone keyboards lack. Buttons
           keep terminal focus (pointerdown preventDefault) and
           stay visible-but-disabled with no live session, so
-          the row's place is learned before it can be used. */}
+          the row's place is learned before it can be used.
+          Hidden on wide/desktop screens (md:hidden); phone
+          widths keep it. */}
       <div
         role="group"
         aria-label="Terminal keys"
-        className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--surface)] px-2 py-2"
+        className="flex items-center gap-1.5 overflow-x-auto border-t border-[var(--border)] bg-[var(--surface)] px-2 py-2 md:hidden"
         style={termuxMode ? { display: "none" } : undefined}
       >
         {(
@@ -1603,10 +1607,9 @@ export function TerminalWindow({
 
 // ---- The toggle chip ----
 // Built like the other stage chips (40px icon-only circle),
-// fixed under the dock chip's mid-left home. The badge counts
-// remembered/live sessions; the amber dot is agent (or any
-// session) output while the window was away — the presence
-// signal for work happening outside the interface.
+// fixed under the dock chip's mid-left home. The top badge counts
+// remembered/live sessions — that count alone says how many tabs
+// are open (the only dot on the chip).
 export function TerminalChip({
   open,
   detached = false,
@@ -1640,8 +1643,8 @@ export function TerminalChip({
       aria-label={
         detached
           ? activity
-            ? "Open detached terminal app — new output while it was away"
-            : "Open detached terminal app"
+            ? "Open terminal — new output while it was away"
+            : "Open terminal"
           : open
             ? "Put the terminal window away"
             : activity
@@ -1651,7 +1654,7 @@ export function TerminalChip({
       aria-expanded={detached ? undefined : open}
       title={
         detached
-          ? "Tap: detached terminal · Long-press: Termux mode"
+          ? "Tap: terminal in this tab · Long-press: Termux mode"
           : undefined
       }
       onPointerDown={(e) => {
@@ -1697,13 +1700,6 @@ export function TerminalChip({
         >
           {sessionCount}
         </span>
-      )}
-      {activity && !open && (
-        <span
-          aria-hidden
-          className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-black bg-[var(--pin)]"
-          style={{ animation: "track-pulse 1s ease-in-out infinite" }}
-        />
       )}
     </button>
   );
