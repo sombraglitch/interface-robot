@@ -4,12 +4,16 @@
 #
 # RUN THIS ONLY inside the DETACHED proot session launched by the
 # native Termux:Boot script (~/.termux/boot/01-interface-robot) or
-# the native Termux-startup hook in ~/.bashrc. Never from a
-# foreground `proot-distro login` session: proot is started with
-# --kill-on-exit, and ptrace-traced children (setsid does not
-# escape tracing) are killed when that session's proot exits.
-# The server must never be foreground-started either — kill it
-# and this loop relaunches it within seconds.
+# the native Termux-startup hook in ~/.bashrc, as a setsid CHILD
+# of the session's `sleep infinity` holder — never exec'd as the
+# session main process (supervisor exit then tears down the
+# proot session, killing server+bridge with it; verified
+# 2026-12-19). Never from a foreground `proot-distro login`
+# session: proot is started with --kill-on-exit, and
+# ptrace-traced children (setsid does not escape tracing) are
+# killed when that session's proot exits. The server must never
+# be foreground-started either — kill it and this loop relaunches
+# it within seconds.
 #
 # Single instance via a lockdir in /tmp/opencode (stale locks from
 # a SIGKILLed supervisor are reclaimed after a liveness check).

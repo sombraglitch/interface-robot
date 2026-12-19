@@ -62,6 +62,12 @@ kill + supervisor-revive (or Termux reopen) is the only restart
 path. Only Shizuku remains manual per boot (by design).
 Verified live 2026-12-18→19: kill→revive server ~6s / bridge ~5s;
 hook relaunches on Termux reopen (23:36, 23:41, 01:57 UTC).
+Holder pattern (2026-12-19): `sleep infinity` is the detached
+session's main process with the supervisor as a setsid child
+(`scripts/phone-boot.sh` is the boot script's source) — killing
+the supervisor no longer tears down the session (verified: server
++bridge PIDs unchanged across a supervisor kill; source of the
+earlier regression was exec'ing the supervisor as session main).
 One limit, also verified: **killing/closing the Termux app kills
 the detached supervisor with it** (Android app-kill — nothing
 inside an app survives its own kill). Home/backgrounding is fine.
