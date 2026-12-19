@@ -1,66 +1,53 @@
 # Interface Robot — standalone repo
 
-## Environment — read this first (live memory, added 2026-12-16)
+## Environment — read this first (live memory, updated 2026-12-19)
 
-This whole stack runs **on the user's Android phone** (model T702W,
-Android 15, aarch64), inside **Termux** with a **proot-distro Linux**
-(Ubuntu userland, kernel string `6.17.0-PRoot-Distro`). There is no
-separate computer/server: the phone *is* the host. Work accordingly:
+This stack now runs **on the user's computer** (Linux computer
+, Ubuntu 26.04.1 LTS, kernel `7.0.0-48-generic`, x86_64,
+GNOME/Wayland desktop, systemd running). It migrated off the Android
+phone (T702W / Termux / proot) on 2026-12-18; the phone-era operating
+notes replaced here remain in git history. Do **not** apply
+phone/proot instructions on this machine. Work accordingly:
 
-- Repo: `/root/interface-robot`. Phone-setup work and its live-memory
-  task list live in the sibling repo `/root/interface-robot-phone-setup`
-  (see its `docs/queued-tasks.md` — the active-memory file for parked
-  tasks waiting on Wi-Fi/auth; update it in place as tasks complete,
-  and remove finished tasks so it only carries what's still queued).
+- Repo: `$HOME/interface-robot` (user `owner`). There is **no**
+  sibling phone-setup repo on this machine — its `docs/queued-tasks.md`
+  and `docs/roadmap.md` are not present (checked 2026-12-19), so don't
+  treat parked phone tasks as live here.
 - Server: Bun (`bun run start` → `server/src/server.ts`) on
   `127.0.0.1:3000` (**loopback only** — bound in `server.ts`,
   hardened 2026-12-17; not reachable from the LAN), SQLite at
-  `data/app.db`, blobs at `data/blobs/`.
-  Toolchain on PATH: `bun` (`~/.bun/bin`), `opencode` v2.5.x
-  (`~/.opencode/bin`), `git`, `gh`. **No tmux, no systemd** — proot
-  has no init system; long-running processes are started detached
-  (`setsid nohup bun run start > /tmp/opencode/ir-server.log 2>&1 </dev/null &`
-  — plain nohup/background-shell starts get killed with the shell
-  session in this setup; setsid survives).
-  Background shells from an agent session die with the session, so
-  never leave the server in one. To restart: find the PID numerically
-  (`pgrep -f "server[.]ts"`) and `kill <pid>` — pattern kills like
-  `pkill -f server.ts` match the agent's own shell command line too.
-- proot quirks that have already bitten us (don't rediscover them):
-  recursive `fs.watch` does **not** see directories created after the
-  watch starts (hence the mtime poll in `server.ts` for delegation
-  hot-reload — keep it); file writes from agent tools can lag in
-  visibility; scratch space is `/tmp/opencode`.
-- Resources are phone-class: ~5.7 GB RAM total (mostly used), disk at
-  ~88% (13 GB free of 105 GB — don't hoard build artifacts/caches).
+  `data/app.db` (present), blobs at `data/blobs/`.
+  At the 2026-12-19 check it was running detached under init
+  (PPID 1, started 2026-12-18 23:25 via an SSH session) — a detached
+  `setsid nohup bun run start > /tmp/opencode/ir-server.log 2>&1 </dev/null &`
+  start survives session disconnect on this desktop; no systemd unit
+  is configured for the app. Scratch space is `/tmp/opencode`.
+  To restart: find the PID numerically (`pgrep -f "server[.]ts"`) and
+  `kill <pid>` — pattern kills like `pkill -f server.ts` match the
+  agent's own shell command line too. (The mtime poll in `server.ts`
+  for delegation hot-reload stays — it is harmless here.)
+- Toolchain on PATH: `bun` 1.5.0 (`~/.local/bin/bun`), `opencode`
+  v2.6.4 (`~/.local/bin/opencode`), `git` 2.53.0, `python3` 3.14.4.
+  **Not installed** (checked 2026-12-19): `node` (Bun-only here),
+  `gh`, `adb`, `tmux` — GitHub work goes through `git` over HTTPS
+  until `gh` is installed.
+- Resources are desktop-class: 14 GiB RAM, 16 threads, 468 GB disk
+  (~432 GB free at the 2026-12-19 check) — no phone-class limits.
   The client is served from `client/dist/`, so after any client change
-  run `bun run build` and tell the user to refresh the app.
-- Network exists (OpenAI API, Open-Meteo, GitHub via `gh`/git), but
-  several phone-setup tasks are deliberately parked awaiting home
-  Wi-Fi or browser auth — check `queued-tasks.md` before assuming
-  something is broken vs. simply parked.
-- Shizuku + shell access (verified 2026-12-16, recovery re-verified
-  2026-12-17): Shizuku v13.6.0 is installed and runs via Wireless
-  debugging (it stops on reboot — restart it from the app each
-  boot). Shell access from the container is via the system adbd in
-  TCP mode on loopback port 5555: `adb connect 127.0.0.1:5555`
-  registers a device (serial may appear as `127.0.0.1:5555` or
-  `emulator-5554` depending on adb server vintage) whose
-  `adb -s <serial> shell` is uid 2000. **Per-boot recovery:**
-  (1) start server+bridge (setsid, above), (2) user enables
-  Wireless debugging + starts Shizuku in its app (pairing
-  notification flow), (3) `adb connect 127.0.0.1:5555` from the
-  container — the bridge's dynamic discovery then finds it with no
-  bridge restart. Don't fight the Android wireless-pairing dialog
-  from here — its code/port reset every time it opens. Note:
-  starting Shizuku leaves adbd listening on LAN :5555 (plaintext,
-  but new adb keys need on-device authorization; ours is already
-  authorized and persists) — never approve unknown debugging
-  prompts. `~/rish` (+ dex, from the Shizuku APK assets,
-  writable-check removed for proot) is the alternate transport
-  (binder-based; needs battery Unrestricted for Termux + Shizuku).
-- Sidecar server (roadmap Phase 1, `docs/roadmap.md` in the
-  phone-setup repo): `server/src/sidecar.ts`, started by `server.ts`
+  run `bun run build` and tell the user to refresh the app. If a UI
+  change doesn't appear after a refresh, suspect the PWA service
+  worker cache: bump `CACHE` in `client/sw.js` (done 2026-12-19,
+  v1 → v2, for the terminal-chip dot removal), rebuild, and have the
+  user close/reopen the app and refresh again.
+- Network exists (OpenAI API, Open-Meteo, GitHub via `git`).
+- Phone shell access is **not present on this computer** (checked
+  2026-12-19): no `adb`, no Shizuku, no `~/rish`, nothing listening
+  on :5555. The phone-era Shizuku/adbd recovery procedure was
+  removed with the migration — if phone device work is ever needed
+  again from here, it must be set up and verified on this machine
+  first; don't assume the old per-boot flow applies.
+- Sidecar server (roadmap Phase 1; the phone-setup repo's
+  `docs/roadmap.md` is not on this machine): `server/src/sidecar.ts`, started by `server.ts`
   alongside the main app, loopback-only on `127.0.0.1:3002`
   (`SIDECAR_PORT`). Cartridges are jailed folders under
   `data/cartridges/` (`SIDECAR_DIR`): served, file-watched (hot
@@ -82,59 +69,42 @@ separate computer/server: the phone *is* the host. Work accordingly:
   (roadmap: migrate only after the slice proves). Tests:
   `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
   scripts/cartridge-store.test.ts`.
-- Device automation bridge (built 2026-12-16, queued task): `~/bridge.py`
-  serves `http://127.0.0.1:8765` — endpoints `GET /health|/ui|/screenshot`,
-  `POST /tap|/swipe|/text|/key|/shell`. **Auth:** every endpoint
-  except `/health` requires header `X-Bridge-Token` matching
-  `~/.bridge-token` (mode 600; loopback alone is not a trust
-  boundary — any local app or website POST could otherwise reach
-  `/shell`). It discovers the Shizuku adb
-  device **dynamically** (parses `adb devices`, probes candidates,
-  caches, re-discovers on failure) — never hardcode `emulator-5554`:
-  the serial/port can change when Shizuku restarts. Read `~/bridge.py`
-  before using these endpoints. Decision (2026-12-16): the bridge is
-  **harness/OpenCode-owned, deliberately NOT wired into the robot's
-  tool definitions** — the robot stays avatar + chat + canvas +
-  task delegation (it reaches device work by delegating to OpenCode
-  through the terminal, like slot builds). The bridge itself is
-  verified: /health, /ui hierarchy, PNG screenshot, and a supervised
-  Calculator tap loop (7+5=12 via POST /tap from hierarchy bounds);
-  browser DOM works via `adb -s <dynamic serial> forward tcp:9222
-  localabstract:chrome_devtools_remote` + CDP (`/json/list`,
-  Runtime.evaluate, DOM.getDocument — Bun has a global WebSocket).
-  It dies with
-  the Shizuku service; restart via
-  `setsid nohup python3 ~/bridge.py > /tmp/opencode/bridge.log 2>&1 </dev/null &`.
-  UI regression pattern (proven 2026-12-16): forward devtools
-  (tcp:9222), CDP `Page.bringToFront` on the localhost:3000 target,
-  DOM-focus the chat input + `Input.insertText`, click Send, then
-  poll DOM text for the expected reply and absence of
-  "Invalid arguments", and confirm with a bridge screenshot.
-- Brain/model setup (2026-12-16): robot brain = direct OpenAI adapter
-  (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.6-luna`, key in `.env`),
-  with a built-in fallback chain in the adapter:
-  `LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free` — on primary
-  failure (quota/auth/transport) the same pass retries via the local
-  OpenCode service within the pass's time budget, silently. (Verified
-  2026-12-17 with a deliberately invalid primary key: Muse answered
-  in ~2s.)
-  OpenCode default model = `opencode/muse-ember-1.1-free`
-  (`opencode.jsonc`; switched back from `openai/gpt-5.6-luna` for
-  OpenCode on 2026-12-17 at the owner's word — the Luna fallback
-  inside OpenCode didn't work, Muse is the reliable default there.
-  The OpenAI credential is still stored via `opencode auth` for
-  on-demand `--model openai/gpt-5.6-luna` use). Keys live only in `.env` /
-  the OpenCode credential store — never print or commit them.
+- Device automation bridge: **not present on this computer**
+  (checked 2026-12-19: no `~/bridge.py`, no `~/.bridge-token`,
+  nothing on `127.0.0.1:8765`). The phone-era bridge (token-auth'd
+  `X-Bridge-Token`, dynamic Shizuku device discovery, CDP-over-adb
+  UI regression pattern) was harness/OpenCode-owned and phone-only;
+  it is unavailable here unless reinstalled against a real device.
+  The standing decision still holds either way: device work stays
+  harness-owned, never wired into the robot's tool definitions.
+- Brain/model setup **on this computer** (checked 2026-12-19):
+  this checkout's `.env` contains only `TERMINAL_HOST=pty`, and the
+  running server's environment has no `LLM_*` / `TTS_*` / `SEARCH_*`
+  keys either (names only, value-blind check). The phone-era setup
+  (direct OpenAI adapter, `LLM_MODEL=gpt-5.6-luna`, key in `.env`,
+  verified 2026-12-17 on the phone) does **not** describe this
+  machine. OpenCode's default here is `opencode/muse-ember-1.1-free`
+  (`opencode.jsonc`) and OpenCode is installed/authenticated (this
+  harness runs on it), so the adapter's built-in local-OpenCode
+  fallback (`LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free`) may
+  carry live replies — but that was **not re-verified on this
+  machine**; confirm with one real pass before promising live agent
+  behaviour, and only add provider keys to `.env` at the owner's
+  word. Keys live only in `.env` / the OpenCode credential store —
+  never print or commit them.
 - Open source: free to use, properly documented — `OPEN_SOURCE.md`
   (repo root) is the register. Add a row there for every new
   dependency *before* it ships (name, version, license, upstream);
   binary distributions must carry the license notices. Copyleft
-  (GPL-family) is fine used on-device (Termux, proot) but needs an
-  owner decision before anything copyleft gets linked/shipped.
+  (GPL-family) is fine used on this machine but needs an owner
+  decision before anything copyleft gets linked/shipped.
 - The repo working tree is usually dirty with the user's in-flight
-  work. Don't commit, push, or clean up unasked. (GitHub state
-  2026-12-17: `main` and `phone-setup` both pushed and in sync with
-  origin via HTTPS/`gh`; local working branch is `main`.)
+  work. Don't commit, push, or clean up unasked. (Git state checked
+  2026-12-19: local branch `main`, origin
+  `https://github.com/sombraglitch/interface-robot.git` (HTTPS;
+  `gh` not installed here). The uncommitted work at that check:
+  terminal-chip bottom-dot removal + service-worker cache v2, on top
+  of earlier in-flight client edits.)
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
