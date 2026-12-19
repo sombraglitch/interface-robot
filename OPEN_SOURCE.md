@@ -33,6 +33,7 @@ below remain under their own licenses.
 | @libsql/client | 0.14.0 | MIT | tursodatabase/libsql-client-ts |
 | @mediapipe/tasks-vision | ^1.3.0 | Apache-2.0 | google-ai-edge/mediapipe |
 | @xterm/xterm + addons | ^6.0.0 / ^0.11,0.16 | MIT | xtermjs/xterm.js |
+| @xterm/addon-webgl | ^0.19.0 | MIT | xtermjs/xterm.js |
 | acorn | ^8.19.0 | MIT | acornjs/acorn |
 | html-to-image | ^1.11.13 | MIT | bubkoo/html-to-image |
 | recharts | 2.15.3 | MIT | recharts/recharts |
