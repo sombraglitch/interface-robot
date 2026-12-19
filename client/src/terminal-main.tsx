@@ -49,9 +49,11 @@ function initialMode(): TerminalDisplayMode {
   if (window.location.hash === "#termux") return "termux";
   try {
     const saved = window.localStorage.getItem(MODE_KEY);
+    // A saved choice is authoritative (including termux on a wide
+    // screen: the user asked for fullscreen explicitly).
+    if (saved === "termux") return "termux";
     if (saved === "small") return "small";
-    // Earlier framed/fullscreen modes migrate to small (controls visible);
-    // anything else follows the screen's default.
+    // Earlier framed/fullscreen modes migrate to small (controls visible).
     if (saved === "full" || saved === "framed") return "small";
     return fallback();
   } catch {
