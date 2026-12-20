@@ -132,7 +132,8 @@ getSRCtor,
 type SpeechRecognitionLike,
 } from "./voice-input";
 import {
-type ChipSpots,
+type ChipId,
+  type ChipSpots,
 clampSectionSecs,
 displayNumber,
 loadApprovalGatesMirror,
@@ -583,11 +584,9 @@ export function App() {
   const chipSpotsRef = useRef(chipSpots);
   chipSpotsRef.current = chipSpots;
   // Which chip is mid-drag right now (its ring lights up).
-  const [chipDragging, setChipDragging] = useState<
-    "dock" | "camera" | "chat" | "terminal" | null
-  >(null);
+  const [chipDragging, setChipDragging] = useState<ChipId | null>(null);
   const chipDragRef = useRef<{
-    which: "dock" | "camera" | "chat" | "terminal";
+    which: ChipId;
     pointerId: number;
     // Pointer position minus the chip's center, in stage px —
     // the grab offset, so the chip doesn't jump to the finger.
@@ -599,20 +598,18 @@ export function App() {
   } | null>(null);
   // Set when a drag ends: the click the browser fires right
   // after pointerup belongs to the drag, not to a tap.
-  const chipClickGuardRef = useRef<"dock" | "camera" | "chat" | "terminal" | null>(
-    null,
-  );
+  const chipClickGuardRef = useRef<ChipId | null>(null);
 
   // The element a chip drag is measured against: the chat chip
   // on the chat page drags within that page; everything else
   // drags within the stage.
-  const chipBoundsEl = (which: "dock" | "camera" | "chat" | "terminal") =>
+  const chipBoundsEl = (which: ChipId) =>
     which === "chat" && page === "chat"
       ? pageRootRef.current
       : stageRef.current;
 
   const chipPointerDown =
-    (which: "dock" | "camera" | "chat" | "terminal") =>
+    (which: ChipId) =>
     (e: ReactPointerEvent<HTMLButtonElement>) => {
       e.stopPropagation();
       // A fresh press makes any leftover drag-click guard moot.
@@ -664,15 +661,7 @@ export function App() {
       x: (cx / stage.width) * 100,
       y: (cy / stage.height) * 100,
     };
-    setChipSpots((prev) =>
-      drag.which === "dock"
-        ? { ...prev, dock: spot }
-        : drag.which === "camera"
-          ? { ...prev, camera: spot }
-          : drag.which === "terminal"
-            ? { ...prev, terminal: spot }
-            : { ...prev, chat: spot },
-    );
+    setChipSpots((prev) => ({ ...prev, [drag.which]: spot }));
   };
 
   const chipPointerEnd = (
@@ -690,22 +679,13 @@ export function App() {
     if (!cancelled) chipClickGuardRef.current = drag.which;
     setNotice({
       kind: "ok",
-      text:
-        drag.which === "dock"
-          ? "Dock chip moved — it will stay there."
-          : drag.which === "camera"
-            ? "Camera chip moved — it will stay there."
-            : drag.which === "terminal"
-              ? "Terminal chip moved — it will stay there."
-              : "Chat chip moved — it will stay there.",
+      text: `${drag.which[0]!.toUpperCase()}${drag.which.slice(1)} chip moved — it will stay there.`,
     });
   };
 
   /** True (once) when this chip's click is really the tail of
    *  a drag that just ended — the caller swallows the click. */
-  const chipClickWasDrag = (
-    which: "dock" | "camera" | "chat" | "terminal",
-  ): boolean => {
+  const chipClickWasDrag = (which: ChipId): boolean => {
     if (chipClickGuardRef.current !== which) return false;
     chipClickGuardRef.current = null;
     return true;
@@ -6805,7 +6785,7 @@ export function App() {
     setAnalysisMode("frame");
     setSectionSecs(SECTION_DEFAULT_SECS);
     setThreshold(DEFAULT_DETECT.threshold);
-    const home = { dock: null, camera: null, chat: null, terminal: null };
+    const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null };
     setChipSpots(home);
     saveChipSpots(home);
     setDockMode("windows");
@@ -7690,9 +7670,9 @@ export function App() {
             }
             reason={moved ? null : "Nothing to reset"}
             buttonLabel="Reset"
-            buttonAriaLabel="Reset the dock, camera, chat, and terminal chip positions"
+            buttonAriaLabel="Reset the dock, camera, chat, terminal, and canvas chip positions"
             onAction={() => {
-              const home = { dock: null, camera: null, chat: null, terminal: null };
+              const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null };
               setChipSpots(home);
               saveChipSpots(home);
               setNotice({
@@ -9600,6 +9580,43 @@ export function App() {
             onPointerCancel={(e) => chipPointerEnd(e, true)}
             wasDragClick={() => chipClickWasDrag("terminal")}
           />
+        )}
+        {/* Canvas chip: opens the detached canvas app (roadmap
+            Phase 3) in its own window. Built like the other stage
+            chips — 40px, icon-only, draggable anywhere with its spot
+            saved; a tap opens the window, a drag just moves it. It
+            appears once the intro settles, below the terminal chip. */}
+        {introDone && (
+          <button
+            type="button"
+            aria-label="Open the canvas app in its own window"
+            onPointerDown={chipPointerDown("canvas")}
+            onPointerMove={chipPointerMove}
+            onPointerUp={(e) => chipPointerEnd(e, false)}
+            onPointerCancel={(e) => chipPointerEnd(e, true)}
+            onClick={() => {
+              if (chipClickWasDrag("canvas")) return;
+              window.open("/canvas", "_blank", "noopener");
+            }}
+            className={`absolute z-[18] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+              chipSpots.canvas
+                ? "-translate-x-1/2 -translate-y-1/2"
+                : "left-3 top-[calc(50%+10.5rem)] -translate-y-1/2"
+            } ${
+              chipDragging === "canvas"
+                ? "cursor-grabbing border-[var(--accent)]"
+                : "cursor-grab border-[var(--border)]"
+            }`}
+            style={
+              chipSpots.canvas
+                ? { left: `${chipSpots.canvas.x}%`, top: `${chipSpots.canvas.y}%` }
+                : undefined
+            }
+          >
+            <span aria-hidden className="font-mono text-sm text-[var(--accent)]">
+              ▣
+            </span>
+          </button>
         )}
         {/* Thinking chip — the FALLBACK working line: while a
             chat-sent request is in flight, the avatar on screen

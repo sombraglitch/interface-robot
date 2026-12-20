@@ -69,6 +69,8 @@ for (const output of result.outputs) {
 // installable-app shell would vanish on the rm -rf of OUTDIR.
 await cp("./client/manifest.webmanifest", `${OUTDIR}/manifest.webmanifest`);
 await cp("./client/terminal.webmanifest", `${OUTDIR}/terminal.webmanifest`);
+await cp("./client/canvas.webmanifest", `${OUTDIR}/canvas.webmanifest`);
 await cp("./client/sw.js", `${OUTDIR}/sw.js`);
 await cp("./client/terminal-sw.js", `${OUTDIR}/terminal-sw.js`);
+await cp("./client/canvas-sw.js", `${OUTDIR}/canvas-sw.js`);
 await cp("./client/icons", `${OUTDIR}/icons`, { recursive: true });

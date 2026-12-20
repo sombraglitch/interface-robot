@@ -18,22 +18,26 @@ import { clamp } from "./app-shared";
 // edge, camera chip bottom-right corner, chat chip mid-right
 // edge, terminal chip mid-left below the dock chip).
 type ChipSpot = { x: number; y: number };
-export type ChipSpots = {
-  dock: ChipSpot | null;
-  camera: ChipSpot | null;
-  chat: ChipSpot | null;
-  terminal: ChipSpot | null;
-};
+/** Every movable stage chip. The canvas chip (opens the detached canvas
+ *  app) joined 2026-12-19, below the terminal chip. */
+export type ChipId = "dock" | "camera" | "chat" | "terminal" | "canvas";
+export type ChipSpots = Record<ChipId, ChipSpot | null>;
 
 const CHIP_SPOTS_KEY = "interface-robot.chip-spots.v1";
+
+const NO_SPOTS = (): ChipSpots => ({
+  dock: null,
+  camera: null,
+  chat: null,
+  terminal: null,
+  canvas: null,
+});
 
 export function loadChipSpots(): ChipSpots {
   try {
     const raw = window.localStorage.getItem(CHIP_SPOTS_KEY);
-    if (!raw) return { dock: null, camera: null, chat: null, terminal: null };
-    const parsed = JSON.parse(raw) as Partial<
-      Record<"dock" | "camera" | "chat" | "terminal", unknown>
-    >;
+    if (!raw) return NO_SPOTS();
+    const parsed = JSON.parse(raw) as Partial<Record<ChipId, unknown>>;
     const spot = (v: unknown): ChipSpot | null => {
       if (typeof v !== "object" || v === null) return null;
       const { x, y } = v as { x?: unknown; y?: unknown };
@@ -46,9 +50,10 @@ export function loadChipSpots(): ChipSpots {
       camera: spot(parsed.camera),
       chat: spot(parsed.chat),
       terminal: spot(parsed.terminal),
+      canvas: spot(parsed.canvas),
     };
   } catch {
-    return { dock: null, camera: null, chat: null, terminal: null };
+    return NO_SPOTS();
   }
 }
 

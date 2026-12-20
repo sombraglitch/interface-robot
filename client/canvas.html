@@ -7,8 +7,13 @@
     <!-- The detached canvas is a sibling app under /canvas on the robot
          origin; resolve its bundles/actions from the origin root. -->
     <base href="/" />
+    <link rel="manifest" href="./canvas.webmanifest" />
     <link rel="icon" href="./icons/icon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="./icons/icon-192.png" />
     <meta name="theme-color" content="#050807" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Canvas</title>
     <script src="./src/canvas-main.tsx" type="module"></script>
   </head>

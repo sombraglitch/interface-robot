@@ -324,6 +324,19 @@ function CanvasApp() {
   );
 }
 
+// Its own service worker (scope /canvas/), separate from the robot app's and
+// the terminal's: the canvas app installs as its own window.
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    const underCanvasPath = window.location.pathname.startsWith("/canvas");
+    navigator.serviceWorker
+      .register("/canvas-sw.js", {
+        scope: underCanvasPath ? "/canvas/" : undefined,
+      })
+      .catch(() => {});
+  });
+}
+
 const rootEl = document.querySelector<HTMLElement>("[data-canvas-app-root]");
 if (rootEl) {
   createRoot(rootEl).render(
