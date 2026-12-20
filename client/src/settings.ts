@@ -20,7 +20,13 @@ import { clamp } from "./app-shared";
 type ChipSpot = { x: number; y: number };
 /** Every movable stage chip. The canvas chip (opens the detached canvas
  *  app) joined 2026-12-19, below the terminal chip. */
-export type ChipId = "dock" | "camera" | "chat" | "terminal" | "canvas";
+export type ChipId =
+  | "dock"
+  | "camera"
+  | "chat"
+  | "terminal"
+  | "canvas"
+  | "avatar";
 export type ChipSpots = Record<ChipId, ChipSpot | null>;
 
 const CHIP_SPOTS_KEY = "interface-robot.chip-spots.v1";
@@ -31,6 +37,7 @@ const NO_SPOTS = (): ChipSpots => ({
   chat: null,
   terminal: null,
   canvas: null,
+  avatar: null,
 });
 
 export function loadChipSpots(): ChipSpots {
@@ -51,6 +58,7 @@ export function loadChipSpots(): ChipSpots {
       chat: spot(parsed.chat),
       terminal: spot(parsed.terminal),
       canvas: spot(parsed.canvas),
+      avatar: spot(parsed.avatar),
     };
   } catch {
     return NO_SPOTS();

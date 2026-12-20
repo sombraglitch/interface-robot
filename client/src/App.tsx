@@ -6785,7 +6785,7 @@ export function App() {
     setAnalysisMode("frame");
     setSectionSecs(SECTION_DEFAULT_SECS);
     setThreshold(DEFAULT_DETECT.threshold);
-    const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null };
+    const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
     setChipSpots(home);
     saveChipSpots(home);
     setDockMode("windows");
@@ -7672,7 +7672,7 @@ export function App() {
             buttonLabel="Reset"
             buttonAriaLabel="Reset the dock, camera, chat, terminal, and canvas chip positions"
             onAction={() => {
-              const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null };
+              const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
               setChipSpots(home);
               saveChipSpots(home);
               setNotice({
@@ -9615,6 +9615,42 @@ export function App() {
           >
             <span aria-hidden className="font-mono text-sm text-[var(--accent)]">
               ▣
+            </span>
+          </button>
+        )}
+        {/* Avatar chip: opens the detached avatar app (roadmap Phase 4)
+            in its own window. Same draggable chip pattern; a tap opens,
+            a drag moves it. Appears once the intro settles, below the
+            canvas chip. */}
+        {introDone && (
+          <button
+            type="button"
+            aria-label="Open the avatar app in its own window"
+            onPointerDown={chipPointerDown("avatar")}
+            onPointerMove={chipPointerMove}
+            onPointerUp={(e) => chipPointerEnd(e, false)}
+            onPointerCancel={(e) => chipPointerEnd(e, true)}
+            onClick={() => {
+              if (chipClickWasDrag("avatar")) return;
+              window.open("/avatar", "_blank", "noopener");
+            }}
+            className={`absolute z-[18] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+              chipSpots.avatar
+                ? "-translate-x-1/2 -translate-y-1/2"
+                : "left-3 top-[calc(50%+14rem)] -translate-y-1/2"
+            } ${
+              chipDragging === "avatar"
+                ? "cursor-grabbing border-[var(--accent)]"
+                : "cursor-grab border-[var(--border)]"
+            }`}
+            style={
+              chipSpots.avatar
+                ? { left: `${chipSpots.avatar.x}%`, top: `${chipSpots.avatar.y}%` }
+                : undefined
+            }
+          >
+            <span aria-hidden className="font-mono text-sm text-[var(--accent)]">
+              ☺
             </span>
           </button>
         )}

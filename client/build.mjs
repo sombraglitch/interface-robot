@@ -14,13 +14,14 @@ import { generateFieldProps } from "../scripts/generate-field-props.ts";
 const ENTRY = "./client/index.html";
 const TERMINAL_ENTRY = "./client/terminal.html";
 const CANVAS_ENTRY = "./client/canvas.html";
+const AVATAR_ENTRY = "./client/avatar.html";
 const OUTDIR = "./client/dist";
 
 await generateFieldProps();
 
 await rm(OUTDIR, { force: true, recursive: true });
 const result = await Bun.build({
-  entrypoints: [ENTRY, TERMINAL_ENTRY, CANVAS_ENTRY],
+  entrypoints: [ENTRY, TERMINAL_ENTRY, CANVAS_ENTRY, AVATAR_ENTRY],
   outdir: OUTDIR,
   minify: true,
   define: {
@@ -70,7 +71,9 @@ for (const output of result.outputs) {
 await cp("./client/manifest.webmanifest", `${OUTDIR}/manifest.webmanifest`);
 await cp("./client/terminal.webmanifest", `${OUTDIR}/terminal.webmanifest`);
 await cp("./client/canvas.webmanifest", `${OUTDIR}/canvas.webmanifest`);
+await cp("./client/avatar.webmanifest", `${OUTDIR}/avatar.webmanifest`);
 await cp("./client/sw.js", `${OUTDIR}/sw.js`);
 await cp("./client/terminal-sw.js", `${OUTDIR}/terminal-sw.js`);
 await cp("./client/canvas-sw.js", `${OUTDIR}/canvas-sw.js`);
+await cp("./client/avatar-sw.js", `${OUTDIR}/avatar-sw.js`);
 await cp("./client/icons", `${OUTDIR}/icons`, { recursive: true });

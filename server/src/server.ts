@@ -283,6 +283,11 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     if (url.pathname === "/canvas" || url.pathname === "/canvas/") {
       return new Response(Bun.file(`${CLIENT_DIR}/canvas.html`));
     }
+    // Detached avatar app (roadmap Phase 4): the avatar as its own
+    // document, like the canvas and terminal apps.
+    if (url.pathname === "/avatar" || url.pathname === "/avatar/") {
+      return new Response(Bun.file(`${CLIENT_DIR}/avatar.html`));
+    }
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
