@@ -16,8 +16,7 @@ swappable (see `docs/file-backed-windows.md`). Only after those two
 land do systems **separate**: detached canvas app (overlay over
 video/terminal, or main screen when there's nothing behind it), and
 later the avatar as its own system. Heavy detached splits are a
-**computer build** — the phone has ~5 GB RAM and lags at three
-terminals; cartridges (folders + state) apply everywhere, phone
+**computer build** — phones are RAM-limited and lag with several terminals; cartridges (folders + state) apply everywhere, phone
 included.
 
 ## Phase 0 — Where we are (done, don't rebuild)
@@ -32,7 +31,7 @@ included.
 - Approval gates toggle: default OFF on phone (the user's call);
   gates govern the agent's *unasked* terminal channel.
 
-## Phase 1 — Sidecar server (foundation, build FIRST)
+## Phase 1 — Sidecar server (done, in main)
 
 One small isolated server beside the main app that runs all the
 little apps together. Auto-starts when the app icon is clicked /
@@ -59,7 +58,7 @@ phone RAM/lag no worse than today with the same workload.
 processes per window), detached canvas, avatar split, dock
 migration. Foundation only.
 
-## Phase 2 — File-backed windows / cartridges
+## Phase 2 — File-backed windows / cartridges (static + state done; backends/dock migration pending)
 
 Per `docs/file-backed-windows.md`, now hosted by the Phase 1
 sidecar instead of bolted onto the main server.
@@ -113,6 +112,17 @@ logic as Phase 3.
 **Exit / verify:** avatar runs as separate piece; swapping it
 doesn't touch brain, canvas, or cartridges.
 
+## Phase 5 — Blue-green self-update (later, the user's concept 2026-12-18)
+
+Two server copies: A live, agent builds/updates B, health-check B,
+swap, A becomes rollback. App updates itself without dying; terminal
+and robot don't depend on each other during update.
+
+**Entry:** autostart proven (tap icon, server alive), packaging
+shape settled, the user understands/calls for it.
+**Exit / verify:** update applied to idle copy, swap with no dead
+terminal/robot, rollback to previous copy works.
+
 ## Placement summary
 
 | Piece | Phone | Computer |
@@ -139,3 +149,30 @@ doesn't touch brain, canvas, or cartridges.
 - Python vs Bun for cartridge backends (Phase 2, late).
 - Sidecar transport details (WS vs SSE) — follow existing server
   conventions unless measured otherwise.
+
+## Full detached picture (2026-12-19)
+
+End state: main processes detached into services, shell coordinates.
+Detached list: canvas, avatar, terminal, cartridges, dock/library,
+tracking, voice, brain, mesh helper (connectivity + context
+injection/orchestrator). Each piece health-checked, restartable,
+swappable — the precondition that makes blue-green deployment
+(Phase 5) natural: update idle copy, health-check, swap, rollback.
+
+## Supervisor workflow (2026-12-19, far stage)
+Deterministic first: supervisor process controls detached pieces,
+knows status, health-checks, restarts each. Lazy-start: pieces run
+only when needed, so the system stays lighter/faster. Today the
+agent does this babysitting by running commands; the supervisor
+exists so the agent just activates it instead. Prove deterministically,
+then expose as agent capability (agent plugs into supervisor).
+Stage: after detached pieces exist (Phases 3-4), before/with
+blue-green (Phase 5).
+
+## Current position (2026-12-19)
+Phase 1 sidecar + Phase 2 static cartridges done in main.
+Proving-ground tidy before Phase 3: cartridge save workflow
+(save canvas as cartridge, dock-as-shelf), cartridge explainer in
+robot chat instructions. Then Phase 3 detached canvas (computer),
+Phase 4 avatar, supervisor deterministic→capability, Phase 5
+blue-green. Mesh Helper slot undecided.
