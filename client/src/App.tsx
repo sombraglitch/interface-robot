@@ -6650,6 +6650,105 @@ export function App() {
     reaction,
   ]);
 
+  // ---- The avatar bridge (the sidecar hub) ----
+  // One brain, the avatar's face possibly in another window: this app
+  // publishes the avatar directives over the sidecar's bridge
+  // (WS /api/avatar-bridge) and runs a transcript the detached avatar
+  // sends back as an ordinary voice command. The sidecar is the shared
+  // hub for the separated pieces; the bridge itself is a relay with no
+  // state, and with no other surface connected all of this is a no-op.
+  const avatarBridgeRef = useRef<WebSocket | null>(null);
+  const avatarDirectiveRef = useRef<string | null>(null);
+  const runCommandRef = useRef(runCommand);
+  runCommandRef.current = runCommand;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  useEffect(() => {
+    let closed = false;
+    let retry: number | undefined;
+    let ws: WebSocket | null = null;
+    const connect = () => {
+      try {
+        ws = new WebSocket("ws://127.0.0.1:3002/api/avatar-bridge");
+        avatarBridgeRef.current = ws;
+        ws.onopen = () => {
+          // Flush the latest directive: a late connection is current.
+          if (avatarDirectiveRef.current) {
+            try {
+              ws?.send(avatarDirectiveRef.current);
+            } catch {}
+          }
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(String(ev.data)) as {
+              type?: string;
+              text?: unknown;
+            };
+            if (msg.type !== "transcript" || typeof msg.text !== "string") return;
+            const text = msg.text.trim().slice(0, 1000);
+            // Only the canvas page has the command interpreter; a
+            // transcript arriving while the chat page is up is dropped
+            // rather than guessed at.
+            if (text && pageRef.current === "canvas") {
+              runCommandRef.current(text, true);
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          avatarBridgeRef.current = null;
+          if (!closed) retry = window.setTimeout(connect, 3000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch {
+        retry = window.setTimeout(connect, 3000);
+      }
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) window.clearTimeout(retry);
+      try {
+        ws?.close();
+      } catch {}
+      avatarBridgeRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const payload = JSON.stringify({
+      type: "directive",
+      thinking: thinkingLabel != null,
+      perform:
+        avatarShow?.intro === true &&
+        (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+          ? {
+              line: avatarShow.line,
+              spec: avatarShow.spec,
+              drift: avatarShow.mode === "drift",
+            }
+          : closingShow
+            ? { line: closingShow.line, spec: closingShow.spec, drift: false }
+            : null,
+      reaction: reaction
+        ? {
+            line: reaction.line,
+            face: reaction.face,
+            name: reaction.name,
+            center: reaction.center,
+            phase: reaction.phase,
+            naming: reaction.naming,
+          }
+        : null,
+    });
+    avatarDirectiveRef.current = payload;
+    const ws = avatarBridgeRef.current;
+    if (ws && ws.readyState === 1) {
+      try {
+        ws.send(payload);
+      } catch {}
+    }
+  }, [avatarShow, closingShow, reaction, thinkingLabel]);
+
   // Fully minimized — the default, clean state: the deck is down
   // AND the transcript is hidden (or empty). The bottom is the
   // chat bar alone, notices and info lines stay out of the stack

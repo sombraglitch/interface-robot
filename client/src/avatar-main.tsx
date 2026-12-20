@@ -6,27 +6,49 @@
 // (main) or a transparent overlay whose layer passes touches through
 // except the app's own controls.
 //
-// Directed by the same brain: a tap on the robot is tap-to-talk (exactly
-// like the stage), and what the mic hears goes to the same `quickReply`
-// action the canvas chat uses. The reply's `intro` is performed by the
-// robot in place here (line + movement plan), and the line is spoken.
-// While the pass runs the robot wears its thinking state. Reactions are
+// Bridged, not brainy: the one brain lives in the main app. This app's
+// mic sends what it hears through the sidecar's avatar bridge
+// (WS /api/avatar-bridge), and the directives the main app publishes
+// come back the same way: thinking, the in-place intro performance, and
+// reactions. One robot, its face in another window. Reactions are
 // preserved: the robot's physical reactions run from its own machine
 // untouched, and the chip's react button feeds the same AvatarReaction
 // channel the camera-noticing reactions use.
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api } from "./api";
 import { IntroIdleBot, type AvatarReaction } from "./intro-idle";
 import type { AvatarStateDef } from "./avatar";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
-import { speakVoice, stopVoice } from "./voice";
+import { stopVoice } from "./voice";
 import "./host.css";
 import "./theme.css";
 
 type Mode = "solid" | "overlay";
 
+type Perform = {
+  spec: NonNullable<Parameters<typeof IntroIdleBot>[0]["perform"]>["spec"];
+  line: string;
+  drift: boolean;
+  onDone: () => void;
+};
+
+/** One directive the main app publishes for its avatar surfaces. */
+type Directive = {
+  type: "directive";
+  thinking: boolean;
+  perform: { line: string; spec: Perform["spec"]; drift: boolean } | null;
+  reaction: {
+    line: string;
+    face: string;
+    name: string | null;
+    center: { x: number; y: number };
+    phase: "noticed" | "named";
+    naming: boolean;
+  } | null;
+};
+
 const MODE_KEY = "interface-robot.avatar-app.mode";
+const BRIDGE_URL = "ws://127.0.0.1:3002/api/avatar-bridge";
 
 function loadMode(): Mode {
   try {
@@ -51,46 +73,111 @@ const REACTIONS: { face: AvatarStateDef["face"]; line: string }[] = [
   { face: "dancing", line: "Little dance break." },
 ];
 
+const FACES = new Set<string>([
+  "happy", "excited", "silly", "proud", "sleepy", "calm", "curious",
+  "idle", "dancing", "dizzy", "angry", "thinking",
+]);
+
 function AvatarApp() {
   const [mode, setMode] = useState<Mode>(loadMode);
   const [reaction, setReaction] = useState<AvatarReaction | null>(null);
   const [listening, setListening] = useState(false);
   const [interim, setInterim] = useState("");
   const [thinking, setThinking] = useState(false);
-  const [perform, setPerform] = useState<{
-    spec: NonNullable<Parameters<typeof IntroIdleBot>[0]["perform"]>["spec"];
-    line: string;
-    drift: boolean;
-    onDone: () => void;
-  } | null>(null);
+  const [perform, setPerform] = useState<Perform | null>(null);
+  const [bridgeLive, setBridgeLive] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const bridgeRef = useRef<WebSocket | null>(null);
+  const reactionSeq = useRef(0);
+  // True while the reaction on screen came from a directive, so a
+  // directive carrying none may clear it (a local canned one is left
+  // to its own timer).
+  const bridgeReactionRef = useRef(false);
 
-  const react = useCallback((line: string, face: AvatarStateDef["face"]) => {
-    setReaction((prev) => ({
-      id: (prev?.id ?? 0) + 1,
-      line,
-      face,
-      name: null,
-      center: { x: 0.2 + Math.random() * 0.6, y: 0.2 + Math.random() * 0.5 },
-      phase: "named",
-      naming: false,
-    }));
-  }, []);
-
-  const cycleReaction = useCallback(() => {
-    setReaction((prev) => {
-      const n = (prev?.id ?? 0) % REACTIONS.length;
-      const r = REACTIONS[n]!;
-      return {
-        id: (prev?.id ?? 0) + 1,
-        line: r.line,
-        face: r.face,
+  const localReaction = useCallback(
+    (line: string, face: AvatarStateDef["face"]) => {
+      reactionSeq.current += 1;
+      bridgeReactionRef.current = false;
+      setReaction({
+        id: reactionSeq.current,
+        line,
+        face,
         name: null,
         center: { x: 0.2 + Math.random() * 0.6, y: 0.2 + Math.random() * 0.5 },
         phase: "named",
         naming: false,
-      };
-    });
+      });
+    },
+    [],
+  );
+
+  // ---- the bridge (the sidecar relays it to the main app) ----
+  useEffect(() => {
+    let closed = false;
+    let retry: number | undefined;
+    let ws: WebSocket | null = null;
+    const connect = () => {
+      try {
+        ws = new WebSocket(BRIDGE_URL);
+        bridgeRef.current = ws;
+        ws.onopen = () => !closed && setBridgeLive(true);
+        ws.onmessage = (ev) => {
+          let msg: Directive;
+          try {
+            msg = JSON.parse(String(ev.data)) as Directive;
+          } catch {
+            return;
+          }
+          if (msg.type !== "directive") return;
+          setThinking(msg.thinking === true);
+          setPerform(
+            msg.perform
+              ? {
+                  spec: msg.perform.spec,
+                  line: msg.perform.line,
+                  drift: msg.perform.drift === true,
+                  onDone: () => setPerform(null),
+                }
+              : null,
+          );
+          if (msg.reaction) {
+            reactionSeq.current += 1;
+            bridgeReactionRef.current = true;
+            setReaction({
+              id: reactionSeq.current,
+              line: msg.reaction.line,
+              face: (FACES.has(msg.reaction.face)
+                ? msg.reaction.face
+                : "happy") as AvatarStateDef["face"],
+              name: msg.reaction.name,
+              center: msg.reaction.center ?? { x: 0.5, y: 0.5 },
+              phase: msg.reaction.phase === "noticed" ? "noticed" : "named",
+              naming: msg.reaction.naming === true,
+            });
+          } else if (bridgeReactionRef.current) {
+            bridgeReactionRef.current = false;
+            setReaction(null);
+          }
+        };
+        ws.onclose = () => {
+          bridgeRef.current = null;
+          if (!closed) setBridgeLive(false);
+          if (!closed) retry = window.setTimeout(connect, 3000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch {
+        retry = window.setTimeout(connect, 3000);
+      }
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (retry) window.clearTimeout(retry);
+      try {
+        ws?.close();
+      } catch {}
+      bridgeRef.current = null;
+    };
   }, []);
 
   // A reaction holds a beat, then the robot is itself again.
@@ -100,39 +187,18 @@ function AvatarApp() {
     return () => window.clearTimeout(t);
   }, [reaction]);
 
-  // The heard words go to the same brain the canvas chat uses, and the
-  // robot performs the intro it gets back, in place.
-  const askBrain = useCallback(async (text: string) => {
-    setThinking(true);
-    try {
-      const reply = await api.quickReply({ message: text, history: [] });
-      const intro = reply.intro;
-      if (intro) {
-        setPerform({
-          spec: intro.avatar,
-          line: intro.line,
-          // "stage" is a takeover trip in the main app; here this
-          // document IS the avatar, so it performs in place.
-          drift: intro.mode === "drift",
-          onDone: () => setPerform(null),
-        });
-        speakVoice(intro.line);
-      } else {
-        react(reply.answer.slice(0, 200), "happy");
-        speakVoice(reply.answer);
-      }
-    } catch (e) {
-      react(
-        `I couldn't reach my brain: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200),
-        "silly",
-      );
-    } finally {
-      setThinking(false);
+  const send = useCallback((message: unknown) => {
+    const ws = bridgeRef.current;
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify(message));
+      return true;
     }
-  }, [react]);
+    return false;
+  }, []);
 
   // Tap to talk, exactly like the stage: first tap starts the mic (the
-  // listening look, the rings, the bubble), next tap stops. A browser
+  // listening look, the rings, the bubble), next tap stops. The heard
+  // words go over the bridge to the main app's one brain. A browser
   // without speech recognition answers the tap with a wave instead
   // (the figure fires its tap trigger when this returns false).
   const toggleMic = (): boolean => {
@@ -146,7 +212,7 @@ function AvatarApp() {
     }
     const Ctor = getSRCtor();
     if (!Ctor) {
-      react("Voice input isn't supported in this browser.", "silly");
+      localReaction("Voice input isn't supported in this browser.", "silly");
       return false;
     }
     try {
@@ -166,8 +232,14 @@ function AvatarApp() {
           else said += alt.transcript;
         }
         if (heardFinal.trim()) {
+          const text = heardFinal.trim();
           setInterim("");
-          void askBrain(heardFinal.trim());
+          if (!send({ type: "transcript", text })) {
+            localReaction(
+              "I heard you, but the robot isn't connected right now.",
+              "silly",
+            );
+          }
         } else if (said) {
           setInterim(said);
         }
@@ -275,7 +347,12 @@ function AvatarApp() {
           pointerEvents: "auto",
         }}
       >
-        <span style={{ color: "#3dff73", alignSelf: "center" }}>●</span>
+        <span
+          title={bridgeLive ? "Connected to the robot" : "Waiting for the robot"}
+          style={{ color: bridgeLive ? "#3dff73" : "#8aa693", alignSelf: "center" }}
+        >
+          {bridgeLive ? "●" : "○"}
+        </span>
         <button
           type="button"
           onClick={() => setMode((m) => (m === "solid" ? "overlay" : "solid"))}
@@ -286,7 +363,10 @@ function AvatarApp() {
         </button>
         <button
           type="button"
-          onClick={cycleReaction}
+          onClick={() => {
+            const r = REACTIONS[Math.floor(Math.random() * REACTIONS.length)]!;
+            localReaction(r.line, r.face);
+          }}
           style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
           title="Make the robot react"
         >

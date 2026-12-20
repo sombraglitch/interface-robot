@@ -66,10 +66,15 @@ export function scrubbedEnv(): Record<string, string> {
   return env;
 }
 
-type WsData = { cartridge: string };
+type WsData = { cartridge?: string; bridge?: boolean };
 type Subscriber = ServerWebSocket<WsData>;
 
 const subscribers = new Map<string, Set<Subscriber>>();
+// The avatar bridge: one relay between the surfaces of the one robot
+// (the main app and the detached avatar app). Whatever one sends, the
+// others get verbatim (minus the sender): transcripts one way,
+// avatar directives the other. No storage, no state here.
+const bridgeSockets = new Set<Subscriber>();
 const lastSeen = new Map<string, Map<string, string>>();
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -294,6 +299,14 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
           );
         }
 
+        // The avatar bridge socket (see bridgeSockets above).
+        if (path === "/api/avatar-bridge") {
+          const up = srv.upgrade(req, { data: { bridge: true } satisfies WsData });
+          return up
+            ? undefined
+            : new Response("WebSocket upgrade failed.", { status: 400 });
+        }
+
         const streamMatch = path.match(/^\/api\/cartridge\/([^/]+)\/stream$/);
         if (streamMatch) {
           const id = decodeURIComponent(streamMatch[1] ?? "");
@@ -384,6 +397,7 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
                 "GET /api/cartridge/:id/file/*path",
                 "GET|PUT /api/cartridge/:id/state",
                 "WS /api/cartridge/:id/stream",
+                "WS /api/avatar-bridge",
               ],
             },
             200,
@@ -403,7 +417,12 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
     },
     websocket: {
       open(ws) {
+        if (ws.data.bridge) {
+          bridgeSockets.add(ws);
+          return;
+        }
         const id = ws.data.cartridge;
+        if (!id) return;
         let subs = subscribers.get(id);
         if (!subs) {
           subs = new Set();
@@ -426,6 +445,23 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         })();
       },
       message(ws, message) {
+        if (ws.data.bridge) {
+          // Relay verbatim to the other surfaces. Size-capped: the
+          // bridge carries short lines and avatar specs, not files.
+          const text = String(message);
+          if (text.length > 200_000) return;
+          for (const other of bridgeSockets) {
+            if (other === ws) continue;
+            try {
+              other.send(text);
+            } catch {
+              bridgeSockets.delete(other);
+            }
+          }
+          return;
+        }
+        const cartridge = ws.data.cartridge;
+        if (!cartridge) return;
         // The state bridge: the cartridge view saves its state
         // through the socket; the write is atomic and jailed, and
         // every other view of the same cartridge gets the new state
@@ -437,8 +473,8 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
           };
           if (msg.type === "state") {
             const state = msg.state ?? null;
-            void writeCartridgeState(ws.data.cartridge, state).then((ok) => {
-              if (ok) broadcast(ws.data.cartridge, { type: "state", state }, ws);
+            void writeCartridgeState(cartridge, state).then((ok) => {
+              if (ok) broadcast(cartridge, { type: "state", state }, ws);
             });
           }
         } catch {
@@ -446,7 +482,11 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         }
       },
       close(ws) {
-        subscribers.get(ws.data.cartridge)?.delete(ws);
+        if (ws.data.bridge) {
+          bridgeSockets.delete(ws);
+          return;
+        }
+        if (ws.data.cartridge) subscribers.get(ws.data.cartridge)?.delete(ws);
       },
     },
   });
