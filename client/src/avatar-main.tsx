@@ -1,19 +1,26 @@
 // Detached avatar app (roadmap Phase 4): the robot's avatar as its own
 // document/piece, like the canvas and terminal apps. It mounts the same
 // perch robot the stage uses (IntroIdleBot) and nothing else of the
-// robot's state, so swapping it never touches the brain, canvas, or
-// cartridges. Two modes, like the canvas app: solid (main) or a
-// transparent overlay whose layer passes touches through except the
-// app's own controls.
+// robot's canvas, dock or chat state, so swapping it never touches the
+// brain, canvas, or cartridges. Two modes, like the canvas app: solid
+// (main) or a transparent overlay whose layer passes touches through
+// except the app's own controls.
 //
-// Reactions are preserved: the robot's own physical reactions (drag,
-// shake, poke frenzy) come from its machine untouched, and the camera-
-// notice channel is fed here by taps and the chip's react button with
-// the same AvatarReaction shape the stage gives it.
-import { StrictMode, useCallback, useEffect, useState } from "react";
+// Directed by the same brain: a tap on the robot is tap-to-talk (exactly
+// like the stage), and what the mic hears goes to the same `quickReply`
+// action the canvas chat uses. The reply's `intro` is performed by the
+// robot in place here (line + movement plan), and the line is spoken.
+// While the pass runs the robot wears its thinking state. Reactions are
+// preserved: the robot's physical reactions run from its own machine
+// untouched, and the chip's react button feeds the same AvatarReaction
+// channel the camera-noticing reactions use.
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { api } from "./api";
 import { IntroIdleBot, type AvatarReaction } from "./intro-idle";
 import type { AvatarStateDef } from "./avatar";
+import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
+import { speakVoice, stopVoice } from "./voice";
 import "./host.css";
 import "./theme.css";
 
@@ -31,15 +38,14 @@ function loadMode(): Mode {
   }
 }
 
-// What the robot reacts with here: the same bubble/face channel the
-// camera-noticing reactions use on the stage, with no camera to notice
-// for it (honestly: these are reactions to the user, not to a scene).
+// Canned reactions for the chip's react button: the same bubble/face
+// channel the camera-noticing reactions use, with no camera here.
 const REACTIONS: { face: AvatarStateDef["face"]; line: string }[] = [
   { face: "happy", line: "Hi! I live in my own window now." },
   { face: "curious", line: "What's over there?" },
   { face: "silly", line: "Boop." },
   { face: "proud", line: "Look at me, floating free." },
-  { face: "excited", line: "Ooh, a poke!" },
+  { face: "excited", line: "Ooh!" },
   { face: "calm", line: "All quiet." },
   { face: "sleepy", line: "Wake me when it's interesting…" },
   { face: "dancing", line: "Little dance break." },
@@ -48,8 +54,30 @@ const REACTIONS: { face: AvatarStateDef["face"]; line: string }[] = [
 function AvatarApp() {
   const [mode, setMode] = useState<Mode>(loadMode);
   const [reaction, setReaction] = useState<AvatarReaction | null>(null);
+  const [listening, setListening] = useState(false);
+  const [interim, setInterim] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const [perform, setPerform] = useState<{
+    spec: NonNullable<Parameters<typeof IntroIdleBot>[0]["perform"]>["spec"];
+    line: string;
+    drift: boolean;
+    onDone: () => void;
+  } | null>(null);
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
 
-  const react = useCallback(() => {
+  const react = useCallback((line: string, face: AvatarStateDef["face"]) => {
+    setReaction((prev) => ({
+      id: (prev?.id ?? 0) + 1,
+      line,
+      face,
+      name: null,
+      center: { x: 0.2 + Math.random() * 0.6, y: 0.2 + Math.random() * 0.5 },
+      phase: "named",
+      naming: false,
+    }));
+  }, []);
+
+  const cycleReaction = useCallback(() => {
     setReaction((prev) => {
       const n = (prev?.id ?? 0) % REACTIONS.length;
       const r = REACTIONS[n]!;
@@ -58,7 +86,6 @@ function AvatarApp() {
         line: r.line,
         face: r.face,
         name: null,
-        // Somewhere on the screen to turn toward.
         center: { x: 0.2 + Math.random() * 0.6, y: 0.2 + Math.random() * 0.5 },
         phase: "named",
         naming: false,
@@ -72,6 +99,113 @@ function AvatarApp() {
     const t = window.setTimeout(() => setReaction(null), 6000);
     return () => window.clearTimeout(t);
   }, [reaction]);
+
+  // The heard words go to the same brain the canvas chat uses, and the
+  // robot performs the intro it gets back, in place.
+  const askBrain = useCallback(async (text: string) => {
+    setThinking(true);
+    try {
+      const reply = await api.quickReply({ message: text, history: [] });
+      const intro = reply.intro;
+      if (intro) {
+        setPerform({
+          spec: intro.avatar,
+          line: intro.line,
+          // "stage" is a takeover trip in the main app; here this
+          // document IS the avatar, so it performs in place.
+          drift: intro.mode === "drift",
+          onDone: () => setPerform(null),
+        });
+        speakVoice(intro.line);
+      } else {
+        react(reply.answer.slice(0, 200), "happy");
+        speakVoice(reply.answer);
+      }
+    } catch (e) {
+      react(
+        `I couldn't reach my brain: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200),
+        "silly",
+      );
+    } finally {
+      setThinking(false);
+    }
+  }, [react]);
+
+  // Tap to talk, exactly like the stage: first tap starts the mic (the
+  // listening look, the rings, the bubble), next tap stops. A browser
+  // without speech recognition answers the tap with a wave instead
+  // (the figure fires its tap trigger when this returns false).
+  const toggleMic = (): boolean => {
+    if (listening) {
+      const rec = recRef.current;
+      recRef.current = null;
+      rec?.stop();
+      setListening(false);
+      setInterim("");
+      return false;
+    }
+    const Ctor = getSRCtor();
+    if (!Ctor) {
+      react("Voice input isn't supported in this browser.", "silly");
+      return false;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = "en-US";
+      rec.continuous = false;
+      rec.interimResults = true;
+      rec.onresult = (e) => {
+        if (recRef.current !== rec) return;
+        let said = "";
+        let heardFinal = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          const alt = r?.[0];
+          if (!r || !alt) continue;
+          if (r.isFinal) heardFinal += alt.transcript;
+          else said += alt.transcript;
+        }
+        if (heardFinal.trim()) {
+          setInterim("");
+          void askBrain(heardFinal.trim());
+        } else if (said) {
+          setInterim(said);
+        }
+      };
+      rec.onerror = () => {
+        if (recRef.current !== rec) return;
+        recRef.current = null;
+        setListening(false);
+        setInterim("");
+      };
+      rec.onend = () => {
+        if (recRef.current !== rec) return;
+        recRef.current = null;
+        setListening(false);
+        setInterim("");
+      };
+      recRef.current = rec;
+      stopVoice(); // barge-in: never transcribe my own voice
+      rec.start();
+      setListening(true);
+      return true;
+    } catch {
+      recRef.current = null;
+      setListening(false);
+      return false;
+    }
+  };
+
+  // Leaving (or hot reload) stops the mic and any speech.
+  useEffect(() => {
+    return () => {
+      try {
+        recRef.current?.stop();
+      } catch {}
+      recRef.current = null;
+      stopVoice();
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -97,16 +231,33 @@ function AvatarApp() {
         <IntroIdleBot
           pinching={false}
           merged={false}
-          thinking={false}
-          listening={false}
-          onTapToTalk={() => {
-            react();
-            return false;
-          }}
+          thinking={thinking}
+          listening={listening}
+          onTapToTalk={toggleMic}
+          perform={perform}
           reaction={reaction}
           onDismissReaction={() => setReaction(null)}
         />
       </div>
+
+      {interim ? (
+        <p
+          style={{
+            position: "fixed",
+            left: "50%",
+            bottom: 56,
+            transform: "translateX(-50%)",
+            margin: 0,
+            maxWidth: "70vw",
+            color: "#eaffef",
+            font: "12px ui-monospace, monospace",
+            pointerEvents: "none",
+          }}
+        >
+          “{interim}”
+        </p>
+      ) : null}
+
       <div
         style={{
           position: "fixed",
@@ -135,7 +286,7 @@ function AvatarApp() {
         </button>
         <button
           type="button"
-          onClick={react}
+          onClick={cycleReaction}
           style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
           title="Make the robot react"
         >
