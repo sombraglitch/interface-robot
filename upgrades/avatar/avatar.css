@@ -1,0 +1,208 @@
+/* AvatarOrb styles: the orb body, morph/glitch/bounce/spin
+   keyframes, talking-bubble pop, thinking dots. All classes and
+   keyframes are prefixed av- so they cannot collide with the
+   host app. Imported by AvatarOrb.tsx; layout utilities are
+   Tailwind classes in the component. Exact CSS from the Avatar
+   Prototype Space, prefix aside. */
+
+.av-root {
+  color-scheme: dark;
+  font-family: ui-rounded, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.av-root button {
+  cursor: pointer;
+}
+/* ---- the orb ---- */
+
+@keyframes av-orb-morph {
+  0%, 100% { border-radius: 58% 42% 55% 45% / 52% 56% 44% 48%; }
+  25% { border-radius: 45% 55% 48% 52% / 58% 44% 56% 42%; }
+  50% { border-radius: 52% 48% 60% 40% / 45% 52% 48% 55%; }
+  75% { border-radius: 48% 52% 42% 58% / 55% 48% 52% 45%; }
+}
+
+@keyframes av-orb-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-14px); }
+}
+
+@keyframes av-orb-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.025; }
+}
+
+@keyframes av-ripple-out {
+  0% { transform: translate(-50%, -50%) scale(0.15); opacity: 0.85; }
+  100% { transform: translate(-50%, -50%) scale(1.6); opacity: 0; }
+}
+
+@keyframes av-ring-pulse {
+  0% { transform: scale(0.92); opacity: 0.55; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+
+@keyframes av-heart-float {
+  0% { transform: translateY(0) scale(0.6) rotate(-6deg); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateY(-150px) scale(1.15) rotate(10deg); opacity: 0; }
+}
+
+@keyframes av-zzz-float {
+  0% { transform: translate(0, 0) scale(0.7); opacity: 0; }
+  25% { opacity: 0.9; }
+  100% { transform: translate(34px, -90px) scale(1.3); opacity: 0; }
+}
+
+@keyframes av-glitch-jitter {
+  0%, 100% { transform: translate(0, 0); filter: hue-rotate(0deg); }
+  20% { transform: translate(-7px, 2px) skewX(-4deg); filter: hue-rotate(70deg); }
+  40% { transform: translate(6px, -3px) skewX(3deg); filter: hue-rotate(-60deg); }
+  60% { transform: translate(-4px, -2px); filter: hue-rotate(120deg); }
+  80% { transform: translate(5px, 3px) skewX(-2deg); filter: hue-rotate(0deg); }
+}
+
+@keyframes av-mouth-talk {
+  0%, 100% { transform: scaleY(0.35); }
+  30% { transform: scaleY(1); }
+  55% { transform: scaleY(0.55); }
+  75% { transform: scaleY(0.9); }
+}
+
+@keyframes av-spin-once {
+  from { rotate: 0deg; }
+  to { rotate: 360deg; }
+}
+
+@keyframes av-ear-wiggle {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-9deg); }
+  75% { transform: rotate(9deg); }
+}
+
+.av-orb-body {
+  /* Morph only: the body's box stays put so pokes always land where aimed. */
+  animation: av-orb-morph 9s ease-in-out infinite;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(230, 255, 238, 0.95) 0%, rgba(150, 255, 185, 0.55) 18%, transparent 42%),
+    radial-gradient(circle at 72% 82%, rgba(4, 90, 38, 0.9) 0%, transparent 55%),
+    radial-gradient(circle at 50% 45%, #4dff7d 0%, #1fd653 45%, #0a9c3c 78%, #066b2a 100%);
+  box-shadow:
+    0 0 70px rgba(57, 255, 106, 0.45),
+    0 0 180px rgba(57, 255, 106, 0.22),
+    inset 0 -26px 50px rgba(2, 60, 24, 0.55),
+    inset 0 18px 34px rgba(220, 255, 230, 0.35);
+  transition: box-shadow 0.35s ease;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.av-orb-listening {
+  box-shadow:
+    0 0 90px rgba(255, 176, 32, 0.5),
+    0 0 210px rgba(57, 255, 106, 0.35),
+    inset 0 -26px 50px rgba(2, 60, 24, 0.55),
+    inset 0 18px 34px rgba(220, 255, 230, 0.35);
+}
+
+.av-orb-glitching {
+  animation:
+    av-orb-morph 9s ease-in-out infinite,
+    av-glitch-jitter 0.32s steps(2, end) infinite;
+}
+
+.av-orb-float {
+  /* Stillness here is deliberate: a drifting target is hard to poke. */
+}
+
+.av-orb-spin {
+  animation: av-spin-once 0.85s cubic-bezier(0.3, 1.4, 0.5, 1);
+}
+
+.av-mouth-talking {
+  animation: av-mouth-talk 0.34s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+.av-ear-listening {
+  animation: av-ear-wiggle 0.7s ease-in-out infinite;
+  transform-origin: center;
+  transform-box: fill-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .av-orb-body, .av-orb-float, .av-mouth-talking, .av-ear-listening {
+    animation: none;
+  }
+}
+
+/* ---- action-library effects: body.bounce, glow.pulse ---- */
+
+@keyframes av-orb-bounce {
+  0% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-42px) scale(0.96, 1.05); }
+  65% { transform: translateY(0) scale(1.07, 0.9); }
+  82% { transform: translateY(-12px) scale(0.99, 1.02); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+
+.av-orb-bounce {
+  animation: av-orb-bounce 0.72s cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+
+/* Really big: squished against the screen, straining a little. */
+@keyframes av-strain-pulse {
+  0%, 100% { filter: brightness(1) saturate(1); }
+  50% { filter: brightness(1.07) saturate(1.25); }
+}
+
+.av-orb-strained {
+  animation:
+    av-orb-morph 9s ease-in-out infinite,
+    av-strain-pulse 0.9s ease-in-out infinite;
+}
+
+.av-orb-glow-pulse {
+  box-shadow:
+    0 0 120px rgba(140, 255, 180, 0.85),
+    0 0 260px rgba(57, 255, 106, 0.55),
+    inset 0 -26px 50px rgba(2, 60, 24, 0.55),
+    inset 0 18px 34px rgba(240, 255, 245, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .av-orb-bounce, .av-orb-spin, .av-orb-glitching, .av-orb-strained {
+    animation: none;
+  }
+}
+
+/* ---- talking bubble ---- */
+
+@keyframes av-bubble-pop {
+  0% { transform: translateY(10px) scale(0.82); opacity: 0; }
+  60% { transform: translateY(-2px) scale(1.04); opacity: 1; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+.av-bubble-pop {
+  animation: av-bubble-pop 0.38s cubic-bezier(0.2, 1.6, 0.4, 1);
+  transform-origin: 50% 100%;
+}
+
+@keyframes av-thinking-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-6px); opacity: 1; }
+}
+
+.av-thinking-dot {
+  animation: av-thinking-dot 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .av-bubble-pop, .av-thinking-dot {
+    animation: none;
+  }
+}

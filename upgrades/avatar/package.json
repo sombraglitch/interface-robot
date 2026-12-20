@@ -1,0 +1,11 @@
+{
+  "name": "@interface-robot/avatar-upgrade",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Avatar upgrade: the orb is the microphone. Parked until the foundation is ready — see README.md.",
+  "sideEffects": ["*.css"],
+  "peerDependencies": {
+    "react": ">=18"
+  }
+}

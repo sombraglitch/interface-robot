@@ -1,0 +1,280 @@
+// The avatar's server side, framework-agnostic: no Space runtime, no
+// web framework, no vendor SDK. Your route handler parses the request
+// body, hands it to handleAvatarRespond with a callModel function that
+// talks to whatever model you use, and returns the result as JSON.
+//
+// The contract:
+//   request  { transcript: string, selfState?: AvatarSelfState }
+//   response { reply: string, emotion: Emotion,
+//              actions: AvatarActionCommand[], talkCount?: number }
+//
+// The model answers with a short spoken reply plus 1-3 JSON control
+// commands picked from ACTION_LIBRARY. Commands are sanitized here —
+// anything not in the registry is dropped before it ever reaches the
+// client, face.set_emotion is guaranteed first, and a model failure
+// becomes a glitch line instead of silence.
+
+import {
+  ACTION_IDS,
+  ACTION_LIBRARY,
+  EMOTIONS,
+  LOOK_DIRECTIONS,
+  POSITION_LABELS,
+  SIZE_LABELS,
+  describePitch,
+  describePositionZone,
+  describeSelfState,
+  describeSize,
+  isRegisteredAction,
+  voicePitchForScale,
+  type AvatarActionCommand,
+  type AvatarSelfState,
+  type Emotion,
+} from "../action-library";
+
+export interface AvatarRespondRequest {
+  /** What the user said out loud (voice-to-text transcript), 1-500 chars. */
+  transcript: string;
+  /** The host's live measurement of the orb. AvatarOrb always sends it. */
+  selfState?: AvatarSelfState;
+}
+
+export interface AvatarRespondResponse {
+  reply: string;
+  emotion: Emotion;
+  actions: AvatarActionCommand[];
+  talkCount?: number;
+}
+
+/** What the avatar remembers between talks. All fields optional. */
+export interface AvatarMemory {
+  pokeCount?: number;
+  talkCount?: number;
+  mood?: Emotion;
+}
+
+export interface AvatarRespondDeps {
+  /**
+   * Call your model with the system prompt, user prompt, and JSON
+   * schema, and return its parsed JSON ({ reply, actions }). Throw on
+   * failure — handleAvatarRespond turns that into the glitch line.
+   * See the README for a complete OpenAI fetch example.
+   */
+  callModel: (args: {
+    system: string;
+    prompt: string;
+    jsonSchema: typeof AVATAR_REPLY_JSON_SCHEMA;
+  }) => Promise<unknown>;
+  /** Remembered counts/mood, if you persist them. */
+  memory?: AvatarMemory;
+  /** Called after a successful reply; return the new talk count. */
+  onTalk?: (response: AvatarRespondResponse) => Promise<number | void> | number | void;
+}
+
+/** The orb's personality. Edit freely — this is the voice. */
+export const AVATAR_SYSTEM_PROMPT =
+  "You are a liquid neon-green orb avatar, a gangster with good intentions: a little rude, funny, warm underneath, loyal to the user. You exist only as this avatar — no screen, no text box, you speak out loud and react with your face and body. The user presses you to talk; you are the microphone. You are aware of your own size, your position on the screen, and your state, and you can resize and move yourself through your controls. Keep replies to one or two short spoken sentences, conversational, G-rated. Never mention being an AI model or a prototype unless asked directly. Drive your body through the JSON action library you are given.";
+
+/**
+ * JSON schema for the model's structured reply. The command enum is
+ * built from the registry itself, so the model can only pick controls
+ * that exist. Params are all present but nullable (strict structured
+ * output requires it); sanitizeCommands strips the nulls.
+ */
+export const AVATAR_REPLY_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    reply: { type: "string" },
+    actions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          command: { type: "string", enum: [...ACTION_IDS] },
+          params: {
+            type: "object",
+            properties: {
+              emotion: { type: ["string", "null"], enum: [...EMOTIONS, null] },
+              direction: { type: ["string", "null"], enum: [...LOOK_DIRECTIONS, null] },
+              size: { type: ["string", "null"], enum: [...SIZE_LABELS, null] },
+              position: { type: ["string", "null"], enum: [...POSITION_LABELS, null] },
+            },
+            required: ["emotion", "direction", "size", "position"],
+            additionalProperties: false,
+          },
+        },
+        required: ["command", "params"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["reply", "actions"],
+  additionalProperties: false,
+} as const;
+
+/** A neutral self-state, used only if the host didn't send one. */
+function neutralSelfState(mood: Emotion): AvatarSelfState {
+  return {
+    size: { scale: 1, label: describeSize(1), diameterPx: 0, heightPx: 0, squish: 0 },
+    position: {
+      offsetXPx: 0,
+      offsetYPx: 0,
+      zone: describePositionZone(0, 0),
+      centerXPct: 50,
+      centerYPct: 50,
+    },
+    state: { mode: "thinking", emotion: mood, glitching: false },
+    voice: {
+      pitch: Math.round(voicePitchForScale(1) * 100) / 100,
+      label: describePitch(1),
+    },
+    viewport: { widthPx: 0, heightPx: 0, orientation: "portrait" },
+  };
+}
+
+/** The exact prompt the prototype sends: transcript + self-awareness + library. */
+export function buildRespondPrompt(
+  request: AvatarRespondRequest,
+  memory: AvatarMemory = {},
+): string {
+  const mood = memory.mood ?? "curious";
+  const self = request.selfState ?? neutralSelfState(mood);
+  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to.\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+}
+
+/**
+ * Registry check + cleanup: drop unknown commands and null params,
+ * cap at 3, guarantee face.set_emotion first. Unknown commands are
+ * never executed.
+ */
+export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const clean: AvatarActionCommand[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const { command, params } = item as { command?: unknown; params?: unknown };
+    if (typeof command !== "string" || !isRegisteredAction(command)) continue;
+    const cleanParams: NonNullable<AvatarActionCommand["params"]> = {};
+    if (params && typeof params === "object") {
+      const p = params as Record<string, unknown>;
+      if (typeof p.emotion === "string" && (EMOTIONS as readonly string[]).includes(p.emotion)) {
+        cleanParams.emotion = p.emotion as Emotion;
+      }
+      if (
+        typeof p.direction === "string" &&
+        (LOOK_DIRECTIONS as readonly string[]).includes(p.direction)
+      ) {
+        cleanParams.direction = p.direction as NonNullable<
+          AvatarActionCommand["params"]
+        >["direction"];
+      }
+      if (typeof p.size === "string" && (SIZE_LABELS as readonly string[]).includes(p.size)) {
+        cleanParams.size = p.size as NonNullable<AvatarActionCommand["params"]>["size"];
+      }
+      if (
+        typeof p.position === "string" &&
+        (POSITION_LABELS as readonly string[]).includes(p.position)
+      ) {
+        cleanParams.position = p.position as NonNullable<
+          AvatarActionCommand["params"]
+        >["position"];
+      }
+    }
+    clean.push(
+      Object.keys(cleanParams).length > 0
+        ? { command, params: cleanParams }
+        : { command },
+    );
+    if (clean.length >= 3) break;
+  }
+  const face = clean.find((a) => a.command === "face.set_emotion");
+  if (!face) {
+    clean.unshift({ command: "face.set_emotion", params: { emotion: "curious" } });
+  }
+  return clean.slice(0, 3);
+}
+
+/** Model failure is a glitch line with matching commands — never silence. */
+export function glitchFallback(): AvatarRespondResponse {
+  return {
+    reply: "Yo, my brain just glitched. Say that again?",
+    emotion: "glitch",
+    actions: [
+      { command: "face.set_emotion", params: { emotion: "glitch" } },
+      { command: "body.glitch" },
+    ],
+  };
+}
+
+/** Validate an untrusted request body. Throws Error with a readable message. */
+export function parseRespondRequest(body: unknown): AvatarRespondRequest {
+  if (!body || typeof body !== "object") {
+    throw new Error("Request body must be a JSON object.");
+  }
+  const { transcript, selfState } = body as {
+    transcript?: unknown;
+    selfState?: unknown;
+  };
+  if (typeof transcript !== "string" || !transcript.trim()) {
+    throw new Error("transcript is required (what the user said out loud).");
+  }
+  const trimmed = transcript.trim();
+  if (trimmed.length > 500) {
+    throw new Error("transcript is too long (500 chars max).");
+  }
+  if (selfState !== undefined) {
+    const s = selfState as Partial<AvatarSelfState> | null;
+    if (
+      !s ||
+      typeof s !== "object" ||
+      typeof s.size?.scale !== "number" ||
+      typeof s.position?.offsetXPx !== "number" ||
+      typeof s.state?.mode !== "string" ||
+      typeof s.voice?.pitch !== "number"
+    ) {
+      throw new Error("selfState is malformed (see AvatarSelfState in action-library.ts).");
+    }
+  }
+  return {
+    transcript: trimmed,
+    ...(selfState !== undefined
+      ? { selfState: selfState as AvatarSelfState }
+      : {}),
+  };
+}
+
+/**
+ * The whole respond handler: prompt the model, sanitize its commands,
+ * fall back to the glitch line on any failure.
+ */
+export async function handleAvatarRespond(
+  request: AvatarRespondRequest,
+  deps: AvatarRespondDeps,
+): Promise<AvatarRespondResponse> {
+  let response: AvatarRespondResponse;
+  try {
+    const raw = await deps.callModel({
+      system: AVATAR_SYSTEM_PROMPT,
+      prompt: buildRespondPrompt(request, deps.memory),
+      jsonSchema: AVATAR_REPLY_JSON_SCHEMA,
+    });
+    const parsed = raw as { reply?: unknown; actions?: unknown } | null;
+    if (!parsed || typeof parsed.reply !== "string" || !parsed.reply.trim()) {
+      throw new Error("Model returned no reply.");
+    }
+    const actions = sanitizeCommands(parsed.actions);
+    const face = actions.find((a) => a.command === "face.set_emotion");
+    response = {
+      reply: parsed.reply.trim().slice(0, 280),
+      emotion: face?.params?.emotion ?? "curious",
+      actions,
+    };
+  } catch {
+    response = glitchFallback();
+  }
+  if (deps.onTalk) {
+    const talkCount = await deps.onTalk(response);
+    if (typeof talkCount === "number") response.talkCount = talkCount;
+  }
+  return response;
+}

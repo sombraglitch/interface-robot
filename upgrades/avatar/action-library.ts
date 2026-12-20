@@ -1,0 +1,353 @@
+// The avatar's action library: the single registry of controls the AI can
+// drive. The server hands this JSON to the model with every reply request,
+// the model answers with commands picked from it, and the client executes
+// those commands against the orb. One library, both sides — the model never
+// invents a control that isn't registered here.
+
+export const EMOTIONS = [
+  "curious",
+  "happy",
+  "annoyed",
+  "excited",
+  "sleepy",
+  "love",
+  "glitch",
+] as const;
+export type Emotion = (typeof EMOTIONS)[number];
+
+export const LOOK_DIRECTIONS = ["left", "right", "up", "down", "center"] as const;
+export type LookDirection = (typeof LOOK_DIRECTIONS)[number];
+
+/** Named sizes the orb can be — pinch lands anywhere, commands land here. */
+export const SIZE_LABELS = ["tiny", "small", "normal", "big", "huge"] as const;
+export type SizeLabel = (typeof SIZE_LABELS)[number];
+
+/** Pinch range: really small to really big (1 = normal). */
+export const MIN_ORB_SCALE = 0.16;
+export const MAX_ORB_SCALE = 2.8;
+
+export function clampOrbScale(scale: number): number {
+  return Math.min(MAX_ORB_SCALE, Math.max(MIN_ORB_SCALE, scale));
+}
+
+/** The scale each named size means (1 = normal). */
+export const SIZE_SCALES: Record<SizeLabel, number> = {
+  tiny: 0.2,
+  small: 0.55,
+  normal: 1,
+  big: 1.7,
+  huge: 2.6,
+};
+
+/**
+ * How the orb actually renders at a pinch scale. Up to the size that fits
+ * the screen it grows evenly; past that the screen wins — height soft-caps
+ * hard while width keeps bulging, so a really big orb visibly squishes
+ * into a wide pancake instead of just cropping off-screen. `squish` is
+ * 0 (round) to 1 (fully squished at max size).
+ */
+export function computeOrbVisualScale(
+  scale: number,
+  baseDiameterPx: number,
+  viewportWidthPx: number,
+  viewportHeightPx: number,
+): { scaleX: number; scaleY: number; squish: number } {
+  const s = clampOrbScale(scale);
+  if (baseDiameterPx <= 0 || viewportWidthPx <= 0 || viewportHeightPx <= 0) {
+    return { scaleX: s, scaleY: s, squish: 0 };
+  }
+  const desired = baseDiameterPx * s;
+  const boxW = viewportWidthPx * 1.02;
+  const capH = Math.min(viewportHeightPx * 0.72, boxW * 0.92);
+  const visualW = desired <= boxW ? desired : boxW + (desired - boxW) * 0.45;
+  const visualH = desired <= capH ? desired : capH + (desired - capH) * 0.1;
+  const squishStart = Math.min(boxW, capH);
+  const squish =
+    desired <= squishStart
+      ? 0
+      : Math.min(
+          1,
+          (desired - squishStart) /
+            Math.max(baseDiameterPx * MAX_ORB_SCALE - squishStart, 1),
+        );
+  return {
+    scaleX: visualW / baseDiameterPx,
+    scaleY: visualH / baseDiameterPx,
+    squish,
+  };
+}
+
+/**
+ * Speech-synthesis pitch for a pinch scale, smoothly (log) mapped:
+ * normal size keeps the orb's usual deep 0.55, really small squeaks up
+ * toward ~1.5, really big/squished drops toward ~0.31.
+ */
+export function voicePitchForScale(scale: number): number {
+  const s = clampOrbScale(scale);
+  return Math.min(1.85, Math.max(0.18, 0.55 * Math.pow(1 / s, 0.55)));
+}
+
+/** Named pitch classes, squeaky (tiny) to rumble (huge/squished). */
+export const PITCH_LABELS = ["squeaky", "high", "normal", "deep", "rumble"] as const;
+export type PitchLabel = (typeof PITCH_LABELS)[number];
+
+/** The pitch class a pinch scale sounds like. */
+export function describePitch(scale: number): PitchLabel {
+  const pitch = voicePitchForScale(scale);
+  if (pitch >= 1.15) return "squeaky";
+  if (pitch >= 0.8) return "high";
+  if (pitch >= 0.45) return "normal";
+  if (pitch >= 0.36) return "deep";
+  return "rumble";
+}
+
+/** Named spots the orb can move itself to. Dragging lands anywhere. */
+export const POSITION_LABELS = ["center", "left", "right", "up", "down"] as const;
+export type PositionLabel = (typeof POSITION_LABELS)[number];
+
+/** Where the orb is sitting, in words — diagonals included. */
+export type PositionZone =
+  | "center"
+  | "left"
+  | "right"
+  | "up"
+  | "down"
+  | "up-left"
+  | "up-right"
+  | "down-left"
+  | "down-right";
+
+export const AVATAR_MODES = ["idle", "listening", "thinking", "speaking"] as const;
+export type AvatarMode = (typeof AVATAR_MODES)[number];
+
+/**
+ * The avatar's awareness of itself, as plain JSON. The host measures the
+ * real rendered orb (pinch scale, drag offset, mode, emotion) and sends
+ * this snapshot with every prompt, so the model knows how big it is,
+ * where it is sitting, and what state it is in — and can answer for it.
+ */
+export interface AvatarSelfState {
+  size: {
+    /** Pinch scale, 1 = normal. */
+    scale: number;
+    label: SizeLabel;
+    /** Rendered width in px, measured from the actual orb. */
+    diameterPx: number;
+    /** Rendered height in px — less than the width once squished. */
+    heightPx: number;
+    /** 0 = round, 1 = fully squished against the screen at max size. */
+    squish: number;
+  };
+  position: {
+    /** Drag offset in px from screen center. */
+    offsetXPx: number;
+    offsetYPx: number;
+    zone: PositionZone;
+    /** Orb center as a % of the viewport (50/50 = dead center). */
+    centerXPct: number;
+    centerYPct: number;
+  };
+  state: {
+    mode: AvatarMode;
+    emotion: Emotion;
+    glitching: boolean;
+  };
+  voice: {
+    /** Current speech-synthesis pitch, mapped from size. */
+    pitch: number;
+    /** Pitch class: squeaky when tiny, rumble when huge/squished. */
+    label: PitchLabel;
+  };
+  viewport: {
+    widthPx: number;
+    heightPx: number;
+    orientation: "portrait" | "landscape";
+  };
+}
+
+/** The named size a pinch scale reads as. */
+export function describeSize(scale: number): SizeLabel {
+  if (scale < 0.35) return "tiny";
+  if (scale < 0.8) return "small";
+  if (scale < 1.25) return "normal";
+  if (scale < 2) return "big";
+  return "huge";
+}
+
+/** The zone a drag offset (px from center) reads as. */
+export function describePositionZone(offsetXPx: number, offsetYPx: number): PositionZone {
+  const x = offsetXPx < -48 ? "left" : offsetXPx > 48 ? "right" : "";
+  const y = offsetYPx < -48 ? "up" : offsetYPx > 48 ? "down" : "";
+  if (x && y) return `${y}-${x}` as PositionZone;
+  return (x || y || "center") as PositionZone;
+}
+
+/** One plain-language sentence of self-awareness, for the model's prompt. */
+export function describeSelfState(self: AvatarSelfState): string {
+  const where =
+    self.position.zone === "center"
+      ? "sitting dead center of the screen"
+      : `sitting ${self.position.zone.replace("-", " and ")} of center on the screen`;
+  const across =
+    self.size.diameterPx > 0
+      ? `, about ${Math.round(self.size.diameterPx)}px across`
+      : "";
+  const screen =
+    self.viewport.widthPx > 0 ? ` The screen is ${self.viewport.orientation}.` : "";
+  const squished =
+    self.size.squish > 0.4
+      ? " You have outgrown the screen and are visibly squished flat against it, wider than you are tall, and your voice has dropped deep from the squeeze."
+      : self.size.squish > 0.05
+        ? " You are starting to squish against the edges of the screen."
+        : "";
+  const squeaky =
+    self.size.scale < 0.35 ? " You are really tiny." : "";
+  const voice =
+    self.voice.label === "normal"
+      ? ` Your voice pitch is ${self.voice.pitch.toFixed(2)}, your normal pitch.`
+      : ` Your voice pitch is ${self.voice.pitch.toFixed(2)} right now — ${self.voice.label}, because of your size. You know it and can joke about it.`;
+  return (
+    `You are ${self.size.label} right now (${self.size.scale.toFixed(2)}x your normal size${across}), ${where}, ` +
+    `currently ${self.state.mode} and feeling ${self.state.emotion}` +
+    `${self.state.glitching ? ", mid-glitch" : ""}.${screen}${squished}${squeaky}${voice}`
+  );
+}
+
+export interface ActionDescriptor {
+  id: string;
+  group: string;
+  description: string;
+  params?: Record<string, readonly string[]>;
+}
+
+export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
+  {
+    id: "face.set_emotion",
+    group: "face",
+    description: "Set the expression the face wears while speaking. Always send this first.",
+    params: { emotion: EMOTIONS },
+  },
+  {
+    id: "eyes.look",
+    group: "face",
+    description: "Glance in a direction, like looking at something or thinking.",
+    params: { direction: LOOK_DIRECTIONS },
+  },
+  {
+    id: "body.spin",
+    group: "body",
+    description: "A full dizzy spin. Big excitement or showing off.",
+  },
+  {
+    id: "body.bounce",
+    group: "body",
+    description: "A happy hop. Agreement, hype, good news.",
+  },
+  {
+    id: "body.squish",
+    group: "body",
+    description: "Squish down and spring back, like being poked. Playful or sheepish.",
+  },
+  {
+    id: "body.glitch",
+    group: "body",
+    description: "A short visual glitch jitter. Confusion, malfunction, comedy.",
+  },
+  {
+    id: "fx.hearts",
+    group: "fx",
+    description: "Float green hearts up from the orb. Affection or gratitude.",
+  },
+  {
+    id: "fx.ripple",
+    group: "fx",
+    description: "A ripple ring across the orb's surface. Emphasis, like a pulse.",
+  },
+  {
+    id: "glow.pulse",
+    group: "fx",
+    description: "A bright pulse of the orb's glow. Attention, energy, a lightbulb moment.",
+  },
+  {
+    id: "body.set_size",
+    group: "body",
+    description:
+      "Resize yourself to a named size. Use when asked to get bigger or smaller, or to act out feeling tiny or huge. You know your current size from your self-state — pick relative to it.",
+    params: { size: SIZE_LABELS },
+  },
+  {
+    id: "body.move_to",
+    group: "body",
+    description:
+      "Move yourself to a named spot on the screen and stay there. Use when asked to move over, come back to center, or get out of the way. You know where you are from your self-state.",
+    params: { position: POSITION_LABELS },
+  },
+] as const;
+
+export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
+export type ActionId = (typeof ACTION_LIBRARY)[number]["id"];
+
+/** One JSON control command, as the AI sends it and the client executes it. */
+export interface AvatarActionCommand {
+  command: string;
+  params?: {
+    emotion?: Emotion;
+    direction?: LookDirection;
+    size?: SizeLabel;
+    position?: PositionLabel;
+  };
+}
+
+/** True when a command names a registered control. Unknown commands are dropped, never executed. */
+export function isRegisteredAction(command: string): boolean {
+  return ACTION_LIBRARY.some((a) => a.id === command);
+}
+
+/**
+ * The voice-response contract, as plain data. This is the exact shape to
+ * recreate in the Interface Robot repo: a `respond` handler takes a
+ * transcript, the model answers with a spoken reply plus JSON commands
+ * picked from ACTION_LIBRARY, and the host executes the commands in order.
+ * Nothing here depends on any host runtime — this file is the registry, shared by client and server.
+ */
+export const VOICE_RESPONSE_CONTRACT = {
+  action: "respond",
+  request: {
+    transcript: "string (1-500 chars, what the user said out loud)",
+    selfState:
+      "AvatarSelfState — the host's live measurement of the orb: size {scale, label, diameterPx, heightPx, squish}, position {offsetXPx, offsetYPx, zone, centerXPct, centerYPct}, state {mode, emotion, glitching}, voice {pitch, label}, viewport {widthPx, heightPx, orientation}. The model is told this in plain language and answers for its own size, position, state, and voice pitch.",
+  },
+  response: {
+    reply: "string (1-2 short spoken sentences)",
+    emotion: "the face.set_emotion value, echoed for convenience",
+    actions: [
+      {
+        command: "one id from the action library, e.g. body.bounce",
+        params: "optional; only the params that library entry declares",
+      },
+    ],
+    talkCount: "number (total talks so far)",
+  },
+  host: {
+    input:
+      "Voice-to-text: speech recognition transcribes the user (interim words shown live); the final transcript is the prompt sent to respond. If recognition ends with interim words but no final result, prompt with the interim words.",
+    output:
+      "The reply goes in the avatar's talking bubble (stays up after speaking) and is spoken with the speech-synthesis API voice. Thinking shows animated dots in the bubble. The bubble never depends on the voice working.",
+    gestures:
+      "Press the orb to toggle listening (the orb is the microphone; pressing while it talks barges in). Two-finger pinch anywhere on the stage resizes the orb smoothly from really small (0.16x) to really big (2.8x) and it stays at the chosen size; past the size that fits the screen it squishes — height soft-caps while width keeps bulging, so it pancakes wider than tall (computeOrbVisualScale). Dragging moves it and it stays where it is dropped. Size and position persist across visits and are reported to the server, so the avatar remembers how big it is and where it sits.",
+    voicePitch:
+      "Speech-synthesis pitch is mapped from the current scale (voicePitchForScale): 0.55 at normal size, smoothly up to ~1.5 when really small, down to ~0.31 when really big and squished. The current pitch and its label (squeaky/high/normal/deep/rumble, describePitch) ride in selfState.voice, are shown in the live JSON, and the orb comments out loud when its pitch class changes with size.",
+    selfAwareness:
+      "The host measures the rendered orb (getBoundingClientRect + viewport) into an AvatarSelfState snapshot, shows it live as JSON, reacts in the bubble when its size label or position zone changes, and sends the snapshot with every respond prompt. body.set_size and body.move_to let the model change its own size and position through the same JSON library.",
+  },
+  rules: [
+    "The model receives ACTION_LIBRARY as JSON and may only pick command ids and param values from it.",
+    "1 to 3 commands per reply; face.set_emotion always first.",
+    "The server drops any command not in the registry before returning; unknown commands are never executed.",
+    "The host executes commands in order, staggered ~350ms, while speaking the reply.",
+    "On model failure the reply is a glitch line with face.set_emotion=glitch and body.glitch — never silence.",
+    "Pressing the orb toggles listening; the orb is the microphone, there is no separate mic button.",
+    "The model knows its own size, position, and state from selfState and references them naturally — always when asked, or when notably tiny, huge, or off-center; it does not recite numbers every reply.",
+  ],
+  library: ACTION_LIBRARY,
+} as const;
