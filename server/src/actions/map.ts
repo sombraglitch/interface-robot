@@ -14,6 +14,7 @@ import {
   AVATAR_GUIDE,
   BALANCE_GUIDE,
   CAMERA_CHARTER,
+  CARTRIDGE_EXPLAINER,
   CHAT_GUIDE,
   DOCK_GUIDE,
   LIBRARY_GUIDE,
@@ -396,18 +397,48 @@ function addCapturePassAndApprovals(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 7, nodes, edges };
 }
 
+/** Cartridge explainer addition (2026-12-19, roadmap Phase 2 tidy):
+ *  append the short CARTRIDGES paragraph to the ins-chat text when
+ *  a stored document carries an older written text, so existing
+ *  maps learn cartridges without clobbering edits. Pieces whose
+ *  text was never written pick the paragraph up from the CHAT_GUIDE
+ *  default instead; a deliberately cleared text stays cleared.
+ *  Version 8 marks the addition done. */
+function addCartridgeExplainer(map: RobotMapDoc): RobotMapDoc {
+  return {
+    ...map,
+    version: 8,
+    nodes: map.nodes.map((n) =>
+      n.id === "ins-chat" &&
+      typeof n.text === "string" &&
+      n.text.trim() &&
+      !n.text.includes("CARTRIDGES:")
+        ? { ...n, text: `${n.text.trimEnd()}\n\n${CARTRIDGE_EXPLAINER}` }
+        : n,
+    ),
+  };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 7) return map;
-  if (map.version >= 6) return addCapturePassAndApprovals(map);
+  if (map.version >= 8) return map;
+  if (map.version >= 7) return addCartridgeExplainer(map);
+  if (map.version >= 6)
+    return addCartridgeExplainer(addCapturePassAndApprovals(map));
   if (map.version >= 5)
-    return addCapturePassAndApprovals(addTerminalPieces(map));
+    return addCartridgeExplainer(
+      addCapturePassAndApprovals(addTerminalPieces(map)),
+    );
   if (map.version >= 4)
-    return addCapturePassAndApprovals(
-      addTerminalPieces(addTemplatePieces(map)),
+    return addCartridgeExplainer(
+      addCapturePassAndApprovals(
+        addTerminalPieces(addTemplatePieces(map)),
+      ),
     );
   if (map.version >= 2)
-    return addCapturePassAndApprovals(
-      addTerminalPieces(addTemplatePieces(stripRemovedPieces(map))),
+    return addCartridgeExplainer(
+      addCapturePassAndApprovals(
+        addTerminalPieces(addTemplatePieces(stripRemovedPieces(map))),
+      ),
     );
   const passIds = new Set(
     map.nodes.filter((n) => n.kind === "pass").map((n) => n.id),
@@ -427,9 +458,11 @@ export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
       );
     }
   }
-  return addCapturePassAndApprovals(
-    addTerminalPieces(
-      addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges })),
+  return addCartridgeExplainer(
+    addCapturePassAndApprovals(
+      addTerminalPieces(
+        addTemplatePieces(stripRemovedPieces({ ...map, version: 2, edges })),
+      ),
     ),
   );
 }

@@ -171,8 +171,12 @@ blue-green (Phase 5).
 
 ## Current position (2026-12-19)
 Phase 1 sidecar + Phase 2 static cartridges done in main.
-Proving-ground tidy before Phase 3: cartridge save workflow
-(save canvas as cartridge, dock-as-shelf), cartridge explainer in
-robot chat instructions. Then Phase 3 detached canvas (computer),
-Phase 4 avatar, supervisor deterministic→capability, Phase 5
-blue-green. Mesh Helper slot undecided.
+Proving-ground tidy done (branch `feat/cartridge-save-tidy`):
+cartridge save workflow tidied (save canvas as cartridge from the
+cartridge view — confirmation stays visible, save errors report
+in the save row only), short cartridge explainer added to the
+robot chat instructions (ins-chat guide + v8 map upgrade). Dock
+migration and cartridge backends deliberately not started. Then
+Phase 3 detached canvas (computer), Phase 4 avatar, supervisor
+deterministic→capability, Phase 5 blue-green. Mesh Helper slot
+undecided.

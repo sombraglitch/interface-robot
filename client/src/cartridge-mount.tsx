@@ -16,7 +16,9 @@
 // - The shelf: every cartridge on disk, listed under the header; tapping
 //   one swaps the view (each cartridge keeps its own files and state).
 // - Save canvas: the window currently on the canvas becomes a cartridge
-//   folder (through the app's writeCartridge action) with one tap.
+//   folder (POST /api/cartridges on the sidecar) with one tap from
+//   this view. A failed save reports in the save row only — it never
+//   blanks the mounted cartridge behind a full-face error.
 //
 // Mounted from the URL (`?cartridge=<id>`) as well as from the shelf;
 // the × chip unmounts it. All failure is visible in the card, never
@@ -104,6 +106,7 @@ export function CartridgeMount() {
   const [payload, setPayload] = useState<CartridgePayload | null>(null);
   const [shelf, setShelf] = useState<ShelfEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -115,6 +118,7 @@ export function CartridgeMount() {
     setCartridgeId(id);
     setPayload(null);
     setError(null);
+    setSaveError(null);
     setNotice(null);
     try {
       const url = new URL(window.location.href);
@@ -224,10 +228,18 @@ export function CartridgeMount() {
   }, []);
 
   // Save the window currently on the canvas as a cartridge folder.
+  // Failures land in saveError (the save row), never in the mounting
+  // error, so a failed save cannot blank the cartridge on screen.
   const saveCanvas = async () => {
     const title = (saveTitle ?? "").trim();
-    if (!title || saving) return;
+    if (saving) return;
+    if (!title) {
+      setSaveError("Give the cartridge a title first.");
+      return;
+    }
     setSaving(true);
+    setSaveError(null);
+    setNotice(null);
     try {
       const memory = await callAction<{
         slots: { html: string; css: string; js: string } | null;
@@ -235,33 +247,31 @@ export function CartridgeMount() {
       if (!memory.slots || (!memory.slots.html && !memory.slots.css && !memory.slots.js)) {
         throw new Error("The canvas is empty — build a window first.");
       }
-      const saved = await (async () => {
-        const res = await fetch(`${SIDECAR}/api/cartridges`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            title,
-            kind: "window",
-            slots: memory.slots,
-            pinned: true,
-          }),
-        });
-        const body = (await res.json().catch(() => ({}))) as {
-          id?: string;
-          error?: string;
-        };
-        if (!res.ok || !body.id) {
-          throw new Error(body.error ?? `sidecar answered ${res.status}`);
-        }
-        return body as { id: string };
-      })();
+      const res = await fetch(`${SIDECAR}/api/cartridges`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          title,
+          kind: "window",
+          slots: memory.slots,
+          pinned: true,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        id?: string;
+        error?: string;
+      };
+      if (!res.ok || !body.id) {
+        throw new Error(body.error ?? `sidecar answered ${res.status}`);
+      }
       setSaveTitle(null);
-      setNotice(`Saved the canvas as cartridge “${saved.id}”.`);
       await refreshShelf();
-      select(saved.id);
+      // Select first, notice after: select() clears notices, so the
+      // confirmation must be set second or it is wiped unseen.
+      select(body.id);
+      setNotice(`Saved the canvas as cartridge “${body.id}”.`);
     } catch (e) {
-      setNotice(null);
-      setError(e instanceof Error ? e.message : String(e));
+      setSaveError(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
@@ -307,7 +317,10 @@ export function CartridgeMount() {
           type="button"
           aria-label="Save the canvas as a cartridge"
           title="Save the canvas as a cartridge"
-          onClick={() => setSaveTitle(saveTitle === null ? "" : null)}
+          onClick={() => {
+            if (saveTitle === null) setSaveError(null);
+            setSaveTitle(saveTitle === null ? "" : null);
+          }}
           className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--dim)]"
         >
           ⇩
@@ -325,20 +338,30 @@ export function CartridgeMount() {
         <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2">
           <input
             autoFocus
+            disabled={saving}
             value={saveTitle}
             onChange={(e) => setSaveTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !saving) void saveCanvas();
+              if (e.key === "Escape" && !saving) setSaveTitle(null);
+            }}
             placeholder="cartridge title"
             className="min-w-0 flex-1 rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--text)] outline-none"
           />
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !saveTitle.trim()}
             onClick={() => void saveCanvas()}
             className="rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-1.5 font-mono text-xs text-[var(--accent)] disabled:opacity-50"
           >
             {saving ? "saving…" : "save"}
           </button>
         </div>
+      ) : null}
+      {saveError ? (
+        <p role="alert" className="border-b border-[var(--border)] px-3 py-1 text-xs text-[var(--danger)]">
+          {saveError}
+        </p>
       ) : null}
       {notice ? (
         <p className="border-b border-[var(--border)] px-3 py-1 text-xs text-[var(--accent)]">
