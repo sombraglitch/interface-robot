@@ -28,3 +28,7 @@ audits/
 
 # Delegated slot-authoring workspaces (agent-written, local only)
 delegations/
+
+# Personal/device overlay — never commit
+AGENTS.local.md
+*.local.md
