@@ -13,13 +13,14 @@ import { generateFieldProps } from "../scripts/generate-field-props.ts";
 
 const ENTRY = "./client/index.html";
 const TERMINAL_ENTRY = "./client/terminal.html";
+const CANVAS_ENTRY = "./client/canvas.html";
 const OUTDIR = "./client/dist";
 
 await generateFieldProps();
 
 await rm(OUTDIR, { force: true, recursive: true });
 const result = await Bun.build({
-  entrypoints: [ENTRY, TERMINAL_ENTRY],
+  entrypoints: [ENTRY, TERMINAL_ENTRY, CANVAS_ENTRY],
   outdir: OUTDIR,
   minify: true,
   define: {

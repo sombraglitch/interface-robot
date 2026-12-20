@@ -278,6 +278,11 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     if (url.pathname === "/terminal" || url.pathname === "/terminal/") {
       return new Response(Bun.file(`${CLIENT_DIR}/terminal.html`));
     }
+    // Detached canvas app (roadmap Phase 3): the canvas as its own
+    // document, like the terminal app above.
+    if (url.pathname === "/canvas" || url.pathname === "/canvas/") {
+      return new Response(Bun.file(`${CLIENT_DIR}/canvas.html`));
+    }
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`${CLIENT_DIR}${rel}`);

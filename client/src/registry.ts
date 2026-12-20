@@ -273,6 +273,14 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "canvas-app",
+    label: "Canvas app",
+    tab: "windows",
+    kind: "action",
+    availability: "always",
+    shortcuts: ["Detached canvas window (solid or overlay)"],
+  },
+  {
     id: "clear-overlay",
     label: "Clear overlay",
     tab: "windows",

@@ -1,0 +1,334 @@
+// Detached canvas app (roadmap Phase 3, computer build). A separate
+// document from the robot app: it renders the canvas window's slots
+// (the same canvas memory the main app saves) and nothing else of the
+// robot's state, and it can mount a cartridge too (?cartridge=<id>),
+// unchanged. Same pattern as the detached terminal (terminal-main.tsx).
+//
+// Two modes, the roadmap's "one layer, two modes":
+//  - solid: the main screen when nothing is behind it (dark backdrop).
+//  - overlay: transparent, pointer-events pass through everything
+//    except the app's own controls (the chip). In a browser window
+//    that means pass-through to the page underneath the layer; true
+//    click-through to other desktop apps needs a native shell later.
+//
+// It talks to the same server: POST /actions for the slots, the
+// /events/canvas SSE stream for live updates (a delegated import, an
+// edit in the main app), so the canvas stays one shared truth.
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { api } from "./api";
+import { OV_BASE_CSS } from "./dock";
+import { CartridgeMount } from "./cartridge-mount";
+import { speakVoice, stopVoice } from "./voice";
+import "./host.css";
+import "./theme.css";
+
+type Slots = { html: string; css: string; js: string };
+type Mode = "solid" | "overlay";
+
+const MODE_KEY = "interface-robot.canvas-app.mode";
+const CHIP_KEY = "interface-robot.canvas-app.chip-pos";
+const EMPTY: Slots = { html: "", css: "", js: "" };
+
+function loadMode(): Mode {
+  try {
+    return window.localStorage.getItem(MODE_KEY) === "overlay"
+      ? "overlay"
+      : "solid";
+  } catch {
+    return "solid";
+  }
+}
+
+function loadChip(): { x: number; y: number } | null {
+  try {
+    const raw = window.localStorage.getItem(CHIP_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    if (typeof p.x !== "number" || typeof p.y !== "number") return null;
+    return { x: p.x, y: p.y };
+  } catch {
+    return null;
+  }
+}
+
+/** The window's slots, running exactly as the main app runs one tab's
+ *  overlay: html is the root's innerHTML, css is its own style sheet,
+ *  js is a classic script handed `root` and `api`. The api here is the
+ *  honest detached subset: no camera, so no tracks or body parts. */
+function OverlayWindow({
+  slots,
+  onError,
+}: {
+  slots: Slots;
+  onError: (message: string | null) => void;
+}) {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const styleRef = useRef<HTMLStyleElement | null>(null);
+
+  useEffect(() => {
+    if (!styleRef.current) return;
+    styleRef.current.textContent = `${OV_BASE_CSS}\n${slots.css}`;
+  }, [slots.css]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    root.innerHTML = slots.html;
+    const cleanups: Array<() => void> = [];
+    const appApi = {
+      root,
+      // No camera in this detached window: an honest empty scene.
+      tracks: () => [],
+      body: () => ({ face: null, hands: [] }),
+      every: (ms: number, fn: () => void) => {
+        const id = window.setInterval(fn, ms);
+        cleanups.push(() => window.clearInterval(id));
+        return id;
+      },
+      after: (ms: number, fn: () => void) => {
+        const id = window.setTimeout(fn, ms);
+        cleanups.push(() => window.clearTimeout(id));
+        return id;
+      },
+      onCleanup: (fn: () => void) => {
+        cleanups.push(fn);
+      },
+      speak: (text: unknown) => speakVoice(String(text ?? "")),
+      stopSpeak: () => stopVoice(),
+      analyzeMedia: () =>
+        Promise.reject(
+          new Error("Media analysis belongs to the main app window."),
+        ),
+      taskDone: () => {},
+      armChain: () => {},
+      disarmChain: () => {},
+      __fail: (e: unknown) => {
+        onError(e instanceof Error ? e.message : String(e));
+      },
+    };
+    const stage = window as unknown as {
+      __canvasApp?: { root: HTMLDivElement; api: typeof appApi; started: boolean };
+    };
+    stage.__canvasApp = { root, api: appApi, started: false };
+    onError(null);
+    const scriptEl = document.createElement("script");
+    scriptEl.textContent = `(function (root, api) { window.__canvasApp.started = true; try {\n${slots.js}\n} catch (e) { api.__fail(e); } })(window.__canvasApp.root, window.__canvasApp.api);`;
+    document.body.appendChild(scriptEl);
+    scriptEl.remove();
+    if (!stage.__canvasApp?.started && slots.js.trim()) {
+      onError(
+        "the script never ran — it has a syntax error, so none of its controls respond.",
+      );
+    }
+    const onSay = (ev: MouseEvent) => {
+      const el = (ev.target as HTMLElement | null)?.closest?.("[data-say]");
+      if (el) speakVoice(el.getAttribute("data-say") ?? "");
+    };
+    root.addEventListener("click", onSay);
+    return () => {
+      root.removeEventListener("click", onSay);
+      for (const fn of cleanups) {
+        try {
+          fn();
+        } catch {}
+      }
+    };
+  }, [slots.html, slots.js, onError]);
+
+  return (
+    <>
+      <style ref={styleRef} />
+      <div id="ov-root" ref={rootRef} style={{ position: "absolute", inset: 0 }} />
+    </>
+  );
+}
+
+function CanvasApp() {
+  const [slots, setSlots] = useState<Slots>(EMPTY);
+  const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>(loadMode);
+  const [chip, setChip] = useState<{ x: number; y: number } | null>(loadChip);
+  const [live, setLive] = useState(false);
+  const chipDragRef = useRef<{
+    pointerId: number;
+    dx: number;
+    dy: number;
+  } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const memory = await api.getCanvasMemory({});
+      setSlots(memory.slots ?? EMPTY);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const events = new EventSource("/events/canvas");
+    events.onopen = () => setLive(true);
+    events.onerror = () => setLive(false);
+    events.addEventListener("canvas", () => {
+      void load();
+    });
+    return () => events.close();
+  }, [load]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(MODE_KEY, mode);
+    } catch {}
+    document.body.style.background =
+      mode === "solid" ? "#050807" : "transparent";
+    document.documentElement.style.background =
+      mode === "solid" ? "#050807" : "transparent";
+  }, [mode]);
+
+  const onChipDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    chipDragRef.current = {
+      pointerId: e.pointerId,
+      dx: e.clientX - rect.left,
+      dy: e.clientY - rect.top,
+    };
+  };
+  const onChipMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = chipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setChip({
+      x: Math.max(4, Math.min(window.innerWidth - 48, e.clientX - drag.dx)),
+      y: Math.max(4, Math.min(window.innerHeight - 48, e.clientY - drag.dy)),
+    });
+  };
+  const onChipUp = () => {
+    chipDragRef.current = null;
+    setChip((c) => {
+      if (c) {
+        try {
+          window.localStorage.setItem(CHIP_KEY, JSON.stringify(c));
+        } catch {}
+      }
+      return c;
+    });
+  };
+
+  const hasWindow = !!(slots.html || slots.css || slots.js);
+
+  return (
+    <>
+      {/* The canvas layer. In overlay mode it takes no touches at all
+          (pass-through); the chip below re-enables its own. */}
+      <div
+        style={{
+          position: "fixed",
+          inset: 0,
+          pointerEvents: mode === "overlay" ? "none" : "auto",
+        }}
+      >
+        <OverlayWindow slots={slots} onError={setError} />
+      </div>
+
+      {mode === "solid" && !hasWindow ? (
+        <p
+          style={{
+            position: "fixed",
+            inset: 0,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#8aa693",
+            font: "12px ui-monospace, monospace",
+            pointerEvents: "none",
+          }}
+        >
+          nothing on the canvas yet
+        </p>
+      ) : null}
+
+      {error && mode === "solid" ? (
+        <p
+          role="alert"
+          style={{
+            position: "fixed",
+            left: 12,
+            right: 12,
+            bottom: 60,
+            color: "#f87171",
+            font: "12px ui-monospace, monospace",
+            pointerEvents: "none",
+          }}
+        >
+          {error}
+        </p>
+      ) : null}
+
+      {/* The app's own controls: the only interactive part in overlay
+          mode. Drag it anywhere; it remembers its spot. */}
+      <div
+        onPointerDown={onChipDown}
+        onPointerMove={onChipMove}
+        onPointerUp={onChipUp}
+        style={{
+          position: "fixed",
+          left: chip?.x ?? 12,
+          top: chip?.y ?? undefined,
+          bottom: chip ? undefined : 12,
+          zIndex: 50,
+          display: "flex",
+          gap: 6,
+          padding: "6px 8px",
+          borderRadius: 999,
+          border: "1px solid #2b3a2e",
+          background: "rgba(6,10,7,0.92)",
+          color: "#eaffef",
+          font: "11px ui-monospace, monospace",
+          touchAction: "none",
+          cursor: "grab",
+          userSelect: "none",
+        }}
+      >
+        <span style={{ color: live ? "#3dff73" : "#8aa693", alignSelf: "center" }}>
+          {live ? "●" : "○"}
+        </span>
+        <button
+          type="button"
+          onClick={() => setMode((m) => (m === "solid" ? "overlay" : "solid"))}
+          style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
+          title="Switch between the solid main screen and the transparent pass-through overlay"
+        >
+          {mode === "solid" ? "overlay" : "solid"}
+        </button>
+        <button
+          type="button"
+          onClick={() => void load()}
+          style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
+        >
+          ↻
+        </button>
+        <button
+          type="button"
+          onClick={() => window.close()}
+          aria-label="Close the canvas app"
+          style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
+        >
+          ×
+        </button>
+      </div>
+
+      {/* A cartridge mounts inside the detached canvas unchanged. */}
+      <CartridgeMount />
+    </>
+  );
+}
+
+const rootEl = document.querySelector<HTMLElement>("[data-canvas-app-root]");
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <CanvasApp />
+    </StrictMode>,
+  );
+}

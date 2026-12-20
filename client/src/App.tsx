@@ -7181,6 +7181,19 @@ export function App() {
           </MenuRowShell>
         );
       }
+      case "canvas-app":
+        return (
+          <MenuActionRow
+            label={def.label}
+            sub="The canvas as its own window — solid main screen, or a transparent overlay that passes touches through"
+            buttonLabel="Open"
+            buttonAriaLabel="Open the detached canvas app in its own window"
+            onAction={() => {
+              setMenuOpen(false);
+              window.open("/canvas", "_blank", "noopener");
+            }}
+          />
+        );
       case "clear-overlay": {
         const hasWindow = !!(slots.html || slots.css || slots.js);
         return (
