@@ -6715,30 +6715,18 @@ export function App() {
     };
   }, []);
   useEffect(() => {
+    // The whole avatar state as JSON, verbatim: the spec (form, color,
+    // mood, machine, bubbles, dodge, idle), the line, the intro mode,
+    // and the closing / look-host / reaction channels. The detached
+    // surface decides exactly like this app does what to render:
+    // a stage intro is a takeover, a stay/drift intro performs in place.
     const payload = JSON.stringify({
       type: "directive",
       thinking: thinkingLabel != null,
-      perform:
-        avatarShow?.intro === true &&
-        (avatarShow.mode === "stay" || avatarShow.mode === "drift")
-          ? {
-              line: avatarShow.line,
-              spec: avatarShow.spec,
-              drift: avatarShow.mode === "drift",
-            }
-          : closingShow
-            ? { line: closingShow.line, spec: closingShow.spec, drift: false }
-            : null,
-      reaction: reaction
-        ? {
-            line: reaction.line,
-            face: reaction.face,
-            name: reaction.name,
-            center: reaction.center,
-            phase: reaction.phase,
-            naming: reaction.naming,
-          }
-        : null,
+      avatarShow,
+      closingShow,
+      lookHostShow,
+      reaction,
     });
     avatarDirectiveRef.current = payload;
     const ws = avatarBridgeRef.current;
@@ -6747,7 +6735,7 @@ export function App() {
         ws.send(payload);
       } catch {}
     }
-  }, [avatarShow, closingShow, reaction, thinkingLabel]);
+  }, [avatarShow, closingShow, lookHostShow, reaction, thinkingLabel]);
 
   // Fully minimized — the default, clean state: the deck is down
   // AND the transcript is hidden (or empty). The bottom is the

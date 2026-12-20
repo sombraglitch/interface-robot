@@ -17,6 +17,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IntroIdleBot, type AvatarReaction } from "./intro-idle";
+import { AvatarTakeover } from "./avatar-takeover";
 import type { AvatarStateDef } from "./avatar";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { stopVoice } from "./voice";
@@ -32,11 +33,21 @@ type Perform = {
   onDone: () => void;
 };
 
-/** One directive the main app publishes for its avatar surfaces. */
+type Spec = Perform["spec"];
+
+/** One directive the main app publishes for its avatar surfaces: the
+ *  whole avatar state as JSON, verbatim (spec, line, mode, channels). */
 type Directive = {
   type: "directive";
   thinking: boolean;
-  perform: { line: string; spec: Perform["spec"]; drift: boolean } | null;
+  avatarShow: {
+    spec: Spec;
+    line: string;
+    mode?: "stay" | "drift" | "stage";
+    intro?: boolean;
+  } | null;
+  closingShow: { spec: Spec; line: string } | null;
+  lookHostShow: { spec: Spec; line: string } | null;
   reaction: {
     line: string;
     face: string;
@@ -46,6 +57,10 @@ type Directive = {
     naming: boolean;
   } | null;
 };
+
+/** A takeover on screen (a stage intro or a plain reply avatar), with a
+ *  key so a local dismiss sticks until the main app changes it. */
+type Takeover = { spec: Spec; line: string; intro: boolean; key: string };
 
 const MODE_KEY = "interface-robot.avatar-app.mode";
 const BRIDGE_URL = "ws://127.0.0.1:3002/api/avatar-bridge";
@@ -85,6 +100,8 @@ function AvatarApp() {
   const [interim, setInterim] = useState("");
   const [thinking, setThinking] = useState(false);
   const [perform, setPerform] = useState<Perform | null>(null);
+  const [takeover, setTakeover] = useState<Takeover | null>(null);
+  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [bridgeLive, setBridgeLive] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const bridgeRef = useRef<WebSocket | null>(null);
@@ -130,15 +147,48 @@ function AvatarApp() {
           }
           if (msg.type !== "directive") return;
           setThinking(msg.thinking === true);
-          setPerform(
-            msg.perform
+          // Exactly the stage's own split: a stay/drift intro performs
+          // in place on the perch robot; anything else with an avatar
+          // takes the stage as a takeover (travel to the middle, the
+          // spec's form and color, its machine, dodge and all).
+          const show = msg.avatarShow;
+          const inPlace =
+            show != null &&
+            show.intro === true &&
+            (show.mode === "stay" || show.mode === "drift");
+          setTakeover(
+            show && !inPlace
               ? {
-                  spec: msg.perform.spec,
-                  line: msg.perform.line,
-                  drift: msg.perform.drift === true,
-                  onDone: () => setPerform(null),
+                  spec: show.spec,
+                  line: show.line,
+                  intro: show.intro === true,
+                  key: `${show.line}\u0000${JSON.stringify(show.spec)}`,
                 }
               : null,
+          );
+          setPerform(
+            inPlace && show
+              ? {
+                  spec: show.spec,
+                  line: show.line,
+                  drift: show.mode === "drift",
+                  onDone: () => setPerform(null),
+                }
+              : msg.closingShow
+                ? {
+                    spec: msg.closingShow.spec,
+                    line: msg.closingShow.line,
+                    drift: false,
+                    onDone: () => setPerform(null),
+                  }
+                : msg.lookHostShow
+                  ? {
+                      spec: msg.lookHostShow.spec,
+                      line: msg.lookHostShow.line,
+                      drift: false,
+                      onDone: () => setPerform(null),
+                    }
+                  : null,
           );
           if (msg.reaction) {
             reactionSeq.current += 1;
@@ -279,6 +329,11 @@ function AvatarApp() {
     };
   }, []);
 
+  // The takeover the main app is showing, unless the user already tapped
+  // this one away here (a local dismiss lasts until the directive changes).
+  const shownTakeover =
+    takeover && takeover.key !== dismissedKey ? takeover : null;
+
   useEffect(() => {
     try {
       window.localStorage.setItem(MODE_KEY, mode);
@@ -302,7 +357,7 @@ function AvatarApp() {
       <div style={{ pointerEvents: "auto" }}>
         <IntroIdleBot
           pinching={false}
-          merged={false}
+          merged={shownTakeover != null}
           thinking={thinking}
           listening={listening}
           onTapToTalk={toggleMic}
@@ -311,6 +366,16 @@ function AvatarApp() {
           onDismissReaction={() => setReaction(null)}
         />
       </div>
+      {shownTakeover ? (
+        <AvatarTakeover
+          spec={shownTakeover.spec}
+          line={shownTakeover.line}
+          intro={shownTakeover.intro}
+          pinching={false}
+          thinking={thinking}
+          onDone={() => setDismissedKey(shownTakeover.key)}
+        />
+      ) : null}
 
       {interim ? (
         <p
