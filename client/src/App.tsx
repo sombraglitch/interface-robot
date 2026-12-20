@@ -1716,6 +1716,9 @@ export function App() {
     dockWindowName,
     saveWindowToDock,
     restoreDockWindow,
+    pinnedCartridges,
+    mountCartridge,
+    unpinCartridge,
     deleteDockMutation,
     applyDockResult,
   } = useDock({
@@ -8327,8 +8330,8 @@ export function App() {
                     : dockIconsHidden
                       ? "Icons hidden — tap the orb to bring them back, or swipe up on the orb for the tool library."
                       : dockActive
-                        ? dockWindows.length > 0
-                          ? "Scroll the saved windows — tap one to bring it back. Tap the orb to hide the icons."
+                        ? dockWindows.length > 0 || pinnedCartridges.length > 0
+                          ? "Scroll the saved windows and cartridges — tap a window to bring it back, tap a cartridge to mount it. Tap the orb to hide the icons."
                           : "No saved windows yet — drag a window's icon into the orb to save the first one."
                         : dockHasWindow
                         ? windowIsIcon
@@ -8489,7 +8492,8 @@ export function App() {
                 aria-label="Saved windows"
               >
                 <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1">
-                  {dockWindows.length === 0 && (
+                  {dockWindows.length === 0 &&
+                    pinnedCartridges.length === 0 && (
                     <div className="w-64 shrink-0 snap-center rounded-xl border border-dashed border-[var(--border)] bg-[rgba(10,16,11,0.95)] p-3 shadow-lg">
                       <p className="text-center text-xs font-bold leading-snug text-[var(--text)]">
                         No saved windows yet
@@ -8545,6 +8549,46 @@ export function App() {
                         type="button"
                         aria-label={`Delete saved window ${cleanWindowName(w.name)}`}
                         onClick={() => deleteDockMutation.mutate(w.id)}
+                        className="mt-1 flex h-7 w-7 items-center justify-center rounded text-sm text-[var(--dim)]"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  {/* Cartridges (proving slice): pinned folders on
+                      the sidecar console, riding the same feed.
+                      Tap mounts one into the console; × unpins it
+                      from the dock (folder + state stay put). */}
+                  {pinnedCartridges.map((c) => (
+                    <div
+                      key={c.id}
+                      className="w-36 shrink-0 snap-center rounded-xl border border-[var(--accent)] bg-[rgba(10,16,11,0.95)] p-2.5 shadow-lg"
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Mount cartridge ${c.title}`}
+                        onClick={() => mountCartridge(c.id)}
+                        className="block w-full text-left"
+                      >
+                        <span className="flex items-center justify-center py-1.5">
+                          <span
+                            aria-hidden
+                            className="ov-pulse text-4xl leading-none text-[var(--accent)]"
+                          >
+                            ▣
+                          </span>
+                        </span>
+                        <span className="line-clamp-2 block min-h-8 text-xs font-bold leading-snug text-[var(--text)]">
+                          {c.title}
+                        </span>
+                        <span className="mt-0.5 block font-mono text-[10px] uppercase tracking-wide text-[var(--accent)]">
+                          Cartridge · tap to mount
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove cartridge ${c.title} from the dock (its folder stays on the sidecar)`}
+                        onClick={() => void unpinCartridge(c)}
                         className="mt-1 flex h-7 w-7 items-center justify-center rounded text-sm text-[var(--dim)]"
                       >
                         ×

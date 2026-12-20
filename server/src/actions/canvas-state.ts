@@ -9,7 +9,8 @@ import { desc, eq, lt } from "drizzle-orm";
 import * as schema from "../schema";
 import { SLOT_CAPS, overlaySlots } from "./shared";
 import { cleanSlotEdits, jsSlotSyntaxError, repairJsSlot } from "./slots";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { writeCartridge } from "../cartridge-store";
 import { emitCanvasChanged } from "../canvas-events";
 import { join, resolve, sep } from "node:path";
 
@@ -193,6 +194,9 @@ export async function importDelegationSlots(
   taskId: string;
   slots: { html: string; css: string; js: string };
   backupTaskId: string | null;
+  /** The cartridge folder this import also landed on the sidecar
+   *  shelf (the same id as the task), or null when skipped. */
+  cartridgeId: string | null;
 }> {
   if (!DELEGATION_TASK_ID.test(taskId)) {
     throw new Error(`Invalid delegation task id "${taskId}".`);
@@ -397,7 +401,42 @@ export async function importDelegationSlots(
   }
   ctx.invalidateQueries();
   emitCanvasChanged(opts?.preview ? "delegated-preview" : "delegated-import");
-  return { taskId, slots, backupTaskId };
+  // A finished delegated build is also a cartridge: OpenCode authored
+  // it, and the sidecar hugs it as a pinned folder on the shelf (the
+  // dock shows pinned cartridges) under the SAME id as the task, so
+  // re-importing a task updates its cartridge instead of piling up
+  // copies. Its own state.json survives those updates. Best-effort:
+  // the canvas import already landed, so a shelf failure is a line in
+  // IMPORT-RESULT.md, never a thrown error. Preview imports skip it.
+  let cartridgeId: string | null = null;
+  if (!opts?.preview && !slotsEmpty) {
+    try {
+      let title = taskId;
+      try {
+        const spec = await readFile(join(dir, "spec.md"), "utf8");
+        const heading = spec.split("\n").find((l) => l.startsWith("# "));
+        if (heading) title = heading.slice(2).trim().slice(0, 80) || taskId;
+      } catch {}
+      cartridgeId = await writeCartridge({
+        id: taskId,
+        title,
+        kind: "game",
+        slots,
+        pinned: true,
+        createdBy: "opencode",
+      });
+    } catch (e) {
+      cartridgeId = null;
+      try {
+        await appendFile(
+          join(dir, "IMPORT-RESULT.md"),
+          `\nCartridge copy: **not saved** (${e instanceof Error ? e.message : "unknown error"}). The canvas import above is unaffected.\n`,
+          "utf8",
+        );
+      } catch {}
+    }
+  }
+  return { taskId, slots, backupTaskId, cartridgeId };
 }
 
 export const canvasStateActions = {
@@ -515,11 +554,18 @@ export const canvasStateActions = {
       // The previous canvas, saved as delegations/<backupTaskId>/
       // before the overwrite (null when there was nothing to save).
       backupTaskId: z.string().nullable(),
+      // The cartridge folder the same build landed as on the
+      // sidecar shelf (same id as the task), pinned into the dock.
+      cartridgeId: z.string().nullable(),
     }),
     async handler(ctx, args) {
       const imported = await importDelegationSlots(ctx, args.taskId);
       const memory = await loadCanvasMemory(ctx);
-      return { ...memory, backupTaskId: imported.backupTaskId };
+      return {
+        ...memory,
+        backupTaskId: imported.backupTaskId,
+        cartridgeId: imported.cartridgeId,
+      };
     },
   }),
 

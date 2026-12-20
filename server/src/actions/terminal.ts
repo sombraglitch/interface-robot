@@ -558,6 +558,7 @@ async function tryImportDelegation(
     taskId: string;
     slots: { html: string; css: string; js: string };
     backupTaskId?: string | null;
+    cartridgeId?: string | null;
   };
   note?: string;
 }> {
@@ -592,6 +593,9 @@ async function tryImportDelegation(
         `(html ${imported.slots.html.length}, css ${imported.slots.css.length}, js ${imported.slots.js.length} chars) — the canvas now shows the coding agent's build.` +
         (imported.backupTaskId
           ? ` The previous canvas was backed up at delegations/${imported.backupTaskId}/ — importing that task id restores it.`
+          : "") +
+        (imported.cartridgeId
+          ? ` It is also a cartridge now (“${imported.cartridgeId}”) pinned in the dock — tap its card there to mount it again any time.`
           : ""),
     };
   } catch (e) {

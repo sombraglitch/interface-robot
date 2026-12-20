@@ -26,7 +26,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const SIDECAR = "http://127.0.0.1:3002";
+export const SIDECAR = "http://127.0.0.1:3002";
+
+/** Dock taps mount a cartridge by dispatching this event (detail is
+ *  the cartridge id); the mount view is the one listener. */
+export const MOUNT_CARTRIDGE_EVENT = "ir:mount-cartridge";
 
 type CartridgePayload = {
   id: string;
@@ -47,7 +51,7 @@ function composeDocument(c: CartridgePayload, state: unknown): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<style>html,body{margin:0;height:100%;overflow:auto;background:transparent;color:#e5e5e5;font-family:system-ui,sans-serif}
+<style>html,body{margin:0;height:100%;overflow:auto;background:#050807;color:#e5e5e5;font-family:system-ui,sans-serif}
 ${c.slots.css}</style></head>
 <body>
 ${c.slots.html}
@@ -144,6 +148,18 @@ export function CartridgeMount() {
   useEffect(() => {
     void refreshShelf();
   }, [refreshShelf]);
+
+  // Mount requests from the dock (tap a cartridge card there): the
+  // dock sets the URL param too, but only this view's state changes
+  // what is mounted without a page reload.
+  useEffect(() => {
+    const onMount = (e: Event) => {
+      const id = (e as CustomEvent<unknown>).detail;
+      if (typeof id === "string" && id) select(id);
+    };
+    window.addEventListener(MOUNT_CARTRIDGE_EVENT, onMount);
+    return () => window.removeEventListener(MOUNT_CARTRIDGE_EVENT, onMount);
+  }, [select]);
 
   // Fetch + stream for the mounted cartridge.
   useEffect(() => {

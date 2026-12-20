@@ -49,6 +49,17 @@ import {
 } from "./dock";
 import { loadDockMode, saveDockMode } from "./settings";
 import { speakVoice } from "./voice";
+import { MOUNT_CARTRIDGE_EVENT, SIDECAR } from "./cartridge-mount";
+
+/** One pinned cartridge on the sidecar shelf, as the dock shows it:
+ *  a game in the console — its folder is the truth, `pinned` in the
+ *  registry is what puts it in the dock. */
+export type DockCartridge = {
+  id: string;
+  title: string;
+  kind: string;
+  pinned: boolean;
+};
 
 /** The tab strip's forward handle, as the dock uses it: open
  *  windows live in tabs (the tab strip section in App.tsx),
@@ -266,6 +277,64 @@ export function useDock(deps: UseDockDeps) {
   dockWindowsRef.current = allDockEntries;
   const dockHasWindow = !!(slots.html || slots.css || slots.js);
 
+  // ---- Cartridges in the dock (proving slice, roadmap Phase 2) ----
+  // The sidecar is the console; pinned cartridge folders are the
+  // games on its shelf, and the dock feed shows them beside the
+  // saved windows. Tapping one mounts it (the cartridge view's
+  // sandboxed iframe, via MOUNT_CARTRIDGE_EVENT); its × unpins it
+  // from the dock (the folder stays on disk). Dragging a window
+  // icon into the orb still saves the SQL dock row exactly as
+  // before — and, for a NEW save, also writes the window as a
+  // pinned cartridge folder, so the drag-to-dock gesture proves
+  // both stores side by side. Linked-window updates stay
+  // dock-row-only for now (the folder keeps the first-saved copy).
+  const [pinnedCartridges, setPinnedCartridges] = useState<DockCartridge[]>(
+    [],
+  );
+  const refreshPinnedCartridges = useCallback(async () => {
+    try {
+      const res = await fetch(`${SIDECAR}/api/cartridges`);
+      if (!res.ok) return;
+      const body = (await res.json()) as { cartridges?: DockCartridge[] };
+      setPinnedCartridges(
+        (body.cartridges ?? []).filter(
+          (c) => c.pinned && !c.id.startsWith("_"),
+        ),
+      );
+    } catch {
+      // Sidecar down: the dock simply shows no cartridges.
+    }
+  }, []);
+  useEffect(() => {
+    if (dockOpen) void refreshPinnedCartridges();
+  }, [dockOpen, refreshPinnedCartridges]);
+
+  /** Take a cartridge out of the dock (unpin). The folder and its
+   *  state stay on the sidecar; it just leaves the dock shelf. */
+  const unpinCartridge = useCallback(
+    async (c: DockCartridge) => {
+      try {
+        const res = await fetch(`${SIDECAR}/api/cartridge/${encodeURIComponent(c.id)}/pin`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pinned: false }),
+        });
+        if (!res.ok) throw new Error(`sidecar answered ${res.status}`);
+        setNotice({
+          kind: "ok",
+          text: `Took “${c.title}” out of the dock — its cartridge folder stays on the sidecar.`,
+        });
+      } catch (e) {
+        setNotice({
+          kind: "err",
+          text: e instanceof Error ? e.message : "Couldn't unpin that cartridge.",
+        });
+      }
+      await refreshPinnedCartridges();
+    },
+    [refreshPinnedCartridges, setNotice],
+  );
+
   // The current window's dock icon + thumbnail animation,
   // PRE-GENERATED the moment the window is created (and remade
   // whenever its code changes) — never at save time — so every
@@ -446,6 +515,24 @@ export function useDock(deps: UseDockDeps) {
     // size, unsaved.
     setWindowIsIcon(false);
   }, []);
+
+  /** Insert a cartridge into the console: mount it over the canvas
+   *  and put the dock away, like a restore. Defined after closeDock
+   *  (it uses it). */
+  const mountCartridge = useCallback(
+    (id: string) => {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("cartridge", id);
+        window.history.replaceState(null, "", url.toString());
+      } catch {}
+      window.dispatchEvent(
+        new CustomEvent(MOUNT_CARTRIDGE_EVENT, { detail: id }),
+      );
+      closeDock();
+    },
+    [closeDock],
+  );
 
   /** The side chip's tap: with the machine open it puts the
    *  dock away — closeDock dismisses it, so the dock goes back
@@ -715,17 +802,48 @@ export function useDock(deps: UseDockDeps) {
         thumbColor: vars.thumb.color,
         thumbAnim: vars.thumb.anim,
       };
-      return vars.id != null
-        ? api.updateDockWindow({
-            id: vars.id,
-            list: vars.list,
-            ...payload,
-          })
-        : api.saveDockWindow({ list: vars.list, ...payload });
+      const saved =
+        vars.id != null
+          ? await api.updateDockWindow({
+              id: vars.id,
+              list: vars.list,
+              ...payload,
+            })
+          : await api.saveDockWindow({ list: vars.list, ...payload });
+      // Proving slice: a NEW dock save also lands as a pinned
+      // cartridge folder on the sidecar, so drag-to-dock writes
+      // both stores. Best-effort — the dock row already saved;
+      // a sidecar failure is reported, never fatal. Linked
+      // updates skip this (see the cartridge block above).
+      let cartridgeId: string | null = null;
+      let cartridgeFailed = false;
+      if (vars.id == null) {
+        try {
+          const res = await fetch(`${SIDECAR}/api/cartridges`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              title: vars.name,
+              kind: vars.list === "library" ? "tool" : "window",
+              slots: vars.slots,
+              pinned: true,
+            }),
+          });
+          const body = (await res.json().catch(() => ({}))) as {
+            id?: string;
+          };
+          if (!res.ok || !body.id) throw new Error("sidecar refused");
+          cartridgeId = body.id;
+        } catch {
+          cartridgeFailed = true;
+        }
+      }
+      return { saved, cartridgeId, cartridgeFailed };
     },
-    onSuccess: (_data, vars) => {
+    onSuccess: (data, vars) => {
       dockSaveBusyRef.current = false;
       void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
+      if (data.cartridgeId) void refreshPinnedCartridges();
       // The window now lives in the dock row alone — the canvas
       // copy is gone, so the link goes with it.
       setDockLink(null);
@@ -753,16 +871,22 @@ export function useDock(deps: UseDockDeps) {
       }
       setMiniDrag(null);
       miniDragRef.current = null;
+      const cartridgeNote = data.cartridgeId
+        ? ` Also saved as cartridge “${data.cartridgeId}” on the sidecar — tap its card in the dock to mount it.`
+        : data.cartridgeFailed
+          ? " (The cartridge copy didn't save — is the sidecar running on port 3002?)"
+          : "";
       setNotice({
         kind: "ok",
         text:
-          vars.list === "library"
+          (vars.list === "library"
             ? vars.id != null
               ? `Updated “${vars.name}” in the tool library — same window, no new copy. Swipe up on the orb for the tool and find it in the library any time.`
               : `Saved “${vars.name}” in the tool library. Swipe up on the orb for the tool and find it in the library any time.`
             : vars.id != null
               ? `Updated “${vars.name}” in the orb dock — same window, no new copy. Tap the orb to scroll your saved windows and bring it back any time.`
-              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`,
+              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`) +
+          cartridgeNote,
       });
       if (voiceOnRef.current) {
         speakVoice(
@@ -1166,6 +1290,9 @@ export function useDock(deps: UseDockDeps) {
     dockWindowName,
     saveWindowToDock,
     restoreDockWindow,
+    pinnedCartridges,
+    mountCartridge,
+    unpinCartridge,
     deleteDockMutation,
     applyDockResult,
   };

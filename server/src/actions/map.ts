@@ -14,8 +14,10 @@ import {
   AVATAR_GUIDE,
   BALANCE_GUIDE,
   CAMERA_CHARTER,
+  CARTRIDGE_DOCK_SENTENCE,
   CARTRIDGE_EXPLAINER,
   CHAT_GUIDE,
+  DELEGATION_PARAGRAPH,
   DOCK_GUIDE,
   LIBRARY_GUIDE,
   LOOK_GUIDE,
@@ -419,7 +421,57 @@ function addCartridgeExplainer(map: RobotMapDoc): RobotMapDoc {
   };
 }
 
+/** Dock + OpenCode delegation update (2026-12-19, the dock proving
+ *  slice): the cartridge explainer gained a dock sentence (pinned
+ *  cartridges ride the orb dock; delegated builds land as them) and
+ *  the terminal's delegation paragraph now hands OpenCode the
+ *  `/build-cartridge` slash command. Targeted swaps only: a text
+ *  keeps every user edit except the exact outdated sentence or
+ *  paragraph, which is replaced with the current wording. Version 9
+ *  marks it done. */
+const OLD_CARTRIDGE_SHELF_SENTENCE =
+  "Cartridges sit on their own shelf for now: they are not the dock yet (the dock still holds saved canvas windows and the library), and a cartridge has no backend process of its own yet.";
+const OLD_DELEGATION_PARAGRAPH =
+  "DELEGATED OVERLAY BUILDS: for a big or complex build ask (a full game, a multi-part tool, anything whose slots would be long), prefer delegating the authoring to the OpenCode agent over writing the slots yourself: open/write into its tab a task that gives a task id (e.g. build-3), the user's ask verbatim, and the instruction to read delegations/<task-id>/spec.md first if present, author slots.html / slots.css / slots.js under delegations/<task-id>/ following the interface-slots skill (which strictly confines it to that folder — it must not change app source, config, or anything outside delegations/<task-id>/), and touch DONE when finished. The server imports that delegation automatically when DONE lands during your terminal rounds and lands it as the slot edits — you only narrate. Small builds stay direct: author them yourself in the response as usual.";
+
+function addDockAndDelegationTexts(map: RobotMapDoc): RobotMapDoc {
+  const swap = (
+    text: string | undefined,
+    from: string,
+    to: string,
+  ): string | undefined =>
+    typeof text === "string" && text.includes(from)
+      ? text.replace(from, to)
+      : text;
+  return {
+    ...map,
+    version: 9,
+    nodes: map.nodes.map((n) => {
+      if (n.id === "ins-chat") {
+        return {
+          ...n,
+          text: swap(n.text, OLD_CARTRIDGE_SHELF_SENTENCE, CARTRIDGE_DOCK_SENTENCE),
+        };
+      }
+      if (n.id === "tool-terminal") {
+        return {
+          ...n,
+          text: swap(n.text, OLD_DELEGATION_PARAGRAPH, DELEGATION_PARAGRAPH),
+        };
+      }
+      return n;
+    }),
+  };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
+  if (map.version >= 9) return map;
+  return addDockAndDelegationTexts(upgradeToV8(map));
+}
+
+/** The pre-v9 chain, unchanged: reconciles any stored document to
+ *  version 8. upgradeMapDoc runs the v9 text update on its result. */
+function upgradeToV8(map: RobotMapDoc): RobotMapDoc {
   if (map.version >= 8) return map;
   if (map.version >= 7) return addCartridgeExplainer(map);
   if (map.version >= 6)

@@ -160,6 +160,14 @@ from a delegation. Your output still goes to `delegations/<task-id>/`.
 If a task asks you to edit a cartridge in place, stop and say it needs
 the app-side flow instead.
 
+Every finished build becomes a cartridge anyway, made by the app, not by
+you: when your `DONE` import lands (not a preview), the importer also
+writes your slots as a pinned cartridge under the **same id as the task**
+(`<task-id>` on the sidecar shelf, in the dock) and notes it in
+`IMPORT-RESULT.md`. Re-importing the task updates that cartridge and
+keeps its saved state. So you are the cartridge's author without ever
+touching `data/cartridges/`.
+
 ## Finish protocol
 
 1. Write `slots.html`, `slots.css`, `slots.js` (all three files must
