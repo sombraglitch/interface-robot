@@ -8389,6 +8389,26 @@ export function App() {
                 saved window inside the dock: tap it and the
                 window is erased right there, discarded without
                 ever being saved, no asking needed. */}
+            {/* Desktop replacement for the pinch: a button that turns
+                the window into its icon, ready to drag into the orb
+                with a mouse. The pinch gesture stays for phones. */}
+            {dockOpen && dockHasWindow && !dockIconsHidden && !windowIsIcon && (
+              <button
+                type="button"
+                data-touch
+                aria-label="Turn the window into its icon to drag into the orb"
+                onClick={() => {
+                  setWindowIsIcon(true);
+                  setNotice({
+                    kind: "ok",
+                    text: "Your window is its icon now — drag the icon into the orb to save it to the dock, or close the dock and it turns back into your window.",
+                  });
+                }}
+                className="pointer-events-auto absolute left-2 top-2 flex h-9 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[rgba(6,10,7,0.9)] px-3 font-mono text-xs text-[var(--dim)]"
+              >
+                <span aria-hidden>⇩</span> icon
+              </button>
+            )}
             {dockOpen &&
               dockHasWindow &&
               !dockIconsHidden && (

@@ -44,7 +44,12 @@ type CartridgePayload = {
   files: string[];
 };
 
-type ShelfEntry = { id: string; title: string; kind: string };
+type ShelfEntry = {
+  id: string;
+  title: string;
+  kind: string;
+  pinned?: boolean;
+};
 
 function composeDocument(c: CartridgePayload, state: unknown): string {
   const safe = (s: string) => s.replace(/<\/script/gi, "<\\/script");
@@ -297,6 +302,34 @@ export function CartridgeMount() {
 
   const srcDoc = payload ? composeDocument(payload, payload.state) : "";
   const title = payload?.manifest?.title ?? cartridgeId;
+  const pinned = shelf.find((s) => s.id === cartridgeId)?.pinned === true;
+
+  // The computer-friendly way into the dock: pin or unpin this
+  // cartridge there with one button (a pin is what puts it in the
+  // dock's feed; the folder itself always stays on the shelf).
+  const togglePin = async () => {
+    try {
+      const res = await fetch(
+        `${SIDECAR}/api/cartridge/${encodeURIComponent(cartridgeId ?? "")}/pin`,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ pinned: !pinned }),
+        },
+      );
+      if (!res.ok) throw new Error(`sidecar answered ${res.status}`);
+      await refreshShelf();
+      setNotice(
+        pinned
+          ? "Took it out of the dock — its folder and state stay on the sidecar."
+          : "Pinned to the dock — find its card in the orb dock any time.",
+      );
+    } catch (e) {
+      setSaveError(
+        e instanceof Error ? e.message : "Couldn't update the dock pin.",
+      );
+    }
+  };
 
   return (
     <div
@@ -329,6 +362,27 @@ export function CartridgeMount() {
             ))}
           </select>
         ) : null}
+        <button
+          type="button"
+          aria-label={
+            pinned
+              ? "Take this cartridge out of the dock"
+              : "Pin this cartridge to the dock"
+          }
+          title={
+            pinned
+              ? "In the dock — tap to take it out"
+              : "Pin to the dock"
+          }
+          onClick={() => void togglePin()}
+          className={`h-9 w-9 shrink-0 rounded-full border bg-[var(--bg)] font-mono text-sm font-bold ${
+            pinned
+              ? "border-[var(--accent)] text-[var(--accent)]"
+              : "border-[var(--border)] text-[var(--dim)]"
+          }`}
+        >
+          ⌂
+        </button>
         <button
           type="button"
           aria-label="Save the canvas as a cartridge"
