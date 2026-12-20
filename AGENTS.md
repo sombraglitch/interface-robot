@@ -373,3 +373,7 @@ never reject over-long history; either can lock a conversation out.
 - Per-session-only conversation memory (never persisted server-side).
 - `client/src/generated-field-props.ts` is generated — run
   `bun run build:client` to regenerate, don't hand-edit it.
+
+## Personal details
+
+Tracked docs stay general. Personal/device details live only in git-ignored `AGENTS.local.md` or `.env`; public docs use discover-your-own commands. Before pushing, grep tracked files for personal details and stop if found.

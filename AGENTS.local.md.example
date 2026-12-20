@@ -1,0 +1,6 @@
+# Local overlay (copy to AGENTS.local.md, git-ignored)
+# Personal/device details live HERE or in .env, never in tracked files.
+# Device model:
+# Username/path:
+# LAN/Tailscale addresses:
+# Channel/location config:
