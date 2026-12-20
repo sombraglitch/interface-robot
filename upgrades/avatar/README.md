@@ -195,7 +195,119 @@ delegation, terminal), an observe endpoint reusing the respond
 contract with an observer prompt, a `muted` flag in the orb gated by
 the mute phrase and cleared by a poke, and the throttle/coalesce rules
 above. Small pieces, each testable alone, none of them touching the
-work agent's path.
+work agent's path. The same goes for the sidecar connection in the
+next section: designed, named, and deliberately not wired yet.
+
+## Sidecar wiring — how this eventually connects
+
+When this upgrade is installed in the Interface Robot, it connects
+through the **sidecar** — the existing localhost service that hosts
+cartridges — not through a new server of its own, and not by the orb
+talking to the model or the terminal directly. The avatar bridge
+already carries the whole avatar state (including stage takeover);
+this wiring extends that same bridge instead of inventing a second
+channel. **None of this is wired yet.** This folder stays parked and
+isolated, nothing in it imports the sidecar, and no route below exists
+until integration time. This section is the wiring plan so that day is
+a mount, not a redesign.
+
+The shape, end to end:
+
+```text
+input bar / slots / delegation / terminal ──events──▶ sidecar (localhost)
+orb direct talk ──transcript + self-state──▶ sidecar ──▶ model (key in sidecar .env)
+sidecar ──observation events + reply/actions──▶ avatar bridge ──▶ orb (bubble/voice/face)
+orb ──onPoke / onSelfState──▶ avatar bridge ──▶ sidecar (persistence)
+```
+
+### 1. The respond endpoint is hosted/proxied by the sidecar
+
+The `POST /api/avatar/respond` route from "Install / wiring" step 4
+lives in the sidecar, wrapping this folder's `server/respond.ts`
+(`parseRespondRequest` + `handleAvatarRespond`), with `callModel`
+using the model key from the sidecar's `.env` — the key never reaches
+the client. The orb's `respond` prop is just
+`createFetchResponder(...)` pointed at that sidecar route (directly,
+or through the shell's same-origin proxy to the sidecar, whichever the
+host already does for cartridge routes). The observe endpoint is its
+sibling in the sidecar, reusing the same machinery with the observer
+prompt; the sidecar can also run an observation itself and push the
+resulting `{ reply, emotion, actions }` down the bridge, so the orb
+never polls for comments.
+
+### 2. The observation feed is delivered via sidecar + bridge
+
+The shell and work agent emit observation events **to the sidecar** —
+`user_message_sent`, `task_delegated`, `card_shown`,
+`terminal_started`, `task_done`, `task_failed`, and the rest of the
+feed above. The sidecar validates and normalizes them, applies the
+throttle/coalesce rules, and delivers them to the avatar piece over
+the avatar bridge's event channel. The orb never subscribes to the
+terminal, OpenCode, or the slot system directly — one feed, one
+throttle point, one place to drop stale events. If the sidecar is
+down or an observation call fails, the comment is dropped and the
+work carries on untouched; the avatar is never on the work's critical
+path.
+
+### 3. Self-state and poke persistence go through the sidecar
+
+The orb already reports everything the host needs through its props;
+at integration time those callbacks write through the bridge to the
+sidecar, which persists them:
+
+- `onSelfState(selfState)` → size, position, mode, emotion, pitch —
+  the latest `AvatarSelfState` snapshot.
+- `onPoke(zone)` → poke count and mood drift; talk count increments
+  on each respond/observe the sidecar serves.
+
+On mount, the bridge seeds the orb from the sidecar's stored state
+(`initialPokeCount`, `initialTalkCount`, last size/position/mode), so
+the avatar remembers itself across reloads and devices. `localStorage`
+stays as the orb's local cache/fallback, but when the sidecar is
+present it is the source of truth. The bridge state is the whole
+avatar state in one place — self-state, counters, mood, stage
+takeover, and the mute flag below — so shell, sidecar, and orb never
+disagree about what the avatar is doing.
+
+### 4. Mute-until-poke lives in the bridge state
+
+The "hold on" mute is a `muted` flag carried in the avatar bridge
+state, not just component state inside the orb. That matters: the
+sidecar checks it **before** generating or delivering an observer
+comment (muted means no comment is produced at all, not produced and
+hidden), the shell can show the muted/sleepy state wherever the
+avatar appears, and the mute survives a reload or remount because the
+bridge/sidecar holds it. Only a poke interaction — delivered through
+the bridge like any other poke — clears it. No timer, no observer
+event, no task finishing overrides it.
+
+### 5. Localhost-only, with the sidecar's existing guards
+
+The avatar routes get exactly the treatment the sidecar's cartridge
+routes already get — no new exposure for the orb's sake:
+
+- **Bind localhost only** (`127.0.0.1`, never `0.0.0.0`). Reaching the
+  avatar from another device, if ever wanted, goes through whatever
+  guarded path the sidecar already uses — the bind is not widened
+  just for this.
+- **Origin/host guards on every avatar route**, same as the existing
+  sidecar: validate `Host` and `Origin` against the local allowlist,
+  reject cross-origin browser posts, no wildcard CORS. A random web
+  page must not be able to make the orb talk, poke it, or read its
+  state.
+- **Keys stay in the sidecar's `.env`.** The client only ever sees
+  `{ reply, emotion, actions }`.
+- **Validate and cap inputs** at the sidecar boundary: schema-check
+  transcripts, self-state, and observation events; keep observation
+  summaries short glances (no secrets, no raw terminal transcripts);
+  rate-limit respond/observe so a stuck loop can't burn model calls.
+
+### 6. Failure behavior
+
+Sidecar unreachable → the orb still renders, pinches, drags, and
+pokes locally; direct talk gets the glitch line, observer comments
+simply don't happen, and the Robot's work is unaffected. The avatar
+degrades to a quiet face, never to a blocker.
 
 ## Files
 
@@ -290,9 +402,12 @@ page/component mounting it needs `"use client"`.)
 
 ### 4. Implement the respond endpoint
 
-One POST route. Parse with `parseRespondRequest`, answer with
-`handleAvatarRespond`, supply `callModel` for your provider. Complete
-example with the OpenAI API (key from server env only):
+One POST route. In the Interface Robot this route is hosted/proxied
+by the sidecar (see "Sidecar wiring" above) — localhost-only, behind
+the sidecar's origin/host guards, key in the sidecar's `.env`. Parse
+with `parseRespondRequest`, answer with `handleAvatarRespond`, supply
+`callModel` for your provider. Complete example with the OpenAI API
+(key from server env only):
 
 ```ts
 // server route, e.g. POST /api/avatar/respond
@@ -383,24 +498,31 @@ Response:
 ### 6. Wire the observer feed + mute (the enhancement)
 
 Once the orb mounts and answers direct talk, add the observer layer
-from "The observer design" above. In order:
+from "The observer design" above, delivered through the sidecar and
+avatar bridge per "Sidecar wiring". In order:
 
-1. **Emit events from the host.** Input bar send, delegation start,
-   slot/card shown, terminal start/done/failed — each emits the small
-   `{ type, summary, at }` JSON event. The avatar piece subscribes;
+1. **Emit events from the host to the sidecar.** Input bar send,
+   delegation start, slot/card shown, terminal start/done/failed —
+   each emits the small `{ type, summary, at }` JSON event to the
+   sidecar, which delivers it to the avatar piece over the bridge;
    the work agent's path never waits on it.
-2. **Add an observe endpoint** beside the respond endpoint, reusing
-   `handleAvatarRespond`'s shape and sanitizer with an observer system
-   prompt (react to what happened; never answer the request; never
-   claim the work). A smaller/faster model than the work agent's is
-   the point.
-3. **Throttle in the avatar piece:** coalesce bursts, enforce a
+2. **Add an observe endpoint in the sidecar** beside the respond
+   endpoint, reusing `handleAvatarRespond`'s shape and sanitizer with
+   an observer system prompt (react to what happened; never answer
+   the request; never claim the work). A smaller/faster model than
+   the work agent's is the point.
+3. **Throttle at the sidecar/bridge:** coalesce bursts, enforce a
    minimum gap between spoken comments, drop stale events, prefer a
    face/look reaction over speech for minor events.
-4. **Add the mute flag:** deterministic "hold on" / "be quiet"
-   detection in the direct-talk transcript (before the model call),
-   one short acknowledgment, then no comments and no speech until the
-   next poke wakes it. Observer events never override the mute.
+4. **Add the mute flag to the bridge state:** deterministic "hold on"
+   / "be quiet" detection in the direct-talk transcript (before the
+   model call), one short acknowledgment, then no comments and no
+   speech until the next poke wakes it. The sidecar checks the flag
+   before generating observer comments; observer events never
+   override the mute.
+5. **Persist through the sidecar:** `onPoke` / `onSelfState` write
+   through the bridge to the sidecar's store, and the bridge seeds
+   the orb from that stored state on mount.
 
 ### 7. Verify (the fun checklist)
 
@@ -426,6 +548,12 @@ from "The observer design" above. In order:
 - [ ] Say "hold on" / "be quiet for a moment": it acknowledges once,
       then stays quiet through new tasks and cards — until you poke
       it, and only then does it talk again.
+- [ ] Reload while muted, resized, and dragged to a corner: the
+      bridge/sidecar state restores all three — still muted, still
+      that size, still in that corner — and a poke unmutes it.
+- [ ] Hit the sidecar's avatar routes from a cross-origin page or a
+      non-localhost address: rejected by the origin/host guards; the
+      orb only answers through the local sidecar.
 
 ## Customizing
 
