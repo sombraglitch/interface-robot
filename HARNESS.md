@@ -7,7 +7,7 @@ prompts and the zod schemas; the harness owns the model call.
 
 ## One codebase, two harnesses
 
-The Spaces version (running in Muse) and this standalone version share
+The hosted version (running in the host) and this standalone version share
 one codebase: the same client, the same 45 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
@@ -15,15 +15,15 @@ schemas. The harness adapter is the **single point of difference**.
   `server/src/adapters/` — an OpenAI-compatible LLM adapter, a Brave
   search adapter, an OpenAI-compatible TTS adapter, a local SQLite DB,
   and a filesystem blob store.
-- Spaces: the same seam, with a Muse adapter — `ctx.inference.complete`,
+- hosted environments: the same seam, with a host adapter — `ctx.inference.complete`,
   `ctx.tool.web_search`, `ctx.db`, `ctx.blobs`, and the host `tts` CLI
   behind the same five functions. See
   `server/src/adapters/muse-reference.ts`, which documents exactly what
-  that adapter would delegate to (it cannot run outside Muse).
+  that adapter would delegate to (it cannot run outside the host).
 
 That is what makes testing apples-to-apples: a behavior difference
 between the two versions is a harness difference, not an app difference.
-Verified in this repo by diffing the ported files against the Space
+Verified in this repo by diffing the ported files against the hosted version
 tree — the actions entry and modules differ only in their import lines
 plus the harness-aware prompt composition (below),
 `client/src/App.tsx` in exactly the SDK-touching spots (see
@@ -32,19 +32,19 @@ TROUBLESHOOTING.md).
 The seam also carries one piece of data, not a function: `runtime` —
 the harness-provided wording for the platform paragraph and the voice
 (`platformParagraph` + `voice`). Standalone supplies the
-standalone-server wording; the Muse adapter
-(`server/src/adapters/muse-reference.ts`) supplies the Space wording.
+standalone-server wording; the host adapter
+(`server/src/adapters/muse-reference.ts`) supplies the hosted version wording.
 The chat instruction set's text lives in the wiring-map document (the
 instruction ledger, below); when a pass loads it, the shared code in
 `server/src/actions/map.ts` substitutes `ctx.runtime`'s platform paragraph
-and voice into that text, and falls back to the guide's own Space
-wording when no runtime description is present, so the Space keeps its
+and voice into that text, and falls back to the guide's own hosted environment
+wording when no runtime description is present, so the hosted version keeps its
 wording even before it adopts the seam.
 
 ## The seam: five functions (plus the runtime description)
 
 The server code in `server/src/actions/` calls these through `ctx`
-(the same `Ctx` shape the Space actions were written against).
+(the same `Ctx` shape the hosted version actions were written against).
 Standalone, `server/src/ctx.ts` builds that `ctx` from the seam. Only
 the `ctx.*` call sites' backing changes; the prompts, schemas, and
 handler logic stay.

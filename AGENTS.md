@@ -148,12 +148,12 @@ separate computer/server: the phone *is* the host. Work accordingly:
   `LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free` — on primary
   failure (quota/auth/transport) the same pass retries via the local
   OpenCode service within the pass's time budget, silently. (Verified
-  2026-12-17 with a deliberately invalid primary key: Muse answered
+  2026-12-17 with a deliberately invalid primary key: the host answered
   in ~2s.)
   OpenCode default model = `opencode/muse-ember-1.1-free`
   (`opencode.jsonc`; switched back from `openai/gpt-5.6-luna` for
   OpenCode on 2026-12-17 at the owner's word — the Luna fallback
-  inside OpenCode didn't work, Muse is the reliable default there.
+  inside OpenCode didn't work, the host is the reliable default there.
   The OpenAI credential is still stored via `opencode auth` for
   on-demand `--model openai/gpt-5.6-luna` use). Keys live only in `.env` /
   the OpenCode credential store — never print or commit them.
@@ -173,22 +173,22 @@ video. React client in `client/`, server actions in
 `server/src/actions.ts` (entry) and `server/src/actions/` (domain
 modules), Drizzle schema in `server/src/schema.ts`,
 migrations in `drizzle/`. This repo is the standalone home of the app
-(it started as a Muse Space; `space.json` is kept as a record of that
+(it started as a hosted prototype; `space.json` is kept as a record of that
 origin — the standalone server does not read it).
 
 ## One-to-one rule
 
-The Spaces version and this version share one codebase: same client,
+The hosted version and this version share one codebase: same client,
 same 45 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
-difference. The actions entry and modules differ from the Space version only in
+difference. The actions entry and modules differ from the hosted version only in
 their import lines (`../sdk-shim` / `../privileged` in the modules,
 `./sdk-shim` in the entry) plus the harness-aware wording substitution
 (`ctx.runtime` — the seam supplies the platform paragraph and voice
 wording, substituted into the chat guide text as passes load it from
 the wiring-map ledger; absent a runtime description the guide's own
-Space wording stands, so the Space keeps its wording).
+hosted wording stands, so the hosted version keeps its wording).
 `client/src/app-shared.tsx` and `client/src/robotmap.tsx` differ in the
 FIELDS import (generated field-props instead of the SDK macro).
 
@@ -212,7 +212,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 
 ## The harness seam
 
-`server/src/seam.ts` is the interface the app calls instead of Muse's
+`server/src/seam.ts` is the interface the app calls instead of the host's
 `ctx`: `inference.complete`, `web_search`, `db`, `blobs`, `speak` —
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
@@ -222,7 +222,7 @@ for the contracts and `API.md` for the 45 actions.
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
   provider.
-- `server/src/adapters/muse-reference.ts` documents what the Spaces
+- `server/src/adapters/muse-reference.ts` documents what the hosted versions
   version would implement through the same seam. It cannot run here.
 - Without keys, adapters fail honestly with a message naming the
   missing key. `IR_STUB_AGENT=1` returns deterministic "[stub]"-marked
