@@ -1,16 +1,8 @@
 # Interface Robot
 
-A camera-first canvas where an AI agent builds interfaces on live video.
+A local agent environment: canvas, chat, terminal, cartridges, and camera senses, coordinated by an AI robot face.
 
-Point your phone's camera at the world. An on-device tracker (MediaPipe
-object detection, with edge detection as fallback) draws numbered rectangles
-around the things it sees — at most three at a time. The agent inside the app
-watches the feed, answers questions about what it sees, draws marks over the
-scene, and authors real HTML/CSS/JS pieces on top of it: cards, tools,
-timers, games, video players. Windows it builds can be saved into the orb
-dock and restored later; every save is plain JSON, and JSON is the app's
-instruction set — any agent harness that can read and write that JSON can
-drive this app.
+Run it on a phone or computer. The robot talks, builds live HTML/CSS/JS pieces on a canvas, delegates bigger builds to a coding agent in its terminal, saves windows/games as file-backed cartridges hosted by a sidecar server, and can use the camera as a hidden sense with on-device tracking. JSON is the instruction set — any agent harness that can read and write that JSON can drive this app. See `docs/roadmap.md` for the detached-process direction.
 
 > **Status: standalone server works — live agent behavior needs API keys.**
 >
@@ -208,7 +200,7 @@ delegation to that separate service, set
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
-On a fresh clone with no Muse access:
+On a fresh clone with no hosted access:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
@@ -251,9 +243,9 @@ server-side boxes are checked; the live boxes are yours.
 ├── drizzle/             # migrations 0001–0014 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
-├── space.json           # record of the Muse Space this was exported from
+├── space.json           # record of the hosted prototype this was exported from
 ├── package.json / bun.lock
-└── bunfig.toml          # Bun install config from the Space (cache dir is Space-specific)
+└── bunfig.toml          # Bun install config from the hosted version (cache dir is hosted environment-specific)
 ```
 
 ## What's not in this repo (and why)
@@ -261,7 +253,7 @@ server-side boxes are checked; the live boxes are yours.
 - **`app.db` + `blobs/`** — the live data (canvas memory, dock windows,
   build log, stored crops/captures, the edited wiring-map document). Deliberately private: the code is
   public, the owner's saved windows are not. The repo starts empty; the
-  Space remains the live home until cutover.
+  hosted environment remains the live home until cutover.
 - **`icon.webp`** — the app icon (29 KB WebP). The GitHub snapshot push
   carries UTF-8 text only, so the binary couldn't ride along. Add it via
   the GitHub web UI if you want it in the repo.
@@ -279,7 +271,6 @@ server-side boxes are checked; the live boxes are yours.
 
 ## Origin
 
-Built with Muse as a Space (`edge-tracker`, "Interface Robot"); this
 repository is its standalone home, so any agent harness — OpenCode or
 otherwise — can connect to it. The JSON is the instruction set; the harness
 is the cook.
