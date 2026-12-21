@@ -59,9 +59,14 @@ function loadChip(): { x: number; y: number } | null {
 function OverlayWindow({
   slots,
   onError,
+  embedded = false,
 }: {
   slots: Slots;
   onError: (message: string | null) => void;
+  /** On the robot page the root passes touches through like the
+   *  main app's own tab overlays: only interactive descendants
+   *  (OV_BASE_CSS: button/input/[data-touch]/[data-say]…) capture. */
+  embedded?: boolean;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
@@ -139,12 +144,31 @@ function OverlayWindow({
   return (
     <>
       <style ref={styleRef} />
-      <div id="ov-root" ref={rootRef} style={{ position: "absolute", inset: 0 }} />
+      <div
+        id="ov-root"
+        ref={rootRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: embedded ? "none" : undefined,
+        }}
+      />
     </>
   );
 }
 
-function CanvasApp() {
+/** The separated canvas surface. Standalone (its own document) by
+ *  default; embedded on the robot page — mounted once, toggled
+ *  show/hide by the ▣ chip — it skips the document-background
+ *  restyle, leaves the cartridge mount to the main page's own, and
+ *  its × hides the surface via onClose instead of window.close(). */
+export function CanvasApp({
+  embedded = false,
+  onClose,
+}: {
+  embedded?: boolean;
+  onClose?: () => void;
+} = {}) {
   const [slots, setSlots] = useState<Slots>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>(loadMode);
@@ -180,13 +204,18 @@ function CanvasApp() {
     try {
       window.localStorage.setItem(MODE_KEY, mode);
     } catch {}
+    if (embedded) return; // on the robot page: never restyle its document
     document.body.style.background =
       mode === "solid" ? "#050807" : "transparent";
     document.documentElement.style.background =
       mode === "solid" ? "#050807" : "transparent";
-  }, [mode]);
+  }, [mode, embedded]);
 
   const onChipDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Buttons in the chip keep their own clicks: capturing the
+    // pointer here would retarget the release (and its click) to
+    // this div, and the × would never fire.
+    if ((e.target as HTMLElement).closest("button")) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
     chipDragRef.current = {
@@ -225,10 +254,10 @@ function CanvasApp() {
         style={{
           position: "fixed",
           inset: 0,
-          pointerEvents: mode === "overlay" ? "none" : "auto",
+          pointerEvents: embedded || mode === "overlay" ? "none" : "auto",
         }}
       >
-        <OverlayWindow slots={slots} onError={setError} />
+        <OverlayWindow slots={slots} onError={setError} embedded={embedded} />
       </div>
 
       {mode === "solid" && !hasWindow ? (
@@ -266,7 +295,10 @@ function CanvasApp() {
       ) : null}
 
       {/* The app's own controls: the only interactive part in overlay
-          mode. Drag it anywhere; it remembers its spot. */}
+          mode. Drag it anywhere; it remembers its spot. Embedded on
+          the robot page the stage chip is the one toggle/return —
+          no second little bar. */}
+      {!embedded && (
       <div
         onPointerDown={onChipDown}
         onPointerMove={onChipMove}
@@ -310,23 +342,33 @@ function CanvasApp() {
         </button>
         <button
           type="button"
-          onClick={() => window.close()}
-          aria-label="Close the canvas app"
+          onClick={() => (embedded ? onClose?.() : window.close())}
+          aria-label={embedded ? "Close the canvas surface" : "Close the canvas app"}
           style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
         >
           ×
         </button>
       </div>
+      )}
 
-      {/* A cartridge mounts inside the detached canvas unchanged. */}
-      <CartridgeMount />
+      {/* A cartridge mounts inside the detached canvas unchanged.
+          Embedded on the robot page the main page's own mount is
+          already live — never a second one. */}
+      {!embedded && <CartridgeMount />}
     </>
   );
 }
 
 // Its own service worker (scope /canvas/), separate from the robot app's and
 // the terminal's: the canvas app installs as its own window.
-if ("serviceWorker" in navigator) {
+// Guarded to the canvas document itself: App.tsx also imports CanvasApp
+// into the main app's bundle, and registering there would put a second
+// worker on the main app's scope (workers claiming one page in turn =
+// a controllerchange reload loop in Firefox).
+if (
+  "serviceWorker" in navigator &&
+  document.querySelector("[data-canvas-app-root]")
+) {
   window.addEventListener("load", () => {
     const underCanvasPath = window.location.pathname.startsWith("/canvas");
     navigator.serviceWorker

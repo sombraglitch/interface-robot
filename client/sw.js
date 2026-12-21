@@ -5,11 +5,17 @@
  *   - Navigations: network-first, cache fallback for offline.
  *   - Hashed static assets (/assets/*) and icons: cache-first
  *     (they are content-addressed; a new build ships new names).
- *   - API traffic (/actions, /events/*, /health, /blobs/*) and any
- *     non-GET: never intercepted.
+ *   - API traffic (/actions, /events/*, /health, /blobs/*, /sidecar/*)
+ *     and any non-GET: never intercepted.
  */
-const CACHE = "interface-robot-v14";
-const BYPASS_PREFIXES = ["/actions", "/events/", "/health", "/blobs/"];
+const CACHE = "interface-robot-v29";
+const BYPASS_PREFIXES = [
+  "/actions",
+  "/events/",
+  "/health",
+  "/blobs/",
+  "/sidecar",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());

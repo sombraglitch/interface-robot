@@ -26,7 +26,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export const SIDECAR = "http://127.0.0.1:3002";
+/** Sidecar base URL: same-origin `/sidecar`, which the main server
+ *  proxies to the loopback sidecar (server.ts). One base for every way
+ *  the app is opened — localhost, LAN IP, tailnet IP, Tailscale Serve
+ *  https — so the browser never talks to :3002 directly (no mixed
+ *  content on an https page, no dead 127.0.0.1 from another device). */
+export const SIDECAR = (() => {
+  try {
+    return `${window.location.origin}/sidecar`;
+  } catch {}
+  return "http://127.0.0.1:3002";
+})();
 
 /** Dock taps mount a cartridge by dispatching this event (detail is
  *  the cartridge id); the mount view is the one listener. */

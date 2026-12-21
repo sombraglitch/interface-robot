@@ -18,6 +18,13 @@ import { migrateDb } from "./db";
 import { startSidecar } from "./sidecar";
 
 const PORT = Number(process.env.PORT ?? 3000);
+// Bind address. Default stays loopback; HOST=0.0.0.0 exposes the app
+// on every interface (LAN / Tailscale) at the owner's request.
+const HOST = process.env.HOST ?? "127.0.0.1";
+// The sidecar's loopback port (same env derivation as sidecar.ts): the
+// /sidecar/* proxy forwards here, so the browser never talks to :3002
+// directly and the sidecar stays loopback-only.
+const SIDECAR_PORT = Number(process.env.SIDECAR_PORT ?? 3002);
 const CLIENT_DIR = "./client/dist";
 
 await migrateDb();
@@ -107,11 +114,49 @@ async function handleBlob(pathname: string): Promise<Response> {
   });
 }
 
+/** Hop-by-hop headers never forwarded by the /sidecar proxy. */
+const HOP_HEADERS = [
+  "host",
+  "connection",
+  "keep-alive",
+  "transfer-encoding",
+  "te",
+  "trailer",
+  "upgrade",
+  "proxy-authorization",
+  "proxy-connection",
+] as const;
+
+/** Forward one HTTP request to the loopback sidecar. The browser guard
+ *  in fetch() has already pinned Host/Origin, so the sidecar can stay
+ *  loopback-only while every interface the app is served on (LAN IP,
+ *  tailnet IP, Tailscale Serve https) reaches it through this origin. */
+async function proxyToSidecar(req: Request, target: string): Promise<Response> {
+  const headers = new Headers(req.headers);
+  for (const name of HOP_HEADERS) headers.delete(name);
+  const init: RequestInit = { method: req.method, headers, redirect: "manual" };
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    init.body = await req.arrayBuffer();
+  }
+  try {
+    const res = await fetch(target, init);
+    const outHeaders = new Headers(res.headers);
+    for (const name of HOP_HEADERS) outHeaders.delete(name);
+    return new Response(res.body, { status: res.status, headers: outHeaders });
+  } catch {
+    return new Response("Sidecar unreachable.", { status: 502 });
+  }
+}
+
 /** This device's own IPv4 addresses — terminal sockets are
- *  accepted from loopback and from the device itself (the phone
- *  browsing its own server over its LAN address), never from
- *  other machines. A terminal socket is remote code execution
- *  by design; see actions/terminal-host.ts. */
+ *  accepted from loopback, from the device itself (the phone
+ *  browsing its own server over its LAN address), and from
+ *  Tailscale CGNAT peers (the RFC 6598 shared range, WireGuard-authenticated
+ *  tailnet devices — the same trust class as the Serve door,
+ *  whose proxy peer is loopback; the fetch guard below has
+ *  already pinned Host/Origin before upgrade). LAN peers from
+ *  other machines stay refused. A terminal socket is remote
+ *  code execution by design; see actions/terminal-host.ts. */
 function ownIpv4Addresses(): Set<string> {
   const out = new Set<string>();
   for (const addrs of Object.values(networkInterfaces())) {
@@ -125,11 +170,21 @@ function ownIpv4Addresses(): Set<string> {
 function isAllowedTerminalPeer(ip: string | undefined): boolean {
   if (!ip) return false;
   const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  return (
+  if (
     bare === "127.0.0.1" ||
     bare === "::1" ||
     ownIpv4Addresses().has(bare)
-  );
+  ) {
+    return true;
+  }
+  // Tailscale CGNAT range (RFC 6598): WireGuard-authenticated
+  // tailnet peers only — never LAN peers.
+  const parts = bare.split(".");
+  if (parts.length === 4 && parts[0] === "100") {
+    const second = Number(parts[1]);
+    return second >= 64 && second <= 127;
+  }
+  return false;
 }
 
 /** Localhost-service guard for the browser-reachable surfaces
@@ -139,26 +194,58 @@ function isAllowedTerminalPeer(ip: string | undefined): boolean {
  *  could fire-and-forget POSTs at 127.0.0.1:3000 (the request
  *  executes server-side even though SOP hides the response) —
  *  spending credits or wiping canvas state. Non-browser clients
- *  (curl, the harness) send no Origin and pass via the Host check. */
+ *  (curl, the harness) send no Origin and pass via the Host check.
+ *  One deliberate non-local door: Tailscale Serve (tailnet-only,
+ *  forwards to loopback) serves the app over HTTPS at this
+ *  machine's MagicDNS name (<machine>.<tailnet>.ts.net) for the
+ *  phone; the Origin check pins the browser to the exact https
+ *  origin of the .ts.net host it addressed, so a foreign site's
+ *  Origin still never matches. */
 function browserRequestAllowed(req: Request): boolean {
   const host = req.headers.get("host") ?? "";
-  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
+  const hostname = host
+    .replace(/:\d+$/, "")
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const tailnetHost = hostname.endsWith(".ts.net");
+  const hostOk =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    ownIpv4Addresses().has(hostname) ||
+    tailnetHost;
+  if (!hostOk) return false;
   const origin = req.headers.get("origin");
   if (!origin) return true;
-  return (
-    origin === `http://127.0.0.1:${PORT}` ||
-    origin === `http://localhost:${PORT}` ||
-    origin === `http://[::1]:${PORT}`
+  const allowedOrigins = new Set(
+    [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+      ...ownIpv4Addresses(),
+    ].map((h) => `http://${h}:${PORT}`),
   );
+  if (allowedOrigins.has(origin)) return true;
+  return tailnetHost && origin === `https://${hostname}`;
 }
 
-type TerminalWsData = { sessionId: string; ip?: string };
+type TerminalWsData = { kind: "terminal"; sessionId: string; ip?: string };
+/** A WebSocket on its way to the sidecar: the proxy relays it to the
+ *  loopback sidecar socket for `path` (queued until the backend opens). */
+type ProxyWsData = {
+  kind: "proxy";
+  path: string;
+  backend?: WebSocket;
+  queue?: (string | Uint8Array)[];
+};
+type WsData = TerminalWsData | ProxyWsData;
 
-const server: ReturnType<typeof Bun.serve> = Bun.serve({
-  // Loopback only: the app, bridge, and terminals are all consumed
-  // on this phone. Binding every interface would expose the robot
-  // (and its API credits) to the whole LAN.
-  hostname: "127.0.0.1",
+const server = Bun.serve<WsData>({
+  // Loopback by default: the app, bridge, and terminals are consumed
+  // on this machine. Set HOST=0.0.0.0 to expose it on the LAN /
+  // Tailscale (the owner's call); the browser guard below still
+  // rejects foreign Host/Origin headers either way.
+  hostname: HOST,
   port: PORT,
   // The /events/canvas SSE stream is deliberately long-lived;
   // Bun's default 10s idle timeout would kill it (the client
@@ -166,7 +253,41 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
   idleTimeout: 0,
   websocket: {
     async open(ws) {
-      const { sessionId, ip } = ws.data as unknown as TerminalWsData;
+      if (ws.data.kind === "proxy") {
+        // Relay to the sidecar: open the backend socket and pipe both
+        // ways. Messages sent before the backend opens are queued.
+        const data = ws.data;
+        const backend = new WebSocket(
+          `ws://127.0.0.1:${SIDECAR_PORT}${data.path}`,
+        );
+        backend.binaryType = "arraybuffer";
+        data.backend = backend;
+        data.queue = [];
+        backend.onopen = () => {
+          for (const msg of data.queue ?? []) backend.send(msg);
+          data.queue = [];
+        };
+        backend.onmessage = (event) => {
+          const msg = event.data;
+          if (typeof msg === "string") ws.send(msg);
+          else if (msg instanceof ArrayBuffer) ws.send(new Uint8Array(msg));
+          else if (msg instanceof Blob) {
+            void msg.arrayBuffer().then((buf) => ws.send(new Uint8Array(buf)));
+          }
+        };
+        backend.onclose = () => {
+          try {
+            ws.close();
+          } catch {}
+        };
+        backend.onerror = () => {
+          try {
+            backend.close();
+          } catch {}
+        };
+        return;
+      }
+      const { sessionId, ip } = ws.data;
       if (!isAllowedTerminalPeer(ip)) {
         ws.close(4403, "terminal sockets are loopback/own-device only");
         return;
@@ -187,7 +308,19 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
       if (!attached) ws.close(4404, "unknown terminal session");
     },
     message(ws, message) {
-      const { sessionId } = ws.data as unknown as TerminalWsData;
+      if (ws.data.kind === "proxy") {
+        const data = ws.data;
+        const backend = data.backend;
+        if (backend && backend.readyState === WebSocket.OPEN) {
+          backend.send(message);
+        } else {
+          data.queue?.push(
+            typeof message === "string" ? message : new Uint8Array(message),
+          );
+        }
+        return;
+      }
+      const { sessionId } = ws.data;
       terminalHost.handleMessage?.(
         sessionId,
         ws as unknown as Parameters<
@@ -197,7 +330,13 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
       );
     },
     close(ws) {
-      const { sessionId } = ws.data as unknown as TerminalWsData;
+      if (ws.data.kind === "proxy") {
+        try {
+          ws.data.backend?.close();
+        } catch {}
+        return;
+      }
+      const { sessionId } = ws.data;
       terminalHost.detach?.(
         sessionId,
         ws as unknown as Parameters<
@@ -211,16 +350,48 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     if (
       (url.pathname.startsWith("/actions") ||
         url.pathname === "/events/canvas" ||
-        url.pathname.startsWith("/terminal/")) &&
+        url.pathname.startsWith("/terminal/") ||
+        url.pathname === "/sidecar" ||
+        url.pathname.startsWith("/sidecar/")) &&
       !browserRequestAllowed(req)
     ) {
       return new Response("Forbidden.", { status: 403 });
+    }
+    // The sidecar behind the same origin: /sidecar/* is forwarded to
+    // the loopback sidecar (HTTP and WebSocket alike), so cartridges,
+    // the avatar bridge, and terminal sockets work from every origin
+    // the app is served on without ever exposing :3002.
+    if (url.pathname === "/sidecar" || url.pathname.startsWith("/sidecar/")) {
+      const targetPath = url.pathname.slice("/sidecar".length) || "/";
+      if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+        // Terminal sockets keep their peer rule through the proxy too:
+        // a terminal socket is remote code execution by design.
+        if (
+          targetPath.startsWith("/terminal/") &&
+          !isAllowedTerminalPeer(server.requestIP(req)?.address)
+        ) {
+          return new Response("Forbidden.", { status: 403 });
+        }
+        const upgraded = server.upgrade(req, {
+          data: {
+            kind: "proxy",
+            path: `${targetPath}${url.search}`,
+          } satisfies ProxyWsData,
+        });
+        return upgraded
+          ? undefined
+          : new Response("WebSocket upgrade failed.", { status: 400 });
+      }
+      return proxyToSidecar(
+        req,
+        `http://127.0.0.1:${SIDECAR_PORT}${targetPath}${url.search}`,
+      );
     }
     if (/^\/terminal\/[^/]+$/.test(url.pathname)) {
       const sessionId = decodeURIComponent(url.pathname.slice("/terminal/".length));
       const peerIp = server.requestIP(req)?.address;
       const upgraded = server.upgrade(req, {
-        data: { sessionId, ip: peerIp } satisfies TerminalWsData,
+        data: { kind: "terminal", sessionId, ip: peerIp } satisfies TerminalWsData,
       });
       return upgraded
         ? undefined
@@ -291,7 +462,15 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
-    if (await file.exists()) return new Response(file);
+    if (await file.exists()) {
+      // Service-worker scripts must revalidate every load, or a
+      // browser can sit on a stale SW (and its stale cached shell)
+      // indefinitely across deploys — the zombie-page failure.
+      if (rel.endsWith("-sw.js") || rel === "/sw.js") {
+        return new Response(file, { headers: { "cache-control": "no-cache" } });
+      }
+      return new Response(file);
+    }
     return new Response(Bun.file(`${CLIENT_DIR}/index.html`));
   },
 });
@@ -442,6 +621,6 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 }
 
 console.log(
-  `Interface Robot listening on http://localhost:${server.port} ` +
+  `Interface Robot listening on http://${HOST}:${server.port} ` +
     `(client: ${CLIENT_DIR}, actions: POST /actions, blobs: GET /blobs/*)`,
 );

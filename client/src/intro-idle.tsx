@@ -304,6 +304,7 @@ export function lookHostSpec(line: string): AvatarSpec {
 export function IntroIdleBot({
   pinching,
   merged,
+  hideInstantly = false,
   slowMerge = false,
   perform = null,
   thinking,
@@ -316,6 +317,12 @@ export function IntroIdleBot({
   /** True while an avatar takeover is up: the perch robot has
    *  merged into it and stays off screen until it ends. */
   merged: boolean;
+  /** True while the separated avatar surface (the widget on the
+   *  robot page) owns the robot: hide in place instantly — no
+   *  merge glide to center, no scale-up flash — and reappear in
+   *  place when it closes. Takeovers keep the glide; this is
+   *  only for surface ownership. */
+  hideInstantly?: boolean;
   /** True when the takeover being merged into is a show
    *  response's INTRO: the merge glide stretches to the intro
    *  entrance beat (INTRO_ENTER_MS) and the fade-out lands
@@ -519,10 +526,14 @@ export function IntroIdleBot({
       : slowReturn
         ? INTRO_ENTER_MS
         : 480;
+  // Hide-instantly (surface ownership) hides exactly like merged
+  // for visibility/interaction, but the wrapper never takes the
+  // glide path to center — it stays parked at its spot, unseen.
+  const hidden = merged || hideInstantly;
   return (
     <div
       ref={wrapRef}
-      aria-hidden={merged}
+      aria-hidden={hidden}
       className="absolute w-[92px]"
       style={{
         // The perch, in top/left terms so the merge can glide
@@ -531,19 +542,28 @@ export function IntroIdleBot({
         // A user spot replaces the perch wholesale: left/top
         // name the robot's CENTER there, carried by the
         // translate(-50%, -50%) below.
-        left: merged ? "50%" : at ? `${at.x}%` : "0.75rem",
-        top: merged ? "42%" : at ? `${at.y}%` : "calc(100% - 3.5rem)",
-        transform: merged
-          ? "translate(-50%, -50%) scale(2.17)"
-          : at
-            ? `translate(-50%, -50%) scale(${driftSpot ? 1.3 : 1})`
-            : "translateY(-100%)",
-        opacity: merged ? 0 : 1,
+        left: merged && !hideInstantly ? "50%" : at ? `${at.x}%` : "0.75rem",
+        top:
+          merged && !hideInstantly
+            ? "42%"
+            : at
+              ? `${at.y}%`
+              : "calc(100% - 3.5rem)",
+        transform:
+          merged && !hideInstantly
+            ? "translate(-50%, -50%) scale(2.17)"
+            : at
+              ? `translate(-50%, -50%) scale(${driftSpot ? 1.3 : 1})`
+              : "translateY(-100%)",
+        opacity: hidden ? 0 : 1,
+        visibility: hideInstantly ? "hidden" : undefined,
         zIndex: merged ? 31 : dragging ? 26 : 24,
-        pointerEvents: merged ? "none" : undefined,
-        transition: dragging
+        pointerEvents: hidden ? "none" : undefined,
+        transition: hideInstantly
           ? "none"
-          : merged
+          : dragging
+            ? "none"
+            : merged
             ? slowMerge
               ? `left ${INTRO_ENTER_MS}ms ${glide}, top ${INTRO_ENTER_MS}ms ${glide}, transform ${INTRO_ENTER_MS}ms ${glide}, opacity 240ms ease-in ${INTRO_ENTER_FADE_AT}ms`
               : `left 480ms ${glide}, top 480ms ${glide}, transform 480ms ${glide}, opacity 220ms ease-in 260ms`
@@ -553,12 +573,12 @@ export function IntroIdleBot({
       <div className="avatar-in">
         <IntroIdleBotFigure
           key={gen}
-          pinching={pinching && !merged}
+          pinching={pinching && !hidden}
           thinking={thinking}
-          listening={listening && !merged}
+          listening={listening && !hidden}
           onTapToTalk={onTapToTalk}
           perform={perform}
-          reaction={merged ? null : reaction}
+          reaction={hidden ? null : reaction}
           look={
             reaction
               ? {

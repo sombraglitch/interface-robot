@@ -52,6 +52,7 @@ import {
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { SIDECAR } from "./cartridge-mount";
 import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
@@ -324,9 +325,11 @@ function TerminalSessionView({
     const connect = () => {
       if (disposed) return;
       report(attempt === 0 ? "connecting" : "reconnecting");
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      // Terminal data plane through the same-origin /sidecar proxy:
+      // the proxy and the main server's own /terminal route apply
+      // the same peer rule, so one base serves every origin.
       ws = new WebSocket(
-        `${proto}//${window.location.host}/terminal/${encodeURIComponent(sessionId)}`,
+        `${SIDECAR.replace(/^http/, "ws")}/terminal/${encodeURIComponent(sessionId)}`,
       );
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {

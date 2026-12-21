@@ -48,6 +48,10 @@ let seq = 0;
 // watcher) queue behind this instead of cutting across the
 // avatar's current response.
 let speaking = false;
+// Avatar mute (the ☺ chip on the robot page): every spoken line
+// funnels through speakVoice below, so this one flag silences all
+// of them — and engaging it stops anything sounding right now.
+let voiceMuted = false;
 
 export function isVoiceSpeaking(): boolean {
   return speaking;
@@ -141,6 +145,13 @@ export function stopVoice(): void {
   } catch {
     // No device voice available; nothing to cancel.
   }
+}
+
+/** Set the avatar mute: engaging it stops current playback at
+ *  once; while set, speakVoice is a no-op for every caller. */
+export function setVoiceMuted(muted: boolean): void {
+  voiceMuted = muted;
+  if (muted) stopVoice();
 }
 
 /** Fallback voice: speak with the browser's own speech
@@ -261,6 +272,7 @@ export function speakVoice(
 ): void {
   const text = rawText.trim();
   if (!text) return;
+  if (voiceMuted) return;
   const mySeq = ++seq;
   speaking = false;
   // Supersede whatever is playing right now.

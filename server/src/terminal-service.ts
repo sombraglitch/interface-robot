@@ -287,7 +287,12 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     }
     if (rel.includes("..")) return new Response("Not found.", { status: 404 });
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
-    if (await file.exists()) return new Response(file);
+    if (await file.exists()) {
+      if (rel.endsWith("-sw.js") || rel === "/sw.js") {
+        return new Response(file, { headers: { "cache-control": "no-cache" } });
+      }
+      return new Response(file);
+    }
     return new Response(Bun.file(`${CLIENT_DIR}/terminal.html`));
   },
 });

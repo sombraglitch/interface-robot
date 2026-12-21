@@ -248,7 +248,10 @@ createRoot(rootEl).render(
   </StrictMode>,
 );
 
-if ("serviceWorker" in navigator) {
+// Guarded to the terminal document itself, like the avatar and canvas
+// apps: registering from any other document would put this worker on
+// the main app's scope.
+if ("serviceWorker" in navigator && document.querySelector("[data-terminal-root]")) {
   window.addEventListener("load", () => {
     const underTerminalPath = window.location.pathname.startsWith("/terminal");
     navigator.serviceWorker

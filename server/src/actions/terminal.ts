@@ -279,6 +279,20 @@ async function saveTerminalRegistry(
   ctx.invalidateQueries();
 }
 
+/** Registry mutations are whole-doc load→save: serialize them so
+ *  concurrent lifecycle write-backs (PTY state changes during
+ *  spawn/relaunch/shutdown) can never save a stale snapshot over
+ *  a newer one — that race silently dropped whole tabs. */
+let registryQueue: Promise<unknown> = Promise.resolve();
+function withRegistry<T>(fn: () => Promise<T>): Promise<T> {
+  const run = registryQueue.then(fn, fn);
+  registryQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
 /** The branch host's state write-back: when a PTY starts,
  *  idles, or exits, the registry's copy of its state follows,
  *  so listTerminalSessions always tells the truth. */
@@ -287,11 +301,13 @@ export async function setTerminalSessionState(
   id: string,
   state: TerminalSessionMeta["state"],
 ): Promise<void> {
-  const doc = await loadTerminalRegistry(ctx);
-  const session = doc.sessions.find((s) => s.id === id);
-  if (!session || session.state === state) return;
-  session.state = state;
-  await saveTerminalRegistry(ctx, doc);
+  await withRegistry(async () => {
+    const doc = await loadTerminalRegistry(ctx);
+    const session = doc.sessions.find((s) => s.id === id);
+    if (!session || session.state === state) return;
+    session.state = state;
+    await saveTerminalRegistry(ctx, doc);
+  });
 }
 
 // The PTY host reports lifecycle transitions (running/exited)
@@ -659,6 +675,7 @@ export async function executeTerminalAction(
   const execStartedAt = Date.now();
   try {
     if (action.op === "open") {
+      return withRegistry(async () => {
       const doc = await loadTerminalRegistry(ctx);
       if (doc.sessions.length >= MAX_SESSIONS) {
         return {
@@ -727,6 +744,7 @@ export async function executeTerminalAction(
         action: { ...action, id },
         summary: `Opened terminal tab "${session.title}" (id ${id}, command "${command}") — state ${session.state}. It is running in the background with the >_ chip lit; the detached terminal UI opens only when the user taps the chip or asks to open it.`,
       };
+      });
     }
     const session = await requireTerminalSession(ctx, action.id!);
     await hostRelaunch(action.id!);
@@ -839,6 +857,7 @@ export const terminalActions = {
       sessions: z.array(terminalSessionSchema),
     }),
     async handler(ctx, args) {
+      return withRegistry(async () => {
       const doc = await loadTerminalRegistry(ctx);
       if (doc.sessions.length >= MAX_SESSIONS) {
         throw new Error(
@@ -876,6 +895,7 @@ export const terminalActions = {
         session,
         sessions: doc.sessions,
       };
+      });
     },
   }),
 
@@ -889,6 +909,7 @@ export const terminalActions = {
       closedId: z.string().nullable(),
     }),
     async handler(ctx, args) {
+      return withRegistry(async () => {
       const doc = await loadTerminalRegistry(ctx);
       const exists = doc.sessions.some((s) => s.id === args.id);
       if (!exists) {
@@ -906,6 +927,7 @@ export const terminalActions = {
         sessions: doc.sessions,
         closedId: args.id,
       };
+      });
     },
   }),
 
@@ -922,6 +944,7 @@ export const terminalActions = {
       sessions: z.array(terminalSessionSchema),
     }),
     async handler(ctx, args) {
+      return withRegistry(async () => {
       const doc = await loadTerminalRegistry(ctx);
       const session = doc.sessions.find((s) => s.id === args.id);
       if (!session) {
@@ -936,6 +959,7 @@ export const terminalActions = {
         session,
         sessions: doc.sessions,
       };
+      });
     },
   }),
 

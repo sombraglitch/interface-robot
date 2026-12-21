@@ -312,4 +312,4 @@ never reject over-long history; either can lock a conversation out.
 
 ## Personal details
 
-Tracked docs stay general. Personal/device details live only in git-ignored `AGENTS.local.md` or `.env`; public docs use discover-your-own commands. Before pushing, grep tracked files for personal details and stop if found.
+Tracked docs stay general. Personal/device details live only in git-ignored `AGENTS.local.md` or `.env`; public docs use discover-your-own commands. Before pushing, run `scripts/privacy-check.sh` (also wired in `.githooks/pre-push` — activate with `git config core.hooksPath .githooks`); it fails on credential-like or personal-detail patterns in tracked files, and `--history` audits all commits.

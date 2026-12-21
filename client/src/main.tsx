@@ -38,4 +38,31 @@ if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
   });
+  // A new service worker taking control means a new bundle was
+  // deployed under this long-lived page: its lazy chunks (xterm,
+  // detached surfaces) may no longer exist server-side, leaving a
+  // zombie page with dead features. Reload once to the fresh shell
+  // instead of limping on the mixed bundle. Firefox can fire
+  // controllerchange repeatedly (and again right after each reload),
+  // so reloads are throttled across documents: at most one per 10s
+  // per tab, never a reload loop.
+  const RELOAD_KEY = "ir:sw-reload-at";
+  let hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) {
+      // The first claim ever (fresh install), not a deploy
+      // takeover — this page is already the fresh shell.
+      hadController = true;
+      return;
+    }
+    let last = 0;
+    try {
+      last = Number(sessionStorage.getItem(RELOAD_KEY)) || 0;
+    } catch {}
+    if (Date.now() - last < 10_000) return;
+    try {
+      sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+    } catch {}
+    window.location.reload();
+  });
 }

@@ -59,6 +59,7 @@ api,
 type ApiResponse,
 } from "./api";
 import { RobotMap } from "./robotmap";
+import { SIDECAR } from "./cartridge-mount";
 import {
 CONTROL_REGISTRY,
 type ControlDef,
@@ -72,6 +73,7 @@ type LibraryAction,
 import {
 primeVoice,
 setVoiceFailureListener,
+setVoiceMuted,
 speakVoice,
 stopVoice,
 subscribeVoiceEnded,
@@ -155,7 +157,8 @@ type WallpaperSpec,
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
 import { IntroIdleBot } from "./intro-idle";
-import { AvatarTakeover } from "./avatar-takeover";
+import { AvatarApp } from "./avatar-main";
+import { CanvasApp } from "./canvas-main";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
 import { useChat } from "./use-chat";
@@ -172,6 +175,7 @@ useLook,
 import { usePasses } from "./use-passes";
 import {
 TerminalChip,
+TerminalWindow,
 useTerminalSessions,
 } from "./terminal-window";
 import {
@@ -926,11 +930,46 @@ export function App() {
   // lights the chip's activity dot. The approval gates above
   // govern the agent's terminal channel on the laptop; the user's
   // own typing is never gated.
-  const [terminalOpen] = useState(false);
-  // Embedded terminal retired: the robot app no longer mounts a terminal
-  // window. The familiar >_ chip opens the detached terminal app instead;
-  // stage/pinch plumbing simply reads "no embedded terminal" (false).
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [terminalEverOpen, setTerminalEverOpen] = useState(false);
+  const [terminalFullscreen, setTerminalFullscreen] = useState(false);
+  const [terminalTermux, setTerminalTermux] = useState(false);
+  // The separated canvas surface: toggled show/hide on this page
+  // like the terminal window — mounted once, kept mounted hidden,
+  // never a cloned page. The separated AVATAR is different: it is
+  // a permanent widget (always mounted, always on top) and its
+  // chip is a MUTE toggle, never a show/hide. Muted silences
+  // spoken lines and avatar bubble comments until unmuted by the
+  // chip or by poking the avatar; the chip wears a struck-through
+  // icon while muted. (Stage/pinch plumbing below simply keeps
+  // reading "no embedded terminal" (false), as before.)
+  const [avatarMuted, setAvatarMuted] = useState(false);
+  const [canvasSurfaceOpen, setCanvasSurfaceOpen] = useState(false);
+  const [canvasSurfaceEver, setCanvasSurfaceEver] = useState(false);
   const terminalMode = false;
+  useEffect(() => {
+    setVoiceMuted(avatarMuted);
+  }, [avatarMuted]);
+  // Keyboard focus returns to the terminal when the separated
+  // canvas surface is put away over it: the tap that closed the
+  // surface lands on its chip, and without this the keys would go
+  // nowhere (dead keyboard) until the user taps the terminal again.
+  const surfaceWasOpenRef = useRef({ canvas: false });
+  useEffect(() => {
+    const was = surfaceWasOpenRef.current;
+    const closedNow = was.canvas && !canvasSurfaceOpen;
+    surfaceWasOpenRef.current = { canvas: canvasSurfaceOpen };
+    if (!closedNow || !terminalOpen) return;
+    const visible = Array.from(
+      document.querySelectorAll<HTMLTextAreaElement>(
+        ".xterm-helper-textarea",
+      ),
+    ).find((ta) => {
+      const vp = ta.closest("[data-terminal-viewport]");
+      return !!vp && getComputedStyle(vp).visibility === "visible";
+    });
+    visible?.focus();
+  }, [canvasSurfaceOpen, terminalOpen]);
   const terminalModeRef = useRef(terminalMode);
   terminalModeRef.current = terminalMode;
   const termLongPressRef = useRef<{
@@ -946,30 +985,32 @@ export function App() {
       termLongPressRef.current = null;
     }
   };
-  /** Toggle to the detached terminal app in THIS tab. The robot app
-   *  keeps the original >_ chip (session badge + activity dot); the
-   *  terminal UI itself now lives only in terminal-main.tsx.
-   *  Same-tab navigation — instead of window.open() into a second
-   *  tab/task — so the toggle is one page morphing between Edge
-   *  Tracker and Terminal, never spawning a copy per cycle. The
-   *  sessionStorage flag tells the terminal doc it arrived this way,
-   *  so its chip returns via history.back() (BFCache-served where
-   *  available). PTY sessions + scrollback are server-side and
-   *  replay on reconnect either way. A long-press carries #termux so
-   *  the terminal starts in clean fullscreen. */
-  function openDetachedTerminal(mode?: "termux") {
-    const url = `/terminal.html${mode === "termux" ? "#termux" : ""}`;
-    try {
-      window.sessionStorage.setItem("interface-robot.terminal-nav", "1");
-    } catch {}
-    try {
-      navigator.vibrate?.(mode === "termux" ? 40 : 20);
-    } catch {}
-    window.location.href = url;
+  /** The >_ chip (and voice/menu doors) toggle the terminal WINDOW
+   *  on this page: mounted once first opened, kept mounted hidden
+   *  after (sessions stream on; scrollback replays on reconnect
+   *  either way) — never a cloned page, never leaving the robot
+   *  page. Long-press carries fullscreen; the stage long-press
+   *  carries Termux mode. The detached terminal app remains
+   *  reachable by its own URL; the chip just no longer goes there. */
+  function openTerminalSurface(opts?: { fullscreen?: boolean; termux?: boolean }) {
+    setTerminalEverOpen(true);
+    if (opts?.fullscreen) setTerminalFullscreen(true);
+    if (opts?.termux) setTerminalTermux(true);
+    setTerminalActivity(false);
+    setTerminalOpen(true);
   }
-  // Stage long-press used to enter the embedded Termux mode; now it
-  // opens the detached terminal straight in Termux mode.
-  const enterTerminalMode = () => openDetachedTerminal("termux");
+  function toggleTerminalSurface() {
+    setTerminalActivity(false);
+    setTerminalEverOpen(true);
+    setTerminalOpen((v) => !v);
+  }
+  function putTerminalAway() {
+    setTerminalOpen(false);
+    setTerminalFullscreen(false);
+    setTerminalTermux(false);
+  }
+  // Stage long-press enters the window straight in Termux mode.
+  const enterTerminalMode = () => openTerminalSurface({ termux: true });
   /** Mirror for the passes: the embedded window is retired, so this
    *  stays false — terminal work is named per ask or arrives as an
    *  explicit terminalAction, and applyTerminalResult lights the
@@ -5477,21 +5518,20 @@ export function App() {
       return;
     }
 
-    // Detached terminal app up / away: opening it here is the same
-    // door as the >_ chip and the menu row — it toggles in this same
-    // tab, so "close" only clears the chip's activity dot; the
-    // sessions keep running server-side either way.
+    // Terminal window up / away: opening it here is the same door
+    // as the >_ chip and the menu row — the window toggles on this
+    // page (never a cloned page); putting it away keeps it mounted
+    // hidden and its sessions running server-side either way.
     if (
       /\b(open|show|bring up|pull up)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(open|up)\b/.test(t)
     ) {
-      setTerminalActivity(false);
-      openDetachedTerminal();
+      openTerminalSurface();
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Terminal opening in this tab — the session tabs are live on this machine."
-          : "Terminal opening in this tab — the session tabs are remembered only here. The terminal host is off, so they run live on your computer version; enable TERMINAL_HOST=pty on the server to run them here.",
+          ? "Terminal opening on this page — the session tabs are live on this machine."
+          : "Terminal opening on this page — the session tabs are remembered only here. The terminal host is off, so they run live on your computer version; enable TERMINAL_HOST=pty on the server to run them here.",
       });
       return;
     }
@@ -5499,12 +5539,12 @@ export function App() {
       /\b(close|hide|put away)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(close|away|down)\b/.test(t)
     ) {
-      setTerminalActivity(false);
+      putTerminalAway();
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Terminal is one toggle away — tap >_ to switch to it in this tab; its sessions keep running either way."
-          : "Terminal is one toggle away — tap >_ to switch to it in this tab; its sessions stay remembered here and run live on your computer version.",
+          ? "Terminal put away on this page — tap >_ to bring it back; its sessions keep running either way."
+          : "Terminal put away on this page — tap >_ to bring it back; its sessions stay remembered here and run live on your computer version.",
       });
       return;
     }
@@ -6669,7 +6709,9 @@ export function App() {
     let ws: WebSocket | null = null;
     const connect = () => {
       try {
-        ws = new WebSocket("ws://127.0.0.1:3002/api/avatar-bridge");
+        ws = new WebSocket(
+          `${SIDECAR.replace(/^http/, "ws")}/api/avatar-bridge`,
+        );
         avatarBridgeRef.current = ws;
         ws.onopen = () => {
           // Flush the latest directive: a late connection is current.
@@ -6684,7 +6726,26 @@ export function App() {
             const msg = JSON.parse(String(ev.data)) as {
               type?: string;
               text?: unknown;
+              kind?: unknown;
             };
+            // The separated avatar widget owns perform/takeover
+            // completion now (the stage originals are retired): its
+            // done notes clear the show state here and flush any
+            // held reveal, exactly as the local onDone used to.
+            if (msg.type === "takeover-done") {
+              setAvatarShow(null);
+              flushHeldReveal();
+              return;
+            }
+            if (msg.type === "perform-done") {
+              if (msg.kind === "closing") setClosingShow(null);
+              else if (msg.kind === "look") setLookHostShow(null);
+              else {
+                setAvatarShow(null);
+                flushHeldReveal();
+              }
+              return;
+            }
             if (msg.type !== "transcript" || typeof msg.text !== "string") return;
             const text = msg.text.trim().slice(0, 1000);
             // Only the canvas page has the command interpreter; a
@@ -7237,12 +7298,11 @@ export function App() {
             }
           >
             <MenuSwitch
-              label="Open detached terminal app"
-              on={false}
+              label="Terminal window"
+              on={terminalOpen}
               onToggle={() => {
                 setMenuOpen(false);
-                setTerminalActivity(false);
-                openDetachedTerminal();
+                toggleTerminalSurface();
               }}
             />
           </MenuRowShell>
@@ -7252,12 +7312,17 @@ export function App() {
         return (
           <MenuActionRow
             label={def.label}
-            sub="The canvas as its own window — solid main screen, or a transparent overlay that passes touches through"
-            buttonLabel="Open"
-            buttonAriaLabel="Open the detached canvas app in its own window"
+            sub="The canvas surface on this page — solid main screen, or a transparent overlay that passes touches through"
+            buttonLabel={canvasSurfaceOpen ? "Close" : "Open"}
+            buttonAriaLabel={
+              canvasSurfaceOpen
+                ? "Close the canvas surface on this page"
+                : "Open the canvas surface on this page"
+            }
             onAction={() => {
               setMenuOpen(false);
-              window.open("/canvas", "_blank", "noopener");
+              setCanvasSurfaceEver(true);
+              setCanvasSurfaceOpen((v) => !v);
             }}
           />
         );
@@ -8133,7 +8198,7 @@ export function App() {
                 key="__canvas"
                 tabId="__canvas"
                 slots={slots}
-                active
+                active={!canvasSurfaceOpen}
                 mirrored={mirrored}
                 windowIsIcon={windowIsIcon}
                 pinching={bodyParts.hands.some((h) => h.pinching)}
@@ -8153,7 +8218,11 @@ export function App() {
               />
             )
           : tabs.map((tab) => {
-              const isActive = tab.id === activeTabId;
+              // While the separated canvas surface is up it owns
+              // the window: every original tab goes inactive
+              // (hidden + inert, still running) — never stacked
+              // duplicate cards.
+              const isActive = tab.id === activeTabId && !canvasSurfaceOpen;
               const tabSlots = isActive ? slots : tab.slots;
               if (!tabSlots.html && !tabSlots.css && !tabSlots.js) {
                 return null;
@@ -8185,10 +8254,72 @@ export function App() {
             })}
 
 
-        {/* Embedded terminal retired: TerminalWindow now mounts only
-            in the detached terminal app (terminal-main.tsx). The >_
-            chip below opens that app; robot delegation still runs
-            server-side against the same PTY host. */}
+        {/* Separated surfaces, toggled on this page by their chips
+            (the terminal window's own design): each mounts once
+            first opened and stays mounted hidden after — putting
+            away never tears a session/surface down, and no chip
+            ever spawns a cloned page or leaves the robot page. The
+            detached apps remain reachable at their own URLs; the
+            chips no longer go there. */}
+        {terminalEverOpen && (
+          <TerminalWindow
+            open={terminalOpen}
+            onPutAway={putTerminalAway}
+            onActivity={() => setTerminalActivity(true)}
+            clipboardAllowed={canvasClipboardOn}
+            fullscreen={terminalFullscreen}
+            termuxMode={terminalTermux}
+          />
+        )}
+        {terminalTermux && terminalOpen && (
+          <button
+            type="button"
+            aria-label="Close terminal"
+            onClick={putTerminalAway}
+            className="fixed right-3 top-3 z-[60] flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]/90 font-mono text-sm text-[var(--accent)] shadow-lg"
+          >
+            ×
+          </button>
+        )}
+        {/* Canvas sits at z-34, below the stage chips (z-36, like
+            the terminal window at z-35): the chip that opened it
+            stays visible and draggable above it, and tapping it
+            again is always the way back — the terminal design. The
+            avatar below is the exception: a widget, always on top. */}
+        {canvasSurfaceEver && (
+          <div
+            data-canvas-surface
+            className="fixed inset-0 z-[34]"
+            style={{
+              display: canvasSurfaceOpen ? "block" : "none",
+              // Pass-through container: the surface's own layer
+              // decides what it captures; everything else falls
+              // through to the dock/chat/camera chips and the
+              // chat bar beneath (the terminal design).
+              pointerEvents: "none",
+            }}
+          >
+            <CanvasApp
+              embedded
+              onClose={() => setCanvasSurfaceOpen(false)}
+            />
+          </div>
+        )}
+        {/* The separated avatar is a permanent widget: always
+            mounted, always on top (above terminal, chips, menu
+            sheet), pass-through except the avatar figure itself.
+            Its chip mutes/unmutes — it never hides. */}
+        <div
+          data-avatar-surface
+          className="fixed inset-0 z-[70]"
+          style={{ pointerEvents: "none" }}
+        >
+          <AvatarApp
+            embedded
+            muted={avatarMuted}
+            onUnmute={() => setAvatarMuted(false)}
+          />
+        </div>
 
         {/* The look's scan sweep: while the robot looks, the
             feed is hidden and this sweep crosses the blank
@@ -9650,15 +9781,11 @@ export function App() {
             once the intro settles. */}
         {introDone && (
           <TerminalChip
-            detached
-            open={false}
+            open={terminalOpen}
             sessionCount={terminalSessionCount}
             activity={terminalActivity}
-            onToggle={() => {
-              setTerminalActivity(false);
-              openDetachedTerminal();
-            }}
-            onLongPress={() => openDetachedTerminal("termux")}
+            onToggle={toggleTerminalSurface}
+            onLongPress={() => openTerminalSurface({ fullscreen: true })}
             spot={chipSpots.terminal}
             dragging={chipDragging === "terminal"}
             onPointerDown={chipPointerDown("terminal")}
@@ -9668,31 +9795,40 @@ export function App() {
             wasDragClick={() => chipClickWasDrag("terminal")}
           />
         )}
-        {/* Canvas chip: opens the detached canvas app (roadmap
-            Phase 3) in its own window. Built like the other stage
-            chips — 40px, icon-only, draggable anywhere with its spot
-            saved; a tap opens the window, a drag just moves it. It
-            appears once the intro settles, below the terminal chip. */}
+        {/* Canvas chip: toggles the separated canvas surface on
+            this page (mounted once, kept mounted hidden — never a
+            cloned page). Built like the other stage chips — 40px,
+            icon-only, draggable anywhere with its spot saved; a tap
+            toggles the surface, a drag just moves it. It appears
+            once the intro settles, below the terminal chip. */}
         {introDone && (
           <button
             type="button"
-            aria-label="Open the canvas app in its own window"
+            aria-label={
+              canvasSurfaceOpen
+                ? "Close the canvas surface on this page"
+                : "Open the canvas surface on this page"
+            }
+            aria-expanded={canvasSurfaceOpen}
             onPointerDown={chipPointerDown("canvas")}
             onPointerMove={chipPointerMove}
             onPointerUp={(e) => chipPointerEnd(e, false)}
             onPointerCancel={(e) => chipPointerEnd(e, true)}
             onClick={() => {
               if (chipClickWasDrag("canvas")) return;
-              window.open("/canvas", "_blank", "noopener");
+              setCanvasSurfaceEver(true);
+              setCanvasSurfaceOpen((v) => !v);
             }}
-            className={`absolute z-[18] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+            className={`absolute z-[36] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
               chipSpots.canvas
                 ? "-translate-x-1/2 -translate-y-1/2"
                 : "left-3 top-[calc(50%+10.5rem)] -translate-y-1/2"
             } ${
               chipDragging === "canvas"
                 ? "cursor-grabbing border-[var(--accent)]"
-                : "cursor-grab border-[var(--border)]"
+                : canvasSurfaceOpen
+                  ? "cursor-grab border-[var(--accent)]"
+                  : "cursor-grab border-[var(--border)]"
             }`}
             style={
               chipSpots.canvas
@@ -9705,30 +9841,36 @@ export function App() {
             </span>
           </button>
         )}
-        {/* Avatar chip: opens the detached avatar app (roadmap Phase 4)
-            in its own window. Same draggable chip pattern; a tap opens,
-            a drag moves it. Appears once the intro settles, below the
-            canvas chip. */}
+        {/* Avatar chip: the MUTE toggle for the always-on avatar
+            widget — a tap mutes/unmutes its voice and comments
+            (poking the avatar also unmutes); the widget itself
+            never hides. Same draggable chip pattern; a drag moves
+            it, a tap toggles mute. While muted the icon is struck
+            through and dimmed so the state reads at a glance. */}
         {introDone && (
           <button
             type="button"
-            aria-label="Open the avatar app in its own window"
+            aria-label={avatarMuted ? "Unmute avatar" : "Mute avatar"}
+            aria-pressed={avatarMuted}
+            title={avatarMuted ? "Avatar muted — tap to unmute" : "Mute avatar voice"}
             onPointerDown={chipPointerDown("avatar")}
             onPointerMove={chipPointerMove}
             onPointerUp={(e) => chipPointerEnd(e, false)}
             onPointerCancel={(e) => chipPointerEnd(e, true)}
             onClick={() => {
               if (chipClickWasDrag("avatar")) return;
-              window.open("/avatar", "_blank", "noopener");
+              setAvatarMuted((v) => !v);
             }}
-            className={`absolute z-[18] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
+            className={`absolute z-[36] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
               chipSpots.avatar
                 ? "-translate-x-1/2 -translate-y-1/2"
                 : "left-3 top-[calc(50%+14rem)] -translate-y-1/2"
             } ${
               chipDragging === "avatar"
                 ? "cursor-grabbing border-[var(--accent)]"
-                : "cursor-grab border-[var(--border)]"
+                : avatarMuted
+                  ? "cursor-grab border-[var(--accent)]"
+                  : "cursor-grab border-[var(--border)]"
             }`}
             style={
               chipSpots.avatar
@@ -9736,7 +9878,14 @@ export function App() {
                 : undefined
             }
           >
-            <span aria-hidden className="font-mono text-sm text-[var(--accent)]">
+            <span
+              aria-hidden
+              className="font-mono text-sm text-[var(--accent)]"
+              style={{
+                textDecoration: avatarMuted ? "line-through" : undefined,
+                opacity: avatarMuted ? 0.55 : undefined,
+              }}
+            >
               ☺
             </span>
           </button>
@@ -9886,9 +10035,15 @@ export function App() {
             wallpaper={introWallpaper}
           />
         )}
+        {/* While the separated avatar surface is up it owns the
+            robot (widget on top): the perch hides in place
+            instantly (no merge glide/scale flash on toggle), but
+            stays mounted so its perform timers still clear
+            show state normally. One avatar. */}
         {introDone && (
           <IntroIdleBot
             pinching={bodyParts.hands.some((h) => h.pinching)}
+            hideInstantly
             merged={
               avatarShow != null &&
               !(
@@ -9939,35 +10094,11 @@ export function App() {
             onDismissReaction={() => setReaction(null)}
           />
         )}
-        {/* Avatar takeover: when a reply lands with an avatar,
-            the agent takes the stage in person — the chosen
-            avatar springs up full-screen over the stage and
-            delivers the reply, and tapping it (after any
-            playful dodging) returns to the view as it was.
-            Above the intro: a takeover is a reply, and replies
-            outrank chrome. See AvatarTakeover above. An intro
-            in stay or drift mode renders NO takeover — the
-            perch robot performs it in place instead. */}
-        {avatarShow &&
-          !(
-            avatarShow.intro === true &&
-            (avatarShow.mode === "stay" || avatarShow.mode === "drift")
-          ) && (
-            <AvatarTakeover
-              spec={avatarShow.spec}
-              line={avatarShow.line}
-              intro={avatarShow.intro === true}
-              pinching={bodyParts.hands.some((h) => h.pinching)}
-              thinking={thinkingLabel != null}
-              onDone={() => {
-                setAvatarShow(null);
-                // When the stage act was an intro, its end is the
-                // reveal: the reply's job starts now, as its
-                // own pass.
-                flushHeldReveal();
-              }}
-            />
-          )}
+        {/* Takeovers render only in the separated avatar widget
+            (always mounted above): it shows the same takeover from
+            the bridge directive and reports completion back
+            (takeover-done / perform-done), which clears the show
+            state here. No second takeover on this stage. */}
       </div>
 
       {/* Tab strip: the open windows, one tab each, in a row

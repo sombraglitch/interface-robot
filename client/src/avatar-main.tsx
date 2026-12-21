@@ -18,6 +18,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IntroIdleBot, type AvatarReaction } from "./intro-idle";
 import { AvatarTakeover } from "./avatar-takeover";
+import { SIDECAR } from "./cartridge-mount";
 import type { AvatarStateDef } from "./avatar";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { stopVoice } from "./voice";
@@ -63,7 +64,7 @@ type Directive = {
 type Takeover = { spec: Spec; line: string; intro: boolean; key: string };
 
 const MODE_KEY = "interface-robot.avatar-app.mode";
-const BRIDGE_URL = "ws://127.0.0.1:3002/api/avatar-bridge";
+const BRIDGE_URL = `${SIDECAR.replace(/^http/, "ws")}/api/avatar-bridge`;
 
 function loadMode(): Mode {
   try {
@@ -93,7 +94,24 @@ const FACES = new Set<string>([
   "idle", "dancing", "dizzy", "angry", "thinking",
 ]);
 
-function AvatarApp() {
+/** The detached avatar surface. Standalone (its own document) by
+ *  default; embedded on the robot page — mounted once, toggled
+ *  show/hide by the ☺ chip — it skips the document-background
+ *  restyle and its × hides the surface via onClose instead of
+ *  closing a window that was never opened. */
+export function AvatarApp({
+  embedded = false,
+  onClose,
+  muted = false,
+  onUnmute,
+}: {
+  embedded?: boolean;
+  onClose?: () => void;
+  /** Embedded mute (the robot page's ☺ chip): bubble lines are
+   *  blanked while muted, and a poke unmutes via onUnmute. */
+  muted?: boolean;
+  onUnmute?: () => void;
+} = {}) {
   const [mode, setMode] = useState<Mode>(loadMode);
   const [reaction, setReaction] = useState<AvatarReaction | null>(null);
   const [listening, setListening] = useState(false);
@@ -133,6 +151,17 @@ function AvatarApp() {
     let closed = false;
     let retry: number | undefined;
     let ws: WebSocket | null = null;
+    // The robot page's own originals are retired — completion of a
+    // perform/takeover is reported back over the bridge so the App
+    // clears its show state (and flushes held reveals) exactly as
+    // its local onDone used to.
+    const notifyDone = (kind: string) => {
+      try {
+        if (ws && ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: "perform-done", kind }));
+        }
+      } catch {}
+    };
     const connect = () => {
       try {
         ws = new WebSocket(BRIDGE_URL);
@@ -172,21 +201,30 @@ function AvatarApp() {
                   spec: show.spec,
                   line: show.line,
                   drift: show.mode === "drift",
-                  onDone: () => setPerform(null),
+                  onDone: () => {
+                    notifyDone("intro");
+                    setPerform(null);
+                  },
                 }
               : msg.closingShow
                 ? {
                     spec: msg.closingShow.spec,
                     line: msg.closingShow.line,
                     drift: false,
-                    onDone: () => setPerform(null),
+                    onDone: () => {
+                      notifyDone("closing");
+                      setPerform(null);
+                    },
                   }
                 : msg.lookHostShow
                   ? {
                       spec: msg.lookHostShow.spec,
                       line: msg.lookHostShow.line,
                       drift: false,
-                      onDone: () => setPerform(null),
+                      onDone: () => {
+                        notifyDone("look");
+                        setPerform(null);
+                      },
                     }
                   : null,
           );
@@ -259,6 +297,12 @@ function AvatarApp() {
       setListening(false);
       setInterim("");
       return false;
+    }
+    if (muted) {
+      // Poked while muted: unmute — the tap is spent on that
+      // (no wave, no mic start until the next poke).
+      onUnmute?.();
+      return true;
     }
     const Ctor = getSRCtor();
     if (!Ctor) {
@@ -338,10 +382,11 @@ function AvatarApp() {
     try {
       window.localStorage.setItem(MODE_KEY, mode);
     } catch {}
+    if (embedded) return; // on the robot page: never restyle its document
     const bg = mode === "solid" ? "#050807" : "transparent";
     document.body.style.background = bg;
     document.documentElement.style.background = bg;
-  }, [mode]);
+  }, [mode, embedded]);
 
   return (
     <div
@@ -349,7 +394,11 @@ function AvatarApp() {
         position: "fixed",
         inset: 0,
         overflow: "hidden",
-        pointerEvents: mode === "overlay" ? "none" : "auto",
+        // Embedded on the robot page the surface always passes
+        // touches through except the avatar itself (its inner div
+        // re-enables events) — legacy chips/controls stay usable
+        // underneath, exactly like the main stage's own overlays.
+        pointerEvents: embedded || mode === "overlay" ? "none" : "auto",
       }}
     >
       {/* The avatar itself stays interactive even in overlay mode: it is
@@ -361,19 +410,28 @@ function AvatarApp() {
           thinking={thinking}
           listening={listening}
           onTapToTalk={toggleMic}
-          perform={perform}
-          reaction={reaction}
+          perform={perform && muted ? { ...perform, line: "" } : perform}
+          reaction={reaction && muted ? { ...reaction, line: "" } : reaction}
           onDismissReaction={() => setReaction(null)}
         />
       </div>
       {shownTakeover ? (
         <AvatarTakeover
           spec={shownTakeover.spec}
-          line={shownTakeover.line}
+          line={muted ? "" : shownTakeover.line}
           intro={shownTakeover.intro}
           pinching={false}
           thinking={thinking}
-          onDone={() => setDismissedKey(shownTakeover.key)}
+          onDone={() => {
+            setDismissedKey(shownTakeover.key);
+            try {
+              if (bridgeRef.current?.readyState === 1) {
+                bridgeRef.current.send(
+                  JSON.stringify({ type: "takeover-done" }),
+                );
+              }
+            } catch {}
+          }}
         />
       ) : null}
 
@@ -395,6 +453,10 @@ function AvatarApp() {
         </p>
       ) : null}
 
+      {/* The little pill bar is the standalone page's own controls.
+          Embedded on the robot page the stage chip is the one
+          toggle/return — no second bar. */}
+      {!embedded && (
       <div
         style={{
           position: "fixed",
@@ -439,19 +501,27 @@ function AvatarApp() {
         </button>
         <button
           type="button"
-          onClick={() => window.close()}
-          aria-label="Close the avatar app"
+          onClick={() => (embedded ? onClose?.() : window.close())}
+          aria-label={embedded ? "Close the avatar surface" : "Close the avatar app"}
           style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
         >
           ×
         </button>
       </div>
+      )}
     </div>
   );
 }
 
 // Its own service worker (scope /avatar/), separate from the other apps'.
-if ("serviceWorker" in navigator) {
+// Guarded to the avatar document itself: App.tsx also imports AvatarApp
+// into the main app's bundle, and registering there would put a second
+// worker on the main app's scope (workers claiming one page in turn =
+// a controllerchange reload loop in Firefox).
+if (
+  "serviceWorker" in navigator &&
+  document.querySelector("[data-avatar-app-root]")
+) {
   window.addEventListener("load", () => {
     const underAvatarPath = window.location.pathname.startsWith("/avatar");
     navigator.serviceWorker

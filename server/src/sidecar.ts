@@ -25,6 +25,7 @@
 // data/cartridges).
 
 import { readFile, stat } from "node:fs/promises";
+import { networkInterfaces } from "node:os";
 import type { ServerWebSocket } from "bun";
 import {
   cartridgeDir,
@@ -39,16 +40,58 @@ import {
   writeCartridgeState,
 } from "./cartridge-store";
 import { SLOT_CAPS } from "./actions/shared";
+import { terminalHost } from "./actions/terminal-host";
 
 const PORT = Number(process.env.SIDECAR_PORT ?? 3002);
 // The main app's port, derived exactly as server.ts derives it (review
 // note): hardcoding 3000 silently broke the cartridge view under a
 // different PORT.
 const APP_PORT = Number(process.env.PORT ?? 3000);
+// Same origin set as the main server's browser guard: loopback plus
+// this device's own IPv4 addresses (the app served on a LAN / tailnet
+// address from the device itself). A foreign website's Origin never
+// matches either way.
 const APP_ORIGINS = new Set([
   `http://127.0.0.1:${APP_PORT}`,
   `http://localhost:${APP_PORT}`,
+  ...[...ownIpv4Addresses()].map((ip) => `http://${ip}:${APP_PORT}`),
 ]);
+const TAILNET_HOST = /^([a-z0-9-]+\.)+ts\.net(:\d+)?$/i;
+const TAILNET_ORIGIN = /^https:\/\/([a-z0-9-]+\.)+ts\.net(:\d+)?$/i;
+
+/** App origins include the Tailscale Serve door (see server.ts):
+ *  the phone browser, on this machine's *.ts.net HTTPS name, reaches
+ *  the sidecar only through the tailnet-only Serve proxies (app on
+ *  443, sidecar on 8443). A foreign website's Origin never matches. */
+function isAppOrigin(origin: string | null): origin is string {
+  return (
+    !!origin && (APP_ORIGINS.has(origin) || TAILNET_ORIGIN.test(origin))
+  );
+}
+
+/** Terminal-socket peer check (same rule as server.ts): loopback or
+ *  this device's own addresses only — a terminal socket is remote
+ *  code execution by design. Via Tailscale Serve the proxy connects
+ *  from loopback, so the phone's terminal arrives as 127.0.0.1. */
+function ownIpv4Addresses(): Set<string> {
+  const out = new Set<string>();
+  for (const addrs of Object.values(networkInterfaces())) {
+    for (const addr of addrs ?? []) {
+      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
+    }
+  }
+  return out;
+}
+
+function isAllowedTerminalPeer(ip: string | undefined): boolean {
+  if (!ip) return false;
+  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  return (
+    bare === "127.0.0.1" ||
+    bare === "::1" ||
+    ownIpv4Addresses().has(bare)
+  );
+}
 
 /** The environment for anything the sidecar ever spawns on a
  *  cartridge's behalf: the server's own env minus every key-shaped
@@ -66,7 +109,12 @@ export function scrubbedEnv(): Record<string, string> {
   return env;
 }
 
-type WsData = { cartridge?: string; bridge?: boolean };
+type WsData = {
+  cartridge?: string;
+  bridge?: boolean;
+  sessionId?: string;
+  ip?: string;
+};
 type Subscriber = ServerWebSocket<WsData>;
 
 const subscribers = new Map<string, Set<Subscriber>>();
@@ -113,7 +161,7 @@ function cors(origin: string | null): Record<string, string> {
     "cache-control": "no-store",
     vary: "origin",
   };
-  if (origin && APP_ORIGINS.has(origin)) {
+  if (isAppOrigin(origin)) {
     headers["access-control-allow-origin"] = origin;
     headers["access-control-allow-methods"] = "GET, PUT, POST, DELETE, OPTIONS";
     headers["access-control-allow-headers"] = "content-type";
@@ -215,10 +263,13 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         // origin must not reach the sidecar, and a non-local Host is
         // refused (DNS rebinding).
         const host = req.headers.get("host") ?? "";
-        if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) {
+        if (
+          !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
+          !TAILNET_HOST.test(host)
+        ) {
           return new Response("Forbidden.", { status: 403 });
         }
-        if (origin && !APP_ORIGINS.has(origin)) {
+        if (origin && !isAppOrigin(origin)) {
           return new Response("Forbidden.", { status: 403 });
         }
         if (req.method === "OPTIONS") {
@@ -297,6 +348,37 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
             ok ? 200 : 404,
             origin,
           );
+        }
+
+        // The terminal data plane (WS /terminal/<sessionId>): hosted
+        // here alongside cartridges/bridge so the phone reaches it
+        // through the same Serve sidecar port (:8443). The PTY host
+        // is the same process-wide instance the main server's
+        // control actions spawn sessions on (the sidecar listener
+        // runs in that process), so attach/relaunch see the live
+        // sessions. Stricter than cartridges over the tailnet door:
+        // the Origin must be exactly the https origin of the
+        // addressed .ts.net host (portless page origin, or the
+        // sidecar's own serve port).
+        const terminalMatch = path.match(/^\/terminal\/([^/]+)$/);
+        if (terminalMatch) {
+          if (TAILNET_HOST.test(host) && origin) {
+            const tailnetName = host.replace(/:\d+$/, "").toLowerCase();
+            if (
+              origin !== `https://${tailnetName}` &&
+              origin !== `https://${tailnetName}:8443`
+            ) {
+              return new Response("Forbidden.", { status: 403 });
+            }
+          }
+          const sessionId = decodeURIComponent(terminalMatch[1] ?? "");
+          const peerIp = srv.requestIP(req)?.address;
+          const up = srv.upgrade(req, {
+            data: { sessionId, ip: peerIp } satisfies WsData,
+          });
+          return up
+            ? undefined
+            : new Response("WebSocket upgrade failed.", { status: 400 });
         }
 
         // The avatar bridge socket (see bridgeSockets above).
@@ -417,6 +499,29 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
     },
     websocket: {
       open(ws) {
+        if (ws.data.sessionId) {
+          const { sessionId, ip } = ws.data;
+          if (!isAllowedTerminalPeer(ip)) {
+            ws.close(4403, "terminal sockets are loopback/own-device only");
+            return;
+          }
+          const socket = ws as unknown as Parameters<
+            NonNullable<typeof terminalHost.attach>
+          >[1];
+          void (async () => {
+            let attached = terminalHost.attach?.(sessionId, socket);
+            if (!attached && terminalHost.relaunch) {
+              const relaunched = await terminalHost
+                .relaunch(sessionId)
+                .catch(() => false);
+              if (relaunched) {
+                attached = terminalHost.attach?.(sessionId, socket);
+              }
+            }
+            if (!attached) ws.close(4404, "unknown terminal session");
+          })();
+          return;
+        }
         if (ws.data.bridge) {
           bridgeSockets.add(ws);
           return;
@@ -445,6 +550,16 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         })();
       },
       message(ws, message) {
+        if (ws.data.sessionId) {
+          terminalHost.handleMessage?.(
+            ws.data.sessionId,
+            ws as unknown as Parameters<
+              NonNullable<typeof terminalHost.handleMessage>
+            >[1],
+            message,
+          );
+          return;
+        }
         if (ws.data.bridge) {
           // Relay verbatim to the other surfaces. Size-capped: the
           // bridge carries short lines and avatar specs, not files.
@@ -482,6 +597,17 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         }
       },
       close(ws) {
+        if (ws.data.sessionId) {
+          try {
+            terminalHost.detach?.(
+              ws.data.sessionId,
+              ws as unknown as Parameters<
+                NonNullable<typeof terminalHost.detach>
+              >[1],
+            );
+          } catch {}
+          return;
+        }
         if (ws.data.bridge) {
           bridgeSockets.delete(ws);
           return;

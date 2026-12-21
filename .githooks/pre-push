@@ -1,0 +1,5 @@
+#!/bin/sh
+# Block pushes when tracked files contain credential-like strings or
+# personal/device details. Source of truth: scripts/privacy-check.sh
+# Activate in a clone with: git config core.hooksPath .githooks
+exec bash "$(git rev-parse --show-toplevel)/scripts/privacy-check.sh"
