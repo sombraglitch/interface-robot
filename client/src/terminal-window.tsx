@@ -106,10 +106,65 @@ type SessionHandle = {
   applicationCursorKeys: () => boolean;
   setFontSize: (px: number) => void;
   getSelection: () => string;
+  /** The last response block from the terminal buffer, chrome
+   *  stripped (the Clip dropdown's text). */
+  getBufferTail: () => string;
   findNext: (query: string) => boolean;
   findPrevious: (query: string) => boolean;
   clearSearch: () => void;
 };
+
+// ---- Last-response clipboard: read from the terminal buffer ----
+// The TUI redraws freely, so the buffer is the only stable source.
+// Wrapped lines are joined back into logical lines, the input box and
+// status chrome are cut off the bottom, and the remaining tail (capped)
+// is what the dropdown shows: editable, so a heuristic miss is one
+// trim away from right.
+const CLIP_MAX_LINES = 150;
+const TERMINAL_CHROME =
+  /esc interrupt|ctrl\+[bc]|shift\+tab|shell ·|\(\d+%\)|^\s*Build ·|^\s*Press ctrl\+b|^\s*background\s*$|^\s*[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s/;
+const TERMINAL_DECORATION = /^[\s─═╭╮╰╯┃╹┏┓┗┛▀▄█▌▐]+$/;
+
+function terminalBufferLines(
+  term: import("@xterm/xterm").Terminal,
+): string[] {
+  const buffer = term.buffer.active;
+  const lines: string[] = [];
+  for (let y = 0; y < buffer.length; y++) {
+    const line = buffer.getLine(y);
+    const text = line ? line.translateToString(true) : "";
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += text;
+    else lines.push(text);
+  }
+  return lines;
+}
+
+/** The last response tail: everything above the TUI's input box, with
+ *  the status chrome stripped and the blank edges trimmed. */
+function lastResponseFromBuffer(
+  term: import("@xterm/xterm").Terminal,
+): string {
+  const lines = terminalBufferLines(term);
+  // The input box is the bottom-most run of bordered lines: cut there.
+  let boxTop = lines.length;
+  for (let y = lines.length - 1; y >= 0; y--) {
+    const line = lines[y] ?? "";
+    if (/^\s*[┃╹╰]/.test(line)) boxTop = y;
+    else if (boxTop < lines.length && line.trim()) break;
+  }
+  let end = boxTop - 1;
+  while (end >= 0) {
+    const line = lines[end] ?? "";
+    if (line.trim() && !TERMINAL_CHROME.test(line)) break;
+    end--;
+  }
+  const start = Math.max(0, end - CLIP_MAX_LINES + 1);
+  return lines
+    .slice(start, end + 1)
+    .filter((line) => !TERMINAL_DECORATION.test(line))
+    .join("\n")
+    .trim();
+}
 
 // ---- The tutorial overlay layer (foundation) ----
 // Slots render above the terminal viewport, pointer-events
@@ -224,6 +279,7 @@ function TerminalSessionView({
   onOutput,
   onStatus,
   onSearchResults,
+  onTerminalClipboard,
   registerHandle,
 }: {
   session: TerminalSession;
@@ -246,6 +302,9 @@ function TerminalSessionView({
   onSearchResults: (id: string, index: number, count: number) => void;
   onOutput: (id: string) => void;
   onStatus: (id: string, status: SessionConn, detail?: string) => void;
+  /** OSC 52: the text a TUI in this session asked the terminal to
+   *  copy (opencode's /copy) — relayed to the Clip dropdown. */
+  onTerminalClipboard: (id: string, text: string) => void;
   registerHandle: (id: string, handle: SessionHandle | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -256,6 +315,7 @@ function TerminalSessionView({
     onAltConsumed,
     onCtrlF,
     onSearchResults,
+    onTerminalClipboard,
   });
   callbacksRef.current = {
     onOutput,
@@ -264,6 +324,7 @@ function TerminalSessionView({
     onAltConsumed,
     onCtrlF,
     onSearchResults,
+    onTerminalClipboard,
   };
   const fitRef = useRef<(() => void) | null>(null);
   const fontSizeRef = useRef(fontSize);
@@ -488,6 +549,21 @@ function TerminalSessionView({
       searchAddon.onDidChangeResults((e) => {
         callbacksRef.current.onSearchResults(sessionId, e.resultIndex, e.resultCount);
       });
+      // OSC 52: the clipboard escape a TUI emits (opencode's /copy).
+      // Relay the exact text to the Clip dropdown instead of the
+      // browser clipboard, which insecure contexts block.
+      term.parser.registerOscHandler(52, (data) => {
+        const semi = data.indexOf(";");
+        if (semi < 0) return true;
+        const payload = data.slice(semi + 1);
+        if (!payload || payload === "?") return true;
+        try {
+          const bytes = Uint8Array.from(atob(payload), (c) => c.charCodeAt(0));
+          const text = new TextDecoder().decode(bytes);
+          if (text) callbacksRef.current.onTerminalClipboard(sessionId, text);
+        } catch {}
+        return true;
+      });
       term.open(container);
       termRef.current = term;
       if (term.textarea) {
@@ -682,6 +758,7 @@ function TerminalSessionView({
           doFit();
         },
         getSelection: () => term?.getSelection() ?? "",
+        getBufferTail: () => (term ? lastResponseFromBuffer(term) : ""),
         findNext: (q) => searchAddon?.findNext(q) ?? false,
         findPrevious: (q) => searchAddon?.findPrevious(q) ?? false,
         clearSearch: () => searchAddon?.clearDecorations(),
@@ -861,6 +938,29 @@ export function TerminalWindow({
     }
   });
   const [copied, setCopied] = useState(false);
+  // The last-response clipboard: the dropdown under the keys holds the
+  // terminal's last response block, grabbed from the buffer on open and
+  // auto-selected so it copies in one tap (works on insecure LAN http,
+  // where the async clipboard is blocked).
+  const [clipOpen, setClipOpen] = useState(false);
+  const [clipText, setClipText] = useState("");
+  // Where the text came from: the TUI's own /copy (OSC 52) or the
+  // buffer tail grabbed by the chip.
+  const [clipSource, setClipSource] = useState<"copy" | "tail">("tail");
+  // A /copy landed while the dropdown was closed: hold it (dot on the
+  // chip) instead of opening over the terminal.
+  const [clipPending, setClipPending] = useState(false);
+  // Bumped on every new clip text: selects the text AFTER React commits
+  // it (a setTimeout select could run against the old value).
+  const [clipNonce, setClipNonce] = useState(0);
+  const clipRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (!clipOpen) return;
+    const ta = clipRef.current;
+    if (!ta) return;
+    ta.focus();
+    ta.select();
+  }, [clipOpen, clipNonce]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchStatus, setSearchStatus] = useState<{ index: number; count: number } | null>(null);
@@ -1135,6 +1235,87 @@ export function TerminalWindow({
       window.setTimeout(() => setCopied(false), 1500);
     } else {
       setErrorLine("Copy failed in this browser context — long-press the terminal to copy instead.");
+    }
+  };
+
+  // Show text in the Clip dropdown, selected and ready to copy.
+  const putClip = (text: string, source: "copy" | "tail") => {
+    setClipText(text);
+    setClipSource(source);
+    setClipPending(false);
+    setClipOpen(true);
+    setClipNonce((n) => n + 1);
+  };
+  // A TUI copied something (OSC 52): never open over the terminal on
+  // its own. Closed: hold it pending (a dot on the chip). Open: keep
+  // the box current, unless the user is editing it.
+  const captureClip = (text: string) => {
+    if (clipOpen) {
+      if (document.activeElement === clipRef.current) return;
+      setClipText(text);
+      setClipSource("copy");
+      setClipNonce((n) => n + 1);
+      return;
+    }
+    setClipText(text);
+    setClipSource("copy");
+    setClipPending(true);
+  };
+  // Grab the terminal's last response block into the Clip dropdown.
+  const grabBufferTail = () => {
+    const text = activeSession
+      ? (handlesRef.current.get(activeSession.id)?.getBufferTail() ?? "")
+      : "";
+    putClip(text, "tail");
+    return text;
+  };
+  const toggleClip = () => {
+    if (clipOpen) {
+      setClipOpen(false);
+      return;
+    }
+    // A pending /copy is the exact text: show it, don't overwrite it
+    // with the heuristic tail.
+    if (clipPending) {
+      setClipPending(false);
+      setClipOpen(true);
+      setClipNonce((n) => n + 1);
+      return;
+    }
+    grabBufferTail();
+  };
+
+  // Copy the last response block (the dropdown's text), with the same
+  // insecure-context fallback as the terminal selection copy above.
+  const copyLastResponse = async () => {
+    const text = clipText;
+    if (!text) {
+      setErrorLine("No agent response yet — ask something first.");
+      return;
+    }
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        ta.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } else {
+      setErrorLine("Copy failed in this browser context — select the text in the box and long-press to copy.");
     }
   };
   const activeHandle = () =>
@@ -1533,6 +1714,7 @@ export function TerminalWindow({
               onSearchResults={handleSearchResults}
               onOutput={handleOutput}
               onStatus={handleStatus}
+              onTerminalClipboard={(_id, text) => captureClip(text)}
               registerHandle={registerHandle}
             />
           ))
@@ -1646,6 +1828,57 @@ export function TerminalWindow({
           slots={overlaySlots ?? { html: "", css: "", js: "" }}
         />
       </div>
+
+      {/* Last-response clipboard: the latest agent answer (captured in
+          use-chat.ts) in a dropdown that refreshes on every response.
+          The text is selected on open, so copying works even where the
+          clipboard API is blocked (insecure LAN http). */}
+      {clipOpen && (
+        <div className="border-t border-[var(--border)] bg-[var(--surface)]">
+          <div className="flex items-center gap-2 px-2 pt-1.5">
+            <span className="font-mono text-[11px] font-bold text-[var(--accent)]">
+              LAST RESPONSE
+            </span>
+            <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--dim)]">
+              {clipSource === "copy" ? "from /copy · editable" : "terminal tail · editable"}
+            </span>
+            <button
+              type="button"
+              aria-label="Grab the terminal tail again"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => grabBufferTail()}
+              className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[11px] font-bold text-[var(--text)]"
+            >
+              ↻
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => void copyLastResponse()}
+              className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 font-mono text-[11px] font-bold text-[var(--text)]"
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <button
+              type="button"
+              aria-label="Close the last-response clipboard"
+              onClick={() => setClipOpen(false)}
+              className="px-1 font-mono text-sm font-bold text-[var(--dim)]"
+            >
+              ×
+            </button>
+          </div>
+          <textarea
+            ref={clipRef}
+            value={clipText}
+            onChange={(e) => setClipText(e.target.value)}
+            placeholder="No terminal output yet."
+            aria-label="Last terminal response"
+            onFocus={(e) => e.currentTarget.select()}
+            className="mx-2 mb-2 mt-1.5 h-28 w-[calc(100%-1rem)] resize-none rounded-lg border border-[var(--border)] bg-black p-2 font-mono text-xs text-[var(--text)] outline-none focus:border-[var(--accent)]"
+          />
+        </div>
+      )}
 
       {errorLine && (
         <p
@@ -1798,6 +2031,26 @@ export function TerminalWindow({
           className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
         >
           {copied ? "Copied" : "Copy"}
+        </button>
+        <button
+          type="button"
+          aria-label="Last response clipboard"
+          aria-expanded={clipOpen}
+          onPointerDown={(e) => e.preventDefault()}
+          onClick={toggleClip}
+          className={`h-9 min-w-11 shrink-0 rounded-lg border px-2 font-mono text-xs font-bold ${
+            clipOpen
+              ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
+              : "border-[var(--border)] bg-[var(--bg)] text-[var(--text)]"
+          }`}
+        >
+          Clip
+          {clipPending && (
+            <span
+              aria-hidden
+              className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] align-middle"
+            />
+          )}
         </button>
         <span aria-hidden className="flex-1" />
         {(
