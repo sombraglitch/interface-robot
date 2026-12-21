@@ -41,6 +41,26 @@ import {
 } from "./cartridge-store";
 import { SLOT_CAPS } from "./actions/shared";
 import { terminalHost } from "./actions/terminal-host";
+import { createCtx } from "./ctx";
+import {
+  handleAvatarRespond,
+  parseRespondRequest,
+} from "../../upgrades/avatar/server/respond";
+import { z } from "zod";
+
+/** The avatar reply shape the harness model must return; the upgrade's
+ *  own sanitizer (handleAvatarRespond) re-checks every command. */
+const avatarReplySchema = z.object({
+  reply: z.string(),
+  actions: z
+    .array(
+      z.object({
+        command: z.string(),
+        params: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .default([]),
+});
 
 const PORT = Number(process.env.SIDECAR_PORT ?? 3002);
 // The main app's port, derived exactly as server.ts derives it (review
@@ -486,6 +506,32 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
             origin,
           );
         }
+        // The avatar's respond endpoint (upgrades/avatar README): the
+        // orb's direct-talk answer. The model call goes through the same
+        // harness inference seam as the app, so keys stay server-side and
+        // the avatar never gains tools or does work.
+        if (path === "/api/avatar/respond" && req.method === "POST") {
+          let request: ReturnType<typeof parseRespondRequest>;
+          try {
+            request = parseRespondRequest(await readJsonBody(req));
+          } catch (err) {
+            return json(
+              { error: err instanceof Error ? err.message : "Bad request" },
+              400,
+              origin,
+            );
+          }
+          const response = await handleAvatarRespond(request, {
+            callModel: async ({ system, prompt }) =>
+              createCtx().inference.complete(prompt, {
+                schema: avatarReplySchema,
+                system,
+                timeout_secs: 30,
+              }),
+          });
+          return json(response, 200, origin);
+        }
+
         return json({ error: "not found" }, 404, origin);
       } catch (err) {
         // Containment: a bad cartridge payload or a race on its files

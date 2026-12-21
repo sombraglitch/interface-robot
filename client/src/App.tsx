@@ -157,7 +157,7 @@ type WallpaperSpec,
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
 import { IntroIdleBot } from "./intro-idle";
-import { AvatarApp } from "./avatar-main";
+import { AvatarOrb, createFetchResponder } from "../../upgrades/avatar";
 import { CanvasApp } from "./canvas-main";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
@@ -6693,16 +6693,13 @@ export function App() {
   // ---- The avatar bridge (the sidecar hub) ----
   // One brain, the avatar's face possibly in another window: this app
   // publishes the avatar directives over the sidecar's bridge
-  // (WS /api/avatar-bridge) and runs a transcript the detached avatar
-  // sends back as an ordinary voice command. The sidecar is the shared
-  // hub for the separated pieces; the bridge itself is a relay with no
-  // state, and with no other surface connected all of this is a no-op.
+  // (WS /api/avatar-bridge) and hears completion notes back. The
+  // sidecar is the shared hub for the separated pieces; the bridge
+  // itself is a relay with no state, and with no other surface
+  // connected all of this is a no-op. Avatar transcripts are not
+  // robot input and are deliberately not interpreted here.
   const avatarBridgeRef = useRef<WebSocket | null>(null);
   const avatarDirectiveRef = useRef<string | null>(null);
-  const runCommandRef = useRef(runCommand);
-  runCommandRef.current = runCommand;
-  const pageRef = useRef(page);
-  pageRef.current = page;
   useEffect(() => {
     let closed = false;
     let retry: number | undefined;
@@ -6746,14 +6743,11 @@ export function App() {
               }
               return;
             }
+            // Transcripts from an avatar surface are NOT robot input:
+            // the input bar is the Interface Robot's channel, the
+            // avatar only observes and comments (it answers through its
+            // own respond loop). Dropped here on purpose.
             if (msg.type !== "transcript" || typeof msg.text !== "string") return;
-            const text = msg.text.trim().slice(0, 1000);
-            // Only the canvas page has the command interpreter; a
-            // transcript arriving while the chat page is up is dropped
-            // rather than guessed at.
-            if (text && pageRef.current === "canvas") {
-              runCommandRef.current(text, true);
-            }
           } catch {}
         };
         ws.onclose = () => {
@@ -8314,10 +8308,12 @@ export function App() {
           className="fixed inset-0 z-[70]"
           style={{ pointerEvents: "none" }}
         >
-          <AvatarApp
+          <AvatarOrb
             embedded
+            respond={createFetchResponder("/sidecar/api/avatar/respond")}
             muted={avatarMuted}
             onUnmute={() => setAvatarMuted(false)}
+            showControls={false}
           />
         </div>
 

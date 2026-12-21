@@ -77,6 +77,15 @@ export interface AvatarOrbProps {
   greeting?: string;
   /** Show the JSON controls panel (self-state, size buttons, voice picker). */
   showControls?: boolean;
+  /** Host mute: no voice and no mic. A press is a poke that asks the host
+   *  to unmute instead (no burst, no listening); the bubble still shows
+   *  replies so a muted line stays readable. */
+  muted?: boolean;
+  /** Called when a press happens while muted (the host clears its mute). */
+  onUnmute?: () => void;
+  /** Embedded on the robot page: transparent root, touches pass through
+   *  everywhere except the orb and its controls. */
+  embedded?: boolean;
   className?: string;
 }
 
@@ -112,8 +121,13 @@ export function AvatarOrb({
   initialTalkCount = 0,
   greeting,
   showControls = true,
+  muted = false,
+  onUnmute,
+  embedded = false,
   className,
 }: AvatarOrbProps) {
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
   const [pokeCount, setPokeCount] = useState(initialPokeCount);
   const [talkCount, setTalkCount] = useState(initialTalkCount);
   const pokeCountRef = useRef(initialPokeCount);
@@ -263,10 +277,17 @@ export function AvatarOrb({
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
   }, []);
 
+  // Muting cuts whatever is sounding right now.
+  useEffect(() => {
+    if (muted) cancelVoice();
+  }, [muted, cancelVoice]);
+
   const speak = useCallback(
     (text: string) => {
       setBubbleText(text);
       setBubbleKey((k) => k + 1);
+      // Muted: the line still lands in the bubble, but nothing sounds.
+      if (mutedRef.current) return;
       if (!("speechSynthesis" in window)) {
         setNotice("no API voice on this browser — read my bubble");
         return;
@@ -673,6 +694,12 @@ export function AvatarOrb({
   function pressOrb(zone: Zone) {
     wake();
     setNotice("");
+    if (mutedRef.current) {
+      // Quiet until unmuted or poked: this poke is the permission.
+      // No burst, no mood swing, no mic.
+      onUnmute?.();
+      return;
+    }
     recordPoke(zone);
     if (zone === "cheek") spawnHearts();
     if (modeRef.current === "thinking") {
@@ -738,7 +765,7 @@ export function AvatarOrb({
       moved: false,
       startOffset: offsetRef.current,
     };
-    pressFeedback(nx, ny);
+    if (!mutedRef.current) pressFeedback(nx, ny);
   }
 
   function onOrbPointerMove(event: React.PointerEvent<HTMLDivElement>) {
@@ -1137,7 +1164,9 @@ export function AvatarOrb({
   return (
     <div
       className={
-        "av-root relative flex h-full w-full flex-col overflow-hidden bg-[#050807] text-[#eafff0]" +
+        (embedded
+          ? "av-root av-embedded relative flex h-full w-full flex-col overflow-hidden text-[#eafff0]"
+          : "av-root relative flex h-full w-full flex-col overflow-hidden bg-[#050807] text-[#eafff0]") +
         (className ? " " + className : "")
       }
     >
@@ -1151,7 +1180,9 @@ export function AvatarOrb({
       />
       <div className="relative min-h-0 flex-1">
         <div
-          className="relative flex h-full w-full touch-none flex-col items-center justify-center px-6 pt-3"
+          className={`relative flex h-full w-full touch-none flex-col items-center justify-center px-6 pt-3${
+            embedded ? " pointer-events-none" : ""
+          }`}
           onPointerDown={onOrbPointerDown}
           onPointerMove={onOrbPointerMove}
           onPointerUp={onOrbPointerUp}
@@ -1190,7 +1221,7 @@ export function AvatarOrb({
 
           {/* listening rings */}
           <div className="relative flex items-center justify-center">
-            {listening && (
+            {listening && !muted && (
               <>
                 <span
                   aria-hidden
@@ -1242,12 +1273,13 @@ export function AvatarOrb({
                     listening ? "av-orb-listening" : ""
                   } ${glitching ? "av-orb-glitching" : ""} ${glowPulsing ? "av-orb-glow-pulse" : ""} ${
                     visual.squish > 0.35 ? "av-orb-strained" : ""
-                  }`}
+                  } ${muted ? "av-orb-muted" : ""}`}
                   style={{
                     width: "min(76vw, 380px)",
                     height: "min(76vw, 380px)",
                     maxHeight: "44vh",
                     maxWidth: "44vh",
+                    pointerEvents: embedded ? "auto" : undefined,
                     transform: `${squishTransform} scale(${listening ? 1.03 : 1})`,
                     transition: "transform 220ms cubic-bezier(0.2, 1.8, 0.4, 1), box-shadow 0.35s ease",
                     cursor: "pointer",
@@ -1353,9 +1385,40 @@ export function AvatarOrb({
               transition: dragging ? "transform 60ms linear" : "transform 500ms ease",
             }}
           />
+          {embedded && (
+            // Embedded: the one control that must stay reachable is the
+            // format switcher (the rest of the footer is the standalone
+            // page's own chrome, hidden above).
+            <div
+              role="group"
+              aria-label="Avatar skin format"
+              className="pointer-events-auto mt-6 flex items-center gap-1 rounded-full border border-[#1d3325] bg-[#0b1410]/90 p-1"
+            >
+              {SKIN_REGISTRY.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-label={`Switch avatar skin to ${entry.label}`}
+                  aria-pressed={skin === entry.id}
+                  className={`rounded-full px-3 py-1 text-xs active:scale-95 ${
+                    skin === entry.id
+                      ? "bg-[var(--accent)] font-semibold text-[var(--on-accent)]"
+                      : "text-[#7fae8d]"
+                  }`}
+                  onClick={() => {
+                    wake();
+                    applySkin(entry.id, "voice");
+                  }}
+                >
+                  {entry.shortLabel}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
+      {!embedded && (
       <div className="relative z-20 flex w-full flex-col items-center gap-2 px-6 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
         <p
           role="status"
@@ -1596,6 +1659,7 @@ export function AvatarOrb({
         </details>
         )}
       </div>
+      )}
     </div>
   );
 }

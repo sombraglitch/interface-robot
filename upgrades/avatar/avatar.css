@@ -292,3 +292,17 @@
     animation: none;
   }
 }
+
+/* Embedded on the robot page: the host page shows through (the avatar
+   is a widget, not a screen). */
+.av-embedded {
+  background: transparent;
+}
+
+/* Muted: visibly quiet, not broken — dimmed and drained of glow until
+   the chip unmutes it or a poke wakes it. No animation on the change. */
+.av-orb-muted {
+  filter: grayscale(0.7) brightness(0.75);
+  opacity: 0.72;
+  transition: none;
+}

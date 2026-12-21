@@ -16,7 +16,8 @@
   "extends": "../tsconfig.base.json",
   "include": [
     "src/**/*",
-    "../server/src/**/*"
+    "../server/src/**/*",
+    "../upgrades/avatar/**/*"
   ],
   "exclude": [
     "src/templates"

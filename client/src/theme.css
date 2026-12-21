@@ -1,6 +1,11 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
+/* The avatar upgrade lives outside client/: scan it for its layout
+   utilities explicitly (Tailwind v4 auto-detection stops at the CSS
+   file's project root). */
+@source "../../upgrades/avatar";
+
 @theme {
   --text-xs: 12px;
   --text-xs--line-height: 16px;
