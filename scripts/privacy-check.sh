@@ -14,13 +14,21 @@
 # Output is pattern + file + line only. Matched text is never printed.
 # Add the token privacy-check:allow on a line to exempt that line.
 # Install for every push with: git config core.hooksPath .githooks
+#
+# The owner name/city personal-detail patterns come from local config,
+# never from this file: put PRIVACY_OWNER_NAME / PRIVACY_OWNER_CITY in
+# the git-ignored .privacy-check.local.env at the repo root. Without it
+# those two patterns are skipped (the public repo carries no names).
 
 set -u
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
-# Split so this file does not flag itself.
-OWNER_NAME="owner"
-OWNER_CITY="city"
+PRIVACY_OWNER_NAME=""
+PRIVACY_OWNER_CITY=""
+if [ -f .privacy-check.local.env ]; then
+  # shellcheck disable=SC1091
+  . ./.privacy-check.local.env
+fi
 
 # name|extended-regex (case-insensitive match)
 PATTERNS=(
@@ -31,8 +39,6 @@ PATTERNS=(
   "jwt|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
   "slack-token|xox[baprs]-[A-Za-z0-9-]{10,}"
   "quoted-credential|(api[_-]?key|secret|password|token)[^=]*=[[:space:]]*[\"'][A-Za-z0-9_./+-]{12,}[\"']"
-  "owner-name|(^|[^A-Za-z])${OWNER_NAME}([^A-Za-z]|$)"
-  "owner-city|(^|[^A-Za-z])${OWNER_CITY}([^A-Za-z]|$)"
   "home-path|/home/[a-z][a-z0-9_-]*"
   "lan-ip|192\.168\.[0-9]{1,3}\.[0-9]{1,3}"
   "cgnat-ip|100\.(6[4-9]|[7-9][0-9]|1[0-1][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}"
@@ -41,6 +47,14 @@ PATTERNS=(
   "email|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
   "key-fingerprint|SHA256:[A-Za-z0-9+/=]{10,}"
 )
+# Owner name/city patterns only when the ignored local config supplies
+# them (a fresh clone without it simply cannot check for them).
+if [ -n "$PRIVACY_OWNER_NAME" ]; then
+  PATTERNS+=("owner-name|(^|[^A-Za-z])${PRIVACY_OWNER_NAME}([^A-Za-z]|$)")
+fi
+if [ -n "$PRIVACY_OWNER_CITY" ]; then
+  PATTERNS+=("owner-city|(^|[^A-Za-z])${PRIVACY_OWNER_CITY}([^A-Za-z]|$)")
+fi
 CREDENTIAL_PATTERNS=" openai-key github-token aws-access-key private-key-block jwt slack-token quoted-credential "
 
 # Legacy phone-setup files use the platform root path functionally;

@@ -32,3 +32,4 @@ delegations/
 # Personal/device overlay — never commit
 AGENTS.local.md
 *.local.md
+.privacy-check.local.env
