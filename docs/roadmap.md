@@ -81,7 +81,7 @@ game + state still there → swap cartridges, states separate.
 **Do NOT start in this phase:** detached canvas app, avatar system,
 publishing/sharing flow for cartridges.
 
-## Phase 3 — Detached canvas app (computer build)
+## Phase 3 — Detached canvas app (first slices done, in main)
 
 Canvas/overlay as its own detached app, same pattern as the
 detached terminal: chip toggles it, agent writes to it through the
@@ -102,7 +102,7 @@ server/sidecar.
 it; overlay mode passes touches to what's underneath except its own
 controls; main-screen mode works with no video behind it.
 
-## Phase 4 — Avatar as its own system (later)
+## Phase 4 — Avatar as its own system (upgrade installed 2026-12-21; observer feed next)
 
 Face/voice detachable from brain and canvas, assembled by the
 environment like every other piece. Computer build, same placement
@@ -130,8 +130,8 @@ terminal/robot, rollback to previous copy works.
 | Sidecar server | yes (lean, one process) | yes |
 | Cartridges (folders/state) | yes | yes |
 | Cartridge backends | only if measured OK | yes |
-| Detached canvas app | not yet (RAM) | yes, Phase 3 |
-| Avatar system | not yet | yes, Phase 4 |
+| Detached canvas app | displays computer build | yes, Phase 3 |
+| Avatar system | displays computer build | yes, Phase 4 |
 
 ## What NOT to start yet (any phase)
 
@@ -169,14 +169,22 @@ then expose as agent capability (agent plugs into supervisor).
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 
-## Current position (2026-12-19)
+## Current position (2026-12-21)
+
 Phase 1 sidecar + Phase 2 static cartridges done in main.
-Proving-ground tidy done (branch `feat/cartridge-save-tidy`):
-cartridge save workflow tidied (save canvas as cartridge from the
-cartridge view — confirmation stays visible, save errors report
-in the save row only), short cartridge explainer added to the
-robot chat instructions (ins-chat guide + v8 map upgrade). Dock
-migration and cartridge backends deliberately not started. Then
-Phase 3 detached canvas (computer), Phase 4 avatar, supervisor
-deterministic→capability, Phase 5 blue-green. Mesh Helper slot
-undecided.
+Phase 3 detached canvas and Phase 4 detached avatar first slices
+in main. Computer is the server/workspace; phone is the display
+over a tailnet-only HTTPS door (loopback bind, same-origin sidecar
+proxy). Chip overlay toggle: terminal/canvas/avatar overlay on the
+main page, one instance each. Terminal Clip clipboard relay done
+and pushed. Avatar upgrade (orb, skin registry: Orb/Retro/3D,
+pinch, mute/poke-unmute, direct-talk via sidecar respond route,
+input bar belongs to the Interface Robot only) installed and
+verified 2026-12-21; commit that slice before the observer feed.
+
+Next foundational slice: **observer feed** — avatar observes
+input-bar sends, cards, and terminal events and comments; avatar
+does no work. Camera sense later, hidden. Then supervisor
+deterministic→capability, Phase 5 blue-green. Dock migration and
+cartridge backends deliberately not started. Mesh Helper slot
+undecided. Shell/chips-menu app last, after separations.
