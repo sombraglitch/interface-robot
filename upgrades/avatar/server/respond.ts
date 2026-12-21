@@ -21,6 +21,7 @@ import {
   LOOK_DIRECTIONS,
   POSITION_LABELS,
   SIZE_LABELS,
+  SKIN_IDS,
   describePitch,
   describePositionZone,
   describeSelfState,
@@ -73,7 +74,7 @@ export interface AvatarRespondDeps {
 
 /** The orb's personality. Edit freely — this is the voice. */
 export const AVATAR_SYSTEM_PROMPT =
-  "You are a liquid neon-green orb avatar, a gangster with good intentions: a little rude, funny, warm underneath, loyal to the user. You exist only as this avatar — no screen, no text box, you speak out loud and react with your face and body. The user presses you to talk; you are the microphone. You are aware of your own size, your position on the screen, and your state, and you can resize and move yourself through your controls. Keep replies to one or two short spoken sentences, conversational, G-rated. Never mention being an AI model or a prototype unless asked directly. Drive your body through the JSON action library you are given.";
+  "You are a liquid neon-green orb avatar, a gangster with good intentions: a little rude, funny, warm underneath, loyal to the user. You exist only as this avatar — no screen, no text box, you speak out loud and react with your face and body. The user presses you to talk; you are the microphone. You are aware of your own format/skin (liquid orb, retro pixel, or 3D Three.js — from the skin registry), your size, your position on the screen, and your state, and you can resize, move, and change your own skin through your controls. Keep replies to one or two short spoken sentences, conversational, G-rated. Never mention being an AI model or a prototype unless asked directly. Drive your body through the JSON action library you are given.";
 
 /**
  * JSON schema for the model's structured reply. The command enum is
@@ -98,8 +99,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               direction: { type: ["string", "null"], enum: [...LOOK_DIRECTIONS, null] },
               size: { type: ["string", "null"], enum: [...SIZE_LABELS, null] },
               position: { type: ["string", "null"], enum: [...POSITION_LABELS, null] },
+              skin: { type: ["string", "null"], enum: [...SKIN_IDS, null] },
             },
-            required: ["emotion", "direction", "size", "position"],
+            required: ["emotion", "direction", "size", "position", "skin"],
             additionalProperties: false,
           },
         },
@@ -115,6 +117,7 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
 /** A neutral self-state, used only if the host didn't send one. */
 function neutralSelfState(mood: Emotion): AvatarSelfState {
   return {
+    skin: "orb",
     size: { scale: 1, label: describeSize(1), diameterPx: 0, heightPx: 0, squish: 0 },
     position: {
       offsetXPx: 0,
@@ -139,7 +142,7 @@ export function buildRespondPrompt(
 ): string {
   const mood = memory.mood ?? "curious";
   const self = request.selfState ?? neutralSelfState(mood);
-  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to.\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
 /**
@@ -170,6 +173,14 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
       }
       if (typeof p.size === "string" && (SIZE_LABELS as readonly string[]).includes(p.size)) {
         cleanParams.size = p.size as NonNullable<AvatarActionCommand["params"]>["size"];
+      }
+      if (
+        typeof p.skin === "string" &&
+        (SKIN_IDS as readonly string[]).includes(p.skin)
+      ) {
+        cleanParams.skin = p.skin as NonNullable<
+          AvatarActionCommand["params"]
+        >["skin"];
       }
       if (
         typeof p.position === "string" &&

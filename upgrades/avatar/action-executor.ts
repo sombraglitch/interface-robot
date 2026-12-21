@@ -9,6 +9,7 @@ import type {
   LookDirection,
   PositionLabel,
   SizeLabel,
+  SkinId,
 } from "./action-library";
 
 export interface AvatarEffects {
@@ -25,6 +26,8 @@ export interface AvatarEffects {
   setSize: (size: SizeLabel) => void;
   /** Move the orb to a named spot on the screen and stay there. */
   moveTo: (position: PositionLabel) => void;
+  /** Swap format/skin via the registry — same commands, new renderer. */
+  setSkin: (skin: SkinId) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -65,6 +68,9 @@ export function executeCommand(
       return true;
     case "body.move_to":
       effects.moveTo(command.params?.position ?? "center");
+      return true;
+    case "skin.set":
+      effects.setSkin(command.params?.skin ?? "orb");
       return true;
     default:
       return false;

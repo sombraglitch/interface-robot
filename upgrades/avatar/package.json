@@ -3,9 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Avatar upgrade: the orb is the microphone. Parked until the foundation is ready — see README.md.",
+  "description": "Avatar upgrade: the orb is the microphone, with a skin registry (orb/retro/3d, same JSON commands). Parked until the foundation is ready — see README.md.",
   "sideEffects": ["*.css"],
   "peerDependencies": {
-    "react": ">=18"
+    "react": ">=18",
+    "three": ">=0.160"
+  },
+  "peerDependenciesMeta": {
+    "three": { "optional": true }
   }
 }

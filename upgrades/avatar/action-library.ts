@@ -121,12 +121,27 @@ export const AVATAR_MODES = ["idle", "listening", "thinking", "speaking"] as con
 export type AvatarMode = (typeof AVATAR_MODES)[number];
 
 /**
+ * Skin / format registry ids. A skin is only a renderer: every skin is
+ * mapped to the SAME JSON action-library commands (see SKIN_REGISTRY
+ * below), so face/body/fx/size/move/skin commands never change meaning
+ * when the format changes — liquid orb, retro pixel, or real 3D.
+ */
+export const SKIN_IDS = ["orb", "retro", "3d"] as const;
+export type SkinId = (typeof SKIN_IDS)[number];
+
+export function isSkinId(value: unknown): value is SkinId {
+  return typeof value === "string" && (SKIN_IDS as readonly string[]).includes(value);
+}
+
+/**
  * The avatar's awareness of itself, as plain JSON. The host measures the
  * real rendered orb (pinch scale, drag offset, mode, emotion) and sends
  * this snapshot with every prompt, so the model knows how big it is,
  * where it is sitting, and what state it is in — and can answer for it.
  */
 export interface AvatarSelfState {
+  /** Current skin/format id from the skin registry ("orb" | "retro" | "3d"). */
+  skin: SkinId;
   size: {
     /** Pinch scale, 1 = normal. */
     scale: number;
@@ -206,7 +221,14 @@ export function describeSelfState(self: AvatarSelfState): string {
     self.voice.label === "normal"
       ? ` Your voice pitch is ${self.voice.pitch.toFixed(2)}, your normal pitch.`
       : ` Your voice pitch is ${self.voice.pitch.toFixed(2)} right now — ${self.voice.label}, because of your size. You know it and can joke about it.`;
+  const skinLabel =
+    self.skin === "retro"
+      ? "retro pixel format (chunky pixel body, CRT scanlines)"
+      : self.skin === "3d"
+        ? "3D format (a real Three.js WebGL sphere with depth and light)"
+        : "liquid orb format (your classic neon-green morphing orb)";
   return (
+    `You are wearing your ${skinLabel} right now. You can change format yourself with skin.set (orb, retro, or 3d) — same commands, different skin. ` +
     `You are ${self.size.label} right now (${self.size.scale.toFixed(2)}x your normal size${across}), ${where}, ` +
     `currently ${self.state.mode} and feeling ${self.state.emotion}` +
     `${self.state.glitching ? ", mid-glitch" : ""}.${screen}${squished}${squeaky}${voice}`
@@ -282,6 +304,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Move yourself to a named spot on the screen and stay there. Use when asked to move over, come back to center, or get out of the way. You know where you are from your self-state.",
     params: { position: POSITION_LABELS },
   },
+  {
+    id: "skin.set",
+    group: "skin",
+    description:
+      "Change your format/skin: orb = classic liquid neon-green orb, retro = chunky pixel/CRT format, 3d = real Three.js 3D sphere. Same commands in every skin, only the renderer changes. Use when asked to go retro, pixel, 3D, Three.js, or back to the orb, or to show off a format change.",
+    params: { skin: SKIN_IDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -295,7 +324,92 @@ export interface AvatarActionCommand {
     direction?: LookDirection;
     size?: SizeLabel;
     position?: PositionLabel;
+    skin?: SkinId;
   };
+}
+
+/**
+ * THE SKIN REGISTRY — the format seam.
+ *
+ * One registry maps every format to the same JSON commands. A skin
+ * entry declares its renderer and proves it implements the whole
+ * action library (`commands` is the full ACTION_IDS list for every
+ * skin; `interpretation` notes how that renderer reads the commands
+ * whose look differs). Adding a format = one new entry here + one
+ * renderer component that reads the same AvatarEffects/self-state.
+ * The AI, the executor, pinch/drag/mic/bubble/pitch, and every
+ * command id stay identical — only the skin changes.
+ */
+export interface SkinDescriptor {
+  id: SkinId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  /** Which renderer draws this format. */
+  renderer: "css-liquid" | "css-pixel" | "three-webgl";
+  /** Every registered command this skin implements — all of them. */
+  commands: readonly string[];
+  /** How this renderer interprets commands whose look differs by skin. */
+  interpretation: Record<string, string>;
+}
+
+export const SKIN_REGISTRY: readonly [SkinDescriptor, ...SkinDescriptor[]] = [
+  {
+    id: "orb",
+    label: "Liquid Orb",
+    shortLabel: "Orb",
+    description: "The classic liquid neon-green orb: morphing blob body, SVG face, soft glow.",
+    renderer: "css-liquid",
+    commands: ACTION_IDS,
+    interpretation: {
+      "face.set_emotion": "SVG eyes/mouth morph to the emotion",
+      "eyes.look": "pupils + whole face drift toward the direction",
+      "body.spin": "CSS spin of the whole orb",
+      "body.bounce": "CSS hop with squash-and-stretch",
+      "body.glitch": "hue-rotate jitter + glitch face",
+      "glow.pulse": "outer glow flares bright",
+      "skin.set": "swap renderer, keep every other state (size/spot/mode)",
+    },
+  },
+  {
+    id: "retro",
+    label: "Retro Pixel",
+    shortLabel: "Retro",
+    description: "Chunky pixel format: stepped square body, pixel face, CRT scanlines, hard shadows.",
+    renderer: "css-pixel",
+    commands: ACTION_IDS,
+    interpretation: {
+      "face.set_emotion": "pixel-block eyes/mouth swap to the emotion's sprite",
+      "eyes.look": "pixel pupils step one block toward the direction",
+      "body.spin": "stepped 8-frame spin (steps() timing, no smoothing)",
+      "body.bounce": "stepped hop, two-frame squash",
+      "body.glitch": "RGB-split scanline tear + X_X pixel eyes",
+      "glow.pulse": "CRT brightness flash + scanline flare",
+      "skin.set": "swap renderer, keep every other state (size/spot/mode)",
+    },
+  },
+  {
+    id: "3d",
+    label: "3D (Three.js)",
+    shortLabel: "3D",
+    description: "Real 3D format: a Three.js WebGL sphere with lights, depth, and a face in 3D space.",
+    renderer: "three-webgl",
+    commands: ACTION_IDS,
+    interpretation: {
+      "face.set_emotion": "3D eyes/mouth reshape; body color/emissive shifts with mood",
+      "eyes.look": "the whole head turns in 3D toward the direction",
+      "body.spin": "head does a full 3D yaw spin (plus the stage spin)",
+      "body.bounce": "stage hop; sphere squash-and-stretch in the scene",
+      "body.glitch": "mesh jitter + emissive strobe in the scene",
+      "glow.pulse": "point light + emissive flare inside the scene",
+      "skin.set": "swap renderer, keep every other state (size/spot/mode)",
+    },
+  },
+] as const;
+
+/** Registry lookup with a safe fallback to the classic orb. */
+export function describeSkin(skin: SkinId | undefined): SkinDescriptor {
+  return SKIN_REGISTRY.find((s) => s.id === skin) ?? SKIN_REGISTRY[0];
 }
 
 /** True when a command names a registered control. Unknown commands are dropped, never executed. */
@@ -315,7 +429,7 @@ export const VOICE_RESPONSE_CONTRACT = {
   request: {
     transcript: "string (1-500 chars, what the user said out loud)",
     selfState:
-      "AvatarSelfState — the host's live measurement of the orb: size {scale, label, diameterPx, heightPx, squish}, position {offsetXPx, offsetYPx, zone, centerXPct, centerYPct}, state {mode, emotion, glitching}, voice {pitch, label}, viewport {widthPx, heightPx, orientation}. The model is told this in plain language and answers for its own size, position, state, and voice pitch.",
+      "AvatarSelfState — the host's live measurement of the orb: skin (orb|retro|3d, current format from SKIN_REGISTRY), size {scale, label, diameterPx, heightPx, squish}, position {offsetXPx, offsetYPx, zone, centerXPct, centerYPct}, state {mode, emotion, glitching}, voice {pitch, label}, viewport {widthPx, heightPx, orientation}. The model is told this in plain language and answers for its own skin, size, position, state, and voice pitch.",
   },
   response: {
     reply: "string (1-2 short spoken sentences)",
@@ -339,7 +453,10 @@ export const VOICE_RESPONSE_CONTRACT = {
       "Speech-synthesis pitch is mapped from the current scale (voicePitchForScale): 0.55 at normal size, smoothly up to ~1.5 when really small, down to ~0.31 when really big and squished. The current pitch and its label (squeaky/high/normal/deep/rumble, describePitch) ride in selfState.voice, are shown in the live JSON, and the orb comments out loud when its pitch class changes with size.",
     selfAwareness:
       "The host measures the rendered orb (getBoundingClientRect + viewport) into an AvatarSelfState snapshot, shows it live as JSON, reacts in the bubble when its size label or position zone changes, and sends the snapshot with every respond prompt. body.set_size and body.move_to let the model change its own size and position through the same JSON library.",
+    skins:
+      "SKIN_REGISTRY maps every format (orb = liquid CSS orb, retro = pixel/CRT, 3d = real Three.js WebGL sphere) to the SAME JSON action library: each entry lists the full command set it implements and how its renderer interprets them. skin.set {skin: orb|retro|3d} changes format by voice/AI command or the on-screen skin switcher; size, position, mode, emotion, mic, bubble, and pitch carry across the swap untouched. Adding a format = one registry entry + one renderer reading the same effects/self-state.",
   },
+  skinRegistry: SKIN_REGISTRY,
   rules: [
     "The model receives ACTION_LIBRARY as JSON and may only pick command ids and param values from it.",
     "1 to 3 commands per reply; face.set_emotion always first.",
@@ -348,6 +465,7 @@ export const VOICE_RESPONSE_CONTRACT = {
     "On model failure the reply is a glitch line with face.set_emotion=glitch and body.glitch — never silence.",
     "Pressing the orb toggles listening; the orb is the microphone, there is no separate mic button.",
     "The model knows its own size, position, and state from selfState and references them naturally — always when asked, or when notably tiny, huge, or off-center; it does not recite numbers every reply.",
+    "Every skin implements the identical command library (SKIN_REGISTRY); skin.set only swaps the renderer. The avatar knows its current skin from selfState.skin and can change it when asked (retro, pixel, 3D, Three.js, back to orb).",
   ],
   library: ACTION_LIBRARY,
 } as const;

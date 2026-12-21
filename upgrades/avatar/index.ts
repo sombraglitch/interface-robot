@@ -5,6 +5,7 @@
 export * from "./action-library";
 export * from "./action-executor";
 export * from "./voice-input";
+export { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 export {
   AvatarOrb,
   createFetchResponder,

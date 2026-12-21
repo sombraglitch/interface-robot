@@ -206,3 +206,89 @@
     animation: none;
   }
 }
+
+/* ---- skin registry renderers: retro pixel + 3D ---- */
+/* Same box, same gestures, same commands — only the body paint changes.
+   .av-orb-body carries touch-action/user-select for every skin. */
+
+.av-skin-retro-body {
+  /* Chunky pixel body: hard steps, CRT scanlines, no soft morph. */
+  animation: none;
+  border-radius: 14% !important;
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(4, 51, 26, 0.22) 0px,
+      rgba(4, 51, 26, 0.22) 3px,
+      transparent 3px,
+      transparent 7px
+    ),
+    linear-gradient(135deg, #7dff9e 0%, #2fe866 34%, #14b84a 68%, #0a7a34 100%);
+  box-shadow:
+    0 0 0 5px #04331a,
+    10px 12px 0 0 rgba(4, 51, 26, 0.85),
+    0 0 54px rgba(57, 255, 106, 0.4),
+    inset -22px -22px 0 rgba(4, 51, 26, 0.28),
+    inset 18px 18px 0 rgba(230, 255, 238, 0.28);
+  image-rendering: pixelated;
+}
+
+.av-skin-retro-body.av-orb-listening {
+  box-shadow:
+    0 0 0 5px #3a2400,
+    10px 12px 0 0 rgba(58, 36, 0, 0.9),
+    0 0 64px rgba(255, 176, 32, 0.55),
+    inset -22px -22px 0 rgba(4, 51, 26, 0.28),
+    inset 18px 18px 0 rgba(230, 255, 238, 0.28);
+}
+
+.av-skin-retro-body.av-orb-glitching {
+  animation: av-retro-glitch 0.3s steps(2, end) infinite;
+}
+
+@keyframes av-retro-glitch {
+  0%, 100% { transform: translate(0, 0); filter: none; }
+  33% { transform: translate(-6px, 2px); filter: drop-shadow(5px 0 rgba(255, 0, 128, 0.55)) drop-shadow(-5px 0 rgba(0, 220, 255, 0.55)); }
+  66% { transform: translate(6px, -2px); filter: drop-shadow(-5px 0 rgba(255, 0, 128, 0.55)) drop-shadow(5px 0 rgba(0, 220, 255, 0.55)); }
+}
+
+.av-skin-retro-body.av-orb-strained {
+  animation: none;
+}
+
+.av-skin-3d-body {
+  /* The Three.js canvas is the body; the box itself is clear so the
+     sphere's own light/shadow reads. Gestures still land on the box. */
+  animation: none;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 50%;
+}
+
+.av-skin-3d-body.av-orb-listening {
+  box-shadow: 0 0 90px rgba(255, 176, 32, 0.28);
+}
+
+.av-skin-3d-body.av-orb-glitching {
+  animation: av-glitch-jitter 0.32s steps(2, end) infinite;
+}
+
+.av-skin-3d-body.av-orb-strained {
+  animation: none;
+}
+
+@keyframes retro-av-mouth-talk {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+
+.retro-av-mouth-talk {
+  animation: retro-av-mouth-talk 0.34s steps(2, end) infinite;
+  transform-origin: 100px 141px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .av-skin-retro-body.av-orb-glitching, .av-skin-3d-body.av-orb-glitching, .retro-av-mouth-talk {
+    animation: none;
+  }
+}

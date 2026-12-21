@@ -13,7 +13,10 @@
 // createFetchResponder + server/respond.ts), optionally persist
 // onPoke / onSelfState, and give it a full-height parent. Requires
 // React 18+ and Tailwind utilities for layout; the orb's own look is
-// in avatar.css. See README.md for the full wiring guide — and note
+// in avatar.css. Formats come from SKIN_REGISTRY (action-library.ts):
+// orb / retro / 3d all implement the same JSON commands, only the
+// renderer in skins.tsx changes — the 3d skin needs the three
+// package (peer dependency, see package.json). See README.md for the full wiring guide — and note
 // the status there: this upgrade is parked until the foundation is
 // ready, nothing in the live app imports it yet.
 
@@ -24,6 +27,9 @@ import {
   MIN_ORB_SCALE,
   SIZE_LABELS,
   SIZE_SCALES,
+  SKIN_REGISTRY,
+  describeSkin,
+  isSkinId,
   clampOrbScale,
   computeOrbVisualScale,
   describePitch,
@@ -36,9 +42,11 @@ import {
   type LookDirection,
   type PositionLabel,
   type SizeLabel,
+  type SkinId,
 } from "./action-library";
 import { executeCommands, type AvatarEffects } from "./action-executor";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
+import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
 
 /** What the server answers: a spoken reply plus JSON control commands. */
@@ -62,6 +70,8 @@ export interface AvatarOrbProps {
   /** Size/position/state reports (wake, pinch end, drag drop, self-move). */
   onSelfState?: (selfState: AvatarSelfState) => void;
   initialPokeCount?: number;
+  /** Starting format/skin from SKIN_REGISTRY (orb | retro | 3d). */
+  initialSkin?: SkinId;
   initialTalkCount?: number;
   /** First line in the talking bubble. */
   greeting?: string;
@@ -98,6 +108,7 @@ export function AvatarOrb({
   onPoke,
   onSelfState,
   initialPokeCount = 0,
+  initialSkin,
   initialTalkCount = 0,
   greeting,
   showControls = true,
@@ -172,6 +183,24 @@ export function AvatarOrb({
     }
   });
   const [pinching, setPinching] = useState(false);
+  // Current format/skin from SKIN_REGISTRY. Same commands in every
+  // skin — only the renderer swaps. Remembered across visits.
+  const [skin, setSkin] = useState<SkinId>(() => {
+    try {
+      const saved = window.localStorage.getItem("interface-robot-avatar-skin");
+      return isSkinId(saved) ? saved : (initialSkin ?? "orb");
+    } catch {
+      return "orb";
+    }
+  });
+  const hadLocalSkinRef = useRef<boolean | null>(null);
+  if (hadLocalSkinRef.current === null) {
+    try {
+      hadLocalSkinRef.current = isSkinId(window.localStorage.getItem("interface-robot-avatar-skin"));
+    } catch {
+      hadLocalSkinRef.current = false;
+    }
+  }
 
   const modeRef = useRef<Mode>("idle");
   const emotionRef = useRef<Emotion>("curious");
@@ -208,6 +237,8 @@ export function AvatarOrb({
   );
   const orbScaleRef = useRef(orbScale);
   orbScaleRef.current = orbScale;
+  const skinRef = useRef(skin);
+  skinRef.current = skin;
 
   const setModeBoth = useCallback((m: Mode) => {
     modeRef.current = m;
@@ -321,6 +352,7 @@ export function AvatarOrb({
     scale?: number;
     offset?: { x: number; y: number };
     mode?: Mode;
+    skin?: SkinId;
   }): AvatarSelfState {
     const scale = overrides?.scale ?? orbScaleRef.current;
     const pos = overrides?.offset ?? offsetRef.current;
@@ -329,6 +361,7 @@ export function AvatarOrb({
     const diameterPx = Math.round(baseDiameterPx() * visual.scaleX);
     const heightPx = Math.round(baseDiameterPx() * visual.scaleY);
     return {
+      skin: overrides?.skin ?? skinRef.current,
       size: {
         scale: Math.round(scale * 100) / 100,
         label: describeSize(scale),
@@ -486,6 +519,36 @@ export function AvatarOrb({
     applyPosition(spots[position]);
   }
 
+  const SKIN_LINES: Record<SkinId, { text: string; emotion: Emotion }> = {
+    orb: { text: "Classic liquid orb. The original recipe.", emotion: "happy" },
+    retro: { text: "Retro mode. Pixel me, CRT scanlines, same commands.", emotion: "excited" },
+    "3d": { text: "3D mode. Real depth, real light — Three.js, baby.", emotion: "excited" },
+  };
+
+  // Swap format through the registry. Size, spot, mode, emotion, mic,
+  // bubble, and pitch all carry across — only the renderer changes.
+  // "voice" = user tapped the switcher; "bubble" = AI sent skin.set
+  // mid-reply (never talks over its own reply); "silent" = adopting
+  // the server-remembered skin on wake.
+  function applySkin(next: SkinId, announce: "voice" | "bubble" | "silent" = "bubble") {
+    if (next === skinRef.current && announce !== "silent") return;
+    skinRef.current = next;
+    setSkin(next);
+    try {
+      window.localStorage.setItem("interface-robot-avatar-skin", next);
+    } catch {
+      // Skin just won't persist on this browser.
+    }
+    reportRef.current(snapshotSelfState({ skin: next }));
+    if (announce === "silent") return;
+    const line = SKIN_LINES[next];
+    if (announce === "voice" && modeRef.current === "idle") {
+      speakWithEmotion(line.text, line.emotion);
+    } else {
+      noticeSelf(line.text, line.emotion);
+    }
+  }
+
   // On wake, tell the server how big I am and where I sit, and keep the
   // measurement honest when the screen itself changes size.
   useEffect(() => {
@@ -587,6 +650,7 @@ export function AvatarOrb({
     },
     setSize: (size) => applySize(SIZE_SCALES[size]),
     moveTo: (position) => moveToLabel(position),
+    setSkin: (nextSkin) => applySkin(nextSkin, "bubble"),
   };
   const effectsRef = useRef(effects);
   effectsRef.current = effects;
@@ -1027,6 +1091,7 @@ export function AvatarOrb({
 
   // The live self-state, exactly as sent to the AI with each prompt.
   const selfState: AvatarSelfState = {
+    skin,
     size: {
       scale: Math.round(orbScale * 100) / 100,
       label: describeSize(orbScale),
@@ -1053,6 +1118,21 @@ export function AvatarOrb({
     },
   };
   const offCenter = selfState.position.zone !== "center";
+  const skinDescriptor = describeSkin(skin);
+  // One prop bundle for every skin renderer — the registry seam.
+  const skinFaceProps: SkinFaceProps = {
+    emotion: shownEmotion,
+    blink,
+    look,
+    speaking,
+    listening,
+    thinking,
+    squish: visual.squish,
+    glitching,
+    glowPulsing,
+    spinKey,
+    bounceKey,
+  };
 
   return (
     <div
@@ -1155,10 +1235,10 @@ export function AvatarOrb({
                   aria-label={
                     listening
                       ? "Stop listening"
-                      : `Press the avatar and talk — it is the microphone. Pinch with two fingers anywhere to resize it from really small to really big, drag to move it. It is currently ${selfState.size.label}${visual.squish > 0.4 ? ' and squished against the screen' : ''} and sitting ${selfState.position.zone}.`
+                      : `Press the avatar and talk — it is the microphone. Pinch with two fingers anywhere to resize it from really small to really big, drag to move it. It is currently in ${skinDescriptor.label} format, ${selfState.size.label}${visual.squish > 0.4 ? ' and squished against the screen' : ''} and sitting ${selfState.position.zone}.`
                   }
                   aria-pressed={listening}
-                  className={`av-orb-body relative flex items-center justify-center ${
+                  className={`av-orb-body ${skin === "retro" ? "av-skin-retro-body" : skin === "3d" ? "av-skin-3d-body" : ""} relative flex items-center justify-center ${
                     listening ? "av-orb-listening" : ""
                   } ${glitching ? "av-orb-glitching" : ""} ${glowPulsing ? "av-orb-glow-pulse" : ""} ${
                     visual.squish > 0.35 ? "av-orb-strained" : ""
@@ -1180,15 +1260,21 @@ export function AvatarOrb({
                     }
                   }}
                 >
-                  <Face
-                    emotion={shownEmotion}
-                    blink={blink}
-                    look={look}
-                    speaking={speaking}
-                    listening={listening}
-                    thinking={thinking}
-                    squish={visual.squish}
-                  />
+                  {skin === "retro" ? (
+                    <RetroFace {...skinFaceProps} />
+                  ) : skin === "3d" ? (
+                    <ThreeAvatar {...skinFaceProps} />
+                  ) : (
+                    <Face
+                      emotion={shownEmotion}
+                      blink={blink}
+                      look={look}
+                      speaking={speaking}
+                      listening={listening}
+                      thinking={thinking}
+                      squish={visual.squish}
+                    />
+                  )}
                   {/* the orb is the mic: this badge just shows its state */}
                   <span
                     aria-hidden
@@ -1280,9 +1366,37 @@ export function AvatarOrb({
         <p className="text-xs text-[rgba(127,174,141,0.65)]">
           {pokeCount} presses · {talkCount} talks
         </p>
+        {/* skin/format switcher: registry skins, same commands */}
+        <div
+          role="group"
+          aria-label="Avatar skin format"
+          className="flex items-center gap-1 rounded-full border border-[#1d3325] bg-[#0b1410] p-1"
+        >
+          {SKIN_REGISTRY.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              aria-label={`Switch avatar skin to ${entry.label}`}
+              aria-pressed={skin === entry.id}
+              className={`rounded-full px-4 py-1.5 text-sm active:scale-95 ${
+                skin === entry.id
+                  ? "bg-[var(--accent)] font-semibold text-[var(--on-accent)]"
+                  : "text-[#7fae8d]"
+              }`}
+              onClick={() => {
+                wake();
+                applySkin(entry.id, "voice");
+              }}
+            >
+              {entry.shortLabel}
+            </button>
+          ))}
+        </div>
         {/* self-awareness readout: measured live, same JSON the AI gets */}
         <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-[#7fae8d]">
           <span aria-label="Avatar self-awareness">
+            <span className="font-mono text-[#8dffb0]">skin:{skin}</span>
+            {" · "}
             <span className="font-mono text-[#8dffb0]">
               {selfState.size.scale.toFixed(2)}× {selfState.size.label}
             </span>
@@ -1325,6 +1439,63 @@ export function AvatarOrb({
           </summary>
           <div className="max-h-[38vh] overflow-y-auto pb-2">
             <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-[#7fae8d]">
+              Skin registry — every format, same {ACTION_LIBRARY.length} commands
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-[#7fae8d]">
+              One registry maps each format to the identical JSON action
+              library. Switch skins above or say “go retro” / “go 3D” /
+              “back to the orb” — the AI sends{" "}
+              <span className="font-mono text-[#8dffb0]">skin.set</span> and
+              only the renderer changes. Size, spot, mic, bubble, and pitch
+              carry across.
+            </p>
+            <ul className="mt-2 space-y-2 text-xs leading-relaxed text-[#eafff0]">
+              {SKIN_REGISTRY.map((entry) => (
+                <li key={entry.id}>
+                  <span className="font-mono text-[#8dffb0]">
+                    {entry.id}
+                  </span>{" "}
+                  <span className="font-semibold">{entry.label}</span>
+                  {skin === entry.id ? " · current" : ""} — {entry.description}{" "}
+                  <span className="text-[#7fae8d]">
+                    renderer: {entry.renderer} · implements{" "}
+                    {entry.commands.length}/{ACTION_LIBRARY.length} commands
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs leading-relaxed text-[#7fae8d]">
+              Prove it — same JSON command, whatever skin is wearing it:
+            </p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {(
+                [
+                  { label: "Bounce", command: "body.bounce" },
+                  { label: "Spin", command: "body.spin" },
+                  { label: "Hearts", command: "fx.hearts" },
+                  { label: "Glitch", command: "body.glitch" },
+                  { label: "Glow", command: "glow.pulse" },
+                ] as const
+              ).map((test) => (
+                <button
+                  key={test.command}
+                  type="button"
+                  aria-label={`Test command ${test.command} on current skin`}
+                  className="rounded-full border border-[#1d3325] px-3 py-1 text-xs text-[#eafff0] active:scale-95"
+                  onClick={() => {
+                    wake();
+                    const commands: AvatarActionCommand[] = [
+                      { command: test.command },
+                    ];
+                    setLastCommands(commands);
+                    executeCommands(commands, effectsRef.current);
+                  }}
+                >
+                  {test.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-[#7fae8d]">
               Self-awareness (live JSON — sent with every prompt)
             </p>
             <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/40 p-3 font-mono text-xs leading-relaxed text-[#8dffb0]">

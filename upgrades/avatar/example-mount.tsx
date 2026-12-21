@@ -12,6 +12,7 @@ export default function AvatarPage() {
         respond={createFetchResponder("/api/avatar/respond")}
         // onPoke={(zone) => persistPoke(zone)}
         // onSelfState={(selfState) => persistSelfState(selfState)}
+        // initialSkin={stored.skin} // "orb" | "retro" | "3d"
         // initialPokeCount={stored.pokeCount}
         // initialTalkCount={stored.talkCount}
       />

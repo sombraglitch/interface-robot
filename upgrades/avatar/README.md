@@ -4,8 +4,20 @@ The exact code behind the Avatar Prototype: a liquid neon-green orb that
 **is the microphone**. Press it and it listens (voice-to-text becomes the
 prompt), the AI answers in a talking bubble with an API voice, and the
 reply carries JSON control commands picked from a registered action
-library — face, bounce, spin, hearts, glitch, resize, move. The orb
-knows its own size, position, state, and voice pitch, and says so.
+library — face, bounce, spin, hearts, glitch, resize, move, and
+changing format. The orb knows its own skin, size, position, state,
+and voice pitch, and says so.
+
+Formats run through a **skin registry** (`SKIN_REGISTRY` in
+`action-library.ts`): liquid **orb**, **retro** pixel/CRT, and real
+**3D** (Three.js WebGL sphere) are three renderers mapped to the
+*identical* JSON command library. `skin.set {skin: orb|retro|3d}` —
+by voice/AI command or the on-screen switcher — swaps only the
+renderer; size, spot, mode, emotion, mic, bubble, and pitch carry
+across untouched. Adding a format later (a new style, a character,
+whatever) is one registry entry plus one renderer reading the same
+effects/self-state — the AI and every command stay the same. That is
+the seam: commands are the contract, skins are interchangeable.
 
 One design rule sits above all of that, and it is the enhancement this
 upgrade is built around: **the avatar does no work. It is only the
@@ -62,16 +74,29 @@ mount, not a rewrite. One piece, done right, dropped in whole.
 - **Self-awareness.** The host measures the real rendered orb into an
   `AvatarSelfState` JSON snapshot — size (scale, label, px, squish),
   position (offset, zone, center %), state (mode, emotion, glitching),
-  voice (pitch + label), viewport. The snapshot is shown live in the
+  voice (pitch + label), viewport, and `skin` (current format). The snapshot is shown live in the
   controls panel and sent with every prompt, so the AI genuinely knows
   how big it is, where it sits, and how it sounds — ask it. It can also
   resize/move itself (`body.set_size`, `body.move_to`) through the same
   JSON library.
+- **Skin registry (formats).** `SKIN_REGISTRY` maps every format to
+  the same commands: `orb` (liquid CSS body + SVG face), `retro`
+  (chunky pixel body, pixel face, CRT scanlines, stepped motion),
+  `3d` (real Three.js sphere — head turns for `eyes.look`, mesh
+  jitter for `body.glitch`, scene-light flare for `glow.pulse`).
+  Each registry entry lists the full command set it implements and
+  how its renderer interprets them. Switch via the Orb/Retro/3D
+  switcher, by saying “go retro” / “go 3D” / “back to the orb”
+  (the AI sends `skin.set`), or the `initialSkin` prop. The choice
+  persists in `localStorage`, rides in `selfState.skin` with every
+  prompt, and is reported through `onSelfState` — the avatar knows
+  what format it's wearing and can change it itself. Pinch, drag,
+  mic, bubble, and pitch work identically in every skin.
 - **JSON action library.** The model receives the registry as JSON and
-  may only pick command ids and param values from it (11 controls:
+  may only pick command ids and param values from it (12 controls:
   `face.set_emotion`, `eyes.look`, `body.spin`, `body.bounce`,
   `body.squish`, `body.glitch`, `fx.hearts`, `fx.ripple`,
-  `glow.pulse`, `body.set_size`, `body.move_to`). 1–3 commands per
+  `glow.pulse`, `body.set_size`, `body.move_to`, `skin.set`). 1–3 commands per
   reply, `face.set_emotion` always first, executed in order staggered
   ~350 ms while speaking. Unknown commands are dropped server-side,
   never executed. Model failure = glitch line + glitch commands, never
@@ -317,7 +342,8 @@ degrades to a quiet face, never to a blocker.
 | `action-library.ts` | The registry + self-state types + size/squish/pitch math + voice-response contract. Plain TypeScript, zero dependencies. The single source of truth both sides share. |
 | `action-executor.ts` | Runs JSON commands against an `AvatarEffects` implementation. Framework-free. |
 | `voice-input.ts` | Web Speech API structural types + runtime detection. Framework-free. |
-| `AvatarOrb.tsx` | The orb component: face, bubble, mic loop, pinch/drag/squish, pitch voice, self-awareness, controls panel. React + Tailwind utilities; custom animation CSS lives in `avatar.css` (all classes prefixed `av-`). |
+| `AvatarOrb.tsx` | The orb component: face, bubble, mic loop, pinch/drag/squish, pitch voice, self-awareness, skin switcher, controls panel. React + Tailwind utilities; custom animation CSS lives in `avatar.css` (all classes prefixed `av-`). |
+| `skins.tsx` | The non-orb skin renderers from the registry: `RetroFace` (pixel-block face) and `ThreeAvatar` (real Three.js WebGL sphere). Both read the same `SkinFaceProps` (emotion/blink/look/speaking/listening/squish/glitch/glow/spin/bounce) the orb face reads — same commands, different renderer. |
 | `avatar.css` | Orb body, morph/glitch/bounce/spin keyframes, bubble pop, thinking dots. Imported by `AvatarOrb.tsx`. |
 | `server/respond.ts` | Framework-agnostic server contract: system prompt, prompt builder, reply JSON schema, command sanitizer, glitch fallback, `handleAvatarRespond`. You supply `callModel`. |
 | `index.ts` | Barrel exports for the client side. |
@@ -331,6 +357,11 @@ The three framework-free files (`action-library.ts`,
 ## Requirements
 
 - **React 18+** for `AvatarOrb.tsx`.
+- **`three` package** for the 3D skin (`skins.tsx` imports it;
+  declared as an optional peer in `package.json`). Orb and retro
+  skins need nothing extra — but `skins.tsx` is one file, so install
+  `three` (and `@types/three` for typechecking) or split the 3D
+  renderer out if you truly never want the 3D format.
 - **Tailwind CSS** (v3 or v4) scanning this folder, for the layout
   utilities in `AvatarOrb.tsx`. If the host has no Tailwind, either add
   it for the detached avatar page or translate the utility classes —
@@ -395,7 +426,8 @@ page/component mounting it needs `"use client"`.)
   self-resize/move — persist size/position here if the server should
   remember between devices (the orb already remembers locally).
 - `initialPokeCount`, `initialTalkCount`: seed the counters from your
-  store.
+  store. `initialSkin`: starting format (`"orb" | "retro" | "3d"`)
+  when the browser has no remembered choice.
 - `greeting`: first bubble line. `showControls`: hide the JSON
   controls panel (default shown). `className`: extra classes on the
   root.
@@ -472,6 +504,7 @@ Request:
 {
   "transcript": "how big are you right now?",
   "selfState": {
+    "skin": "retro",
     "size": { "scale": 0.2, "label": "tiny", "diameterPx": 64, "heightPx": 64, "squish": 0 },
     "position": { "offsetXPx": 0, "offsetYPx": 0, "zone": "center", "centerXPct": 50, "centerYPct": 50 },
     "state": { "mode": "thinking", "emotion": "curious", "glitching": false },
@@ -536,6 +569,15 @@ avatar bridge per "Sidecar wiring". In order:
 - [ ] Drag it to a corner, reload: still there, still that size.
 - [ ] Say "get bigger" / "move left" / "come back to center": it
       resizes/moves itself through `body.set_size` / `body.move_to`.
+- [ ] Tap Retro, then 3D, then Orb: same size/spot, pinch/drag/mic/
+      bubble/pitch unchanged, only the renderer swaps. Reload: the
+      skin you left is the skin you get.
+- [ ] Say "go retro" / "go 3D" / "back to the orb": it changes format
+      itself through `skin.set`. Ask "what format are you?" — it
+      answers from `selfState.skin`.
+- [ ] In each skin, run the same commands (bounce/spin/hearts/glitch/
+      glow — test buttons in the controls panel): every skin acts
+      them out in its own renderer.
 - [ ] Block the mic permission: it complains in character, bubble
       still works.
 - [ ] Kill the model key: glitch line, never silence.
@@ -575,9 +617,16 @@ avatar bridge per "Sidecar wiring". In order:
   `action-library.ts`.
 - **Look:** `avatar.css` (body gradient, glow, keyframes) and the
   `Face` component at the bottom of `AvatarOrb.tsx`.
+- **New skin/format:** add an entry to `SKIN_REGISTRY` in
+  `action-library.ts` (id, label, renderer name, the full command
+  list, interpretation notes), add its id to `SKIN_IDS`, write one
+  renderer component reading `SkinFaceProps` (see `skins.tsx`), and
+  branch on the id where `AvatarOrb.tsx` picks its face/body class.
+  The model sees the new `skin.set` value automatically; no command
+  changes, no prompt surgery. That's the whole point of the registry.
 - **Storage keys:** `interface-robot-avatar-scale`,
-  `interface-robot-avatar-position`, `interface-robot-avatar-voice`
-  in `localStorage`.
+  `interface-robot-avatar-position`, `interface-robot-avatar-voice`,
+  `interface-robot-avatar-skin` in `localStorage`.
 
 ## Provenance
 
