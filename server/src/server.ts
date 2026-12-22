@@ -25,6 +25,13 @@ const HOST = process.env.HOST ?? "127.0.0.1";
 // /sidecar/* proxy forwards here, so the browser never talks to :3002
 // directly and the sidecar stays loopback-only.
 const SIDECAR_PORT = Number(process.env.SIDECAR_PORT ?? 3002);
+// The detached terminal service (`bun run terminal`, port 3001): when
+// set, it is the SOLE PTY owner and the browser's terminal sockets are
+// proxied to it, so restarting this app leaves shells/agents alive.
+const TERMINAL_SERVICE_URL = (process.env.TERMINAL_SERVICE_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
+const TERMINAL_SERVICE_WS = TERMINAL_SERVICE_URL.replace(/^http/, "ws");
 const CLIENT_DIR = "./client/dist";
 
 await migrateDb();
@@ -235,6 +242,9 @@ type TerminalWsData = { kind: "terminal"; sessionId: string; ip?: string };
 type ProxyWsData = {
   kind: "proxy";
   path: string;
+  /** Backend origin, e.g. ws://127.0.0.1:3002 (sidecar) or the
+   *  detached terminal service. Defaults to the sidecar. */
+  base?: string;
   backend?: WebSocket;
   queue?: (string | Uint8Array)[];
 };
@@ -258,7 +268,7 @@ const server = Bun.serve<WsData>({
         // ways. Messages sent before the backend opens are queued.
         const data = ws.data;
         const backend = new WebSocket(
-          `ws://127.0.0.1:${SIDECAR_PORT}${data.path}`,
+          `${data.base ?? `ws://127.0.0.1:${SIDECAR_PORT}`}${data.path}`,
         );
         backend.binaryType = "arraybuffer";
         data.backend = backend;
@@ -372,10 +382,18 @@ const server = Bun.serve<WsData>({
         ) {
           return new Response("Forbidden.", { status: 403 });
         }
+        // Terminal sockets go to the detached service when it owns the
+        // PTYs (never to the sidecar's local host then — that would
+        // attach to nothing and relaunch a second shell).
+        const terminalBase =
+          TERMINAL_SERVICE_URL && targetPath.startsWith("/terminal/")
+            ? TERMINAL_SERVICE_WS
+            : undefined;
         const upgraded = server.upgrade(req, {
           data: {
             kind: "proxy",
             path: `${targetPath}${url.search}`,
+            ...(terminalBase ? { base: terminalBase } : {}),
           } satisfies ProxyWsData,
         });
         return upgraded
@@ -390,6 +408,22 @@ const server = Bun.serve<WsData>({
     if (/^\/terminal\/[^/]+$/.test(url.pathname)) {
       const sessionId = decodeURIComponent(url.pathname.slice("/terminal/".length));
       const peerIp = server.requestIP(req)?.address;
+      if (TERMINAL_SERVICE_URL) {
+        // The detached terminal service owns every PTY: relay here.
+        if (!isAllowedTerminalPeer(peerIp)) {
+          return new Response("Forbidden.", { status: 403 });
+        }
+        const upgraded = server.upgrade(req, {
+          data: {
+            kind: "proxy",
+            path: `/terminal/${encodeURIComponent(sessionId)}`,
+            base: TERMINAL_SERVICE_WS,
+          } satisfies ProxyWsData,
+        });
+        return upgraded
+          ? undefined
+          : new Response("WebSocket upgrade failed.", { status: 400 });
+      }
       const upgraded = server.upgrade(req, {
         data: { kind: "terminal", sessionId, ip: peerIp } satisfies TerminalWsData,
       });

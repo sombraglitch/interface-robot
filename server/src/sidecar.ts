@@ -101,6 +101,12 @@ function parseObservationEvents(
 }
 
 const PORT = Number(process.env.SIDECAR_PORT ?? 3002);
+// When the detached terminal service owns the PTYs, this process's host
+// must never relaunch a session locally (that would be a second shell
+// under the same registry id).
+const TERMINAL_SERVICE_OWNS_PTYS = !!(
+  process.env.TERMINAL_SERVICE_URL ?? ""
+).trim();
 // The main app's port, derived exactly as server.ts derives it (review
 // note): hardcoding 3000 silently broke the cartridge view under a
 // different PORT.
@@ -639,7 +645,7 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
           >[1];
           void (async () => {
             let attached = terminalHost.attach?.(sessionId, socket);
-            if (!attached && terminalHost.relaunch) {
+            if (!attached && terminalHost.relaunch && !TERMINAL_SERVICE_OWNS_PTYS) {
               const relaunched = await terminalHost
                 .relaunch(sessionId)
                 .catch(() => false);
