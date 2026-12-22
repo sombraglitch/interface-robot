@@ -157,7 +157,7 @@ type WallpaperSpec,
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
 import { IntroIdleBot } from "./intro-idle";
-import { AvatarOrb, createFetchResponder } from "../../upgrades/avatar";
+import { AvatarOrb, createFetchResponder, type SkinId } from "../../upgrades/avatar";
 import { CanvasApp } from "./canvas-main";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
@@ -944,6 +944,26 @@ export function App() {
   // icon while muted. (Stage/pinch plumbing below simply keeps
   // reading "no embedded terminal" (false), as before.)
   const [avatarMuted, setAvatarMuted] = useState(false);
+  // The orb's format: mirrored from the orb's remembered choice so the
+  // settings menu can show and change it (voice skin.set stays the
+  // orb's own path; both land on the same event).
+  const [avatarSkin, setAvatarSkin] = useState<SkinId>(() => {
+    try {
+      const saved = window.localStorage.getItem("interface-robot-avatar-skin");
+      return saved === "retro" || saved === "3d" || saved === "orb" ? saved : "orb";
+    } catch {
+      return "orb";
+    }
+  });
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const next = (event as CustomEvent<unknown>).detail;
+      if (next === "orb" || next === "retro" || next === "3d") setAvatarSkin(next);
+    };
+    window.addEventListener("interface-robot:avatar-skin-changed", onChange);
+    return () =>
+      window.removeEventListener("interface-robot:avatar-skin-changed", onChange);
+  }, []);
   const [canvasSurfaceOpen, setCanvasSurfaceOpen] = useState(false);
   const [canvasSurfaceEver, setCanvasSurfaceEver] = useState(false);
   const terminalMode = false;
@@ -7802,6 +7822,27 @@ export function App() {
             ]}
             value={dockMode}
             onPick={(mode) => setDockMode(mode)}
+          />
+        );
+      case "avatar-skin":
+        return (
+          <MenuSegmentedRow
+            label={def.label}
+            sub="The orb's format. Every skin runs the same commands; pinch, drag, mic, and bubble carry across untouched."
+            options={[
+              { value: "orb", label: "Orb" },
+              { value: "retro", label: "Retro" },
+              { value: "3d", label: "3D" },
+            ]}
+            value={avatarSkin}
+            onPick={(skin) => {
+              setAvatarSkin(skin);
+              try {
+                window.dispatchEvent(
+                  new CustomEvent("interface-robot:set-avatar-skin", { detail: skin }),
+                );
+              } catch {}
+            }}
           />
         );
       case "chip-positions-reset": {

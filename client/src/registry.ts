@@ -431,6 +431,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "avatar-skin",
+    label: "Avatar skin",
+    tab: "settings",
+    kind: "selector",
+    availability: "always",
+    shortcuts: ["Say “go retro” / “go 3D” / “back to the orb”"],
+    persisted: true,
+  },
+  {
     id: "chip-positions-reset",
     label: "Reset chip positions",
     tab: "settings",

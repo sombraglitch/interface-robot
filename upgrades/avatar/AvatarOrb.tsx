@@ -254,6 +254,66 @@ export function AvatarOrb({
   const skinRef = useRef(skin);
   skinRef.current = skin;
 
+  // The bubble rides the orb: it is positioned from the orb's real rect
+  // (so drag/pinch keep it attached), flipped below when there is no
+  // room above, clamped inside the viewport, and it fades out after a
+  // readable time (4-6s by length) until the next line brings it back.
+  const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const [bubblePos, setBubblePos] = useState<{
+    left: number;
+    top: number;
+    place: "above" | "below";
+    tailX: number;
+  } | null>(null);
+  const [bubbleVisible, setBubbleVisible] = useState(true);
+  useLayoutEffect(() => {
+    const place = () => {
+      const orb = orbRef.current?.getBoundingClientRect();
+      const bub = bubbleRef.current?.getBoundingClientRect();
+      if (!orb || !bub) return;
+      const pad = 8;
+      const gap = 16;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const w = Math.min(bub.width, vw - pad * 2);
+      let left = orb.left + orb.width / 2 - w / 2;
+      left = Math.min(Math.max(pad, left), vw - w - pad);
+      let top = orb.top - gap - bub.height;
+      let place: "above" | "below" = "above";
+      if (top < pad) {
+        // No room above (orb near the top): flip under it, still clamped.
+        top = Math.min(orb.bottom + gap, vh - bub.height - pad);
+        place = "below";
+      }
+      const tailX = Math.min(
+        Math.max(orb.left + orb.width / 2 - left, 22),
+        w - 22,
+      );
+      setBubblePos({ left, top, place, tailX });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [offset, orbScale, bubbleKey, mode, skin]);
+  // Fade by a readable time (4-6s by length) counted from the line
+  // itself: a later mode change (the voice finishing) must not restart
+  // the clock, or the bubble would outlive its welcome.
+  useEffect(() => {
+    if (modeRef.current === "thinking") {
+      setBubbleVisible(true);
+      return;
+    }
+    setBubbleVisible(true);
+    const readableMs = Math.min(6000, Math.max(4000, 4000 + bubbleText.length * 25));
+    const timer = window.setTimeout(() => setBubbleVisible(false), readableMs);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bubbleKey]);
+  useEffect(() => {
+    // Thinking dots stay up until the reply replaces them.
+    if (mode === "thinking") setBubbleVisible(true);
+  }, [mode]);
+
   const setModeBoth = useCallback((m: Mode) => {
     modeRef.current = m;
     setMode(m);
@@ -560,6 +620,13 @@ export function AvatarOrb({
     } catch {
       // Skin just won't persist on this browser.
     }
+    // The host (the app's settings menu) mirrors the choice; voice-driven
+    // skin.set changes reach it the same way.
+    try {
+      window.dispatchEvent(
+        new CustomEvent("interface-robot:avatar-skin-changed", { detail: next }),
+      );
+    } catch {}
     reportRef.current(snapshotSelfState({ skin: next }));
     if (announce === "silent") return;
     const line = SKIN_LINES[next];
@@ -569,6 +636,20 @@ export function AvatarOrb({
       noticeSelf(line.text, line.emotion);
     }
   }
+
+  // The host asks for a format from its settings menu: same path as a
+  // voice skin.set, so size, spot, mic, bubble, and pitch carry across.
+  const applySkinRef = useRef(applySkin);
+  applySkinRef.current = applySkin;
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      const next = (event as CustomEvent<unknown>).detail;
+      if (isSkinId(next)) applySkinRef.current(next, "voice");
+    };
+    window.addEventListener("interface-robot:set-avatar-skin", onRequest);
+    return () =>
+      window.removeEventListener("interface-robot:set-avatar-skin", onRequest);
+  }, []);
 
   // On wake, tell the server how big I am and where I sit, and keep the
   // measurement honest when the screen itself changes size.
@@ -1188,14 +1269,28 @@ export function AvatarOrb({
           onPointerUp={onOrbPointerUp}
           onPointerCancel={onOrbPointerUp}
         >
-          {/* the agent's talking bubble */}
-          <div className="relative z-20 mb-5 flex min-h-[92px] w-full max-w-[440px] items-end justify-center">
-            <div
-              key={thinking ? "thinking" : bubbleKey}
-              role="status"
-              aria-label={thinking ? "The avatar is thinking" : `Avatar says: ${bubbleText}`}
-              className="av-bubble-pop relative max-w-full rounded-3xl border-2 border-[rgba(57,255,106,0.55)] bg-[#eafff0] px-5 py-3 text-center shadow-[0_0_34px_rgba(57,255,106,0.35)]"
-            >
+          {/* the agent's talking bubble: rides the orb, clamped on screen.
+              The outer box only positions (transform, never `left`, so the
+              shrink-to-fit width cannot feed back into the clamp); the
+              inner card keeps the pop animation. */}
+          <div
+            ref={bubbleRef}
+            className="pointer-events-none absolute z-20"
+            style={{
+              left: 0,
+              top: bubblePos?.top ?? 8,
+              transform: `translateX(${bubblePos?.left ?? 8}px)`,
+              opacity: bubbleVisible ? 1 : 0,
+              transition: "opacity 600ms ease",
+              visibility: bubblePos ? "visible" : "hidden",
+            }}
+          >
+          <div
+            key={thinking ? "thinking" : bubbleKey}
+            role="status"
+            aria-label={thinking ? "The avatar is thinking" : `Avatar says: ${bubbleText}`}
+            className="av-bubble-pop relative max-w-[calc(100vw-16px)] rounded-3xl border-2 border-[rgba(57,255,106,0.55)] bg-[#eafff0] px-5 py-3 text-center shadow-[0_0_34px_rgba(57,255,106,0.35)]"
+          >
               {thinking ? (
                 <span className="flex items-center gap-1.5 py-1" aria-hidden>
                   {[0, 1, 2].map((i) => (
@@ -1211,12 +1306,27 @@ export function AvatarOrb({
                   {bubbleText}
                 </p>
               )}
-              {/* tail pointing down at the orb */}
+              {/* tail pointing at the orb, on the side facing it */}
               <span
                 aria-hidden
-                className="absolute -bottom-[9px] left-1/2 h-4 w-4 -translate-x-1/2 rotate-45 border-b-2 border-r-2 border-[rgba(57,255,106,0.55)] bg-[#eafff0]"
+                className="absolute h-4 w-4 bg-[#eafff0]"
+                style={{
+                  left: bubblePos?.tailX ?? 0,
+                  transform: "translateX(-50%) rotate(45deg)",
+                  ...(bubblePos?.place === "below"
+                    ? {
+                        top: -8,
+                        borderTop: "2px solid rgba(57,255,106,0.55)",
+                        borderLeft: "2px solid rgba(57,255,106,0.55)",
+                      }
+                    : {
+                        bottom: -8,
+                        borderBottom: "2px solid rgba(57,255,106,0.55)",
+                        borderRight: "2px solid rgba(57,255,106,0.55)",
+                      }),
+                }}
               />
-            </div>
+          </div>
           </div>
 
           {/* listening rings */}
@@ -1385,36 +1495,6 @@ export function AvatarOrb({
               transition: dragging ? "transform 60ms linear" : "transform 500ms ease",
             }}
           />
-          {embedded && (
-            // Embedded: the one control that must stay reachable is the
-            // format switcher (the rest of the footer is the standalone
-            // page's own chrome, hidden above).
-            <div
-              role="group"
-              aria-label="Avatar skin format"
-              className="pointer-events-auto mt-6 flex items-center gap-1 rounded-full border border-[#1d3325] bg-[#0b1410]/90 p-1"
-            >
-              {SKIN_REGISTRY.map((entry) => (
-                <button
-                  key={entry.id}
-                  type="button"
-                  aria-label={`Switch avatar skin to ${entry.label}`}
-                  aria-pressed={skin === entry.id}
-                  className={`rounded-full px-3 py-1 text-xs active:scale-95 ${
-                    skin === entry.id
-                      ? "bg-[var(--accent)] font-semibold text-[var(--on-accent)]"
-                      : "text-[#7fae8d]"
-                  }`}
-                  onClick={() => {
-                    wake();
-                    applySkin(entry.id, "voice");
-                  }}
-                >
-                  {entry.shortLabel}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 
