@@ -60,6 +60,7 @@ type ApiResponse,
 } from "./api";
 import { RobotMap } from "./robotmap";
 import { SIDECAR } from "./cartridge-mount";
+import { emitObservation, setObservationMuted } from "./observation-feed";
 import {
 CONTROL_REGISTRY,
 type ControlDef,
@@ -158,7 +159,6 @@ type WallpaperSpec,
 import { RobotIntro } from "./intro";
 import { IntroIdleBot } from "./intro-idle";
 import { AvatarOrb, createFetchResponder, type SkinId } from "../../upgrades/avatar";
-import { CanvasApp } from "./canvas-main";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
 import { useChat } from "./use-chat";
@@ -964,32 +964,27 @@ export function App() {
     return () =>
       window.removeEventListener("interface-robot:avatar-skin-changed", onChange);
   }, []);
-  const [canvasSurfaceOpen, setCanvasSurfaceOpen] = useState(false);
-  const [canvasSurfaceEver, setCanvasSurfaceEver] = useState(false);
+  // The canvas chip's state: hide the creation without tearing it down
+  // (the window stays mounted, its scripts and timers keep running),
+  // and show the latest one again on the next tap. The cartridge view
+  // (mounted outside App, in main.tsx) follows the same flag through a
+  // window event.
+  const [canvasHidden, setCanvasHidden] = useState(false);
   const terminalMode = false;
   useEffect(() => {
     setVoiceMuted(avatarMuted);
+    // Muted avatar = no observer comments are even produced.
+    setObservationMuted(avatarMuted);
   }, [avatarMuted]);
-  // Keyboard focus returns to the terminal when the separated
-  // canvas surface is put away over it: the tap that closed the
-  // surface lands on its chip, and without this the keys would go
-  // nowhere (dead keyboard) until the user taps the terminal again.
-  const surfaceWasOpenRef = useRef({ canvas: false });
   useEffect(() => {
-    const was = surfaceWasOpenRef.current;
-    const closedNow = was.canvas && !canvasSurfaceOpen;
-    surfaceWasOpenRef.current = { canvas: canvasSurfaceOpen };
-    if (!closedNow || !terminalOpen) return;
-    const visible = Array.from(
-      document.querySelectorAll<HTMLTextAreaElement>(
-        ".xterm-helper-textarea",
-      ),
-    ).find((ta) => {
-      const vp = ta.closest("[data-terminal-viewport]");
-      return !!vp && getComputedStyle(vp).visibility === "visible";
-    });
-    visible?.focus();
-  }, [canvasSurfaceOpen, terminalOpen]);
+    // The shared flag (a cartridge mounting later seeds from it) plus
+    // the live event for everything already mounted.
+    (window as unknown as { __irCanvasHidden?: boolean }).__irCanvasHidden =
+      canvasHidden;
+    window.dispatchEvent(
+      new CustomEvent("interface-robot:canvas-hidden", { detail: canvasHidden }),
+    );
+  }, [canvasHidden]);
   const terminalModeRef = useRef(terminalMode);
   terminalModeRef.current = terminalMode;
   const termLongPressRef = useRef<{
@@ -1156,8 +1151,10 @@ export function App() {
   // no button to find first. The menu's Voice toggle (or "voice
   // off") is the only off switch. The ref mirrors the state for the
   // mutation callbacks that decide whether a landed result speaks.
-  const [voiceOn, setVoiceOnState] = useState(true);
-  const voiceOnRef = useRef(true);
+  // Silent by default: the orb is the one voice on the page. The
+  // menu toggle still turns the robot's spoken replies back on.
+  const [voiceOn, setVoiceOnState] = useState(false);
+  const voiceOnRef = useRef(voiceOn);
   // Set when a result should be spoken back as it lands — armed by
   // every user ask (voice, typed, or tapped) while voice replies are
   // on, and by voice asks even if the toggle was just flipped;
@@ -1627,8 +1624,22 @@ export function App() {
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
     const source = new EventSource("/events/canvas");
-    source.addEventListener("canvas", () => {
+    source.addEventListener("canvas", (event) => {
       void queryClient.invalidateQueries({ queryKey: ["canvasMemory"] });
+      // The same stream feeds the avatar's observations: what landed
+      // on the canvas (a card, a delegation) is exactly what a
+      // bystander would notice.
+      try {
+        const { reason } = JSON.parse((event as MessageEvent).data) as {
+          reason?: string;
+        };
+        if (reason === "delegated-import")
+          emitObservation("task_done", "an OpenCode delegation finished and imported its build");
+        else if (reason === "delegated-preview")
+          emitObservation("task_delegated", "an OpenCode delegation is building something");
+        else if (reason === "save")
+          emitObservation("card_shown", "a card appeared on the canvas");
+      } catch {}
     });
     return () => source.close();
   }, [queryClient]);
@@ -4583,9 +4594,10 @@ export function App() {
     }
   }, [liveMode, applyTrackingOrder]);
 
-  // Spoken replies on/off. On is the default; turning off also
-  // silences a reply mid-playback, and turning on primes the shared
-  // audio element from inside this tap so the next reply plays.
+  // Spoken replies on/off. Silent is the default (the orb is the one
+  // voice on the page) and not persisted; turning on primes the shared
+  // audio element from inside this tap so the next reply plays, and
+  // turning off also silences a reply mid-playback.
   const setVoice = useCallback((on: boolean) => {
     voiceOnRef.current = on;
     setVoiceOnState(on);
@@ -6574,6 +6586,11 @@ export function App() {
         setListening(false);
       };
       recognitionRef.current = rec;
+      // One mic at a time: the other mic surfaces (the avatar orb)
+      // stand down when they hear this claim.
+      window.dispatchEvent(
+        new CustomEvent("interface-robot:mic-claimed", { detail: "robot" }),
+      );
       // Barge-in: the robot stops talking when the user
       // starts, so it never transcribes its own voice.
       stopVoice();
@@ -6601,6 +6618,29 @@ export function App() {
         // Already stopped.
       }
     };
+  }, []);
+
+  // One mic at a time: when another surface claims it (the orb), this
+  // one stands down silently (no command runs), and its pending voice
+  // stops too so the other mic never transcribes it.
+  useEffect(() => {
+    const onClaimed = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail === "robot") return;
+      const rec = recognitionRef.current;
+      if (rec) {
+        recognitionRef.current = null;
+        try {
+          rec.stop();
+        } catch {
+          // Already stopped.
+        }
+        setListening(false);
+      }
+      stopVoice();
+    };
+    window.addEventListener("interface-robot:mic-claimed", onClaimed);
+    return () =>
+      window.removeEventListener("interface-robot:mic-claimed", onClaimed);
   }, []);
 
   // Spoken-reply failures (the voice couldn't render, or the browser
@@ -7326,17 +7366,16 @@ export function App() {
         return (
           <MenuActionRow
             label={def.label}
-            sub="The canvas surface on this page — solid main screen, or a transparent overlay that passes touches through"
-            buttonLabel={canvasSurfaceOpen ? "Close" : "Open"}
+            sub="Hide or show the canvas creation (it keeps running while hidden)"
+            buttonLabel={canvasHidden ? "Show" : "Hide"}
             buttonAriaLabel={
-              canvasSurfaceOpen
-                ? "Close the canvas surface on this page"
-                : "Open the canvas surface on this page"
+              canvasHidden
+                ? "Show the canvas creation"
+                : "Hide the canvas creation"
             }
             onAction={() => {
               setMenuOpen(false);
-              setCanvasSurfaceEver(true);
-              setCanvasSurfaceOpen((v) => !v);
+              setCanvasHidden((v) => !v);
             }}
           />
         );
@@ -8233,7 +8272,7 @@ export function App() {
                 key="__canvas"
                 tabId="__canvas"
                 slots={slots}
-                active={!canvasSurfaceOpen}
+                active={!canvasHidden}
                 mirrored={mirrored}
                 windowIsIcon={windowIsIcon}
                 pinching={bodyParts.hands.some((h) => h.pinching)}
@@ -8253,12 +8292,13 @@ export function App() {
               />
             )
           : tabs.map((tab) => {
-              // While the separated canvas surface is up it owns
-              // the window: every original tab goes inactive
-              // (hidden + inert, still running) — never stacked
-              // duplicate cards.
-              const isActive = tab.id === activeTabId && !canvasSurfaceOpen;
-              const tabSlots = isActive ? slots : tab.slots;
+              // The active tab always reads the live slots (hidden or
+              // not): hiding must never swap in the saved copy, or the
+              // next tap would show an older creation. Hidden = inactive
+              // (visibility hidden + inert, still mounted and running).
+              const isActiveTab = tab.id === activeTabId;
+              const isActive = isActiveTab && !canvasHidden;
+              const tabSlots = isActiveTab ? slots : tab.slots;
               if (!tabSlots.html && !tabSlots.css && !tabSlots.js) {
                 return null;
               }
@@ -8300,7 +8340,10 @@ export function App() {
           <TerminalWindow
             open={terminalOpen}
             onPutAway={putTerminalAway}
-            onActivity={() => setTerminalActivity(true)}
+            onActivity={() => {
+              setTerminalActivity(true);
+              emitObservation("terminal_started", "a terminal task is running");
+            }}
             clipboardAllowed={canvasClipboardOn}
             fullscreen={terminalFullscreen}
             termuxMode={terminalTermux}
@@ -8316,30 +8359,7 @@ export function App() {
             ×
           </button>
         )}
-        {/* Canvas sits at z-34, below the stage chips (z-36, like
-            the terminal window at z-35): the chip that opened it
-            stays visible and draggable above it, and tapping it
-            again is always the way back — the terminal design. The
-            avatar below is the exception: a widget, always on top. */}
-        {canvasSurfaceEver && (
-          <div
-            data-canvas-surface
-            className="fixed inset-0 z-[34]"
-            style={{
-              display: canvasSurfaceOpen ? "block" : "none",
-              // Pass-through container: the surface's own layer
-              // decides what it captures; everything else falls
-              // through to the dock/chat/camera chips and the
-              // chat bar beneath (the terminal design).
-              pointerEvents: "none",
-            }}
-          >
-            <CanvasApp
-              embedded
-              onClose={() => setCanvasSurfaceOpen(false)}
-            />
-          </div>
-        )}
+
         {/* The separated avatar is a permanent widget: always
             mounted, always on top (above terminal, chips, menu
             sheet), pass-through except the avatar figure itself.
@@ -8353,7 +8373,13 @@ export function App() {
             embedded
             respond={createFetchResponder("/sidecar/api/avatar/respond")}
             muted={avatarMuted}
-            onUnmute={() => setAvatarMuted(false)}
+            onUnmute={() => {
+              // One sync for both voices: the chip state and the app's
+              // spoken replies unmute together (the effect covers the
+              // chip path; this makes the poke path explicit).
+              setAvatarMuted(false);
+              setVoiceMuted(false);
+            }}
             showControls={false}
           />
         </div>
@@ -9832,29 +9858,31 @@ export function App() {
             wasDragClick={() => chipClickWasDrag("terminal")}
           />
         )}
-        {/* Canvas chip: toggles the separated canvas surface on
-            this page (mounted once, kept mounted hidden — never a
-            cloned page). Built like the other stage chips — 40px,
+        {/* Canvas chip: hides or shows the canvas creation on this
+            page. Hiding only flips visibility (the window stays
+            mounted, its scripts and timers keep running, the slots
+            keep the latest content) and the cartridge view follows
+            through the same flag; the next tap shows the last
+            creation. Built like the other stage chips — 40px,
             icon-only, draggable anywhere with its spot saved; a tap
-            toggles the surface, a drag just moves it. It appears
-            once the intro settles, below the terminal chip. */}
+            toggles, a drag just moves it. It appears once the intro
+            settles, below the terminal chip. */}
         {introDone && (
           <button
             type="button"
             aria-label={
-              canvasSurfaceOpen
-                ? "Close the canvas surface on this page"
-                : "Open the canvas surface on this page"
+              canvasHidden
+                ? "Show the canvas creation"
+                : "Hide the canvas creation"
             }
-            aria-expanded={canvasSurfaceOpen}
+            aria-pressed={canvasHidden}
             onPointerDown={chipPointerDown("canvas")}
             onPointerMove={chipPointerMove}
             onPointerUp={(e) => chipPointerEnd(e, false)}
             onPointerCancel={(e) => chipPointerEnd(e, true)}
             onClick={() => {
               if (chipClickWasDrag("canvas")) return;
-              setCanvasSurfaceEver(true);
-              setCanvasSurfaceOpen((v) => !v);
+              setCanvasHidden((v) => !v);
             }}
             className={`absolute z-[36] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
               chipSpots.canvas
@@ -9863,7 +9891,7 @@ export function App() {
             } ${
               chipDragging === "canvas"
                 ? "cursor-grabbing border-[var(--accent)]"
-                : canvasSurfaceOpen
+                : canvasHidden
                   ? "cursor-grab border-[var(--accent)]"
                   : "cursor-grab border-[var(--border)]"
             }`}
@@ -11159,6 +11187,13 @@ export function App() {
               return;
             }
             chatBusyRef.current = false;
+            // The input bar is the Robot's channel: the avatar only
+            // gets to observe that it was used (never the text as a
+            // prompt to answer).
+            emitObservation(
+              "user_message_sent",
+              `the user sent the Robot a message (${question.trim().slice(0, 80)})`,
+            );
             runCommand(question, false);
             // A send refused because the last one is still working
             // keeps its text in the box — a typed message never

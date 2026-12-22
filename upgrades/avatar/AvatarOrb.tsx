@@ -23,6 +23,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ACTION_LIBRARY,
+  EMOTIONS,
   MAX_ORB_SCALE,
   MIN_ORB_SCALE,
   SIZE_LABELS,
@@ -342,12 +343,25 @@ export function AvatarOrb({
     if (muted) cancelVoice();
   }, [muted, cancelVoice]);
 
+  // One speaking voice at a time on the page: the Robot's TTS shares
+  // this same lock (window.__irVoiceLock, see client/src/voice.ts).
+  // Claiming cancels whoever held it.
+  const claimVoice = useCallback((cancel: () => void) => {
+    const w = window as unknown as { __irVoiceLock?: { cancel: (() => void) | null } };
+    const lock = (w.__irVoiceLock ??= { cancel: null });
+    try {
+      lock.cancel?.();
+    } catch {}
+    lock.cancel = cancel;
+  }, []);
+
   const speak = useCallback(
     (text: string) => {
       setBubbleText(text);
       setBubbleKey((k) => k + 1);
       // Muted: the line still lands in the bubble, but nothing sounds.
       if (mutedRef.current) return;
+      claimVoice(() => cancelVoice());
       if (!("speechSynthesis" in window)) {
         setNotice("no API voice on this browser — read my bubble");
         return;
@@ -377,7 +391,7 @@ export function AvatarOrb({
         }
       }, 5000);
     },
-    [cancelVoice, setModeBoth],
+    [cancelVoice, claimVoice, setModeBoth],
   );
 
   // Voices load async on most browsers; keep the list fresh.
@@ -757,6 +771,40 @@ export function AvatarOrb({
   const effectsRef = useRef(effects);
   effectsRef.current = effects;
 
+  // Observer comments from the host's observation feed: something
+  // happened on screen (an input-bar send, a card, a delegation) and
+  // the orb just reacts. It never routes anywhere and never does the
+  // work; a muted orb still shows the line in its bubble, silently.
+  useEffect(() => {
+    const onObserve = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          reply?: unknown;
+          emotion?: unknown;
+          actions?: unknown;
+        } | null>
+      ).detail;
+      if (!detail || typeof detail.reply !== "string" || !detail.reply.trim()) {
+        return;
+      }
+      const text = detail.reply.trim().slice(0, 280);
+      const emotion = (EMOTIONS as readonly string[]).includes(
+        String(detail.emotion),
+      )
+        ? (detail.emotion as Emotion)
+        : "curious";
+      wearEmotion(emotion, 6000);
+      const actions = Array.isArray(detail.actions)
+        ? (detail.actions as AvatarActionCommand[])
+        : [];
+      executeCommands(actions, effectsRef.current);
+      speak(text);
+    };
+    window.addEventListener("interface-robot:avatar-observe", onObserve);
+    return () =>
+      window.removeEventListener("interface-robot:avatar-observe", onObserve);
+  }, [speak, wearEmotion]);
+
   const wake = useCallback(() => {
     lastInteract.current = Date.now();
   }, []);
@@ -969,6 +1017,19 @@ export function AvatarOrb({
     if (modeRef.current === "listening") setModeBoth("idle");
   }, [setModeBoth]);
 
+  // One mic at a time: when another surface claims the mic, stand down
+  // (silently) and drop any pending voice so it is never transcribed.
+  useEffect(() => {
+    const onClaimed = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail === "avatar") return;
+      if (recognitionRef.current) stopListening();
+      cancelVoice();
+    };
+    window.addEventListener("interface-robot:mic-claimed", onClaimed);
+    return () =>
+      window.removeEventListener("interface-robot:mic-claimed", onClaimed);
+  }, [stopListening, cancelVoice]);
+
   function toggleMic() {
     wake();
     setNotice("");
@@ -1065,6 +1126,13 @@ export function AvatarOrb({
         wearEmotion("curious", 2000);
       };
       recognitionRef.current = rec;
+      // One mic at a time: the robot page's other mic surfaces stand
+      // down when they hear this claim.
+      try {
+        window.dispatchEvent(
+          new CustomEvent("interface-robot:mic-claimed", { detail: "avatar" }),
+        );
+      } catch {}
       // Barge-in: the orb stops talking when the user starts,
       // so it never transcribes its own voice.
       cancelVoice();

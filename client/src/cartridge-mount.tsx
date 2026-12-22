@@ -130,6 +130,22 @@ export function CartridgeMount() {
   const [live, setLive] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveTitle, setSaveTitle] = useState<string | null>(null);
+  // Hidden with the canvas (the ▣ chip on the robot page): the view
+  // stays mounted and its stream stays connected, it just stops
+  // painting. Seeded from the shared flag so mounting while hidden
+  // stays hidden.
+  const [canvasHidden, setCanvasHidden] = useState(
+    () =>
+      (window as unknown as { __irCanvasHidden?: unknown }).__irCanvasHidden ===
+      true,
+  );
+  useEffect(() => {
+    const onHidden = (event: Event) =>
+      setCanvasHidden((event as CustomEvent<unknown>).detail === true);
+    window.addEventListener("interface-robot:canvas-hidden", onHidden);
+    return () =>
+      window.removeEventListener("interface-robot:canvas-hidden", onHidden);
+  }, []);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -344,6 +360,7 @@ export function CartridgeMount() {
   return (
     <div
       data-touch
+      style={canvasHidden ? { display: "none" } : undefined}
       className="fixed inset-x-3 bottom-24 top-24 z-[25] flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[rgba(5,8,7,0.97)] shadow-[0_18px_50px_rgba(0,0,0,0.6)]"
     >
       <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-2">

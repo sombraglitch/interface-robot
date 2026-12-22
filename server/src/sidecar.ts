@@ -45,7 +45,9 @@ import { createCtx } from "./ctx";
 import {
   handleAvatarRespond,
   parseRespondRequest,
+  sanitizeCommands,
 } from "../../upgrades/avatar/server/respond";
+import { ACTION_LIBRARY } from "../../upgrades/avatar/action-library";
 import { z } from "zod";
 
 /** The avatar reply shape the harness model must return; the upgrade's
@@ -61,6 +63,42 @@ const avatarReplySchema = z.object({
     )
     .default([]),
 });
+
+/** The observer's voice: the same orb, but a bystander that never
+ *  works. Comments only, one short line, no answering the request. */
+const OBSERVER_SYSTEM_PROMPT =
+  "You are a liquid neon-green orb avatar sitting on the user's screen. You ONLY observe and comment: you never do the work, never answer the underlying request, and never claim you did anything. React to what just happened in ONE short spoken line (max 140 characters), in character: warm, a little funny, G-rated. You may pick 1-2 control commands from the JSON action library you are given, always starting with face.set_emotion. Never ask the user to do follow-up work.";
+
+const OBSERVATION_TYPES = new Set([
+  "user_message_sent",
+  "task_delegated",
+  "card_shown",
+  "terminal_started",
+  "task_done",
+  "task_failed",
+]);
+
+/** Validate and cap the host's observation events (never raw text). */
+function parseObservationEvents(
+  body: unknown,
+): { type: string; summary: string }[] {
+  const events = (body as { events?: unknown } | null)?.events;
+  if (!Array.isArray(events) || events.length === 0) {
+    throw new Error("events are required.");
+  }
+  const out: { type: string; summary: string }[] = [];
+  for (const item of events.slice(0, 6)) {
+    const { type, summary } = (item ?? {}) as {
+      type?: unknown;
+      summary?: unknown;
+    };
+    if (typeof type !== "string" || !OBSERVATION_TYPES.has(type)) continue;
+    if (typeof summary !== "string" || !summary.trim()) continue;
+    out.push({ type, summary: summary.trim().slice(0, 160) });
+  }
+  if (!out.length) throw new Error("no valid events.");
+  return out;
+}
 
 const PORT = Number(process.env.SIDECAR_PORT ?? 3002);
 // The main app's port, derived exactly as server.ts derives it (review
@@ -530,6 +568,51 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
               }),
           });
           return json(response, 200, origin);
+        }
+
+        // The avatar's observe endpoint (observer design): the host
+        // reports what happened; the orb reacts in one short line and
+        // never works. Same inference seam, no tools.
+        if (path === "/api/avatar/observe" && req.method === "POST") {
+          let events: { type: string; summary: string }[];
+          try {
+            events = parseObservationEvents(await readJsonBody(req));
+          } catch (err) {
+            return json(
+              { error: err instanceof Error ? err.message : "Bad request" },
+              400,
+              origin,
+            );
+          }
+          try {
+            const out = await createCtx().inference.complete(
+              `Just observed on the user's screen:\n${events
+                .map((e) => `- ${e.type}: ${e.summary}`)
+                .join("\n")}\n\nReact in one short line as the orb. You did not do this work and must not answer the underlying request. Along with your line, send 1-2 control commands from this action library: ${ACTION_LIBRARY.map(
+                (a) => a.id,
+              ).join(", ")}.`,
+              {
+                schema: avatarReplySchema,
+                system: OBSERVER_SYSTEM_PROMPT,
+                timeout_secs: 20,
+              },
+            );
+            const actions = sanitizeCommands(out.actions);
+            const face = actions.find((a) => a.command === "face.set_emotion");
+            return json(
+              {
+                reply: out.reply.trim().slice(0, 280),
+                emotion: face?.params?.emotion ?? "curious",
+                actions,
+              },
+              200,
+              origin,
+            );
+          } catch {
+            // A failed observer call is dropped (204), never an error
+            // card: silence from a bystander is fine.
+            return new Response(null, { status: 204, headers: cors(origin) });
+          }
         }
 
         return json({ error: "not found" }, 404, origin);

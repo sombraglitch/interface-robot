@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "./api";
 import { withAskTimeout } from "./app-shared";
+import { emitObservation } from "./observation-feed";
 import { primeVoice, speakVoice, stopVoice } from "./voice";
 
 export function useChat() {
@@ -209,6 +210,12 @@ export function useChat() {
         { id: entryId, question: text, status: "pending" as const },
       ]);
     }
+    // The avatar only observes that the Robot was asked; the text is
+    // never routed to it as a prompt.
+    emitObservation(
+      "user_message_sent",
+      `the user sent the Robot a chat message (${text.slice(0, 80)})`,
+    );
     chatReplyMutation.mutate({ message: text, entryId, history });
     return true;
   };

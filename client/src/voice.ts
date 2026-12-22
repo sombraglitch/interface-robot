@@ -256,6 +256,20 @@ async function speakWithDeviceVoice(
   }
 }
 
+/** One speaking voice at a time on the page: the Robot's TTS and the
+ *  avatar orb share a single lock on window. Claiming it cancels
+ *  whoever held it, so a new line always preempts an old one. The orb
+ *  uses the same window key from its own file. */
+type VoiceLock = { cancel: (() => void) | null };
+function claimVoice(cancel: () => void): void {
+  const w = window as unknown as { __irVoiceLock?: VoiceLock };
+  const lock = (w.__irVoiceLock ??= { cancel: null });
+  try {
+    lock.cancel?.();
+  } catch {}
+  lock.cancel = cancel;
+}
+
 /**
  * Speak text aloud in Muse's voice; failures surface as a notice.
  * With `silent`, failures stay quiet instead — used by the intro's
@@ -273,6 +287,10 @@ export function speakVoice(
   const text = rawText.trim();
   if (!text) return;
   if (voiceMuted) return;
+  // Take the page-wide voice lock before touching our own seq: it
+  // cancels whatever is speaking (the orb included), and our cancel
+  // bumps seq, so the lock must come first.
+  claimVoice(() => stopVoice());
   const mySeq = ++seq;
   speaking = false;
   // Supersede whatever is playing right now.
