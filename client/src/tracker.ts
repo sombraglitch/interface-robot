@@ -41,6 +41,36 @@ export interface Box {
 }
 
 /**
+ * A frame source the on-device engines can read: the camera / picked
+ * video element, a canvas, or the tracker worker's OffscreenCanvas.
+ * The engines hand it straight to MediaPipe, so this is exactly the
+ * DOM image-source family MediaPipe accepts.
+ */
+export type FrameSource =
+  | HTMLVideoElement
+  | HTMLCanvasElement
+  | OffscreenCanvas;
+
+/**
+ * The real pixel size of a frame source, or null when it has no frame
+ * yet (a video still warming up, an empty canvas). Guards on the
+ * element's own shape rather than `instanceof HTMLVideoElement`,
+ * which does not exist in a worker.
+ */
+export function frameSize(
+  source: FrameSource,
+): { w: number; h: number } | null {
+  if (typeof (source as HTMLVideoElement).videoWidth === "number") {
+    const v = source as HTMLVideoElement;
+    if (v.readyState < 2 || v.videoWidth === 0) return null;
+    return { w: v.videoWidth, h: v.videoHeight };
+  }
+  const c = source as HTMLCanvasElement | OffscreenCanvas;
+  if (c.width <= 0 || c.height <= 0) return null;
+  return { w: c.width, h: c.height };
+}
+
+/**
  * One candidate box fed to the Tracker. `label` is the object
  * detector's name for the thing ("car", "dog") when this
  * candidate came from it; edge-detector candidates carry none.

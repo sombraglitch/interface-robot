@@ -20,7 +20,7 @@
 import { PoseLandmarker } from "@mediapipe/tasks-vision";
 import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
 import type { Pt } from "./pose";
-import type { Box } from "./tracker";
+import { frameSize, type Box, type FrameSource } from "./tracker";
 
 export interface BodyPose {
   /** All 33 pose landmarks in frame pixel coordinates. */
@@ -124,7 +124,7 @@ export class PoseEngine {
     );
   }
 
-  private runOn(source: HTMLVideoElement | HTMLCanvasElement, outW: number, outH: number): BodyPose | null {
+  private runOn(source: FrameSource, outW: number, outH: number): BodyPose | null {
     if (!this.lm) return null;
     const ts = Math.max(performance.now(), this.lastVideoTs + 1);
     this.lastVideoTs = ts;
@@ -136,9 +136,10 @@ export class PoseEngine {
     } catch { return null; }
   }
 
-  detectVideo(video: HTMLVideoElement, outW: number, outH: number): BodyPose | null {
+  detectVideo(video: FrameSource, outW: number, outH: number): BodyPose | null {
     if (this.status !== "ready" || !this.lm) return null;
-    if (video.readyState < 2 || video.videoWidth === 0) return null;
+    const size = frameSize(video);
+    if (!size) return null;
     return this.runOn(video, outW, outH);
   }
 

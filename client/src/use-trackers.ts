@@ -51,33 +51,23 @@ useState,
 } from "react";
 import {
 DEFAULT_DETECT,
-detectBoxes,
-mergeDetections,
 type Track,
 Tracker,
 } from "./tracker";
-import {
-type DetectedObject,
-ObjectDetectorEngine,
-} from "./objectdetect";
-import {
-type NoticedThing,
-type NoticeWatcher,
-} from "./notice";
+import type { NoticedThing, NoticeWatcher } from "./notice";
 import {
 type BodyParts,
 BodyTracker,
 type BodyTrackStatus,
 HAND_LINKS,
-LandmarkTracker,
 type Pt,
 } from "./pose";
 import {
 type BodyPose,
 type BodyPoseStatus,
-PoseEngine,
 PoseSmoother,
 } from "./bodypose";
+import { TrackerWorkerClient } from "./tracker-worker-client";
 import {
 clamp,
 type Notice,
@@ -87,6 +77,38 @@ TRACKER_CYCLE,
 TRACKER_INFO,
 type TrackerId,
 } from "./app-shared";
+
+/** Grab one feed frame as a transferable bitmap, downscaled to the
+ *  processing size. Null when the source has no real frame yet
+ *  (video warming up, photo not decoded) or the copy failed.
+ *  createImageBitmap does the scale off the main thread's draw path,
+ *  so the loop only pays for the copy, not a canvas readback. */
+async function grabFrame(
+  srcEl: HTMLVideoElement | HTMLImageElement,
+  w: number,
+  h: number,
+): Promise<ImageBitmap | null> {
+  try {
+    if (typeof (srcEl as HTMLVideoElement).videoWidth === "number") {
+      const v = srcEl as HTMLVideoElement;
+      if (v.readyState < 2 || v.videoWidth === 0) return null;
+      return await createImageBitmap(v, 0, 0, v.videoWidth, v.videoHeight, {
+        resizeWidth: w,
+        resizeHeight: h,
+        resizeQuality: "low",
+      });
+    }
+    const im = srcEl as HTMLImageElement;
+    if (!im.complete || im.naturalWidth === 0) return null;
+    return await createImageBitmap(im, 0, 0, im.naturalWidth, im.naturalHeight, {
+      resizeWidth: w,
+      resizeHeight: h,
+      resizeQuality: "low",
+    });
+  } catch {
+    return null;
+  }
+}
 
 /** Everything useTrackers reads or writes outside itself. */
 export interface UseTrackersDeps {
@@ -154,8 +176,10 @@ export function useTrackers(deps: UseTrackersDeps) {
 
   const occCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const occMaskRef = useRef<HTMLCanvasElement | null>(null);
-  const procCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trackerRef = useRef<Tracker>(new Tracker());
+  // The tracking worker (see tracker-worker.ts): the detectors' heavy
+  // compute runs there; this handle is the one round trip per frame.
+  const workerRef = useRef<TrackerWorkerClient | null>(null);
 
   const [threshold, setThreshold] = useState(DEFAULT_DETECT.threshold);
   const thresholdRef = useRef(threshold);
@@ -253,7 +277,6 @@ export function useTrackers(deps: UseTrackersDeps) {
   const bodyPartsRef = useRef<BodyParts>({ face: null, hands: [] });
   bodyPartsRef.current = bodyParts;
   const bodyTrackerRef = useRef<BodyTracker>(new BodyTracker());
-  const landmarkRef = useRef<LandmarkTracker | null>(null);
   const [bodyStatus, setBodyStatus] = useState<BodyTrackStatus>("idle");
   const bodyErrorNoticeRef = useRef(false);
 
@@ -266,7 +289,6 @@ export function useTrackers(deps: UseTrackersDeps) {
   const [poseParts, setPoseParts] = useState<BodyPose | null>(null);
   const posePartsRef = useRef<BodyPose | null>(null);
   posePartsRef.current = poseParts;
-  const poseEngineRef = useRef<PoseEngine | null>(null);
   const poseSmootherRef = useRef<PoseSmoother>(new PoseSmoother());
   const [poseStatus, setPoseStatus] = useState<BodyPoseStatus>("idle");
   const poseErrorNoticeRef = useRef(false);
@@ -275,17 +297,11 @@ export function useTrackers(deps: UseTrackersDeps) {
   // MediaPipe's ObjectDetector runs FIRST in the processing loop:
   // whole objects with labels for the things it knows. The edge
   // detector is the fallback for everything it doesn't recognize
-  // (mergeDetections in tracker.ts). The engine loads lazily the
-  // first time the tracking gate opens; its latest detections are
-  // cached here and refreshed a few times a second (the Tracker
-  // smooths and coasts between refreshes, like the body parts
-  // above). If the model can't load, one honest notice says so
-  // and the tracker carries on with edges alone.
-  const objectDetectorRef = useRef<ObjectDetectorEngine | null>(null);
-  const objDetectCacheRef = useRef<{ dets: DetectedObject[]; at: number }>({
-    dets: [],
-    at: 0,
-  });
+  // (mergeDetections in tracker.ts). Both now run in the tracker
+  // worker (tracker-worker.ts) on the same downscaled frame; this
+  // ref only remembers whether the one honest "couldn't load"
+  // notice was already shown. If the model can't load, the worker
+  // reports it and the tracker carries on with edges alone.
   const objErrorNoticeRef = useRef(false);
 
   // ---- Hand occlusion ----
@@ -351,20 +367,75 @@ export function useTrackers(deps: UseTrackersDeps) {
     else if (order === "off") setActiveTrackerRef.current("off");
   };
 
+  // ---- the tracking worker ----
+  // The detectors' heavy compute (drawing the frame, edge detection,
+  // MediaPipe object / hand+face / pose inference) runs in
+  // tracker-worker.ts, off the main thread. This effect owns its
+  // lifetime and relays its status changes into the same state and
+  // notices the in-thread engines used to drive. The stateful, cheap
+  // half of tracking (the Tracker, the NoticeWatcher, the smoothers,
+  // every React value) stays on this thread, so the outputs are
+  // exactly what they were before the move.
+  useEffect(() => {
+    const client = new TrackerWorkerClient({
+      onStatus: (engine, status) => {
+        if (engine === "objects") {
+          if (status === "error" && !objErrorNoticeRef.current) {
+            objErrorNoticeRef.current = true;
+            setNotice({
+              kind: "err",
+              text: trackingOnRef.current
+                ? "Object recognition couldn't load on this device — tracking keeps working on edge detection alone, so things still get boxes; they just won't come pre-labeled."
+                : "Object recognition couldn't load on this device — the robot keeps noticing on edge detection alone, so new things still get spotted; they just won't come pre-labeled.",
+            });
+          }
+          return;
+        }
+        if (engine === "hands") {
+          setBodyStatus(status);
+          if (status === "error" && !bodyErrorNoticeRef.current) {
+            bodyErrorNoticeRef.current = true;
+            setNotice({
+              kind: "err",
+              text: "Hand and face tracking couldn't load on this device — everything else still works, but overlays can't stick to your hands right now.",
+            });
+          }
+          return;
+        }
+        setPoseStatus(status);
+        if (status === "error" && !poseErrorNoticeRef.current) {
+          poseErrorNoticeRef.current = true;
+          setNotice({
+            kind: "err",
+            text: "Body tracking couldn't load on this device — the pose model didn't come down, so no skeleton right now. Everything else still works.",
+          });
+        }
+      },
+      onError: (message) => {
+        setNotice({
+          kind: "err",
+          text: `The tracking engine couldn't start (${message}) — the camera still works, but nothing can be tracked right now.`,
+        });
+      },
+    });
+    workerRef.current = client;
+    return () => {
+      client.dispose();
+      if (workerRef.current === client) workerRef.current = null;
+    };
+  }, [setNotice]);
+
   // ---- processing loop ----
   useEffect(() => {
     if (!running || source === "none" || srcSize.w === 0) return;
-    const proc = procCanvasRef.current ?? document.createElement("canvas");
-    procCanvasRef.current = proc;
     const pw = PROC_WIDTH;
     const ph = clamp(Math.round((PROC_WIDTH * srcSize.h) / srcSize.w), 160, 440);
-    if (proc.width !== pw || proc.height !== ph) {
-      proc.width = pw;
-      proc.height = ph;
+    // The processing size is still the app's (the payload builders and
+    // the hand/pose loops scale by it), and the object loop is still
+    // what maintains it. Only the pixels moved off this thread.
+    if (procSizeRef.current.w !== pw || procSizeRef.current.h !== ph) {
       setProcSize({ w: pw, h: ph });
     }
-    const pctx = proc.getContext("2d", { willReadFrequently: true });
-    if (!pctx) return;
     const srcEl = (source === "camera" || source === "video") ? videoRef.current : imgRef.current;
     if (!srcEl) return;
 
@@ -388,92 +459,65 @@ export function useTrackers(deps: UseTrackersDeps) {
     const noticing =
       reactOn && (source === "camera" || source === "video");
     if (!trackingOn && !noticing) return;
+    const client = workerRef.current;
+    if (!client) return;
 
     let cancelled = false;
-    // The object detector is the tracker's primary source; it
-    // loads lazily now that the gate is open. A fresh loop (new
-    // feed, gate reopened) starts with an empty detection cache,
-    // so boxes from a previous scene can never leak into this one.
-    const objEngine = (objectDetectorRef.current ??=
-      new ObjectDetectorEngine());
-    objDetectCacheRef.current = { dets: [], at: 0 };
-    void objEngine.ensureLoaded((s) => {
-      if (cancelled) return;
-      if (s === "error" && !objErrorNoticeRef.current) {
-        objErrorNoticeRef.current = true;
-        setNotice({
-          kind: "err",
-          text: trackingOnRef.current
-            ? "Object recognition couldn't load on this device — tracking keeps working on edge detection alone, so things still get boxes; they just won't come pre-labeled."
-            : "Object recognition couldn't load on this device — the robot keeps noticing on edge detection alone, so new things still get spotted; they just won't come pre-labeled.",
-        });
-      }
-    });
+    // One frame in flight at a time: a slow detection drops the next
+    // tick instead of queueing frames behind it (the in-thread loop
+    // blocked the thread, which had the same effect).
+    let inFlight = false;
+    // A fresh loop (new feed, gate reopened) tells the worker to drop
+    // its cached detector boxes, so a previous scene can never leak
+    // into this one.
+    let fresh = true;
     const tick = () => {
-      if (cancelled) return;
-      try {
-        pctx.drawImage(srcEl, 0, 0, pw, ph);
-        const data = pctx.getImageData(0, 0, pw, ph);
-        // DETECTOR FIRST, EDGES AS FALLBACK: the ObjectDetector
-        // reads the source element directly (like the landmark
-        // models do) a few times a second and its labeled whole-
-        // object boxes are the primary candidates; the edge
-        // detector runs on this pixel buffer every tick, and its
-        // boxes join only where no detector box covers them —
-        // unknown and weird things still get a box. Both sources
-        // feed the one Tracker, so the rectangles, the numbers,
-        // and the targeting locks are the same either way.
-        const nowMs = performance.now();
-        if (
-          objEngine.status === "ready" &&
-          nowMs - objDetectCacheRef.current.at >= (trackingOn ? 200 : 300)
-        ) {
-          const found =
-            source === "photo"
-              ? (() => {
-                  const im = imgRef.current;
-                  return im ? objEngine.detectImage(im, pw, ph) : null;
-                })()
-              : (() => {
-                  const v = videoRef.current;
-                  return v ? objEngine.detectVideo(v, pw, ph) : null;
-                })();
-          if (found) objDetectCacheRef.current = { dets: found, at: nowMs };
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      const nowMs = performance.now();
+      void grabFrame(srcEl, pw, ph).then(async (bitmap) => {
+        if (!bitmap) {
+          inFlight = false;
+          return;
         }
-        const primary = objDetectCacheRef.current.dets;
-        const edgeBoxes = detectBoxes(data.data, pw, ph, {
-          ...DEFAULT_DETECT,
-          threshold: thresholdRef.current,
-        });
-        const boxes =
-          primary.length > 0
-            ? mergeDetections(
-                primary.map((d) => ({ ...d.box, label: d.label })),
-                edgeBoxes,
-              )
-            : edgeBoxes;
-        if (trackingOn) {
-          const next = trackerRef.current.update(boxes);
-          setTracks([...next]);
+        try {
+          // DETECTOR FIRST, EDGES AS FALLBACK happens in the worker;
+          // what comes back is the same merged, capped candidate list
+          // the Tracker and the NoticeWatcher consumed in-thread.
+          const res = await client.objects({
+            bitmap,
+            w: pw,
+            h: ph,
+            threshold: thresholdRef.current,
+            detectorIntervalMs: trackingOn ? 200 : 300,
+            fresh,
+          });
+          fresh = false;
+          if (cancelled) return;
+          const boxes = res.boxes;
+          if (trackingOn) {
+            const next = trackerRef.current.update(boxes);
+            setTracks([...next]);
+          }
+          // Noticing reads the same detections whether or not
+          // the rectangles are up: a new thing prompts the
+          // avatar's reaction (see useReaction).
+          if (noticing) {
+            const thing = noticeWatcherRef.current.update(
+              boxes,
+              pw,
+              ph,
+              nowMs,
+            );
+            if (thing) noticedHandlerRef.current(thing);
+          }
+        } catch {
+          // The worker failed; its client reported it once. The next
+          // tick retries, exactly like a dropped in-thread frame.
+        } finally {
+          inFlight = false;
         }
-        // Noticing reads the same detections whether or not
-        // the rectangles are up: a new thing prompts the
-        // avatar's reaction (see useReaction).
-        if (noticing) {
-          const thing = noticeWatcherRef.current.update(
-            boxes,
-            pw,
-            ph,
-            nowMs,
-          );
-          if (thing) noticedHandlerRef.current(thing);
-        }
-        // Body tracking runs in its own loop below — the landmark
-        // model reads the video element directly, not this
-        // downscaled pixel buffer.
-      } catch {
-        // Source not ready yet (video between frames); next tick retries.
-      }
+      });
     };
     tick();
     const id = window.setInterval(tick, trackingOn ? 110 : 250);
@@ -484,43 +528,44 @@ export function useTrackers(deps: UseTrackersDeps) {
   }, [running, source, srcSize, trackingOn, reactOn]);
 
   // ---- body landmark loop ----
-  // The landmark engine reads the camera element (or the photo)
-  // directly, ~8 times a second; the smoothing tracker carries the
-  // positions between passes so body-anchored overlays and the
-  // body guides move continuously. Runs whenever the feed runs, in
-  // both modes. The model loads lazily on first use; if it can't
-  // load, one honest notice says so and body parts stay empty.
+  // The landmark engine reads the frame in the worker, ~8 times a
+  // second; the smoothing tracker carries the positions between
+  // passes so body-anchored overlays and the body guides move
+  // continuously. Runs whenever the feed runs, in both modes. The
+  // model loads lazily on first use; if it can't load, one honest
+  // notice says so and body parts stay empty.
   useEffect(() => {
     // ONE TRACKER AT A TIME: the hand/face landmarks run only
     // while Hands is the active tracker.
     if (!running || source === "none" || srcSize.w === 0) return;
     if (activeTracker !== "hands") return;
-    const engine = (landmarkRef.current ??= new LandmarkTracker());
+    const srcEl = (source === "camera" || source === "video") ? videoRef.current : imgRef.current;
+    if (!srcEl) return;
+    const client = workerRef.current;
+    if (!client) return;
     let cancelled = false;
-    void engine.ensureLoaded((s) => {
-      if (cancelled) return;
-      setBodyStatus(s);
-      if (s === "error" && !bodyErrorNoticeRef.current) {
-        bodyErrorNoticeRef.current = true;
-        setNotice({
-          kind: "err",
-          text: "Hand and face tracking couldn't load on this device — everything else still works, but overlays can't stick to your hands right now.",
-        });
-      }
-    });
+    let inFlight = false;
     const tick = () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
       const { w: pw, h: ph } = procSizeRef.current;
       if (pw === 0 || ph === 0) return;
-      let det: BodyParts | null = null;
-      if (source === "camera" || source === "video") {
-        const v = videoRef.current;
-        if (v) det = engine.detectVideo(v, pw, ph);
-      } else {
-        const im = imgRef.current;
-        if (im) det = engine.detectImage(im, pw, ph);
-      }
-      if (det) setBodyParts(bodyTrackerRef.current.update(det));
+      inFlight = true;
+      void grabFrame(srcEl, pw, ph).then(async (bitmap) => {
+        if (!bitmap) {
+          inFlight = false;
+          return;
+        }
+        try {
+          const res = await client.hands({ bitmap, w: pw, h: ph });
+          if (!cancelled && res.parts) {
+            setBodyParts(bodyTrackerRef.current.update(res.parts));
+          }
+        } catch {
+          // Reported once by the worker client; next tick retries.
+        } finally {
+          inFlight = false;
+        }
+      });
     };
     tick();
     const id = window.setInterval(tick, 120);
@@ -531,40 +576,43 @@ export function useTrackers(deps: UseTrackersDeps) {
   }, [running, source, srcSize, activeTracker]);
 
   // ---- body pose loop (the Body tracker) ----
-  // The PoseLandmarker reads the camera element (or the photo)
-  // directly, ~8 times a second, ONLY while Body is the active
-  // tracker; the smoother carries the skeleton between passes.
-  // The model loads lazily on first use; if it can't load, one
-  // honest notice says so and the skeleton stays empty.
+  // The PoseLandmarker reads the frame in the worker, ~8 times a
+  // second, ONLY while Body is the active tracker; the smoother
+  // carries the skeleton between passes. The model loads lazily on
+  // first use; if it can't load, one honest notice says so and the
+  // skeleton stays empty.
   useEffect(() => {
     if (!running || source === "none" || srcSize.w === 0) return;
     if (activeTracker !== "body") return;
-    const engine = (poseEngineRef.current ??= new PoseEngine());
+    const srcEl = (source === "camera" || source === "video") ? videoRef.current : imgRef.current;
+    if (!srcEl) return;
+    const client = workerRef.current;
+    if (!client) return;
     let cancelled = false;
-    void engine.ensureLoaded((st) => {
-      if (cancelled) return;
-      setPoseStatus(st);
-      if (st === "error" && !poseErrorNoticeRef.current) {
-        poseErrorNoticeRef.current = true;
-        setNotice({
-          kind: "err",
-          text: "Body tracking couldn't load on this device — the pose model didn't come down, so no skeleton right now. Everything else still works.",
-        });
-      }
-    });
+    let inFlight = false;
     const tick = () => {
-      if (cancelled) return;
+      if (cancelled || inFlight) return;
       const { w: pw, h: ph } = procSizeRef.current;
       if (pw === 0 || ph === 0) return;
-      let det: BodyPose | null = null;
-      if (source === "camera" || source === "video") {
-        const v = videoRef.current;
-        if (v) det = engine.detectVideo(v, pw, ph);
-      } else {
-        const im = imgRef.current;
-        if (im) det = engine.detectImage(im, pw, ph);
-      }
-      setPoseParts(poseSmootherRef.current.update(det));
+      inFlight = true;
+      void grabFrame(srcEl, pw, ph).then(async (bitmap) => {
+        if (!bitmap) {
+          inFlight = false;
+          return;
+        }
+        try {
+          const res = await client.body({ bitmap, w: pw, h: ph });
+          if (!cancelled) {
+            // Null still advances the smoother's coast, exactly as
+            // the in-thread loop did.
+            setPoseParts(poseSmootherRef.current.update(res.pose));
+          }
+        } catch {
+          // Reported once by the worker client; next tick retries.
+        } finally {
+          inFlight = false;
+        }
+      });
     };
     tick();
     const id = window.setInterval(tick, 120);

@@ -20,7 +20,7 @@
 
 import { ObjectDetector } from "@mediapipe/tasks-vision";
 import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
-import type { Box } from "./tracker";
+import { frameSize, type Box, type FrameSource } from "./tracker";
 
 export interface DetectedObject {
   /** Bounding box in the caller's (processing-frame) pixel space. */
@@ -100,7 +100,7 @@ export class ObjectDetectorEngine {
    * tracker's boxes).
    */
   private runOn(
-    source: HTMLVideoElement | HTMLCanvasElement,
+    source: FrameSource,
     srcW: number,
     srcH: number,
     outW: number,
@@ -160,13 +160,14 @@ export class ObjectDetectorEngine {
    * already holding.
    */
   detectVideo(
-    video: HTMLVideoElement,
+    video: FrameSource,
     outW: number,
     outH: number,
   ): DetectedObject[] | null {
     if (this.status !== "ready" || !this.detector) return null;
-    if (video.readyState < 2 || video.videoWidth === 0) return null;
-    return this.runOn(video, video.videoWidth, video.videoHeight, outW, outH);
+    const size = frameSize(video);
+    if (!size) return null;
+    return this.runOn(video, size.w, size.h, outW, outH);
   }
 
   /**

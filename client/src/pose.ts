@@ -22,7 +22,7 @@
 
 import { FaceLandmarker, HandLandmarker } from "@mediapipe/tasks-vision";
 import { ImageScratchCanvas, MediaPipeLoader, type MediaPipeStatus } from "./mediapipe";
-import type { Box } from "./tracker";
+import { frameSize, type Box, type FrameSource } from "./tracker";
 
 export interface Pt {
   x: number;
@@ -251,7 +251,7 @@ export class LandmarkTracker {
   }
 
   private runVideo(
-    video: HTMLVideoElement | HTMLCanvasElement,
+    video: FrameSource,
     ts: number,
     outW: number,
     outH: number,
@@ -290,14 +290,15 @@ export class LandmarkTracker {
    * whatever the smoothing tracker is already holding.
    */
   detectVideo(
-    video: HTMLVideoElement,
+    video: FrameSource,
     outW: number,
     outH: number,
   ): BodyParts | null {
     if (this.status !== "ready" || !this.handLm || !this.faceLm) {
       return null;
     }
-    if (video.readyState < 2 || video.videoWidth === 0) return null;
+    const size = frameSize(video);
+    if (!size) return null;
     // detectForVideo needs strictly increasing timestamps.
     const ts = Math.max(performance.now(), this.lastVideoTs + 1);
     this.lastVideoTs = ts;
