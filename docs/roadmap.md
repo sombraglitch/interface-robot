@@ -229,8 +229,9 @@ Detached status, per piece:
   eSpeak voice live in the main app)
 - brain: **partial** (pure-HTTP endpoint; no separate brain process yet)
 - mesh helper: **decided connectivity only**; the read-only probe is built
-- supervisor: **partial** (deterministic status + terminal restart; agent
-  capability next)
+- supervisor: **partial** (status + restart of main/terminal; exposed to the
+  agent through the approval-gated shell; lazy-start and a typed tool
+  contract remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -242,7 +243,7 @@ Before the shell: **audits of each piece's seams** (render paths,
 who owns the state, which copy is live), like the canvas chip
 audit, so the shell is wired to known-good pieces.
 
-Next foundational slices: supervisor deterministic→capability,
-Phase 5 blue-green. Dock migration and cartridge backends
+Next foundational slices: supervisor lazy-start and a typed tool
+contract, Phase 5 blue-green. Dock migration and cartridge backends
 deliberately not started. Mesh Helper slot decided: connectivity
 only.
