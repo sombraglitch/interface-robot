@@ -21,7 +21,7 @@ import { AvatarTakeover } from "./avatar-takeover";
 import { SIDECAR } from "./cartridge-mount";
 import type { AvatarStateDef } from "./avatar";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
-import { stopVoice } from "./voice";
+import { stopVoice, voiceBus } from "./voice";
 import "./host.css";
 import "./theme.css";
 
@@ -122,6 +122,7 @@ export function AvatarApp({
   const [dismissedKey, setDismissedKey] = useState<string | null>(null);
   const [bridgeLive, setBridgeLive] = useState(false);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
+  const micLeaseRef = useRef<(() => void) | null>(null);
   const bridgeRef = useRef<WebSocket | null>(null);
   const reactionSeq = useRef(0);
   // True while the reaction on screen came from a directive, so a
@@ -291,6 +292,8 @@ export function AvatarApp({
   // (the figure fires its tap trigger when this returns false).
   const toggleMic = (): boolean => {
     if (listening) {
+      micLeaseRef.current?.();
+      micLeaseRef.current = null;
       const rec = recRef.current;
       recRef.current = null;
       rec?.stop();
@@ -340,22 +343,41 @@ export function AvatarApp({
       };
       rec.onerror = () => {
         if (recRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recRef.current = null;
         setListening(false);
         setInterim("");
       };
       rec.onend = () => {
         if (recRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recRef.current = null;
         setListening(false);
         setInterim("");
       };
       recRef.current = rec;
+      // One listener across documents: claiming stops any mic in another
+      // window of this browser profile.
+      micLeaseRef.current?.();
+      micLeaseRef.current = voiceBus.claim("listening", () => {
+        const cur = recRef.current;
+        recRef.current = null;
+        try {
+          cur?.stop();
+        } catch {}
+        setListening(false);
+        setInterim("");
+        stopVoice();
+      });
       stopVoice(); // barge-in: never transcribe my own voice
       rec.start();
       setListening(true);
       return true;
     } catch {
+      micLeaseRef.current?.();
+      micLeaseRef.current = null;
       recRef.current = null;
       setListening(false);
       return false;
@@ -365,6 +387,8 @@ export function AvatarApp({
   // Leaving (or hot reload) stops the mic and any speech.
   useEffect(() => {
     return () => {
+      micLeaseRef.current?.();
+      micLeaseRef.current = null;
       try {
         recRef.current?.stop();
       } catch {}

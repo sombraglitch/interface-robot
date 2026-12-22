@@ -440,6 +440,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "orb-voice",
+    label: "Orb voice",
+    tab: "settings",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: [],
+    persisted: true,
+  },
+  {
     id: "chip-positions-reset",
     label: "Reset chip positions",
     tab: "settings",

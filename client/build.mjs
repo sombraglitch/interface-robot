@@ -21,37 +21,58 @@ const OUTDIR = "./client/dist";
 
 await generateFieldProps();
 
-// ---- The tracker worker ----
-// Built separately as a CLASSIC (IIFE) worker: the MediaPipe runtime's
-// wasm loader uses importScripts, which module workers don't allow, and
-// a self-contained bundle needs no module imports. It is built first (in
-// memory) so its content hash is known before the main bundle is written:
-// the main bundle references it by a stable "/tracker-worker.js" path,
-// which the loop below rewrites to the hashed name. Hashed on purpose —
-// the service worker caches unhashed static files forever, and a pinned
-// old tracking engine would be a real bug.
-const workerBuild = await Bun.build({
-  entrypoints: ["./client/src/tracker-worker.ts"],
-  format: "iife",
-  minify: true,
-  define: {
-    "process.env.NODE_ENV": JSON.stringify("production"),
-  },
-});
-if (!workerBuild.success) {
-  for (const log of workerBuild.logs) console.error(log);
-  throw new Error("Tracker worker build failed; see logged diagnostics");
+// ---- The workers ----
+// Both are built separately (in memory) so their content hashes are known
+// before the main bundle is written: the bundle references them by stable
+// paths ("/tracker-worker.js", "/voice-worker.js") which the loop below
+// rewrites to the hashed names. Hashed on purpose — the service worker
+// caches unhashed static files forever, and a pinned old engine would be a
+// real bug.
+//
+// The tracker worker is a CLASSIC (IIFE) worker: the MediaPipe runtime's
+// wasm loader uses importScripts, which module workers don't allow, and a
+// self-contained bundle needs no module imports. The voice worker (espeak-ng
+// WASM) has no such constraint and is a module worker, because its glue
+// resolves assets relative to import.meta.url.
+async function buildWorker({ entry, ref, base, format }) {
+  const built = await Bun.build({
+    entrypoints: [entry],
+    format,
+    minify: true,
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+    },
+  });
+  if (!built.success) {
+    for (const log of built.logs) console.error(log);
+    throw new Error(`${base} build failed; see logged diagnostics`);
+  }
+  const output = built.outputs.find(
+    (o) => o.kind === "entry-point" && o.path.endsWith(".js"),
+  );
+  if (!output) throw new Error(`${base} entry was not emitted`);
+  const text = await output.text();
+  return {
+    ref,
+    text,
+    name: `${base}-${createHash("sha256").update(text).digest("hex").slice(0, 10)}.js`,
+  };
 }
-const workerOutput = workerBuild.outputs.find(
-  (output) => output.kind === "entry-point" && output.path.endsWith(".js"),
-);
-if (!workerOutput) throw new Error("Tracker worker entry was not emitted");
-const workerText = await workerOutput.text();
-const WORKER_REF = "/tracker-worker.js";
-const workerName = `tracker-worker-${createHash("sha256")
-  .update(workerText)
-  .digest("hex")
-  .slice(0, 10)}.js`;
+
+const workers = [
+  await buildWorker({
+    entry: "./client/src/tracker-worker.ts",
+    ref: "/tracker-worker.js",
+    base: "tracker-worker",
+    format: "iife",
+  }),
+  await buildWorker({
+    entry: "./client/src/voice-worker.ts",
+    ref: "/voice-worker.js",
+    base: "voice-worker",
+    format: "esm",
+  }),
+];
 
 await rm(OUTDIR, { force: true, recursive: true });
 const result = await Bun.build({
@@ -93,16 +114,34 @@ for (const output of result.outputs) {
       changed = true;
     }
   }
-  if (text.includes(WORKER_REF)) {
-    text = text.split(WORKER_REF).join(`/${workerName}`);
-    changed = true;
+  for (const worker of workers) {
+    if (text.includes(worker.ref)) {
+      text = text.split(worker.ref).join(`/${worker.name}`);
+      changed = true;
+    }
   }
   if (changed) await Bun.write(output.path, text);
 }
 
-// The worker file itself goes beside the entries at the dist root, under
-// its content hash (the main bundle now references that exact name).
-await Bun.write(`${OUTDIR}/${workerName}`, workerText);
+// The worker files go beside the entries at the dist root, under their
+// content hashes (the main bundle now references those exact names).
+for (const worker of workers) {
+  await Bun.write(`${OUTDIR}/${worker.name}`, worker.text);
+}
+
+// The espeak-ng WASM engine and its data ship beside the client: the voice
+// worker loads them from this app's own origin, so a synthesized line needs
+// no external service. Copied (not bundled) because they are large binary
+// assets fetched at runtime by URL.
+await cp(
+  "./node_modules/@spelling-creator/spellophone/wasm/espeak-ng.wasm",
+  `${OUTDIR}/espeak-ng.wasm`,
+);
+await cp(
+  "./node_modules/@spelling-creator/spellophone/espeak-ng-data",
+  `${OUTDIR}/espeak-ng-data`,
+  { recursive: true },
+);
 
 // Static public files (PWA manifest, service worker, icons) are
 // ALSO copied to stable paths at the dist root — Bun.build emits

@@ -139,6 +139,13 @@ export function isSkinId(value: unknown): value is SkinId {
  * this snapshot with every prompt, so the model knows how big it is,
  * where it is sitting, and what state it is in — and can answer for it.
  */
+/** One remembered turn of the orb's session conversation. Session-only:
+ *  the client holds it and clears it on refresh; both ends cap it. */
+export interface AvatarTurn {
+  role: "user" | "avatar";
+  text: string;
+}
+
 export interface AvatarSelfState {
   /** Current skin/format id from the skin registry ("orb" | "retro" | "3d"). */
   skin: SkinId;

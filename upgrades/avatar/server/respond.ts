@@ -4,7 +4,8 @@
 // talks to whatever model you use, and returns the result as JSON.
 //
 // The contract:
-//   request  { transcript: string, selfState?: AvatarSelfState }
+//   request  { transcript: string, selfState?: AvatarSelfState,
+//              history?: AvatarTurn[], hostContext?: object }
 //   response { reply: string, emotion: Emotion,
 //              actions: AvatarActionCommand[], talkCount?: number }
 //
@@ -34,6 +35,7 @@ import {
   voicePitchForScale,
   type AvatarActionCommand,
   type AvatarSelfState,
+  type AvatarTurn,
   type Emotion,
 } from "../action-library";
 
@@ -42,6 +44,9 @@ export interface AvatarRespondRequest {
   transcript: string;
   /** The host's live measurement of the orb. AvatarOrb always sends it. */
   selfState?: AvatarSelfState;
+  /** This session's conversation so far, oldest first. Session-only: the
+   *  client holds it and clears it on refresh. Capped here as well. */
+  history?: AvatarTurn[];
   /** Live host state the orb can't see itself (chip wrangler
    *  positions, colors, basket contents) as plain JSON. */
   hostContext?: Record<string, unknown>;
@@ -156,7 +161,12 @@ export function buildRespondPrompt(
   const hostNote = request.hostContext
     ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip.`
     : "";
-  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+  const historyNote = request.history?.length
+    ? `Earlier in this conversation (oldest first; "User" is what they said, "You" is what you replied):\n${request.history
+        .map((turn) => `${turn.role === "user" ? "User" : "You"}: ${turn.text}`)
+        .join("\n")}\nUse it to resolve follow-ups ("what about that", "make it bigger", "who was that") against what was already said. Anything the user asked you to remember is a standing fact for the rest of this conversation: recall it when it matters, even if they don't repeat it. Do not recite the history.\n\n`
+    : "";
+  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
 /**
@@ -254,10 +264,11 @@ export function parseRespondRequest(body: unknown): AvatarRespondRequest {
   if (!body || typeof body !== "object") {
     throw new Error("Request body must be a JSON object.");
   }
-  const { transcript, selfState, hostContext } = body as {
+  const { transcript, selfState, hostContext, history } = body as {
     transcript?: unknown;
     selfState?: unknown;
     hostContext?: unknown;
+    history?: unknown;
   };
   if (typeof transcript !== "string" || !transcript.trim()) {
     throw new Error("transcript is required (what the user said out loud).");
@@ -291,6 +302,28 @@ export function parseRespondRequest(body: unknown): AvatarRespondRequest {
       throw new Error("hostContext is too large (4000 chars max).");
     }
   }
+  let cleanHistory: AvatarTurn[] | undefined;
+  if (history !== undefined) {
+    if (!Array.isArray(history)) {
+      throw new Error("history must be an array of turns.");
+    }
+    const turns: AvatarTurn[] = [];
+    for (const item of history.slice(-12)) {
+      if (!item || typeof item !== "object") continue;
+      const { role, text } = item as { role?: unknown; text?: unknown };
+      if (role !== "user" && role !== "avatar") continue;
+      if (typeof text !== "string") continue;
+      const trimmedText = text.replace(/\s+/g, " ").trim().slice(0, 500);
+      if (trimmedText) turns.push({ role, text: trimmedText });
+    }
+    // Cap the total too: a few long turns must not grow the prompt without
+    // bound. Oldest go first.
+    let chars = turns.reduce((n, turn) => n + turn.text.length, 0);
+    while (chars > 2400 && turns.length > 0) {
+      chars -= turns.shift()?.text.length ?? 0;
+    }
+    cleanHistory = turns;
+  }
   return {
     transcript: trimmed,
     ...(selfState !== undefined
@@ -298,6 +331,9 @@ export function parseRespondRequest(body: unknown): AvatarRespondRequest {
       : {}),
     ...(hostContext !== undefined
       ? { hostContext: hostContext as Record<string, unknown> }
+      : {}),
+    ...(cleanHistory && cleanHistory.length > 0
+      ? { history: cleanHistory }
       : {}),
   };
 }

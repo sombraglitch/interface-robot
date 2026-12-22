@@ -200,6 +200,34 @@ export function saveReactSetting(on: boolean): void {
   }
 }
 
+// ---- The orb's voice source: API voice or synthesized ----
+// The orb can speak through the app's TTS (the server voice on the
+// already-unlocked shared audio element) or through the local espeak-ng
+// engine in a worker (the synthesized voice, pitch-by-size included).
+// The API voice stays first/default; the choice persists on the device
+// like the other prefs, and AvatarOrb reads it through its voiceSource
+// prop.
+const ORB_VOICE_KEY = "interface-robot.orb-voice-source.v1";
+export type OrbVoiceSource = "api" | "synth";
+
+export function loadOrbVoiceSetting(): OrbVoiceSource {
+  try {
+    return window.localStorage.getItem(ORB_VOICE_KEY) === "synth"
+      ? "synth"
+      : "api";
+  } catch {
+    return "api";
+  }
+}
+
+export function saveOrbVoiceSetting(source: OrbVoiceSource): void {
+  try {
+    window.localStorage.setItem(ORB_VOICE_KEY, source);
+  } catch {
+    // Storage unavailable: the choice still holds for this session.
+  }
+}
+
 // ---- Approval gates: ask before external actions ----
 // the user, 2026-12-15: the approval prompts from the laptop
 // capability layer get annoying, so the gates get a toggle
@@ -255,6 +283,13 @@ export type SectionAudioMeter = {
   perSecondSum: number[];
   perSecondCount: number[];
   bandSum: [number, number, number];
+  /** Releases this meter's listening lease (voice-bus.ts) at teardown;
+   *  a stale release is a no-op. */
+  lease?: () => void;
+  /** Set when another surface took the mic mid-section: everything
+   *  after that is unmeasured and must be reported as no sound at
+   *  all, never as silence. */
+  lost?: boolean;
 };
 
 // One finished section, ready for its analysis pass: the stills

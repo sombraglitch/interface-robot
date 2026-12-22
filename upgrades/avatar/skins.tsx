@@ -25,6 +25,8 @@ export interface SkinFaceProps {
   thinking: boolean;
   /** 0 round -> 1 fully squished against the screen. */
   squish: number;
+  /** Live speech amplitude, 0-1 (drives the talking mouth). */
+  level: number;
   glitching: boolean;
   glowPulsing: boolean;
   spinKey: number;
@@ -71,6 +73,7 @@ export function RetroFace({
   listening,
   thinking,
   squish,
+  level,
 }: SkinFaceProps) {
   const dx = Math.round(look.x); // pupils step one block, no smoothing
   const dy = Math.round(look.y) + (thinking ? -1 : 0);
@@ -131,10 +134,18 @@ export function RetroFace({
 
   const mouth = (() => {
     if (speaking) {
+      const open = 0.7 + level * 2.2;
       return (
-        <g className="av-retro-mouth-talk">
-          <Block x={8.8} y={13} w={2.4} h={2.2} />
-          <Block x={9.4} y={13.6} w={1.2} h={0.8} fill="#ff9db0" opacity={0.8} />
+        <g>
+          <Block x={8.8} y={14.2 - open / 2} w={2.4} h={open} />
+          <Block
+            x={9.4}
+            y={14.2 - open / 2 + 0.3}
+            w={1.2}
+            h={Math.max(0.3, open * 0.35)}
+            fill="#ff9db0"
+            opacity={0.8}
+          />
         </g>
       );
     }
@@ -493,7 +504,7 @@ export function ThreeAvatar(props: SkinFaceProps) {
         smile.visible = false;
         flatMouth.visible = false;
         openMouth.visible = true;
-        const talk = 0.55 + Math.abs(Math.sin(t * 11)) * 0.75;
+        const talk = 0.35 + p.level * 1.5;
         openMouth.scale.set(0.85, talk, 0.5);
       } else if (p.emotion === "excited" || p.emotion === "sleepy") {
         smile.visible = false;

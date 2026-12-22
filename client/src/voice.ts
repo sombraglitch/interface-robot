@@ -30,6 +30,16 @@
 // the voice is audio only.
 
 import { api } from "./api";
+import { installVoiceBus } from "./voice-bus";
+import {
+  getVoiceAnalyser,
+  playbackRateForPitch,
+  primeLocalVoice,
+  readVoiceLevel,
+  sharedAudioContext,
+  speakLocal,
+  stopLocalVoice,
+} from "./voice-local";
 
 // A fraction of a second of silence (tiny WAV), played only to
 // unlock the shared element during a user gesture.
@@ -52,6 +62,38 @@ let speaking = false;
 // funnels through speakVoice below, so this one flag silences all
 // of them — and engaging it stops anything sounding right now.
 let voiceMuted = false;
+// The cross-document speaking lease (voice-bus.ts): one voice across every
+// window of this browser profile, not just this document. The release
+// function is swapped on every claim; calling a stale one is a no-op.
+const voiceBus = installVoiceBus();
+export { voiceBus };
+
+/**
+ * The small bridge isolated surfaces (the avatar upgrade) read instead of
+ * importing this module: speak in the app's voice, stop it, ask if muted.
+ * Installed once per document; the functions close over this module's one
+ * audio element and lease.
+ */
+export interface VoiceBridge {
+  speak(text: string, opts?: { pitch?: number }): void;
+  speakLocal(text: string, opts?: { pitch?: number }): void;
+  stop(): void;
+  muted(): boolean;
+  /** Current speech amplitude, 0-1, for the orb's mouth/squish sync. */
+  level(): number;
+}
+const voiceBridge: VoiceBridge = {
+  speak: (text, opts) => speakVoice(text, opts),
+  speakLocal: (text, opts) => speakLocalVoice(text, opts),
+  stop: () => stopVoice(),
+  muted: () => voiceMuted,
+  level: () => readVoiceLevel(),
+};
+(window as Window & { __irVoice?: VoiceBridge }).__irVoice ??= voiceBridge;
+let speakingLease: (() => void) | null = null;
+// Re-entrancy guard: stopping a voice can preempt a lease whose cancel
+// callback is stopVoice itself.
+let stoppingVoice = false;
 
 export function isVoiceSpeaking(): boolean {
   return speaking;
@@ -90,6 +132,24 @@ function getEl(): HTMLAudioElement {
   return el;
 }
 
+// The API voice's own audio element feeds the shared analyser too, so the
+// orb's mouth follows the server voice exactly like the local one. Created
+// on the first gesture: routing an element through Web Audio needs a
+// running context.
+let apiSource: MediaElementAudioSourceNode | null = null;
+function ensureApiAudioGraph(): void {
+  if (apiSource) return;
+  try {
+    const audio = getEl();
+    const c = sharedAudioContext();
+    apiSource = c.createMediaElementSource(audio);
+    apiSource.connect(getVoiceAnalyser());
+    if (c.state === "suspended") void c.resume().catch(() => {});
+  } catch {
+    // No Web Audio here: the element still plays on its own.
+  }
+}
+
 /**
  * Unlock the shared audio element for later programmatic playback.
  * Only works from inside a user gesture (tap / key press); safe to
@@ -98,7 +158,10 @@ function getEl(): HTMLAudioElement {
  * browser refused.
  */
 export function primeVoice(): void {
-  void ensureVoices();
+  // The local engine and its audio context warm up on the same gesture, so
+  // a synthesized reply starts instantly when it is chosen.
+  primeLocalVoice();
+  ensureApiAudioGraph();
   if (unlocked || unlockInFlight) return;
   const audio = getEl();
   if (!audio.paused) return; // A reply is playing; leave it alone.
@@ -130,20 +193,28 @@ export function primeVoice(): void {
 
 /** Stop any reply mid-playback. */
 export function stopVoice(): void {
-  seq += 1; // Supersede a reply still being synthesized.
-  speaking = false;
-  if (el) {
-    el.onended = null;
-    try {
-      el.pause();
-    } catch {
-      // Already stopped.
-    }
-  }
+  if (stoppingVoice) return;
+  stoppingVoice = true;
   try {
-    window.speechSynthesis?.cancel();
-  } catch {
-    // No device voice available; nothing to cancel.
+    const held = speakingLease !== null;
+    speakingLease?.();
+    speakingLease = null;
+    seq += 1; // Supersede a reply still being synthesized.
+    speaking = false;
+    if (el) {
+      el.onended = null;
+      try {
+        el.pause();
+      } catch {
+        // Already stopped.
+      }
+    }
+    // The local engine is ours to stop; another surface's voice is silenced
+    // by preempting the shared lease and letting its own callback stop it.
+    stopLocalVoice();
+    if (!held) voiceBus.silence("speaking");
+  } finally {
+    stoppingVoice = false;
   }
 }
 
@@ -152,122 +223,6 @@ export function stopVoice(): void {
 export function setVoiceMuted(muted: boolean): void {
   voiceMuted = muted;
   if (muted) stopVoice();
-}
-
-/** Fallback voice: speak with the browser's own speech
- *  synthesis. Only called when the speakReply API failed.
- *  Resolves true when the utterance played to its end (the
- *  speech-end subscribers fire exactly as for API audio).
- *  A superseded utterance resolves false quietly. */
-let voicesPromise: Promise<SpeechSynthesisVoice[]> | null = null;
-
-/** Voices load async in every browser — getVoices() is often
- *  empty on first use, and speaking with no voice loaded is a
- *  silent no-op on some engines. Warm them at first gesture
- *  (primeVoice) and wait (briefly) for voiceschanged here. */
-function ensureVoices(): Promise<SpeechSynthesisVoice[]> {
-  if (voicesPromise) return voicesPromise;
-  voicesPromise = (async () => {
-    try {
-      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-        return [];
-      }
-      const synth = window.speechSynthesis;
-      const first = synth.getVoices();
-      if (first.length > 0) return first;
-      return await new Promise<SpeechSynthesisVoice[]>((resolve) => {
-        const timer = window.setTimeout(
-          () => resolve(synth.getVoices()),
-          800,
-        );
-        synth.addEventListener(
-          "voiceschanged",
-          () => {
-            window.clearTimeout(timer);
-            resolve(synth.getVoices());
-          },
-          { once: true },
-        );
-      });
-    } catch {
-      return [];
-    }
-  })();
-  return voicesPromise;
-}
-
-async function speakWithDeviceVoice(
-  text: string,
-  mySeq: number,
-): Promise<boolean> {
-  try {
-    if (
-      typeof window === "undefined" ||
-      !("speechSynthesis" in window) ||
-      typeof SpeechSynthesisUtterance === "undefined"
-    ) {
-      return false;
-    }
-    const synth = window.speechSynthesis;
-    synth.cancel();
-    const voices = await ensureVoices();
-    if (mySeq !== seq) return false;
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice =
-      voices.find((v) => v.default) ??
-      voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
-    if (voice) {
-      utterance.voice = voice;
-      utterance.lang = voice.lang;
-    }
-    return await new Promise<boolean>((resolve) => {
-      let settled = false;
-      const finish = (ok: boolean) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(watchdog);
-        if (mySeq === seq) {
-          speaking = false;
-          if (ok) for (const fn of [...endedSubscribers]) fn();
-        }
-        resolve(ok && mySeq === seq);
-      };
-      // Watchdog: some engines never fire onend for an utterance
-      // (blocked autoplay, no voice). Estimate generously by
-      // length; on expiry cancel and treat as spoken so the
-      // speaking flag (and anything queued behind it) frees up.
-      const watchdog = window.setTimeout(
-        () => {
-          try {
-            synth.cancel();
-          } catch {}
-          finish(true);
-        },
-        Math.min(60_000, 1500 + text.length * 120),
-      );
-      utterance.onend = () => finish(true);
-      utterance.onerror = () => finish(false);
-      speaking = true;
-      synth.speak(utterance);
-    });
-  } catch {
-    if (mySeq === seq) speaking = false;
-    return false;
-  }
-}
-
-/** One speaking voice at a time on the page: the Robot's TTS and the
- *  avatar orb share a single lock on window. Claiming it cancels
- *  whoever held it, so a new line always preempts an old one. The orb
- *  uses the same window key from its own file. */
-type VoiceLock = { cancel: (() => void) | null };
-function claimVoice(cancel: () => void): void {
-  const w = window as unknown as { __irVoiceLock?: VoiceLock };
-  const lock = (w.__irVoiceLock ??= { cancel: null });
-  try {
-    lock.cancel?.();
-  } catch {}
-  lock.cancel = cancel;
 }
 
 /**
@@ -282,15 +237,16 @@ function claimVoice(cancel: () => void): void {
  */
 export function speakVoice(
   rawText: string,
-  opts?: { silent?: boolean },
+  opts?: { silent?: boolean; pitch?: number },
 ): void {
   const text = rawText.trim();
   if (!text) return;
   if (voiceMuted) return;
-  // Take the page-wide voice lock before touching our own seq: it
-  // cancels whatever is speaking (the orb included), and our cancel
-  // bumps seq, so the lock must come first.
-  claimVoice(() => stopVoice());
+  // Take the cross-document speaking lease before touching our own
+  // seq: it cancels whatever is speaking in this window or another
+  // (the orb included), and our cancel bumps seq, so the lease must
+  // come first.
+  speakingLease = voiceBus.claim("speaking", stopVoice);
   const mySeq = ++seq;
   speaking = false;
   // Supersede whatever is playing right now.
@@ -310,15 +266,38 @@ export function speakVoice(
       res = null;
     }
     if (!res) {
-      // The voice API failed — fall back to the device/browser
-      // voice (only ever reached on API failure; the API voice
-      // above stays primary whenever it works).
+      // The voice API failed: speak with our own local espeak-ng voice
+      // (never the browser's speech synthesis), under the lease already
+      // held for this line.
       if (mySeq !== seq) return;
-      const spoken = await speakWithDeviceVoice(text, mySeq);
-      if (!spoken && mySeq === seq && !opts?.silent) {
-        failureListener?.(
-          "My voice couldn't render that reply, and the device voice fallback is unavailable — the answer is on screen.",
-        );
+      speaking = true;
+      const started = speakLocal(
+        text,
+        {
+          pitch: opts?.pitch,
+          onEnded: () => {
+            speaking = false;
+            speakingLease?.();
+            speakingLease = null;
+            for (const fn of [...endedSubscribers]) fn();
+          },
+        },
+        (message) => {
+          speaking = false;
+          speakingLease?.();
+          speakingLease = null;
+          if (!opts?.silent) failureListener?.(message);
+        },
+      );
+      if (!started && mySeq === seq) {
+        speaking = false;
+        speakingLease?.();
+        speakingLease = null;
+        if (!opts?.silent) {
+          failureListener?.(
+            "My voice couldn't render that reply, and the local voice is unavailable too — the answer is on screen.",
+          );
+        }
       }
       return;
     }
@@ -336,8 +315,23 @@ export function speakVoice(
     if (replyUrl && replyUrl !== url) URL.revokeObjectURL(replyUrl);
     replyUrl = url;
     audio.src = url;
+    // Pitch by orb size: the caller passes the avatar's synthesis pitch
+    // (0.55 at normal size, higher when small, lower when big). The shared
+    // element is a plain audio player, so express it as a modest playback
+    // rate with pitch preservation OFF — the tape effect raises pitch when
+    // small and lowers it when big, without the extreme rate a direct
+    // pitch mapping would give speech.
+    const rate = playbackRateForPitch(opts?.pitch);
+    audio.preservesPitch = false;
+    (audio as HTMLAudioElement & { webkitPreservesPitch?: boolean })
+      .webkitPreservesPitch = false;
+    (audio as HTMLAudioElement & { mozPreservesPitch?: boolean })
+      .mozPreservesPitch = false;
+    audio.playbackRate = rate;
     audio.onended = () => {
       speaking = false;
+      speakingLease?.();
+      speakingLease = null;
       if (replyUrl === url) {
         URL.revokeObjectURL(url);
         replyUrl = null;
@@ -345,10 +339,15 @@ export function speakVoice(
       for (const fn of [...endedSubscribers]) fn();
     };
     try {
+      ensureApiAudioGraph();
       await audio.play();
       if (mySeq === seq) speaking = true;
     } catch (err) {
-      if (mySeq === seq) speaking = false;
+      if (mySeq === seq) {
+        speaking = false;
+        speakingLease?.();
+        speakingLease = null;
+      }
       // A stop or a newer reply pausing us mid-start is not a
       // failure — only report a genuine block, and only if this
       // reply is still the current one.
@@ -363,4 +362,44 @@ export function speakVoice(
       }
     }
   })();
+}
+
+/**
+ * Speak text with the local espeak-ng voice, taking the shared speaking
+ * lease first. This is the "Synthesized" orb voice (and the bridge the
+ * avatar upgrade calls); the API voice above stays the first choice.
+ */
+export function speakLocalVoice(
+  rawText: string,
+  opts?: { pitch?: number },
+): void {
+  const text = rawText.trim();
+  if (!text) return;
+  if (voiceMuted) return;
+  speakingLease = voiceBus.claim("speaking", stopVoice);
+  speaking = true;
+  const started = speakLocal(
+    text,
+    {
+      pitch: opts?.pitch,
+      onEnded: () => {
+        speaking = false;
+        speakingLease?.();
+        speakingLease = null;
+        for (const fn of [...endedSubscribers]) fn();
+      },
+    },
+    (message) => {
+      speaking = false;
+      speakingLease?.();
+      speakingLease = null;
+      failureListener?.(message);
+    },
+  );
+  if (!started) {
+    speaking = false;
+    speakingLease?.();
+    speakingLease = null;
+    failureListener?.("My local voice couldn't start on this device.");
+  }
 }

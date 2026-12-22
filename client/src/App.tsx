@@ -80,6 +80,7 @@ speakVoice,
 stopVoice,
 subscribeVoiceEnded,
 isVoiceSpeaking,
+voiceBus,
 } from "./voice";
 import {
 type Box,
@@ -142,13 +143,16 @@ clampSectionSecs,
 displayNumber,
 loadApprovalGatesMirror,
 loadChipSpots,
+loadOrbVoiceSetting,
 lockOnTitle,
 saveApprovalGatesMirror,
 saveChipSpots,
+saveOrbVoiceSetting,
 SECTION_DEFAULT_SECS,
 SECTION_MAX_SECS,
 SECTION_MIN_SECS,
 spokenTrackNumber,
+type OrbVoiceSource,
 } from "./settings";
 import {
 DEFAULT_CANVAS_WALLPAPER,
@@ -1102,6 +1106,16 @@ export function App() {
     return () =>
       window.removeEventListener("interface-robot:avatar-skin-changed", onChange);
   }, []);
+  // The orb's spoken voice: the app's TTS audio ("api", the default) or
+  // the browser's own synthesis ("synth"). Persisted on the device; the
+  // orb falls back to whichever engine exists when the chosen one can't.
+  const [orbVoice, setOrbVoiceState] = useState<OrbVoiceSource>(
+    loadOrbVoiceSetting,
+  );
+  const setOrbVoice = useCallback((next: OrbVoiceSource) => {
+    setOrbVoiceState(next);
+    saveOrbVoiceSetting(next);
+  }, []);
   // The canvas chip's state: hide the creation without tearing it down
   // (the window stays mounted, its scripts and timers keep running),
   // and show the latest one again on the next tap. The cartridge view
@@ -1201,6 +1215,9 @@ export function App() {
   // ---- Voice input ----
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  // The cross-document listening lease (voice-bus.ts); swapped per claim,
+  // and a stale release is a no-op.
+  const micLeaseRef = useRef<(() => void) | null>(null);
 
   // ---- Live AI loop ----
   const [liveMode, setLiveMode] = useState(false);
@@ -6589,6 +6606,8 @@ export function App() {
       // Detach first: a stopped recognition's late events
       // (a trailing final, its onend) must not run a command
       // the user just cancelled or switch a fresh listen off.
+      micLeaseRef.current?.();
+      micLeaseRef.current = null;
       const rec = recognitionRef.current;
       recognitionRef.current = null;
       rec?.stop();
@@ -6628,6 +6647,8 @@ export function App() {
       };
       rec.onerror = (e) => {
         if (recognitionRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recognitionRef.current = null;
         setListening(false);
         if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -6654,10 +6675,27 @@ export function App() {
       };
       rec.onend = () => {
         if (recognitionRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recognitionRef.current = null;
         setListening(false);
       };
       recognitionRef.current = rec;
+      // One listener across documents: the lease preempts any mic in
+      // another window; the event below stands down the other mic
+      // surfaces in this one.
+      micLeaseRef.current?.();
+      micLeaseRef.current = voiceBus.claim("listening", () => {
+        const cur = recognitionRef.current;
+        recognitionRef.current = null;
+        try {
+          cur?.stop();
+        } catch {
+          // Already stopped.
+        }
+        setListening(false);
+        stopVoice();
+      });
       // One mic at a time: the other mic surfaces (the avatar orb)
       // stand down when they hear this claim.
       window.dispatchEvent(
@@ -7059,6 +7097,7 @@ export function App() {
     setAnalysisMode("frame");
     setSectionSecs(SECTION_DEFAULT_SECS);
     setThreshold(DEFAULT_DETECT.threshold);
+    setOrbVoice("api");
     const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
     setChipSpots(home);
     saveChipSpots(home);
@@ -7956,6 +7995,38 @@ export function App() {
             }}
           />
         );
+      case "orb-voice":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={`${
+              orbVoice === "api"
+                ? "API voice (the app's TTS)"
+                : "Synthesized (eSpeak NG, local)"
+            } · ${saved}`}
+          >
+            <MenuSwitch
+              label={
+                orbVoice === "api"
+                  ? "Switch the orb to the local synthesized voice"
+                  : "Switch the orb to the API voice"
+              }
+              on={orbVoice === "api"}
+              onToggle={() => {
+                const next: OrbVoiceSource =
+                  orbVoice === "api" ? "synth" : "api";
+                setOrbVoice(next);
+                setNotice({
+                  kind: "ok",
+                  text:
+                    next === "api"
+                      ? "Orb voice: API voice."
+                      : "Orb voice: synthesized voice.",
+                });
+              }}
+            />
+          </MenuRowShell>
+        );
       case "chip-positions-reset": {
         const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat || chipSpots.terminal);
         return (
@@ -8445,6 +8516,7 @@ export function App() {
             embedded
             respond={createFetchResponder("/sidecar/api/avatar/respond")}
             muted={avatarMuted}
+            voiceSource={orbVoice}
             hostContext={() => ({
               chipWrangler: {
                 note: "positions are percentages of the stage; home = the chip's own default spot",

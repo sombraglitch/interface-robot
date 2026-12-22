@@ -39,6 +39,7 @@ import {
   describeSize,
   type AvatarActionCommand,
   type AvatarSelfState,
+  type AvatarTurn,
   type Emotion,
   type LookDirection,
   type PositionLabel,
@@ -49,6 +50,10 @@ import { executeCommands, type AvatarEffects } from "./action-executor";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
+
+const MAX_HISTORY_TURNS = 12;
+const MAX_HISTORY_CHARS = 2400;
+const MAX_TURN_CHARS = 500;
 
 /** What the server answers: a spoken reply plus JSON control commands. */
 export interface AvatarReply {
@@ -62,6 +67,8 @@ export interface AvatarReply {
 export type AvatarRespondFn = (input: {
   transcript: string;
   selfState: AvatarSelfState;
+  /** Session conversation so far (oldest first), for follow-ups. */
+  history?: AvatarTurn[];
   /** Live host state the orb can't see itself (e.g. the chip
    *  wrangler's positions, colors, basket) as plain JSON. */
   hostContext?: Record<string, unknown>;
@@ -93,6 +100,10 @@ export interface AvatarOrbProps {
   /** Reads the host's live context for the next prompt (chips, etc.).
    *  Called at ask time, so it is always current. */
   hostContext?: () => Record<string, unknown>;
+  /** Which engine speaks the orb's lines: the app's TTS audio ("api",
+   *  the default) or the browser's own synthesis ("synth"). Synthesized
+   *  falls back to the app voice when the browser has no usable voice. */
+  voiceSource?: "api" | "synth";
   className?: string;
 }
 
@@ -112,6 +123,23 @@ export function createFetchResponder(
 }
 
 type Mode = "idle" | "listening" | "thinking" | "speaking";
+/** The cross-document lease the app installs on window (voice-bus.ts).
+ *  The avatar folder is isolated, so it reads the global structurally
+ *  instead of importing an app module. */
+type VoiceLease = {
+  claim(kind: "speaking" | "listening", cancel: () => void): () => void;
+  silence?(kind: "speaking" | "listening"): void;
+};
+type WindowWithVoice = Window & {
+  __irVoiceBus?: VoiceLease;
+  __irVoice?: {
+    speak(text: string, opts?: { pitch?: number }): void;
+    speakLocal(text: string, opts?: { pitch?: number }): void;
+    stop(): void;
+    muted(): boolean;
+    level(): number;
+  };
+};
 export type Zone = "eye" | "cheek" | "belly" | "top";
 
 interface Ripple { id: number; x: number; y: number }
@@ -132,10 +160,13 @@ export function AvatarOrb({
   onUnmute,
   embedded = false,
   hostContext,
+  voiceSource = "api",
   className,
 }: AvatarOrbProps) {
   const hostContextRef = useRef(hostContext);
   hostContextRef.current = hostContext;
+  const voiceSourceRef = useRef(voiceSource);
+  voiceSourceRef.current = voiceSource;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const [pokeCount, setPokeCount] = useState(initialPokeCount);
@@ -145,6 +176,10 @@ export function AvatarOrb({
 
   const [emotion, setEmotion] = useState<Emotion>("curious");
   const [mode, setMode] = useState<Mode>("idle");
+  // Live speech amplitude (0-1) while a line sounds, read from the shared
+  // analyser: the mouth opens and the orb squishes with the actual voice,
+  // for the API voice and the local synthesized one alike.
+  const [speechLevel, setSpeechLevel] = useState(0);
   const [blink, setBlink] = useState(false);
   const [look, setLook] = useState({ x: 0, y: 0 });
   const [squish, setSquish] = useState({ x: 0, y: 0, down: false });
@@ -187,15 +222,6 @@ export function AvatarOrb({
   // Voice-to-text, live: interim words while listening, the final
   // transcript once it's sent to the agent as the prompt.
   const [heardText, setHeardText] = useState("");
-  // API voice (speech synthesis): available voices + the picked one.
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [voiceURI, setVoiceURI] = useState<string>(() => {
-    try {
-      return window.localStorage.getItem("interface-robot-avatar-voice") ?? "";
-    } catch {
-      return "";
-    }
-  });
   // Pinch size: two fingers spread/pinch resize the orb, and it stays at
   // the chosen size (remembered across visits).
   const [orbScale, setOrbScale] = useState<number>(() => {
@@ -244,12 +270,14 @@ export function AvatarOrb({
     startOffset: { x: number; y: number };
   } | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  // This session's conversation with the brain: memory only, so a refresh
+  // starts blank. Capped by rememberTurn below.
+  const historyRef = useRef<AvatarTurn[]>([]);
   const heardRef = useRef(false);
   const interimRef = useRef("");
   const orbRef = useRef<HTMLDivElement | null>(null);
-  const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
   const speakTimerRef = useRef<number | undefined>(undefined);
-  const resumeTimerRef = useRef<number | undefined>(undefined);
+  const micLeaseRef = useRef<(() => void) | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchRef = useRef<{
     startDist: number;
@@ -337,14 +365,13 @@ export function AvatarOrb({
     }, holdMs);
   }, []);
 
-  // The API voice: speech synthesis speaks the reply while the talking
-  // bubble shows it. The bubble is set first and never depends on the
-  // voice working — on a browser with no synthesis voices, the reply is
-  // still right there to read.
+  // The voice: the app owns the one speaking engine (voice.ts). The orb
+  // only decides which of its two voices speaks the line and carries its
+  // size as pitch; stopping goes through the same bridge, so a barge-in or
+  // mute cuts whichever engine is sounding.
   const cancelVoice = useCallback(() => {
     window.clearTimeout(speakTimerRef.current);
-    window.clearInterval(resumeTimerRef.current);
-    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    (window as WindowWithVoice).__irVoice?.stop();
   }, []);
 
   // Muting cuts whatever is sounding right now.
@@ -352,65 +379,57 @@ export function AvatarOrb({
     if (muted) cancelVoice();
   }, [muted, cancelVoice]);
 
-  // One speaking voice at a time on the page: the Robot's TTS shares
-  // this same lock (window.__irVoiceLock, see client/src/voice.ts).
-  // Claiming cancels whoever held it.
-  const claimVoice = useCallback((cancel: () => void) => {
-    const w = window as unknown as { __irVoiceLock?: { cancel: (() => void) | null } };
-    const lock = (w.__irVoiceLock ??= { cancel: null });
-    try {
-      lock.cancel?.();
-    } catch {}
-    lock.cancel = cancel;
-  }, []);
-
   const speak = useCallback(
     (text: string) => {
       setBubbleText(text);
       setBubbleKey((k) => k + 1);
       // Muted: the line still lands in the bubble, but nothing sounds.
       if (mutedRef.current) return;
-      claimVoice(() => cancelVoice());
-      if (!("speechSynthesis" in window)) {
-        setNotice("no API voice on this browser — read my bubble");
+      const bridge = (window as WindowWithVoice).__irVoice;
+      if (!bridge) {
+        setNotice("no voice is available here — read my bubble");
         return;
       }
+      // One voice: stop whatever this orb was saying, then speak through
+      // the chosen engine. Both carry the size-derived pitch.
       cancelVoice();
-      const utter = new SpeechSynthesisUtterance(text);
-      // Pitch rides the pinch scale: tiny squeaks, huge/squished rumbles.
-      utter.pitch = voicePitchForScale(orbScaleRef.current);
-      utter.rate = 0.98;
-      if (voiceRef.current) utter.voice = voiceRef.current;
-      const done = () => {
-        window.clearTimeout(speakTimerRef.current);
-        window.clearInterval(resumeTimerRef.current);
-        if (modeRef.current === "speaking") setModeBoth("idle");
-      };
-      utter.onend = done;
-      utter.onerror = done;
-      window.speechSynthesis.speak(utter);
-      // Drive the mouth from now; some webviews never fire onstart/onend,
-      // so an estimate timer also ends the speaking state.
+      const pitch = voicePitchForScale(orbScaleRef.current);
+      if (voiceSourceRef.current === "synth") {
+        bridge.speakLocal(text, { pitch });
+      } else {
+        bridge.speak(text, { pitch });
+      }
       setModeBoth("speaking");
-      speakTimerRef.current = window.setTimeout(done, 1400 + text.length * 85);
-      // Chrome pauses long utterances; nudge it awake.
-      resumeTimerRef.current = window.setInterval(() => {
-        if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
-          window.speechSynthesis.resume();
-        }
-      }, 5000);
+      speakTimerRef.current = window.setTimeout(() => {
+        if (modeRef.current === "speaking") setModeBoth("idle");
+      }, 1400 + text.length * 85);
     },
-    [cancelVoice, claimVoice, setModeBoth],
+    [cancelVoice, setModeBoth],
   );
 
-  // Voices load async on most browsers; keep the list fresh.
+  // Follow the spoken amplitude while a line sounds (both voices route
+  // through the shared analyser in voice.ts). Throttled to ~20 fps: the
+  // mouth only needs to track syllables, and this avoids a render per frame.
   useEffect(() => {
-    if (!("speechSynthesis" in window)) return;
-    const load = () => setVoices(window.speechSynthesis.getVoices());
-    load();
-    window.speechSynthesis.addEventListener?.("voiceschanged", load);
-    return () => window.speechSynthesis.removeEventListener?.("voiceschanged", load);
-  }, []);
+    if (mode !== "speaking") {
+      setSpeechLevel(0);
+      return;
+    }
+    let raf = 0;
+    let last = 0;
+    const tick = (t: number) => {
+      if (t - last >= 50) {
+        last = t;
+        const level = (window as WindowWithVoice).__irVoice?.level?.() ?? 0;
+        setSpeechLevel((prev) =>
+          Math.abs(prev - level) > 0.02 ? level : prev,
+        );
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [mode]);
 
   // Local lines (mic blocked, etc.) still wear a face: same JSON command
   // shape the AI sends, executed through the same library path.
@@ -702,6 +721,22 @@ export function AvatarOrb({
     onPoke?.(zone);
   }
 
+  /** Remember one turn, trimming the oldest until the session memory fits
+   *  both caps. Text is collapsed and capped so one long reply can't crowd
+   *  out the whole conversation. */
+  function rememberTurn(role: AvatarTurn["role"], raw: string) {
+    const text = raw.replace(/\s+/g, " ").trim().slice(0, MAX_TURN_CHARS);
+    if (!text) return;
+    const turns = [...historyRef.current, { role, text }];
+    let chars = turns.reduce((n, t) => n + t.text.length, 0);
+    while (turns.length > MAX_HISTORY_TURNS || chars > MAX_HISTORY_CHARS) {
+      const dropped = turns.shift();
+      if (!dropped) break;
+      chars -= dropped.text.length;
+    }
+    historyRef.current = turns;
+  }
+
   async function submitToAgent(input: {
     transcript: string;
     selfState: AvatarSelfState;
@@ -711,14 +746,23 @@ export function AvatarOrb({
       try {
         hostState = hostContextRef.current?.();
       } catch {}
-      const data = await respond(
-        hostState ? { ...input, hostContext: hostState } : input,
-      );
+      // A copy: the request gets the memory as it stood before this turn.
+      const history = historyRef.current.map((turn) => ({ ...turn }));
+      const data = await respond({
+        ...input,
+        ...(history.length > 0 ? { history } : {}),
+        ...(hostState ? { hostContext: hostState } : {}),
+      });
       talkCountRef.current = data.talkCount ?? talkCountRef.current + 1;
       setTalkCount(talkCountRef.current);
       const commands = data.actions;
       setLastCommands(commands);
       executeCommands(commands, effectsRef.current);
+      // Memory first, speech second: a voice that fails must never lose
+      // what was just said. Only a real exchange becomes memory; a failed
+      // turn is not context.
+      rememberTurn("user", input.transcript);
+      rememberTurn("avatar", data.reply);
       speak(data.reply);
     } catch {
       setModeBoth("idle");
@@ -1039,6 +1083,8 @@ export function AvatarOrb({
     // Detach first: a stopped recognition's late events (a
     // trailing final, its onend) must not run a command the
     // user just cancelled or switch a fresh listen off.
+    micLeaseRef.current?.();
+    micLeaseRef.current = null;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     try {
@@ -1093,6 +1139,11 @@ export function AvatarOrb({
       // "you said …".
       const submitTranscript = (transcript: string) => {
         heardRef.current = true;
+        // The listen is over the moment the words are in: free the shared
+        // mic lease now, so a later mic claim can never reach into the
+        // orb's thinking/speaking and cancel its voice.
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recognitionRef.current = null;
         try {
           rec.stop();
@@ -1129,6 +1180,8 @@ export function AvatarOrb({
       };
       rec.onerror = (e) => {
         if (recognitionRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recognitionRef.current = null;
         if (modeRef.current === "listening") setModeBoth("idle");
         if (e.error === "not-allowed" || e.error === "service-not-allowed") {
@@ -1144,6 +1197,8 @@ export function AvatarOrb({
       };
       rec.onend = () => {
         if (recognitionRef.current !== rec) return;
+        micLeaseRef.current?.();
+        micLeaseRef.current = null;
         recognitionRef.current = null;
         if (modeRef.current !== "listening" || heardRef.current) return;
         // Android often ends with interim words but no final
@@ -1158,6 +1213,18 @@ export function AvatarOrb({
         wearEmotion("curious", 2000);
       };
       recognitionRef.current = rec;
+      // One listener across documents, then one within this one: the
+      // lease preempts any mic in another window, and the event stands
+      // down the other mic surfaces in this window.
+      micLeaseRef.current?.();
+      micLeaseRef.current =
+        (window as WindowWithVoice).__irVoiceBus?.claim(
+          "listening",
+          () => {
+            stopListening();
+            cancelVoice();
+          },
+        ) ?? null;
       // One mic at a time: the robot page's other mic surfaces stand
       // down when they hear this claim.
       try {
@@ -1230,9 +1297,11 @@ export function AvatarOrb({
       } catch {
         // Already stopped.
       }
-      window.speechSynthesis?.cancel();
+      // Only the orb's own line is ours to stop here; another surface's
+      // voice is left to the lease.
+      if (modeRef.current === "speaking") cancelVoice();
     },
-    [],
+    [cancelVoice],
   );
 
   const listening = mode === "listening";
@@ -1255,16 +1324,6 @@ export function AvatarOrb({
   const squishTransform = squish.down
     ? `scale(${1 - Math.abs(squish.y) * 0.5 + squish.x * 0.3}, ${1 - Math.abs(squish.x) * 0.5 - squish.y * 0.3})`
     : "scale(1, 1)";
-
-  // Picked API voice: the user's choice, else a deep English voice.
-  const englishVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
-  const pickedVoice =
-    voices.find((v) => v.voiceURI === voiceURI) ??
-    englishVoices.find((v) => /male|david|daniel|guy/i.test(v.name)) ??
-    englishVoices[0] ??
-    voices[0] ??
-    null;
-  voiceRef.current = pickedVoice;
 
   // Measure the real rendered orb whenever its size, spot, or the screen
   // changes — the readout and the JSON below are measured, not guessed.
@@ -1336,6 +1395,7 @@ export function AvatarOrb({
     listening,
     thinking,
     squish: visual.squish,
+    level: speechLevel,
     glitching,
     glowPulsing,
     spinKey,
@@ -1490,7 +1550,11 @@ export function AvatarOrb({
                     maxHeight: "44vh",
                     maxWidth: "44vh",
                     pointerEvents: embedded ? "auto" : undefined,
-                    transform: `${squishTransform} scale(${listening ? 1.03 : 1})`,
+                    transform: `${squishTransform} scale(${
+                      (listening ? 1.03 : 1) + (speaking ? speechLevel * 0.05 : 0)
+                    }, ${
+                      (listening ? 1.03 : 1) - (speaking ? speechLevel * 0.05 : 0)
+                    })`,
                     transition: "transform 220ms cubic-bezier(0.2, 1.8, 0.4, 1), box-shadow 0.35s ease",
                     cursor: "pointer",
                   }}
@@ -1515,6 +1579,7 @@ export function AvatarOrb({
                       listening={listening}
                       thinking={thinking}
                       squish={visual.squish}
+                      level={speechLevel}
                     />
                   )}
                   {/* the orb is the mic: this badge just shows its state */}
@@ -1768,50 +1833,6 @@ export function AvatarOrb({
               ))}
             </div>
             <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-[#7fae8d]">
-              API voice (speech synthesis)
-            </p>
-            {voices.length > 0 ? (
-              <div className="mt-1 flex items-center gap-2">
-                <select
-                  aria-label="API voice"
-                  className="min-w-0 flex-1 rounded-lg border border-[#1d3325] bg-black/40 px-2 py-2 text-sm text-[#eafff0]"
-                  value={pickedVoice?.voiceURI ?? ""}
-                  onChange={(event) => {
-                    setVoiceURI(event.target.value);
-                    try {
-                      window.localStorage.setItem("interface-robot-avatar-voice", event.target.value);
-                    } catch {
-                      // Choice just won't persist on this browser.
-                    }
-                  }}
-                >
-                  {(englishVoices.length > 0 ? englishVoices : voices).map((v) => (
-                    <option key={v.voiceURI} value={v.voiceURI}>
-                      {v.name} ({v.lang})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="shrink-0 rounded-full border border-[#1d3325] px-4 py-2 text-sm text-[#eafff0] active:scale-95"
-                  onClick={() => {
-                    stopListening();
-                    speakWithEmotion(
-                      "Yo, this is my API voice. Press me and talk.",
-                      "happy",
-                    );
-                  }}
-                >
-                  Test voice
-                </button>
-              </div>
-            ) : (
-              <p className="mt-1 text-xs leading-relaxed text-[#7fae8d]">
-                No speech-synthesis voices on this browser — replies still
-                land in the talking bubble.
-              </p>
-            )}
-            <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-[#7fae8d]">
               Last commands from the AI
             </p>
             <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg bg-black/40 p-3 font-mono text-xs leading-relaxed text-[#8dffb0]">
@@ -1867,6 +1888,7 @@ function Face({
   listening,
   thinking,
   squish,
+  level,
 }: {
   emotion: Emotion;
   blink: boolean;
@@ -1876,6 +1898,8 @@ function Face({
   thinking: boolean;
   /** 0 round → 1 fully squished against the screen. */
   squish: number;
+  /** Live speech amplitude, 0-1, for the talking mouth. */
+  level: number;
 }) {
   const strained = squish > 0.4;
   const eyeDx = look.x * 7;
@@ -1998,7 +2022,13 @@ function Face({
         </>
       )}
       {speaking ? (
-        <ellipse cx="100" cy="136" rx="14" ry="16" fill={dark} className="av-mouth-talking" />
+        <ellipse
+          cx="100"
+          cy="136"
+          rx={10 + level * 10}
+          ry={5 + level * 24}
+          fill={dark}
+        />
       ) : (
         mouth
       )}

@@ -70,6 +70,7 @@ type SectionAudioMeter,
 type SectionAudioSummary,
 type SectionPayload,
 } from "./settings";
+import { voiceBus } from "./voice";
 
 /** Everything useSections reads or writes outside itself. */
 export interface UseSectionsDeps {
@@ -336,7 +337,7 @@ export function useSections(deps: UseSectionsDeps) {
           void actx.close().catch(() => undefined);
           return null;
         }
-        return {
+        const meter: SectionAudioMeter = {
           ctx: actx,
           analyser,
           micStream,
@@ -344,6 +345,18 @@ export function useSections(deps: UseSectionsDeps) {
           perSecondCount: new Array<number>(SECTION_MAX_SECS).fill(0),
           bandSum: [0, 0, 0],
         };
+        // The section's sound is a listener too: hold the shared
+        // listening lease while the mic is open (camera only — a picked
+        // video's sound comes from the video element, not the mic). If
+        // another surface claims the mic, this stream stops and the
+        // section reports "no sound measured" instead of false silence.
+        if (micStream) {
+          meter.lease = voiceBus.claim("listening", () => {
+            meter.lost = true;
+            micStream?.getTracks().forEach((t) => t.stop());
+          });
+        }
+        return meter;
       } catch {
         return null;
       }
@@ -351,6 +364,7 @@ export function useSections(deps: UseSectionsDeps) {
 
   const teardownSectionAudio = (meter: SectionAudioMeter | null): void => {
     if (!meter) return;
+    meter.lease?.();
     try {
       meter.analyser.disconnect();
     } catch {
@@ -513,7 +527,7 @@ export function useSections(deps: UseSectionsDeps) {
       index += 1;
       sectionIndexRef.current = index;
       const audio =
-        meter && sectionAudioComplete(meter, secs)
+        meter && !meter.lost && sectionAudioComplete(meter, secs)
           ? finalizeSectionAudio(meter, secs)
           : null;
       // The LAST FRAME: one final still captured right here, at

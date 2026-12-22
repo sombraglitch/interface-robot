@@ -32,6 +32,7 @@ below remain under their own licenses.
 | drizzle-orm | 0.45.2 | Apache-2.0 | drizzle-team/drizzle-orm |
 | @libsql/client | 0.14.0 | MIT | tursodatabase/libsql-client-ts |
 | @mediapipe/tasks-vision | ^1.3.0 | Apache-2.0 | google-ai-edge/mediapipe |
+| @spelling-creator/spellophone (espeak-ng WASM, bundled into the voice worker) | 0.2.1 | GPL-3.0-or-later | Spelling-Creator/spellophone (espeak-ng upstream) |
 | @xterm/xterm + addons | ^6.0.0 / ^0.11,0.16 | MIT | xtermjs/xterm.js |
 | @xterm/addon-webgl | ^0.19.0 | MIT | xtermjs/xterm.js |
 | acorn | ^8.19.0 | MIT | acornjs/acorn |
