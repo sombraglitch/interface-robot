@@ -37,7 +37,10 @@
     { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "ask" },
     { "action": "shell", "resource": "rm *", "effect": "ask" },
-    { "action": "shell", "resource": "sudo *", "effect": "deny" }
+    // Approval-gated, never silent: each sudo command stops and asks first.
+    // Narrow this to specific commands (e.g. "sudo systemctl reboot") if you
+    // want a tighter gate than all of sudo.
+    { "action": "shell", "resource": "sudo *", "effect": "ask" }
   ],
 
   // Agent that knows how to work on Interface Robot and drive the
