@@ -25,6 +25,7 @@
 import {
   lstat,
   mkdir,
+  open,
   readFile,
   readdir,
   realpath,
@@ -112,6 +113,11 @@ type RegistryEntry = {
 type Registry = { version: 1; entries: RegistryEntry[] };
 
 const REGISTRY_FILE = "registry.json";
+// Cross-process guard for the registry's read-modify-write. A dotfile in the
+// cartridge root, so the folder scan (directories only) never sees it.
+const REGISTRY_LOCK_FILE = ".registry.lock";
+const REGISTRY_LOCK_STALE_MS = 10_000;
+const REGISTRY_LOCK_WAIT_MS = 10_000;
 
 // ---- path jail -------------------------------------------------------
 
@@ -339,10 +345,55 @@ export async function readManifest(
 
 let registryQueue: Promise<unknown> = Promise.resolve();
 
-/** Serialize registry read-modify-write cycles (the sidecar poll and
- *  several actions can race otherwise). */
+/**
+ * Take the on-disk registry lock, run `fn`, and release it. The lock file is
+ * created exclusively (`wx`): a second process waits, not races. A lock left
+ * by a crashed process is broken after REGISTRY_LOCK_STALE_MS, and waiting is
+ * bounded so a wedged holder fails loudly instead of hanging forever.
+ */
+async function withRegistryFileLock<T>(fn: () => Promise<T>): Promise<T> {
+  await mkdir(CARTRIDGE_ROOT, { recursive: true });
+  const lock = join(CARTRIDGE_ROOT, REGISTRY_LOCK_FILE);
+  const started = Date.now();
+  for (;;) {
+    let handle;
+    try {
+      handle = await open(lock, "wx");
+    } catch (err) {
+      if ((err as { code?: string }).code !== "EEXIST") throw err;
+      try {
+        const st = await stat(lock);
+        if (Date.now() - st.mtimeMs > REGISTRY_LOCK_STALE_MS) {
+          await rm(lock, { force: true });
+          continue;
+        }
+      } catch {
+        // The holder released it between the open and the stat: retry now.
+        continue;
+      }
+      if (Date.now() - started > REGISTRY_LOCK_WAIT_MS) {
+        throw new Error("The cartridge registry is busy; try again.");
+      }
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 30));
+      continue;
+    }
+    try {
+      await handle.writeFile(`${process.pid}\n`);
+      return await fn();
+    } finally {
+      await handle.close().catch(() => {});
+      await rm(lock, { force: true }).catch(() => {});
+    }
+  }
+}
+
+/** Serialize registry read-modify-write cycles: one queue per process, one
+ *  file lock across processes (the sidecar and any future detached host). */
 function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
-  const run = registryQueue.then(fn, fn);
+  const run = registryQueue.then(
+    () => withRegistryFileLock(fn),
+    () => withRegistryFileLock(fn),
+  );
   registryQueue = run.then(
     () => undefined,
     () => undefined,

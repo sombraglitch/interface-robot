@@ -64,6 +64,7 @@ import {
   terminalBinaryBytes,
   terminalNavigationKey,
 } from "./terminal-input";
+import { TerminalActivityAnnouncer } from "./terminal-activity";
 
 export type TerminalSession = ApiResponse<
   typeof api,
@@ -75,6 +76,9 @@ export type TerminalHostInfo = ApiResponse<
 >["host"];
 
 const TERMINAL_QUERY_KEY = ["terminal-sessions"] as const;
+/** A session's activity is announced once, then stays quiet until it has
+ *  had no output for this long. Continuous output is one observation. */
+const TERMINAL_ACTIVITY_QUIET_MS = 6000;
 
 /** The registry + host status, shared by the chip badge, the
  *  menu row, and the window itself (one cache entry). */
@@ -883,9 +887,10 @@ export function TerminalWindow({
 }: {
   open: boolean;
   onPutAway: () => void;
-  /** Output landed while the window was away — the chip
-   *  wears the activity dot until it is opened again. */
-  onActivity: () => void;
+  /** Output/exited landed while the window was away: one call per
+   *  session per burst (never per output chunk), with the tab's title
+   *  and what happened. The chip also wears an activity dot. */
+  onActivity: (id: string, title: string, what: "output" | "exited") => void;
   /** Tutorial overlay slots over the viewport. Empty until a
    *  tutorial pass feeds the layer (next slice). */
   overlaySlots?: OverlaySlots;
@@ -992,6 +997,24 @@ export function TerminalWindow({
   const activeSession =
     sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null;
   activeIdRef.current = activeSession?.id ?? null;
+  // The latest sessions for title lookup inside callbacks.
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  // Per-session terminal observations: one announcement per burst, the
+  // burst ending after TERMINAL_ACTIVITY_QUIET_MS without output, and one
+  // exit announcement per session life (see terminal-activity.ts).
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
+  const announcerRef = useRef<TerminalActivityAnnouncer | null>(null);
+  announcerRef.current ??= new TerminalActivityAnnouncer(
+    TERMINAL_ACTIVITY_QUIET_MS,
+    (id, what) => {
+      if (openRef.current) return; // the window is up: the user sees it
+      const title =
+        sessionsRef.current.find((s) => s.id === id)?.title ?? "terminal";
+      onActivityRef.current(id, title, what);
+    },
+  );
   const activeConn = activeSession
     ? (conn[activeSession.id]?.status ??
       (host?.available ? "connecting" : "unavailable"))
@@ -1106,14 +1129,15 @@ export function TerminalWindow({
 
   const handleOutput = useCallback(
     (id: string) => {
-      if (!openRef.current) onActivity();
       if (id !== activeIdRef.current) {
         setTabActivity((prev) =>
           prev[id] ? prev : { ...prev, [id]: true },
         );
       }
+      // One observation per burst, not per output chunk.
+      announcerRef.current?.output(id);
     },
-    [onActivity],
+    [],
   );
   const handleStatus = useCallback(
     (id: string, status: SessionConn, detail?: string) => {
@@ -1122,6 +1146,14 @@ export function TerminalWindow({
           ? prev
           : { ...prev, [id]: { status, detail } },
       );
+      announcerRef.current?.status(id, status);
+    },
+    [],
+  );
+  useEffect(
+    () => () => {
+      announcerRef.current?.dispose();
+      announcerRef.current = null;
     },
     [],
   );

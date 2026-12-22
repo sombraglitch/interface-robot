@@ -485,6 +485,8 @@ export async function terminalLines(
   const host = await hostStatus();
   const gates = await loadApprovalGates(ctx).catch(() => ({ enabled: false }));
   const doc = await loadTerminalRegistry(ctx);
+  const liveCount = doc.sessions.filter((s) => s.state !== "exited").length;
+  const exitedCount = doc.sessions.length - liveCount;
   const sessions = doc.sessions
     .map(
       (s) =>
@@ -500,7 +502,11 @@ export async function terminalLines(
       gates.enabled
         ? "ON — a terminalAction on a pass where the terminal is in play (the ask named terminal work, or the window is open as standing context) runs as user-directed; on ordinary passes with neither, terminalActions are refused (if an outcome says refused, narrate the refusal honestly)"
         : "OFF — you may type and read"
-    }. Sessions: ${sessions || "none yet — open one with { op: 'open', command: 'opencode' } or { op: 'open' } for a shell tab"}.`,
+    }. Sessions: ${doc.sessions.length} tab${
+      doc.sessions.length === 1 ? "" : "s"
+    } (${liveCount} live${
+      exitedCount > 0 ? `, ${exitedCount} exited/remembered` : ""
+    })${sessions ? `: ${sessions}` : " — none yet, open one with { op: 'open', command: 'opencode' } or { op: 'open' } for a shell tab"}. An exited tab is remembered for relaunch, not a running terminal: never call it live.`,
   );
   return lines;
 }

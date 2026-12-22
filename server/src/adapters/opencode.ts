@@ -1,22 +1,19 @@
 // OpenCode harness adapter for `inference.complete`: routes the app's
-// passes through the local OpenCode service (the `opencode` background
-// service on this machine) instead of a direct LLM API. Selected only
-// when LLM_PROVIDER=opencode (see seam.ts); the direct OpenAI-compatible
-// adapter in ./llm.ts remains the default. The app's prompts and Zod
-// schemas stay the contract — this adapter carries them to an OpenCode
-// session (tools denied: the brain only answers) and validates the
-// reply against the schema, exactly like ./llm.ts.
+// passes through an HTTP brain endpoint (the local OpenCode service by
+// default setup) instead of a direct LLM API. Selected only when
+// LLM_PROVIDER=opencode (see seam.ts); the direct OpenAI-compatible adapter
+// in ./llm.ts remains the default. The app's prompts and Zod schemas stay
+// the contract — this adapter carries them to an OpenCode session (tools
+// denied: the brain only answers) and validates the reply against the
+// schema, exactly like ./llm.ts.
 //
-// Env: LLM_PROVIDER=opencode, OPENCODE_SERVICE_URL (optional override;
-// default discovered via `opencode service status`). Auth is the
-// service password from ~/.config/opencode/service.json, sent as HTTP
-// Basic `opencode:<password>` — read from disk, never logged.
+// Env: LLM_PROVIDER=opencode, BRAIN_URL (or the old OPENCODE_SERVICE_URL)
+// for the endpoint, BRAIN_TOKEN (or OPENCODE_SERVICE_PASSWORD) for its auth.
+// Nothing is discovered by shelling out and no config file is read: the
+// endpoint and credential are explicit configuration, so the brain can move
+// behind any URL. The token is sent as HTTP Basic `opencode:<token>` and is
+// never logged.
 
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
 import { z } from "zod";
 import {
   InferenceSchemaError,
@@ -174,61 +171,41 @@ const DENY_TOOLS = [
   { action: "read", resource: "*", effect: "deny" },
 ];
 
-function serviceConfigPath(env: Env): string {
-  const configHome =
-    env.XDG_CONFIG_HOME ?? join(homedir(), ".config");
-  return join(configHome, "opencode", "service.json");
-}
-
-async function discoverBaseUrl(env: Env): Promise<string> {
-  if (env.OPENCODE_SERVICE_URL) return env.OPENCODE_SERVICE_URL.replace(/\/$/, "");
-  const { stdout } = await promisify(execFile)("opencode", [
-    "service",
-    "status",
-  ]);
-  const url = stdout
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line.startsWith("http://") || line.startsWith("https://"));
+function resolveBaseUrl(env: Env): string {
+  const url = (env.BRAIN_URL ?? env.OPENCODE_SERVICE_URL ?? "").trim();
   if (!url) {
     throw new Error(
-      "OpenCode brain: could not discover the OpenCode service URL. " +
-        "Is the OpenCode background service running, or set OPENCODE_SERVICE_URL.",
+      "Brain: no inference endpoint configured. Set BRAIN_URL (or the old " +
+        "OPENCODE_SERVICE_URL) to the brain service's HTTP URL.",
     );
   }
-  return url.replace(/\/$/, "");
+  return url.replace(/\/+$/, "");
 }
 
-async function readPassword(env: Env): Promise<string> {
-  const path = serviceConfigPath(env);
-  let parsed: { password?: unknown };
-  try {
-    parsed = JSON.parse(await readFile(path, "utf8")) as { password?: unknown };
-  } catch {
+function resolveToken(env: Env): string {
+  const token = (
+    env.BRAIN_TOKEN ??
+    env.OPENCODE_SERVICE_PASSWORD ??
+    ""
+  ).trim();
+  if (!token) {
     throw new Error(
-      `OpenCode brain: cannot read the OpenCode service config at ${path}. ` +
-        "Is OpenCode installed and has its background service run at least once?",
+      "Brain: no auth token configured. Set BRAIN_TOKEN (or the old " +
+        "OPENCODE_SERVICE_PASSWORD) to the brain service's token.",
     );
   }
-  if (typeof parsed.password !== "string" || !parsed.password) {
-    throw new Error(
-      `OpenCode brain: no service password in ${path} — cannot authenticate to the local OpenCode service.`,
-    );
-  }
-  return parsed.password;
+  return token;
 }
 
 export function createOpencodeAdapter(env: Env): InferenceClient {
   let cached: Promise<{ baseUrl: string; auth: string }> | undefined;
   const service = () =>
-    (cached ??= (async () => {
-      const baseUrl = await discoverBaseUrl(env);
-      const password = await readPassword(env);
-      const auth =
+    (cached ??= Promise.resolve({
+      baseUrl: resolveBaseUrl(env),
+      auth:
         "Basic " +
-        Buffer.from(`opencode:${password}`).toString("base64");
-      return { baseUrl, auth };
-    })());
+        Buffer.from(`opencode:${resolveToken(env)}`).toString("base64"),
+    }));
 
   async function call(
     method: string,

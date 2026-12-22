@@ -159,7 +159,7 @@ export function buildRespondPrompt(
   const mood = memory.mood ?? "curious";
   const self = request.selfState ?? neutralSelfState(mood);
   const hostNote = request.hostContext
-    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip.`
+    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip. For terminal, tabs is every remembered tab, live is what is actually running, and remembered is exited tabs that stay listed until closed: never describe a remembered tab as a running terminal. For card, present/title/summary describe what is on the canvas now, while lastChange (op, title, summary) says what most recently happened; when present is false but lastChange.op is removed, that card is what just left.`
     : "";
   const historyNote = request.history?.length
     ? `Earlier in this conversation (oldest first; "User" is what they said, "You" is what you replied):\n${request.history

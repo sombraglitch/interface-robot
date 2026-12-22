@@ -62,6 +62,7 @@ import { RobotMap } from "./robotmap";
 import { SIDECAR } from "./cartridge-mount";
 import { DockApp } from "./dock-app";
 import { emitObservation, setObservationMuted } from "./observation-feed";
+import { summarizeCardText } from "./card-text";
 import {
 CONTROL_REGISTRY,
 type ControlDef,
@@ -1188,6 +1189,14 @@ export function App() {
   const terminalSessionsQuery = useTerminalSessions();
   const terminalSessions = terminalSessionsQuery.data?.sessions ?? [];
   const terminalSessionCount = terminalSessions.length;
+  // Tabs are sessions, and an exited session stays a remembered tab until it
+  // is closed. Keep the two numbers apart wherever a count is shown: "four
+  // terminals" when only one process runs is exactly the confusion this
+  // avoids.
+  const terminalLiveCount = terminalSessions.filter(
+    (s) => s.state !== "exited",
+  ).length;
+  const terminalRememberedCount = terminalSessionCount - terminalLiveCount;
 
   // The embedded Termux-mode persisted flag is retired with the
   // embedded window; the detached app owns its display mode.
@@ -1600,6 +1609,15 @@ export function App() {
   // The slots as last written to the server memory, so the
   // persist effect only saves real changes.
   const lastPersistedRef = useRef<OverlaySlots | null>(null);
+  // The newest card add/remove/update announced by the canvas SSE stream.
+  // hostContext reads it at ask time, so the orb can say what just left even
+  // when the canvas is now empty.
+  const lastCardChangeRef = useRef<{
+    op: string;
+    title: string;
+    summary: string;
+    at: number;
+  } | null>(null);
   // True once the saved memory has been loaded and applied;
   // persistence stays off until then so a slow load can't
   // overwrite the saved canvas with the empty starting slots.
@@ -1785,15 +1803,46 @@ export function App() {
       // on the canvas (a card, a delegation) is exactly what a
       // bystander would notice.
       try {
-        const { reason } = JSON.parse((event as MessageEvent).data) as {
+        const { reason, card } = JSON.parse((event as MessageEvent).data) as {
           reason?: string;
+          card?: { op?: string; title?: string; summary?: string };
         };
         if (reason === "delegated-import")
           emitObservation("task_done", "an OpenCode delegation finished and imported its build");
         else if (reason === "delegated-preview")
           emitObservation("task_delegated", "an OpenCode delegation is building something");
-        else if (reason === "save")
-          emitObservation("card_shown", "a card appeared on the canvas");
+        else if (reason === "save") {
+          if (card) {
+            const op =
+              card.op === "added"
+                ? "card_added"
+                : card.op === "removed"
+                  ? "card_removed"
+                  : "card_updated";
+            const verb =
+              card.op === "added"
+                ? "added"
+                : card.op === "removed"
+                  ? "removed"
+                  : "changed";
+            const title = (card.title ?? "").trim() || "card";
+            const summary = (card.summary ?? "").trim();
+            lastCardChangeRef.current = {
+              op: card.op ?? "updated",
+              title,
+              summary,
+              at: Date.now(),
+            };
+            emitObservation(
+              op,
+              `card ${verb}: “${title}”${
+                summary && summary !== title ? ` — ${summary}` : ""
+              }`,
+            );
+          } else {
+            emitObservation("card_updated", "the canvas card changed");
+          }
+        }
       } catch {}
     });
     return () => source.close();
@@ -7458,7 +7507,11 @@ export function App() {
             label={def.label}
             sub={
               host?.available
-                ? `${terminalSessionCount} ${terminalSessionCount === 1 ? "session" : "sessions"} · live on this computer — tabs are sessions`
+                ? `${terminalSessionCount} tab${terminalSessionCount === 1 ? "" : "s"} · ${terminalLiveCount} live${
+                    terminalRememberedCount > 0
+                      ? ` · ${terminalRememberedCount} exited`
+                      : ""
+                  } · live on this computer`
                 : `${terminalSessionCount} remembered ${terminalSessionCount === 1 ? "tab" : "tabs"} · terminals run on your computer version`
             }
           >
@@ -8483,9 +8536,16 @@ export function App() {
           <TerminalWindow
             open={terminalOpen}
             onPutAway={putTerminalAway}
-            onActivity={() => {
+            onActivity={(_id, title, what) => {
               setTerminalActivity(true);
-              emitObservation("terminal_started", "a terminal task is running");
+              emitObservation(
+                what === "exited" ? "terminal_exited" : "terminal_started",
+                `terminal “${title}”: ${
+                  what === "exited"
+                    ? "the session exited"
+                    : "output arrived while you were away"
+                }`,
+              );
             }}
             clipboardAllowed={canvasClipboardOn}
             fullscreen={terminalFullscreen}
@@ -8527,6 +8587,29 @@ export function App() {
                     : "home",
                   color: chipColors[id] ?? "default",
                   inBasket: chipBasket.includes(id),
+                })),
+              },
+              card: (() => {
+                const html = slots.html ?? "";
+                const present = html.trim().length > 0;
+                const { title, summary } = summarizeCardText(html);
+                return {
+                  note: "present/title/summary is the card on the canvas now; lastChange is the newest add/remove/update and names a removed card even when nothing is present",
+                  present,
+                  title: present ? title : null,
+                  summary: present ? summary : null,
+                  lastChange: lastCardChangeRef.current,
+                };
+              })(),
+              terminal: {
+                note: "tabs are sessions; an exited tab is remembered, not running",
+                hostAvailable: terminalSessionsQuery.data?.host.available ?? false,
+                tabs: terminalSessionCount,
+                live: terminalLiveCount,
+                remembered: terminalRememberedCount,
+                open: terminalSessions.slice(0, 8).map((s) => ({
+                  title: s.title,
+                  state: s.state,
                 })),
               },
             })}

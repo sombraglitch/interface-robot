@@ -15,8 +15,11 @@ import { SIDECAR } from "./cartridge-mount";
 export type ObservationType =
   | "user_message_sent"
   | "task_delegated"
-  | "card_shown"
+  | "card_added"
+  | "card_removed"
+  | "card_updated"
   | "terminal_started"
+  | "terminal_exited"
   | "task_done"
   | "task_failed";
 

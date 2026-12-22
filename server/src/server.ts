@@ -439,11 +439,14 @@ const server = Bun.serve<WsData>({
       let unsubscribe = () => {};
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
-          const send = (reason: string) => {
+          const send = (reason: string, card?: unknown) => {
             try {
               controller.enqueue(
                 encoder.encode(
-                  `event: canvas\ndata: ${JSON.stringify({ reason })}\n\n`,
+                  `event: canvas\ndata: ${JSON.stringify({
+                    reason,
+                    ...(card ? { card } : {}),
+                  })}\n\n`,
                 ),
               );
             } catch {}

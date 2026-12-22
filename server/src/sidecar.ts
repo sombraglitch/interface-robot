@@ -72,8 +72,13 @@ const OBSERVER_SYSTEM_PROMPT =
 const OBSERVATION_TYPES = new Set([
   "user_message_sent",
   "task_delegated",
+  // card_shown is the old generic event; kept so a cached client still works.
   "card_shown",
+  "card_added",
+  "card_removed",
+  "card_updated",
   "terminal_started",
+  "terminal_exited",
   "task_done",
   "task_failed",
 ]);
@@ -365,6 +370,7 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
               slots?: unknown;
               state?: unknown;
               pinned?: unknown;
+              createdBy?: unknown;
             };
             const title =
               typeof body.title === "string" ? body.title.trim() : "";
@@ -396,6 +402,9 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
               slots,
               state: Object.hasOwn(body, "state") ? body.state : undefined,
               pinned: body.pinned === true ? true : undefined,
+              ...(typeof body.createdBy === "string"
+                ? { createdBy: body.createdBy.slice(0, 40) }
+                : {}),
             });
             return json({ id }, 200, origin);
           }

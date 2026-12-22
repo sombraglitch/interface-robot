@@ -5,7 +5,13 @@
 // importing the HTTP layer: server.ts subscribes transports,
 // canvas-state.ts emits.
 
-type Listener = (reason: string) => void;
+export type CanvasCardEvent = {
+  op: "added" | "removed" | "updated";
+  title: string;
+  summary: string;
+};
+
+type Listener = (reason: string, card?: CanvasCardEvent) => void;
 
 const listeners = new Set<Listener>();
 
@@ -16,10 +22,13 @@ export function subscribeCanvasChanges(fn: Listener): () => void {
   };
 }
 
-export function emitCanvasChanged(reason: string): void {
+export function emitCanvasChanged(
+  reason: string,
+  card?: CanvasCardEvent,
+): void {
   for (const fn of [...listeners]) {
     try {
-      fn(reason);
+      fn(reason, card);
     } catch {
       // A dead transport unsubscribes itself on abort; never let
       // one subscriber break the save that triggered the event.

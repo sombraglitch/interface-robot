@@ -10,8 +10,9 @@ import * as schema from "../schema";
 import { SLOT_CAPS, overlaySlots } from "./shared";
 import { cleanSlotEdits, jsSlotSyntaxError, repairJsSlot } from "./slots";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { writeCartridge } from "../cartridge-store";
-import { emitCanvasChanged } from "../canvas-events";
+import { writeCartridgeViaSidecar } from "../cartridge-client";
+import { emitCanvasChanged, type CanvasCardEvent } from "../canvas-events";
+import { summarizeCard } from "../card-summary";
 import { join, resolve, sep } from "node:path";
 
 // The agent's canvas memory: the overlay slots as it last left
@@ -417,7 +418,7 @@ export async function importDelegationSlots(
         const heading = spec.split("\n").find((l) => l.startsWith("# "));
         if (heading) title = heading.slice(2).trim().slice(0, 80) || taskId;
       } catch {}
-      cartridgeId = await writeCartridge({
+      cartridgeId = await writeCartridgeViaSidecar({
         id: taskId,
         title,
         kind: "game",
@@ -498,6 +499,28 @@ export const canvasStateActions = {
           .limit(1);
         if (rows.length === 0) dockWindowId = null;
       }
+      // What the card looked like before this save, for the avatar's
+      // observation: added / removed / updated, with a short title and text.
+      const beforeRows = await db
+        .select({ html: schema.canvasState.html })
+        .from(schema.canvasState)
+        .where(eq(schema.canvasState.id, 1))
+        .limit(1);
+      const beforeHtml = beforeRows[0]?.html ?? "";
+      const afterHtml = args.slots.html;
+      const hadCard = beforeHtml.trim().length > 0;
+      const hasCard = afterHtml.trim().length > 0;
+      let card: CanvasCardEvent | undefined;
+      if (hadCard !== hasCard || (hadCard && beforeHtml !== afterHtml)) {
+        const { title, summary } = summarizeCard(
+          hasCard ? afterHtml : beforeHtml,
+        );
+        card = {
+          op: !hadCard && hasCard ? "added" : hadCard && !hasCard ? "removed" : "updated",
+          title,
+          summary,
+        };
+      }
       await db
         .insert(schema.canvasState)
         .values({
@@ -536,7 +559,7 @@ export const canvasStateActions = {
         }
       }
       ctx.invalidateQueries();
-      emitCanvasChanged("save");
+      emitCanvasChanged("save", card);
       return loadCanvasMemory(ctx);
     },
   }),
