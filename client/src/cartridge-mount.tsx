@@ -88,8 +88,19 @@ window.addEventListener("message", function (e) {
     } catch (_) {}
   }
 });
+// The slot-script contract: the cartridge's JS runs with root and api
+// in scope (same as the canvas overlay's slots). root is the cartridge
+// document itself; api carries the state bridge.
+var root = document.body;
+var api = {
+  root: root,
+  getState: function () { return window.cartridge.state; },
+  setState: function (s) { window.cartridge.setState(s); }
+};
 try {
+  (function (root, api) {
 ${safe(c.slots.js)}
+  })(root, api);
 } catch (e) {
   var pre = document.createElement("pre");
   pre.style.cssText = "color:#f87171;font-size:12px;white-space:pre-wrap;padding:8px";

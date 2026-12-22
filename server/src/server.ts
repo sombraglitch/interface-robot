@@ -493,6 +493,10 @@ const server = Bun.serve<WsData>({
     if (url.pathname === "/avatar" || url.pathname === "/avatar/") {
       return new Response(Bun.file(`${CLIENT_DIR}/avatar.html`));
     }
+    // Detached dock: the same DockApp the app embeds, its own document.
+    if (url.pathname === "/dock" || url.pathname === "/dock/") {
+      return new Response(Bun.file(`${CLIENT_DIR}/dock.html`));
+    }
     // Static client: exact file when it exists, else the app shell.
     const rel = url.pathname === "/" ? "/index.html" : url.pathname;
     const file = Bun.file(`${CLIENT_DIR}${rel}`);
