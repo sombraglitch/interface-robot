@@ -169,22 +169,49 @@ then expose as agent capability (agent plugs into supervisor).
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 
-## Current position (2026-12-21)
+## Current position (2026-12-21 evening)
 
 Phase 1 sidecar + Phase 2 static cartridges done in main.
 Phase 3 detached canvas and Phase 4 detached avatar first slices
 in main. Computer is the server/workspace; phone is the display
 over a tailnet-only HTTPS door (loopback bind, same-origin sidecar
 proxy). Chip overlay toggle: terminal/canvas/avatar overlay on the
-main page, one instance each. Terminal Clip clipboard relay done
-and pushed. Avatar upgrade (orb, skin registry: Orb/Retro/3D,
-pinch, mute/poke-unmute, direct-talk via sidecar respond route,
-input bar belongs to the Interface Robot only) installed and
-verified 2026-12-21; commit that slice before the observer feed.
+main page, one instance each. Avatar upgrade (orb, skin registry:
+Orb/Retro/3D, pinch, mute/poke-unmute, direct-talk via the sidecar
+respond route, input bar belongs to the Interface Robot only)
+installed and verified earlier today. The canvas chip hides/shows
+the real creation (stays mounted and running) and the chip basket
+tray governs the stage chips.
 
-Next foundational slice: **observer feed** — avatar observes
-input-bar sends, cards, and terminal events and comments; avatar
-does no work. Camera sense later, hidden. Then supervisor
-deterministic→capability, Phase 5 blue-green. Dock migration and
-cartridge backends deliberately not started. Mesh Helper slot
-undecided. Shell/chips-menu app last, after separations.
+Done this evening, pushed: the **observer feed** (the avatar
+observes input-bar sends, cards, delegation, and terminal events
+and comments briefly — throttled, merged in bursts, dropped while
+muted; it never does the work) and the **chip wrangler** (the orb
+moves, recolors, and baskets stage chips through its command
+registry: one, several, or all per ask, laid out as a
+non-overlapping grid, fully reversible). Voice seams closed: one
+shared voice lock (Robot and orb never overlap), one mic
+listening at a time, poke-unmute syncs both mutes.
+
+Detached status, per piece:
+
+- terminal: **partial** (window + Clip clipboard relay on the main page)
+- dock / library: pending
+- tracking: pending
+- voice: pending (shared lock only)
+- brain: pending
+- mesh helper: pending
+- shell: **last**, after every piece above
+
+The separation payoff: every piece can be verified, swapped, and
+restarted on its own; the avatar observes without ever blocking
+the Robot's work, and one voice and one mic own the page at a
+time.
+
+Before the shell: **audits of each piece's seams** (render paths,
+who owns the state, which copy is live), like the canvas chip
+audit, so the shell is wired to known-good pieces.
+
+Next foundational slices: supervisor deterministic→capability,
+Phase 5 blue-green. Dock migration and cartridge backends
+deliberately not started. Mesh Helper slot undecided.
