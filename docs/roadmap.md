@@ -169,7 +169,7 @@ then expose as agent capability (agent plugs into supervisor).
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 
-## Current position (2026-12-21 evening)
+## Current position (2026-12-22)
 
 Phase 1 sidecar + Phase 2 static cartridges done in main.
 Phase 3 detached canvas and Phase 4 detached avatar first slices
@@ -193,14 +193,44 @@ non-overlapping grid, fully reversible). Voice seams closed: one
 shared voice lock (Robot and orb never overlap), one mic
 listening at a time, poke-unmute syncs both mutes.
 
+Since then, pushed:
+
+- **tracking:** the tracker compute (edge detector + MediaPipe
+  object/hand/body engines) runs in a web worker; outputs are
+  unchanged and the main thread is free.
+- **voice:** a cross-document speaking/listening lease; the local
+  eSpeak NG voice in a worker as the second voice (the API voice
+  stays first); orb session memory; amplitude-synced mouth and
+  squish on both voices; a Settings choice between them. The Google
+  speech-synthesis path is gone.
+- **brain:** a pure-HTTP endpoint (`BRAIN_URL` / `BRAIN_TOKEN`) with
+  no shell-out and no OpenCode config reads; the model already runs
+  in the harness service. A server restart now needs those two
+  values in `.env`.
+- **cartridges:** the sidecar is the only cartridge writer, and the
+  registry lock is cross-process safe.
+- **avatar awareness:** precise card and terminal observations
+  (card title/summary, terminal tab title and what happened,
+  per-session debounce) and the card summary in host context.
+- **supervisor:** owned pidfiles, read-only status over the
+  connectivity probe, and restart of the terminal piece behind a
+  health check.
+
+Seam audits written this round in `docs/`: tracking-camera, voice,
+brain, cartridges, avatar awareness, mesh helper, supervisor.
+
 Detached status, per piece:
 
-- terminal: **partial** (window + Clip clipboard relay on the main page)
+- terminal: **partial** (window + Clip clipboard relay on the main page;
+  the supervisor can now restart it behind a health check)
 - dock / library: pending
-- tracking: pending
-- voice: pending (shared lock only)
-- brain: pending
-- mesh helper: pending
+- tracking: pending as a detached piece (compute is a worker in the main app)
+- voice: **partial** (seams audited; cross-document lease and the local
+  eSpeak voice live in the main app)
+- brain: **partial** (pure-HTTP endpoint; no separate brain process yet)
+- mesh helper: **decided connectivity only**; the read-only probe is built
+- supervisor: **partial** (deterministic status + terminal restart; agent
+  capability next)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -214,4 +244,5 @@ audit, so the shell is wired to known-good pieces.
 
 Next foundational slices: supervisor deterministic→capability,
 Phase 5 blue-green. Dock migration and cartridge backends
-deliberately not started. Mesh Helper slot undecided.
+deliberately not started. Mesh Helper slot decided: connectivity
+only.
