@@ -242,6 +242,33 @@ export interface ActionDescriptor {
   params?: Record<string, readonly string[]>;
 }
 
+/** The stage chips the orb may wrangle (the host applies these). */
+export const CHIP_IDS = [
+  "dock",
+  "camera",
+  "chat",
+  "terminal",
+  "canvas",
+  "avatar",
+] as const;
+export type ChipId = (typeof CHIP_IDS)[number];
+/** What a chips.* command may target: one chip or every chip. */
+export const CHIP_TARGETS = [...CHIP_IDS, "all"] as const;
+export type ChipTarget = (typeof CHIP_TARGETS)[number];
+export const CHIP_SPOT_LABELS = [
+  "home",
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right",
+  "center",
+] as const;
+export type ChipSpotLabel = (typeof CHIP_SPOT_LABELS)[number];
+export const CHIP_COLORS = ["default", "green", "amber", "pink", "blue"] as const;
+export type ChipColor = (typeof CHIP_COLORS)[number];
+export const CHIP_BASKET_ACTIONS = ["put", "take"] as const;
+export type ChipBasketAction = (typeof CHIP_BASKET_ACTIONS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -311,6 +338,27 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Change your format/skin: orb = classic liquid neon-green orb, retro = chunky pixel/CRT format, 3d = real Three.js 3D sphere. Same commands in every skin, only the renderer changes. Use when asked to go retro, pixel, 3D, Three.js, or back to the orb, or to show off a format change.",
     params: { skin: SKIN_IDS },
   },
+  {
+    id: "chips.move",
+    group: "chips",
+    description:
+      "Move one of the stage chips (dock, camera, chat, terminal, canvas, avatar) to a named spot. Harmless and reversible: home restores its own spot. Use when asked to move a chip, tidy the stage, or get something out of the way.",
+    params: { chip: CHIP_TARGETS, spot: CHIP_SPOT_LABELS },
+  },
+  {
+    id: "chips.recolor",
+    group: "chips",
+    description:
+      "Recolor one stage chip (dock, camera, chat, terminal, canvas, avatar): default restores its normal color. Purely cosmetic and reversible.",
+    params: { chip: CHIP_TARGETS, color: CHIP_COLORS },
+  },
+  {
+    id: "chips.basket",
+    group: "chips",
+    description:
+      "Put a stage chip into the basket (it leaves the stage but stays listed in the basket tray) or take it back out. Harmless and reversible: take restores it exactly where it was. Use when asked to clear the stage, hide a chip, or bring one back.",
+    params: { chip: CHIP_TARGETS, basket: CHIP_BASKET_ACTIONS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -325,8 +373,13 @@ export interface AvatarActionCommand {
     size?: SizeLabel;
     position?: PositionLabel;
     skin?: SkinId;
+    chip?: ChipTarget;
+    spot?: ChipSpotLabel;
+    color?: ChipColor;
+    basket?: ChipBasketAction;
   };
 }
+
 
 /**
  * THE SKIN REGISTRY — the format seam.

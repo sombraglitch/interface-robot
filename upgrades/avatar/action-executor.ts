@@ -28,6 +28,12 @@ export interface AvatarEffects {
   moveTo: (position: PositionLabel) => void;
   /** Swap format/skin via the registry — same commands, new renderer. */
   setSkin: (skin: SkinId) => void;
+  /** Move a stage chip to a named spot (the host applies it). */
+  moveChip: (chip: string, spot: string) => void;
+  /** Recolor a stage chip ("default" restores it). */
+  recolorChip: (chip: string, color: string) => void;
+  /** Put a stage chip into the basket, or take it back out. */
+  basketChip: (chip: string, action: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -71,6 +77,15 @@ export function executeCommand(
       return true;
     case "skin.set":
       effects.setSkin(command.params?.skin ?? "orb");
+      return true;
+    case "chips.move":
+      effects.moveChip(command.params?.chip ?? "dock", command.params?.spot ?? "home");
+      return true;
+    case "chips.recolor":
+      effects.recolorChip(command.params?.chip ?? "dock", command.params?.color ?? "default");
+      return true;
+    case "chips.basket":
+      effects.basketChip(command.params?.chip ?? "dock", command.params?.basket ?? "put");
       return true;
     default:
       return false;

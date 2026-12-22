@@ -587,6 +587,144 @@ export function App() {
   const [chipSpots, setChipSpots] = useState<ChipSpots>(loadChipSpots);
   const chipSpotsRef = useRef(chipSpots);
   chipSpotsRef.current = chipSpots;
+
+  // ---- Chip wrangler (the orb's chips.* commands) ----
+  // The orb may move, recolor, or basket the stage chips. Every action
+  // is harmless and reversible: named spots (home = its own), "default"
+  // color, and take-out-of-basket.
+  const CHIP_GLYPHS: Record<ChipId, string> = {
+    dock: "◉",
+    camera: "◌",
+    chat: "✉",
+    terminal: ">_",
+    canvas: "▣",
+    avatar: "☺",
+  };
+  const CHIP_SPOT_PRESETS: Record<string, { x: number; y: number } | null> = {
+    home: null,
+    "top-left": { x: 10, y: 12 },
+    "top-right": { x: 90, y: 12 },
+    "bottom-left": { x: 10, y: 88 },
+    "bottom-right": { x: 90, y: 88 },
+    center: { x: 50, y: 50 },
+  };
+  const CHIP_COLOR_HEX: Record<string, string | null> = {
+    default: null,
+    green: "#3dff73",
+    amber: "#ffb020",
+    pink: "#ff6bd6",
+    blue: "#6bd6ff",
+  };
+  const [chipBasket, setChipBasket] = useState<ChipId[]>([]);
+  const [chipColors, setChipColors] = useState<Partial<Record<ChipId, string>>>(
+    {},
+  );
+  // Several chips to one spot would stack; lay them out in a spaced
+  // grid instead (chips are 40px, centers 56/52px apart, whole grid
+  // clamped on screen). Percent coords, like the drag spots.
+  const layoutChipSpots = (
+    ids: ChipId[],
+    anchor: { x: number; y: number },
+  ): Map<ChipId, { x: number; y: number }> => {
+    const W = window.innerWidth || 412;
+    const H = window.innerHeight || 915;
+    const gapX = 56;
+    const gapY = 52;
+    const cols = ids.length <= 2 ? Math.max(1, ids.length) : 2;
+    const rows = Math.ceil(ids.length / cols);
+    const gridW = (cols - 1) * gapX;
+    const gridH = (rows - 1) * gapY;
+    const centered = anchor.x === 50 && anchor.y === 50;
+    let x0 = centered
+      ? W / 2 - gridW / 2 - 20
+      : anchor.x <= 50
+        ? (anchor.x / 100) * W - 20
+        : (anchor.x / 100) * W - gridW - 20;
+    let y0 = centered
+      ? H / 2 - gridH / 2 - 20
+      : anchor.y <= 50
+        ? (anchor.y / 100) * H - 20
+        : (anchor.y / 100) * H - gridH - 20;
+    x0 = Math.min(Math.max(12, x0), W - gridW - 52);
+    y0 = Math.min(Math.max(12, y0), H - gridH - 52);
+    const out = new Map<ChipId, { x: number; y: number }>();
+    ids.forEach((id, i) => {
+      const col = i % cols;
+      const row = Math.floor(i / cols);
+      out.set(id, {
+        x: Math.round(((x0 + col * gapX + 20) / W) * 1000) / 10,
+        y: Math.round(((y0 + row * gapY + 20) / H) * 1000) / 10,
+      });
+    });
+    return out;
+  };
+  useEffect(() => {
+    const onChipCommand = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ op?: unknown; chip?: unknown; value?: unknown }>
+      ).detail;
+      if (!detail || typeof detail.chip !== "string" || typeof detail.value !== "string") {
+        return;
+      }
+      // One ask may target one chip, several, or every chip ("all").
+      const chip = detail.chip as ChipId;
+      const targets: ChipId[] =
+        detail.chip === "all"
+          ? (Object.keys(CHIP_GLYPHS) as ChipId[])
+          : chip in CHIP_GLYPHS
+            ? [chip]
+            : [];
+      if (!targets.length) return;
+      if (detail.op === "move") {
+        const preset = CHIP_SPOT_PRESETS[detail.value];
+        if (preset === undefined) return;
+        const next = { ...chipSpotsRef.current };
+        if (!preset) {
+          // home: every target back to its own spot.
+          for (const target of targets) next[target] = null;
+        } else if (targets.length === 1) {
+          next[targets[0]!] = preset;
+        } else {
+          // Several chips, one spot: arrange them, never stack them.
+          for (const [id, spot] of layoutChipSpots(targets, preset)) {
+            next[id] = spot;
+          }
+        }
+        chipSpotsRef.current = next;
+        setChipSpots(next);
+        saveChipSpots(next);
+      } else if (detail.op === "recolor") {
+        const hex = CHIP_COLOR_HEX[detail.value];
+        if (hex === undefined) return;
+        setChipColors((prev) => {
+          const next = { ...prev };
+          for (const target of targets) {
+            if (hex) next[target] = hex;
+            else delete next[target];
+          }
+          return next;
+        });
+      } else if (detail.op === "basket") {
+        if (detail.value === "put") {
+          setChipBasket((prev) => [...new Set([...prev, ...targets])]);
+        } else if (detail.value === "take") {
+          setChipBasket((prev) => prev.filter((c) => !targets.includes(c)));
+        }
+      }
+    };
+    window.addEventListener("interface-robot:chip-command", onChipCommand);
+    return () =>
+      window.removeEventListener("interface-robot:chip-command", onChipCommand);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Per-chip style add-ons: the wrangler's color, and the basket's hide.
+  // (Moving reuses chipSpots, the same spots the drag saves.)
+  const chipColorStyle = (id: ChipId): CSSProperties =>
+    chipColors[id]
+      ? ({ "--accent": chipColors[id], borderColor: chipColors[id] } as CSSProperties)
+      : {};
+  const chipBasketStyle = (id: ChipId): CSSProperties =>
+    chipBasket.includes(id) ? { display: "none" } : {};
   // Which chip is mid-drag right now (its ring lights up).
   const [chipDragging, setChipDragging] = useState<ChipId | null>(null);
   const chipDragRef = useRef<{
@@ -729,14 +867,13 @@ export function App() {
           ? "cursor-grabbing border-[var(--accent)]"
           : "cursor-grab border-[var(--border)]"
       }`}
-      style={
-        chipSpots.chat
-          ? {
-              left: `${chipSpots.chat.x}%`,
-              top: `${chipSpots.chat.y}%`,
-            }
-          : undefined
-      }
+      style={{
+        ...(chipSpots.chat
+          ? { left: `${chipSpots.chat.x}%`, top: `${chipSpots.chat.y}%` }
+          : {}),
+        ...chipColorStyle("chat"),
+        ...chipBasketStyle("chat"),
+      }}
     >
       {page === "chat" ? (
         <svg
@@ -8373,6 +8510,19 @@ export function App() {
             embedded
             respond={createFetchResponder("/sidecar/api/avatar/respond")}
             muted={avatarMuted}
+            hostContext={() => ({
+              chipWrangler: {
+                note: "positions are percentages of the stage; home = the chip's own default spot",
+                chips: (Object.keys(CHIP_GLYPHS) as ChipId[]).map((id) => ({
+                  id,
+                  spot: chipSpots[id]
+                    ? { x: Math.round(chipSpots[id]!.x), y: Math.round(chipSpots[id]!.y) }
+                    : "home",
+                  color: chipColors[id] ?? "default",
+                  inBasket: chipBasket.includes(id),
+                })),
+              },
+            })}
             onUnmute={() => {
               // One sync for both voices: the chip state and the app's
               // spoken replies unmute together (the effect covers the
@@ -9355,7 +9505,11 @@ export function App() {
           className={`absolute z-[18] flex flex-col items-end gap-2 ${
             camSpot ? "" : "bottom-3 right-3"
           }`}
-          style={camChipStyle}
+          style={{
+            ...camChipStyle,
+            ...chipColorStyle("camera"),
+            ...chipBasketStyle("camera"),
+          }}
         >
             {camError && (
               <p
@@ -9773,14 +9927,13 @@ export function App() {
               ? "cursor-grabbing border-[var(--accent)]"
               : "cursor-grab border-[var(--border)]"
           }`}
-          style={
-            chipSpots.dock
-              ? {
-                  left: `${chipSpots.dock.x}%`,
-                  top: `${chipSpots.dock.y}%`,
-                }
-              : undefined
-          }
+          style={{
+            ...(chipSpots.dock
+              ? { left: `${chipSpots.dock.x}%`, top: `${chipSpots.dock.y}%` }
+              : {}),
+            ...chipColorStyle("dock"),
+            ...chipBasketStyle("dock"),
+          }}
         >
           {dockMode === "library" ? (
             // The chip wears the SAVED mode: while the dock is
@@ -9843,20 +9996,27 @@ export function App() {
             saved; a drag cancels the long-press), and it appears only
             once the intro settles. */}
         {introDone && (
-          <TerminalChip
-            open={terminalOpen}
-            sessionCount={terminalSessionCount}
-            activity={terminalActivity}
-            onToggle={toggleTerminalSurface}
-            onLongPress={() => openTerminalSurface({ fullscreen: true })}
-            spot={chipSpots.terminal}
-            dragging={chipDragging === "terminal"}
-            onPointerDown={chipPointerDown("terminal")}
-            onPointerMove={chipPointerMove}
-            onPointerUp={(e) => chipPointerEnd(e, false)}
-            onPointerCancel={(e) => chipPointerEnd(e, true)}
-            wasDragClick={() => chipClickWasDrag("terminal")}
-          />
+          <div
+            style={{
+              ...chipColorStyle("terminal"),
+              ...chipBasketStyle("terminal"),
+            }}
+          >
+            <TerminalChip
+              open={terminalOpen}
+              sessionCount={terminalSessionCount}
+              activity={terminalActivity}
+              onToggle={toggleTerminalSurface}
+              onLongPress={() => openTerminalSurface({ fullscreen: true })}
+              spot={chipSpots.terminal}
+              dragging={chipDragging === "terminal"}
+              onPointerDown={chipPointerDown("terminal")}
+              onPointerMove={chipPointerMove}
+              onPointerUp={(e) => chipPointerEnd(e, false)}
+              onPointerCancel={(e) => chipPointerEnd(e, true)}
+              wasDragClick={() => chipClickWasDrag("terminal")}
+            />
+          </div>
         )}
         {/* Canvas chip: hides or shows the canvas creation on this
             page. Hiding only flips visibility (the window stays
@@ -9895,11 +10055,13 @@ export function App() {
                   ? "cursor-grab border-[var(--accent)]"
                   : "cursor-grab border-[var(--border)]"
             }`}
-            style={
-              chipSpots.canvas
+            style={{
+              ...(chipSpots.canvas
                 ? { left: `${chipSpots.canvas.x}%`, top: `${chipSpots.canvas.y}%` }
-                : undefined
-            }
+                : {}),
+              ...chipColorStyle("canvas"),
+              ...chipBasketStyle("canvas"),
+            }}
           >
             <span aria-hidden className="font-mono text-sm text-[var(--accent)]">
               ▣
@@ -9937,11 +10099,13 @@ export function App() {
                   ? "cursor-grab border-[var(--accent)]"
                   : "cursor-grab border-[var(--border)]"
             }`}
-            style={
-              chipSpots.avatar
+            style={{
+              ...(chipSpots.avatar
                 ? { left: `${chipSpots.avatar.x}%`, top: `${chipSpots.avatar.y}%` }
-                : undefined
-            }
+                : {}),
+              ...chipColorStyle("avatar"),
+              ...chipBasketStyle("avatar"),
+            }}
           >
             <span
               aria-hidden
@@ -10093,6 +10257,30 @@ export function App() {
             merges at all: the robot performs it in place (the
             perform prop below) and the reply's held work lands
             as the performance ends. */}
+        {/* The chip basket: whatever the orb put away sits here as a
+            glyph; a tap takes it back out to its own spot. Nothing is
+            destroyed, so every basket action is reversible. */}
+        {chipBasket.length > 0 && (
+          <div
+            role="group"
+            aria-label="Chip basket"
+            className="fixed bottom-20 left-3 z-[36] flex flex-col gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-1.5 shadow-lg"
+          >
+            {chipBasket.map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-label={`Take the ${id} chip out of the basket`}
+                onClick={() =>
+                  setChipBasket((prev) => prev.filter((c) => c !== id))
+                }
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] font-mono text-xs text-[var(--accent)]"
+              >
+                {CHIP_GLYPHS[id]}
+              </button>
+            ))}
+          </div>
+        )}
         {!introDone && (
           <RobotIntro
             onDone={dismissIntro}

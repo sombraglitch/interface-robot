@@ -62,6 +62,9 @@ export interface AvatarReply {
 export type AvatarRespondFn = (input: {
   transcript: string;
   selfState: AvatarSelfState;
+  /** Live host state the orb can't see itself (e.g. the chip
+   *  wrangler's positions, colors, basket) as plain JSON. */
+  hostContext?: Record<string, unknown>;
 }) => Promise<AvatarReply>;
 
 export interface AvatarOrbProps {
@@ -87,6 +90,9 @@ export interface AvatarOrbProps {
   /** Embedded on the robot page: transparent root, touches pass through
    *  everywhere except the orb and its controls. */
   embedded?: boolean;
+  /** Reads the host's live context for the next prompt (chips, etc.).
+   *  Called at ask time, so it is always current. */
+  hostContext?: () => Record<string, unknown>;
   className?: string;
 }
 
@@ -125,8 +131,11 @@ export function AvatarOrb({
   muted = false,
   onUnmute,
   embedded = false,
+  hostContext,
   className,
 }: AvatarOrbProps) {
+  const hostContextRef = useRef(hostContext);
+  hostContextRef.current = hostContext;
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
   const [pokeCount, setPokeCount] = useState(initialPokeCount);
@@ -698,7 +707,13 @@ export function AvatarOrb({
     selfState: AvatarSelfState;
   }) {
     try {
-      const data = await respond(input);
+      let hostState: Record<string, unknown> | undefined;
+      try {
+        hostState = hostContextRef.current?.();
+      } catch {}
+      const data = await respond(
+        hostState ? { ...input, hostContext: hostState } : input,
+      );
       talkCountRef.current = data.talkCount ?? talkCountRef.current + 1;
       setTalkCount(talkCountRef.current);
       const commands = data.actions;
@@ -729,6 +744,17 @@ export function AvatarOrb({
       2400,
     );
   }
+
+  // Chip commands leave the orb for the host page (it owns the chips).
+  const wrangleChip = (op: string, chip: string, value: string) => {
+    try {
+      window.dispatchEvent(
+        new CustomEvent("interface-robot:chip-command", {
+          detail: { op, chip, value },
+        }),
+      );
+    } catch {}
+  };
 
   // The host side of the action library: what each registered control
   // actually does to this orb. The executor maps JSON commands onto these.
@@ -767,6 +793,12 @@ export function AvatarOrb({
     setSize: (size) => applySize(SIZE_SCALES[size]),
     moveTo: (position) => moveToLabel(position),
     setSkin: (nextSkin) => applySkin(nextSkin, "bubble"),
+    // Chip wrangling is the host's job (the chips live on its page):
+    // the orb only sends the request; the host applies it visibly,
+    // harmlessly, and reversibly.
+    moveChip: (chip, spot) => wrangleChip("move", chip, spot),
+    recolorChip: (chip, color) => wrangleChip("recolor", chip, color),
+    basketChip: (chip, action) => wrangleChip("basket", chip, action),
   };
   const effectsRef = useRef(effects);
   effectsRef.current = effects;

@@ -17,6 +17,10 @@
 import {
   ACTION_IDS,
   ACTION_LIBRARY,
+  CHIP_BASKET_ACTIONS,
+  CHIP_COLORS,
+  CHIP_SPOT_LABELS,
+  CHIP_TARGETS,
   EMOTIONS,
   LOOK_DIRECTIONS,
   POSITION_LABELS,
@@ -38,6 +42,9 @@ export interface AvatarRespondRequest {
   transcript: string;
   /** The host's live measurement of the orb. AvatarOrb always sends it. */
   selfState?: AvatarSelfState;
+  /** Live host state the orb can't see itself (chip wrangler
+   *  positions, colors, basket contents) as plain JSON. */
+  hostContext?: Record<string, unknown>;
 }
 
 export interface AvatarRespondResponse {
@@ -100,8 +107,12 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               size: { type: ["string", "null"], enum: [...SIZE_LABELS, null] },
               position: { type: ["string", "null"], enum: [...POSITION_LABELS, null] },
               skin: { type: ["string", "null"], enum: [...SKIN_IDS, null] },
+              chip: { type: ["string", "null"], enum: [...CHIP_TARGETS, null] },
+              spot: { type: ["string", "null"], enum: [...CHIP_SPOT_LABELS, null] },
+              color: { type: ["string", "null"], enum: [...CHIP_COLORS, null] },
+              basket: { type: ["string", "null"], enum: [...CHIP_BASKET_ACTIONS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket"],
             additionalProperties: false,
           },
         },
@@ -142,7 +153,10 @@ export function buildRespondPrompt(
 ): string {
   const mood = memory.mood ?? "curious";
   const self = request.selfState ?? neutralSelfState(mood);
-  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+  const hostNote = request.hostContext
+    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip.`
+    : "";
+  return `The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
 /**
@@ -190,6 +204,24 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
           AvatarActionCommand["params"]
         >["position"];
       }
+      if (typeof p.chip === "string" && (CHIP_TARGETS as readonly string[]).includes(p.chip)) {
+        cleanParams.chip = p.chip as NonNullable<AvatarActionCommand["params"]>["chip"];
+      }
+      if (
+        typeof p.spot === "string" &&
+        (CHIP_SPOT_LABELS as readonly string[]).includes(p.spot)
+      ) {
+        cleanParams.spot = p.spot as NonNullable<AvatarActionCommand["params"]>["spot"];
+      }
+      if (typeof p.color === "string" && (CHIP_COLORS as readonly string[]).includes(p.color)) {
+        cleanParams.color = p.color as NonNullable<AvatarActionCommand["params"]>["color"];
+      }
+      if (
+        typeof p.basket === "string" &&
+        (CHIP_BASKET_ACTIONS as readonly string[]).includes(p.basket)
+      ) {
+        cleanParams.basket = p.basket as NonNullable<AvatarActionCommand["params"]>["basket"];
+      }
     }
     clean.push(
       Object.keys(cleanParams).length > 0
@@ -222,9 +254,10 @@ export function parseRespondRequest(body: unknown): AvatarRespondRequest {
   if (!body || typeof body !== "object") {
     throw new Error("Request body must be a JSON object.");
   }
-  const { transcript, selfState } = body as {
+  const { transcript, selfState, hostContext } = body as {
     transcript?: unknown;
     selfState?: unknown;
+    hostContext?: unknown;
   };
   if (typeof transcript !== "string" || !transcript.trim()) {
     throw new Error("transcript is required (what the user said out loud).");
@@ -246,10 +279,25 @@ export function parseRespondRequest(body: unknown): AvatarRespondRequest {
       throw new Error("selfState is malformed (see AvatarSelfState in action-library.ts).");
     }
   }
+  if (hostContext !== undefined) {
+    if (
+      !hostContext ||
+      typeof hostContext !== "object" ||
+      Array.isArray(hostContext)
+    ) {
+      throw new Error("hostContext must be a JSON object.");
+    }
+    if (JSON.stringify(hostContext).length > 4000) {
+      throw new Error("hostContext is too large (4000 chars max).");
+    }
+  }
   return {
     transcript: trimmed,
     ...(selfState !== undefined
       ? { selfState: selfState as AvatarSelfState }
+      : {}),
+    ...(hostContext !== undefined
+      ? { hostContext: hostContext as Record<string, unknown> }
       : {}),
   };
 }
