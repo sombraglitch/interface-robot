@@ -6,6 +6,10 @@ service on 3001, phone as the display over the tailnet door per the roadmap.
 Read-only audit: no code changed. The tree was reviewed first;
 `scripts/privacy-check.sh` is clean on the tracked files.
 
+**Update (2026-12-22, later):** Slices A–C below are now in main, with the
+seams hardened. See §10 for what changed; the TL;DR and findings sections
+are kept as the audit record.
+
 ## TL;DR
 
 - **There is no supervisor.** The roadmap describes one; the code has none.
@@ -166,3 +170,37 @@ the brain's prompt/schema ownership; no secrets in status output.
 4. Restart one piece: status converges, no duplicate entries.
 5. Run at phone width (the status UI, if any) and `bun run typecheck`,
    `bun run build`, `scripts/privacy-check.sh`.
+
+## 10. Update: what landed (2026-12-22, later)
+
+The audit above is the record; this section is the current state.
+
+- **Slice A (status)** and **Slice B (restart)** are built in
+  `scripts/supervisor.ts` / `scripts/supervisor-status.ts`, over the pidfiles
+  in `server/src/pidfile.ts` and the existing connectivity probe.
+- **Slice C (capability)** is the approval-gated shell commands in
+  `opencode.jsonc` (`status*`, `restart *`). There is no MCP wrapper yet;
+  `mcp-server.ts` does not exist.
+- **Typed contract** (`scripts/supervisor-contract.ts`): a versioned
+  `SupervisorReport` zod schema, one health meaning (healthy only on HTTP
+  200; reachability still proves a port is occupied), shared exit codes
+  (0 ok / 1 unhealthy / 2 usage), and the pure state classifier. The piece
+  list lives once in `pidfile.ts` (`SUPERVISED_PIECES`); the type, the
+  guard, the restart table, and the status table all derive from it.
+- **Restart safety**:
+  - the recorded PID's `/proc/<pid>/cmdline` must still name the piece's
+    program (`PIECE_PROGRAMS`) before SIGTERM; an unreadable command line
+    fails closed;
+  - after the stop, every port the piece binds (app + sidecar for main) must
+    stop answering; if one is still held, it aborts instead of starting a
+    second copy;
+  - `SUPERVISOR_LOG_DIR` is created before the log file is opened.
+- **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
+  `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
+  or the live services. It covers the report schema and drift rejection,
+  all seven piece states, and end-to-end status for down / stale / orphan /
+  pid-mismatch, plus restart refusing a foreign live PID and aborting while
+  a port stays held.
+- **Still open**: lazy-start (no demand signal or idle owner yet), a
+  supervisor daemon, a cross-process lock around restart/ensure, uniform
+  `/health` endpoints, log rotation, and the MCP adapter.

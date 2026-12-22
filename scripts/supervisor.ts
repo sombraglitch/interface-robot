@@ -12,27 +12,34 @@
 //     relaunch when a terminal view reconnects.
 //   - main: the app server and its in-process sidecar. In-flight passes are
 //     interrupted; the terminal service (a separate process) is untouched.
-// The warning is printed before anything stops.
+// The warning is printed before anything stops. Safety before the kill:
+// the recorded PID must still be the piece's program, and no new copy starts
+// while the old ports still answer.
 
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isPidAlive,
+  isSupervisedPiece,
   readPidfile,
+  SUPERVISED_PIECES,
   supervisorDir,
   type SupervisedPiece,
 } from "../server/src/pidfile";
 import { reach } from "./connectivity";
+import {
+  healthFromReach,
+  PIECE_PROGRAMS,
+  processCmdline,
+  SUPERVISOR_EXIT,
+  type Health,
+} from "./supervisor-contract";
 
 const STOP_TIMEOUT_MS = 8000;
 const START_TIMEOUT_MS = 15000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-interface Health {
-  ok: boolean;
-  label: string;
-}
 
 interface PieceConfig {
   piece: SupervisedPiece;
@@ -44,16 +51,12 @@ interface PieceConfig {
 }
 
 async function httpHealth(url: string): Promise<Health> {
-  const r = await reach(url);
-  return {
-    ok: r.reachable && r.status === 200,
-    label: String(r.status ?? r.error ?? "down"),
-  };
+  return healthFromReach(await reach(url));
 }
 
 async function terminalHealth(port: number): Promise<Health> {
   const h = await httpHealth(`http://127.0.0.1:${port}/health`);
-  return { ok: h.ok, label: `health ${h.label}` };
+  return { ...h, label: `health ${h.label}` };
 }
 
 async function mainHealth(port: number): Promise<Health> {
@@ -64,11 +67,12 @@ async function mainHealth(port: number): Promise<Health> {
   ]);
   return {
     ok: app.ok && sidecar.ok,
+    reachable: app.reachable,
     label: `app ${app.label} · sidecar ${sidecar.label}`,
   };
 }
 
-const PIECES: Record<string, PieceConfig> = {
+const PIECES: Record<SupervisedPiece, PieceConfig> = {
   terminal: {
     piece: "terminal",
     command: ["run", "terminal"],
@@ -111,6 +115,19 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     );
     return false;
   }
+  // A PID can be recycled. Kill only when the command line still names the
+  // piece's program; an unreadable command line fails closed.
+  const line = await processCmdline(record.pid);
+  if (!line.includes(PIECE_PROGRAMS[name])) {
+    console.error(
+      `supervisor: ${name} pidfile names ${record.pid}, but ${
+        line
+          ? `its command line is not ${PIECE_PROGRAMS[name]} (${line})`
+          : "its command line is unreadable"
+      }; refusing to kill it.`,
+    );
+    return false;
+  }
   const port = record.port;
   const before = await cfg.health(port);
   console.log(
@@ -133,16 +150,38 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
 
-  // Let the old listeners release their ports before starting the new copy.
-  for (let i = 0; i < 20; i++) {
-    if (!(await cfg.health(port)).ok) break;
+  // No second copy: wait for every port this piece binds to stop answering,
+  // and abort (never spawn) if one is still held by something else.
+  const portsToRelease = [
+    ...new Set(
+      name === "main"
+        ? [port, Number(process.env.SIDECAR_PORT ?? 3002)]
+        : [port],
+    ),
+  ];
+  const anyAnswering = async () =>
+    (
+      await Promise.all(
+        portsToRelease.map(
+          async (p) => (await reach(`http://127.0.0.1:${p}/health`)).reachable,
+        ),
+      )
+    ).some(Boolean);
+  let released = !(await anyAnswering());
+  for (let i = 0; i < 20 && !released; i++) {
     await sleep(150);
+    released = !(await anyAnswering());
+  }
+  if (!released) {
+    console.error(
+      `supervisor: ports ${portsToRelease.join(", ")} still answer after ${name} stopped; not starting a second copy.`,
+    );
+    return false;
   }
 
-  const logFd = openSync(
-    join(process.env.SUPERVISOR_LOG_DIR ?? "/tmp/opencode", cfg.logFile),
-    "a",
-  );
+  const logDir = process.env.SUPERVISOR_LOG_DIR ?? "/tmp/opencode";
+  await mkdir(logDir, { recursive: true });
+  const logFd = openSync(join(logDir, cfg.logFile), "a");
   const child = spawn(process.execPath, cfg.command, {
     cwd: process.cwd(),
     detached: true,
@@ -182,15 +221,19 @@ const [command, piece] = process.argv.slice(2);
 if (command === "status") {
   await import("./supervisor-status");
 } else if (command === "restart") {
-  const cfg = piece ? PIECES[piece] : undefined;
+  const cfg = piece && isSupervisedPiece(piece) ? PIECES[piece] : undefined;
   if (!cfg) {
-    console.error("supervisor: restart supports 'main' or 'terminal'.");
-    process.exit(2);
+    console.error(
+      `supervisor: restart supports ${SUPERVISED_PIECES.join(" or ")}.`,
+    );
+    process.exit(SUPERVISOR_EXIT.usage);
   }
-  process.exit((await restartPiece(cfg)) ? 0 : 1);
+  process.exit(
+    (await restartPiece(cfg)) ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy,
+  );
 } else {
   console.error(
-    "usage: supervisor.ts status [--json] | supervisor.ts restart main|terminal",
+    `usage: supervisor.ts status [--json] | supervisor.ts restart ${SUPERVISED_PIECES.join("|")}`,
   );
-  process.exit(2);
+  process.exit(SUPERVISOR_EXIT.usage);
 }

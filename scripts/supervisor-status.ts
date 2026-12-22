@@ -8,10 +8,10 @@
 // Run: bun ./scripts/supervisor-status.ts [--json]
 // Exit: 0 when both pieces are healthy and the sidecar answers; 1 otherwise.
 
-import { readFile } from "node:fs/promises";
 import {
   isPidAlive,
   readPidfile,
+  SUPERVISED_PIECES,
   supervisorDir,
   type PidRecord,
   type SupervisedPiece,
@@ -21,12 +21,19 @@ import {
   type ConnectivityReport,
   type Reach,
 } from "./connectivity";
+import {
+  classifyPiece,
+  healthFromReach,
+  PIECE_PROGRAMS,
+  processCmdline,
+  supervisorReportSchema,
+  SUPERVISOR_EXIT,
+  SUPERVISOR_REPORT_VERSION,
+  type PieceState,
+} from "./supervisor-contract";
 
 interface PieceSpec {
-  piece: SupervisedPiece;
   fallbackPort: number;
-  /** What /proc/<pid>/cmdline should contain for this piece. */
-  hint: string;
 }
 
 interface Row {
@@ -34,40 +41,25 @@ interface Row {
   record: PidRecord | null;
   alive: boolean;
   health: Reach;
-  state: "ok" | "stale" | "stale+orphan" | "unhealthy" | "orphan" | "down" | "pid-mismatch";
+  state: PieceState;
 }
 
-const specs: PieceSpec[] = [
-  {
-    piece: "main",
-    fallbackPort: Number(process.env.PORT ?? 3000),
-    hint: "server.ts",
-  },
-  {
-    piece: "terminal",
-    fallbackPort: Number(process.env.TERMINAL_PORT ?? 3001),
-    hint: "terminal-service.ts",
-  },
-];
-
-async function cmdline(pid: number): Promise<string> {
-  try {
-    const raw = await readFile(`/proc/${pid}/cmdline`, "utf8");
-    return raw.split("\0").join(" ").trim();
-  } catch {
-    return "";
-  }
-}
+// Keyed by the one piece list: a missing entry is a compile error.
+const specs: Record<SupervisedPiece, PieceSpec> = {
+  main: { fallbackPort: Number(process.env.PORT ?? 3000) },
+  terminal: { fallbackPort: Number(process.env.TERMINAL_PORT ?? 3001) },
+};
 
 const records = await Promise.all(
-  specs.map(async (spec) => ({
-    spec,
-    record: await readPidfile(spec.piece),
+  SUPERVISED_PIECES.map(async (piece) => ({
+    piece,
+    spec: specs[piece],
+    record: await readPidfile(piece),
   })),
 );
 
 const portFor = (piece: SupervisedPiece): number => {
-  const found = records.find((r) => r.spec.piece === piece);
+  const found = records.find((r) => r.piece === piece);
   return found?.record?.port ?? found?.spec.fallbackPort ?? 0;
 };
 
@@ -77,55 +69,50 @@ const report: ConnectivityReport = await probeConnectivity({
 });
 
 const rows: Row[] = [];
-for (const { spec, record } of records) {
+for (const { piece, record } of records) {
   const alive = record ? isPidAlive(record.pid) : false;
   const health =
-    spec.piece === "main"
+    piece === "main"
       ? report.reachability.app
       : report.reachability.terminal;
-  const line = record && alive ? await cmdline(record.pid) : "";
-  const mismatched = !!line && !line.includes(spec.hint);
-  let state: Row["state"];
-  if (record && alive && mismatched) state = "pid-mismatch";
-  else if (record && alive && health.reachable) state = "ok";
-  else if (record && !alive)
-    state = health.reachable ? "stale+orphan" : "stale";
-  else if (record && alive) state = "unhealthy";
-  else if (health.reachable) state = "orphan";
-  else state = "down";
-  rows.push({ piece: spec.piece, record, alive, health, state });
+  const line = record && alive ? await processCmdline(record.pid) : "";
+  const state = classifyPiece({
+    hasRecord: !!record,
+    alive,
+    cmdlineMismatch: !!line && !line.includes(PIECE_PROGRAMS[piece]),
+    health: healthFromReach(health),
+  });
+  rows.push({ piece, record, alive, health, state });
 }
 
 const asJson = process.argv.includes("--json");
 const brain = report.reachability.brain;
-const sidecarUp = report.reachability.sidecar.reachable;
-const allOk =
-  rows.every((r) => r.state === "ok") && sidecarUp;
+const sidecarHealth = healthFromReach(report.reachability.sidecar);
+const allOk = rows.every((r) => r.state === "ok") && sidecarHealth.ok;
+
+// One report shape, validated at the source: field drift fails here
+// instead of silently changing what a consumer sees.
+const doc = supervisorReportSchema.parse({
+  version: SUPERVISOR_REPORT_VERSION,
+  pidfiles: supervisorDir(),
+  ok: allOk,
+  pieces: rows.map((r) => ({
+    piece: r.piece,
+    pid: r.record?.pid ?? null,
+    port: r.record?.port ?? null,
+    alive: r.alive,
+    state: r.state,
+    health: r.health,
+  })),
+  sidecar: report.reachability.sidecar,
+  brain,
+});
 
 if (asJson) {
-  console.log(
-    JSON.stringify(
-      {
-        pidfiles: supervisorDir(),
-        pieces: rows.map((r) => ({
-          piece: r.piece,
-          pid: r.record?.pid ?? null,
-          port: r.record?.port ?? null,
-          alive: r.alive,
-          state: r.state,
-          health: r.health,
-        })),
-        sidecar: report.reachability.sidecar,
-        brain,
-        ok: allOk,
-      },
-      null,
-      2,
-    ),
-  );
+  console.log(JSON.stringify(doc, null, 2));
 } else {
   const pad = (v: string, n: number) => v.padEnd(n);
-  console.log(`supervisor status  (pidfiles: ${supervisorDir()})`);
+  console.log(`supervisor status  (pidfiles: ${doc.pidfiles})`);
   console.log(
     `${pad("piece", 10)}${pad("pid", 9)}${pad("port", 7)}${pad("health", 9)}state`,
   );
@@ -139,9 +126,15 @@ if (asJson) {
   }
   console.log(
     `${pad("sidecar", 10)}${pad("-", 9)}${pad(String(report.ports.sidecar), 7)}${pad(
-      String(report.reachability.sidecar.status ?? "down"),
+      sidecarHealth.label,
       9,
-    )}${sidecarUp ? "ok (shares the main process)" : "unreachable"}`,
+    )}${
+      sidecarHealth.ok
+        ? "ok (shares the main process)"
+        : sidecarHealth.reachable
+          ? "unhealthy"
+          : "unreachable"
+    }`,
   );
   console.log(
     `${pad("brain", 10)}${pad("-", 9)}${pad("-", 7)}${pad(
@@ -151,4 +144,4 @@ if (asJson) {
   );
 }
 
-process.exit(allOk ? 0 : 1);
+process.exit(allOk ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);

@@ -1,0 +1,380 @@
+// Supervisor contract tests: one piece list, one health meaning, one
+// report shape.
+//
+//   bun test scripts/supervisor-contract.test.ts
+//
+// The integration cases run the read-only status command against a
+// throwaway SUPERVISOR_DIR under /tmp/opencode and scratch ports; they never
+// touch data/run or the live services.
+
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  isSupervisedPiece,
+  SUPERVISED_PIECES,
+} from "../server/src/pidfile";
+import {
+  classifyPiece,
+  healthFromReach,
+  supervisorReportSchema,
+  SUPERVISOR_EXIT,
+  SUPERVISOR_REPORT_VERSION,
+  type Health,
+  type SupervisorReport,
+} from "./supervisor-contract";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/supervisor-test-";
+
+// ---------------------------------------------------------------------------
+// Helpers
+
+function freePort(): number {
+  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const port = server.port;
+  server.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+function listen(port: number) {
+  return Bun.serve({
+    port,
+    hostname: "127.0.0.1",
+    fetch: () => Response.json({ ok: true }),
+  });
+}
+
+async function deadPid(): Promise<number> {
+  const child = Bun.spawn({ cmd: ["true"], stdout: "ignore", stderr: "ignore" });
+  await child.exited;
+  return child.pid;
+}
+
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  return dir;
+}
+
+interface Ports {
+  app: number;
+  terminal: number;
+  sidecar: number;
+}
+
+async function runSupervisor(
+  args: string[],
+  dir: string,
+  ports: Ports,
+  extraEnv: Record<string, string> = {},
+) {
+  // Async spawn, not spawnSync: a test listener in this process must stay
+  // able to answer while the supervisor child probes it.
+  const proc = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "supervisor.ts"), ...args],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      SUPERVISOR_DIR: dir,
+      PORT: String(ports.app),
+      TERMINAL_PORT: String(ports.terminal),
+      SIDECAR_PORT: String(ports.sidecar),
+      // Keep the probe offline and fast: the brain is optional here.
+      BRAIN_URL: "",
+      OPENCODE_SERVICE_URL: "",
+      ...extraEnv,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+async function runStatus(dir: string, ports: Ports) {
+  const result = await runSupervisor(["status", "--json"], dir, ports);
+  return {
+    code: result.code,
+    stderr: result.stderr,
+    json: result.stdout ? JSON.parse(result.stdout) : null,
+  };
+}
+
+async function runRestart(dir: string, piece: string, ports: Ports) {
+  return runSupervisor(["restart", piece], dir, ports, {
+    SUPERVISOR_LOG_DIR: join(dir, "logs"),
+  });
+}
+
+function scratchPorts(): Ports {
+  return { app: freePort(), terminal: freePort(), sidecar: freePort() };
+}
+
+async function writePid(
+  dir: string,
+  piece: "main" | "terminal",
+  pid: number,
+  port: number,
+): Promise<void> {
+  await writeFile(
+    join(dir, `${piece}.json`),
+    `${JSON.stringify({ piece, pid, port, startedAt: new Date(0).toISOString() })}\n`,
+  );
+}
+
+const health = (ok: boolean, reachable = ok): Health => ({
+  ok,
+  reachable,
+  label: ok ? "200" : "down",
+});
+
+// ---------------------------------------------------------------------------
+// One piece list
+
+test("the piece list is the single source for the type and the guard", () => {
+  expect([...SUPERVISED_PIECES]).toEqual(["main", "terminal"]);
+  for (const piece of SUPERVISED_PIECES) {
+    expect(isSupervisedPiece(piece)).toBe(true);
+  }
+  expect(isSupervisedPiece("brain")).toBe(false);
+  expect(isSupervisedPiece("")).toBe(false);
+});
+
+// ---------------------------------------------------------------------------
+// One health meaning
+
+test("health means HTTP 200, not merely an answer", () => {
+  expect(healthFromReach({ url: "u", reachable: true, status: 200 })).toEqual({
+    ok: true,
+    reachable: true,
+    label: "200",
+  });
+  const answered = healthFromReach({ url: "u", reachable: true, status: 500 });
+  expect(answered.reachable).toBe(true);
+  expect(answered.ok).toBe(false);
+  expect(
+    healthFromReach({ url: "u", reachable: false, error: "refused" }),
+  ).toEqual({ ok: false, reachable: false, label: "refused" });
+});
+
+// ---------------------------------------------------------------------------
+// Classification
+
+test("every piece state is classified from the same facts", () => {
+  const cases: Array<
+    [Parameters<typeof classifyPiece>[0], ReturnType<typeof classifyPiece>]
+  > = [
+    [
+      { hasRecord: true, alive: true, cmdlineMismatch: true, health: health(true) },
+      "pid-mismatch",
+    ],
+    [
+      { hasRecord: true, alive: true, cmdlineMismatch: false, health: health(true) },
+      "ok",
+    ],
+    [
+      { hasRecord: true, alive: false, cmdlineMismatch: false, health: health(false, true) },
+      "stale+orphan",
+    ],
+    [
+      { hasRecord: true, alive: false, cmdlineMismatch: false, health: health(false, false) },
+      "stale",
+    ],
+    [
+      { hasRecord: true, alive: true, cmdlineMismatch: false, health: health(false, true) },
+      "unhealthy",
+    ],
+    [
+      { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, true) },
+      "orphan",
+    ],
+    [
+      { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, false) },
+      "down",
+    ],
+  ];
+  for (const [input, expected] of cases) {
+    expect(classifyPiece(input)).toBe(expected);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// One report shape
+
+const pieceRow = {
+  piece: "main" as const,
+  pid: 123,
+  port: 3000,
+  alive: true,
+  state: "ok" as const,
+  health: { url: "http://127.0.0.1:3000/health", reachable: true, status: 200 },
+};
+
+const sampleReport: SupervisorReport = {
+  version: SUPERVISOR_REPORT_VERSION,
+  pidfiles: "/tmp/opencode/supervisor-test",
+  ok: true,
+  pieces: [pieceRow],
+  sidecar: { url: "http://127.0.0.1:3002/api/health", reachable: true, status: 200 },
+  brain: { configured: false },
+};
+
+test("the report schema accepts the contract and rejects drift", () => {
+  expect(supervisorReportSchema.safeParse(sampleReport).success).toBe(true);
+  expect(
+    supervisorReportSchema.safeParse({ ...sampleReport, version: 2 }).success,
+  ).toBe(false);
+  expect(
+    supervisorReportSchema.safeParse({
+      ...sampleReport,
+      pieces: [{ ...pieceRow, state: "asleep" }],
+    }).success,
+  ).toBe(false);
+  expect(
+    supervisorReportSchema.safeParse({
+      ...sampleReport,
+      pieces: [{ ...pieceRow, piece: "brain" }],
+    }).success,
+  ).toBe(false);
+});
+
+// ---------------------------------------------------------------------------
+// The status command against a throwaway dir
+
+test("status: no pidfiles -> every piece down, exit 1", async () => {
+  const dir = await tempDir();
+  try {
+    const { code, json } = await runStatus(dir, scratchPorts());
+    expect(code).toBe(SUPERVISOR_EXIT.unhealthy);
+    const doc = supervisorReportSchema.parse(json);
+    expect(doc.version).toBe(SUPERVISOR_REPORT_VERSION);
+    expect(doc.pieces.map((p) => p.state)).toEqual(["down", "down"]);
+    expect(doc.ok).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("status: a stale pidfile (dead pid, free port) reads stale", async () => {
+  const dir = await tempDir();
+  try {
+    const ports = scratchPorts();
+    await writePid(dir, "main", await deadPid(), ports.app);
+    const { code, json } = await runStatus(dir, ports);
+    expect(code).toBe(SUPERVISOR_EXIT.unhealthy);
+    const doc = supervisorReportSchema.parse(json);
+    expect(doc.pieces.find((p) => p.piece === "main")?.state).toBe("stale");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("status: an occupied port without a pidfile reads orphan", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const server = listen(ports.terminal);
+  try {
+    const { json } = await runStatus(dir, ports);
+    const doc = supervisorReportSchema.parse(json);
+    expect(doc.pieces.find((p) => p.piece === "terminal")?.state).toBe(
+      "orphan",
+    );
+  } finally {
+    server.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("status: a live pid with the wrong program reads pid-mismatch", async () => {
+  const dir = await tempDir();
+  try {
+    const ports = scratchPorts();
+    await writePid(dir, "main", process.pid, ports.app);
+    const { json } = await runStatus(dir, ports);
+    const doc = supervisorReportSchema.parse(json);
+    // This test process is alive, but it is not server.ts.
+    expect(doc.pieces.find((p) => p.piece === "main")?.state).toBe(
+      "pid-mismatch",
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Restart safety (throwaway dir + scratch ports)
+
+test("restart refuses to kill a live PID that is not the piece", async () => {
+  const dir = await tempDir();
+  const child = Bun.spawn({
+    cmd: ["sleep", "30"],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    const ports = scratchPorts();
+    await writePid(dir, "main", child.pid, ports.app);
+    const res = await runRestart(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("refusing to kill");
+    expect(child.exitCode).toBeNull();
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("restart aborts instead of starting a second copy while the port answers", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  // Identity passes (the cmdline carries server.ts) but the process is
+  // disposable; the listener stands in for a port that will not release.
+  const fake = Bun.spawn({
+    cmd: [process.execPath, "-e", "setTimeout(() => {}, 60000)", "server.ts"],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const server = listen(ports.app);
+  try {
+    await writePid(dir, "main", fake.pid, ports.app);
+    const res = await runRestart(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("still answer");
+    const record = JSON.parse(
+      await readFile(join(dir, "main.json"), "utf8"),
+    ) as { pid: number };
+    // The abort leaves no new owner behind.
+    expect(record.pid).toBe(fake.pid);
+  } finally {
+    server.stop(true);
+    try {
+      fake.kill();
+    } catch {}
+    await fake.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an unknown piece is a usage error (exit 2)", () => {
+  const proc = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      join(import.meta.dir, "supervisor.ts"),
+      "restart",
+      "brain",
+    ],
+    cwd: repoRoot,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(proc.exitCode).toBe(SUPERVISOR_EXIT.usage);
+});

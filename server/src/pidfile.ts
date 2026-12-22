@@ -11,7 +11,15 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
-export type SupervisedPiece = "main" | "terminal";
+/** The pieces the supervisor knows. This is the single runtime list; the
+ *  type derives from it, so adding a piece is one edit here. */
+export const SUPERVISED_PIECES = ["main", "terminal"] as const;
+
+export type SupervisedPiece = (typeof SUPERVISED_PIECES)[number];
+
+export function isSupervisedPiece(value: string): value is SupervisedPiece {
+  return (SUPERVISED_PIECES as readonly string[]).includes(value);
+}
 
 export interface PidRecord {
   piece: SupervisedPiece;
