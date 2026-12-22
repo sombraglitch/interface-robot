@@ -17,6 +17,7 @@ import {
 } from "./actions/terminal-host";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
+import { removePidfile, writePidfile } from "./pidfile";
 
 const PORT = Number(process.env.TERMINAL_PORT ?? 3001);
 const CLIENT_DIR = "./client/dist";
@@ -299,12 +300,16 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
 
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
-    void Promise.resolve(terminalHost.closeAll?.()).finally(() =>
-      process.exit(0),
-    );
+    void Promise.allSettled([
+      Promise.resolve(terminalHost.closeAll?.()),
+      removePidfile("terminal"),
+    ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref?.();
   });
 }
+
+// Owned process identity for the supervisor (read-only status reads it).
+await writePidfile("terminal", server.port ?? PORT).catch(() => {});
 
 console.log(
   `Interface Terminal listening on http://127.0.0.1:${server.port} ` +

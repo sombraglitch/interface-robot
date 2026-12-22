@@ -16,6 +16,7 @@ import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
 import { startSidecar } from "./sidecar";
+import { removePidfile, writePidfile } from "./pidfile";
 
 const PORT = Number(process.env.PORT ?? 3000);
 // Bind address. Default stays loopback; HOST=0.0.0.0 exposes the app
@@ -654,12 +655,16 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
     try {
       sidecar?.stop();
     } catch {}
-    void Promise.resolve(terminalHost.closeAll?.()).finally(() =>
-      process.exit(0),
-    );
+    void Promise.allSettled([
+      Promise.resolve(terminalHost.closeAll?.()),
+      removePidfile("main"),
+    ]).finally(() => process.exit(0));
     setTimeout(() => process.exit(0), 1500).unref?.();
   });
 }
+
+// Owned process identity for the supervisor (read-only status reads it).
+await writePidfile("main", server.port ?? PORT).catch(() => {});
 
 console.log(
   `Interface Robot listening on http://${HOST}:${server.port} ` +
