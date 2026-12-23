@@ -168,7 +168,8 @@ export type SleepDecision =
         | "live-sessions"
         | "attached-sockets"
         | "unknown-activity"
-        | "grace";
+        | "grace"
+        | "hysteresis";
     }
   | { action: "sleep"; reason: "idle" };
 
@@ -212,6 +213,46 @@ export function decidePieceSleep(
     return { action: "keep", reason: "grace" };
   }
   return { action: "sleep", reason: "idle" };
+}
+
+/** Update the persisted "fully idle since" clock. It starts on the first
+ *  observation of zero live sessions and zero sockets, holds while that
+ *  stays true, and clears the moment demand appears. A corrupt or future
+ *  timestamp restarts the clock instead of trusting it. */
+export function updateIdleSince(
+  previous: string | null,
+  facts: SleepFacts,
+  nowMs: number,
+): string | null {
+  if (facts.liveSessions !== 0 || facts.attachedSockets !== 0) return null;
+  const prev = previous === null ? Number.NaN : Date.parse(previous);
+  if (!Number.isFinite(prev) || prev > nowMs) {
+    return Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : null;
+  }
+  return previous;
+}
+
+/** decidePieceSleep plus the continuous-idle requirement: the piece must
+ *  have been fully idle for the whole grace window, not merely quiet. */
+export function decidePieceSleepWithHysteresis(
+  piece: SupervisedPiece,
+  facts: SleepFacts,
+  zeroLiveSince: string | null,
+  nowMs: number,
+  policy: SleepPolicy = TERMINAL_SLEEP_POLICY,
+): SleepDecision {
+  const base = decidePieceSleep(piece, facts, nowMs, policy);
+  if (base.action === "keep") return base;
+  const since =
+    zeroLiveSince === null ? Number.NaN : Date.parse(zeroLiveSince);
+  if (
+    !Number.isFinite(since) ||
+    !Number.isFinite(nowMs) ||
+    nowMs - since < policy.graceMs
+  ) {
+    return { action: "keep", reason: "hysteresis" };
+  }
+  return base;
 }
 
 const reachSchema = z.object({

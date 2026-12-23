@@ -40,7 +40,7 @@ import {
 import { reach } from "./connectivity";
 import {
   classifyPiece,
-  decidePieceSleep,
+  decidePieceSleepWithHysteresis,
   defaultPortFor,
   healthFromReach,
   isSleepablePiece,
@@ -49,11 +49,13 @@ import {
   sidecarPort,
   SUPERVISOR_EXIT,
   TERMINAL_SLEEP_POLICY,
+  updateIdleSince,
   withSupervisorLock,
   type Health,
   type SleepFacts,
   type SleepPolicy,
 } from "./supervisor-contract";
+import { readIdleState, setIdleSince } from "./idle-state";
 
 const STOP_TIMEOUT_MS = 8000;
 const START_TIMEOUT_MS = 15000;
@@ -196,6 +198,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     console.log(`${name}: asleep since ${asleep.since}; starting on :${port}`);
     const ok = await spawnAndWait(cfg, port, null);
     if (ok) await removeAsleepMarker(name);
+    if (ok) await setIdleSince(name, null);
     return ok;
   }
   if (!record) {
@@ -258,7 +261,9 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
 
-  return spawnAndWait(cfg, port, record.pid);
+  const ok = await spawnAndWait(cfg, port, record.pid);
+  if (ok) await setIdleSince(name, null);
+  return ok;
 }
 
 /**
@@ -329,8 +334,10 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
         }; starting on :${port}`,
       );
       const ok = await spawnAndWait(cfg, port, record?.pid ?? null);
-      // A started piece is awake: the intentional-stop marker is done.
+      // A started piece is awake: the intentional-stop marker and the idle
+      // clock are both done.
       if (ok) await removeAsleepMarker(name);
+      if (ok) await setIdleSince(name, null);
       return ok;
     }
   }
@@ -445,11 +452,25 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     );
     return false;
   }
-  const decision = decidePieceSleep(name, facts, Date.now(), sleepPolicy());
+  // Hysteresis: the piece must have been fully idle for the whole grace
+  // window, not merely quiet. The clock is persisted so it survives ticks.
+  const now = Date.now();
+  const idleState = await readIdleState();
+  const previous = idleState.pieces[name]?.zeroLiveSince ?? null;
+  const zeroLiveSince = updateIdleSince(previous, facts, now);
+  if (zeroLiveSince !== previous) await setIdleSince(name, zeroLiveSince);
+  const decision = decidePieceSleepWithHysteresis(
+    name,
+    facts,
+    zeroLiveSince,
+    now,
+    sleepPolicy(),
+  );
   if (decision.action === "keep") {
     console.log(
       `${name}: staying awake (${decision.reason}: live ${facts.liveSessions}, ` +
-        `sockets ${facts.attachedSockets}, last activity ${facts.lastActivityAt ?? "unknown"}).`,
+        `sockets ${facts.attachedSockets}, last activity ${facts.lastActivityAt ?? "unknown"}, ` +
+        `zero-live since ${zeroLiveSince ?? "-"}).`,
     );
     return true;
   }
@@ -492,6 +513,8 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
   await writeAsleepMarker(name, "manual sleep");
+  // The clock restarts when it wakes, not from when it went idle.
+  await setIdleSince(name, null);
   console.log(`${name}: asleep on :${port}; ensure wakes it.`);
   return true;
 }

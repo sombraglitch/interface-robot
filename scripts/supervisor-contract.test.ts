@@ -17,6 +17,7 @@ import {
 import {
   classifyPiece,
   decidePieceSleep,
+  decidePieceSleepWithHysteresis,
   healthFromReach,
   isSleepablePiece,
   piecesOk,
@@ -25,6 +26,7 @@ import {
   SUPERVISOR_EXIT,
   SUPERVISOR_REPORT_VERSION,
   TERMINAL_SLEEP_POLICY,
+  updateIdleSince,
   withSupervisorLock,
   type Health,
   type SleepFacts,
@@ -953,6 +955,76 @@ test("cron tick: pinned cwd, logged, idempotent sleep", async () => {
   }
 });
 
+test("cron tick: hysteresis needs continuous idle across ticks", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const graceMs = 400;
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: String(graceMs),
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const idleState = async () =>
+    JSON.parse(await readFile(join(dir, "idle-state.json"), "utf8")) as {
+      pieces: { terminal?: { zeroLiveSince: string | null } };
+    };
+  try {
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    const opened = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "openTerminalSession",
+        args: { title: "Hysteresis", command: "shell" },
+      }),
+    });
+    const id = ((await opened.json()) as { session: { id: string } }).session.id;
+    // Real activity: attach and type, so lastActivityAt is known. Then
+    // close the tab so the strict rule sees zero live sessions.
+    const ws = new WebSocket(`ws://127.0.0.1:${ports.terminal}/terminal/${id}`);
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = () => {};
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("terminal socket failed"));
+    });
+    ws.send(new TextEncoder().encode("true\r"));
+    await wait(100);
+    ws.close();
+    await wait(100);
+    await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "closeTerminalSession", args: { id } }),
+    });
+
+    // Past the activity window, but the idle clock has never run: the first
+    // tick starts it and must still keep the piece awake.
+    await wait(graceMs + 300);
+    const first = await runSleepTick(dir, ports, extraEnv);
+    expect(first.code).toBe(0);
+    expect(first.log).toContain("hysteresis");
+    expect(typeof (await idleState()).pieces.terminal?.zeroLiveSince).toBe(
+      "string",
+    );
+
+    // The persisted clock has now also aged past the window: sleep.
+    await wait(graceMs + 300);
+    const second = await runSleepTick(dir, ports, extraEnv);
+    expect(second.code).toBe(0);
+    expect(second.log).toContain("asleep on");
+    expect((await idleState()).pieces.terminal?.zeroLiveSince).toBeNull();
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent ensures start a piece exactly once", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
@@ -1172,4 +1244,65 @@ test("sleep: an unusable policy keeps the piece awake", () => {
     action: "keep",
     reason: "grace",
   });
+});
+
+test("idle hysteresis: the zero-live clock starts, holds, and clears on demand", () => {
+  const zero = {
+    liveSessions: 0,
+    attachedSockets: 0,
+    lastActivityAt: new Date(NOW - 1).toISOString(),
+  };
+  expect(updateIdleSince(null, zero, NOW)).toBe(new Date(NOW).toISOString());
+  const since = new Date(NOW - 5_000).toISOString();
+  expect(updateIdleSince(since, zero, NOW)).toBe(since);
+  expect(updateIdleSince(since, { ...zero, liveSessions: 1 }, NOW)).toBeNull();
+  expect(updateIdleSince(since, { ...zero, attachedSockets: 1 }, NOW)).toBeNull();
+  // A corrupt or future timestamp restarts the clock, never trusts it.
+  expect(updateIdleSince("not a date", zero, NOW)).toBe(
+    new Date(NOW).toISOString(),
+  );
+  expect(updateIdleSince(new Date(NOW + 1_000).toISOString(), zero, NOW)).toBe(
+    new Date(NOW).toISOString(),
+  );
+});
+
+test("sleep needs both a quiet window and continuous zero-live", () => {
+  const grace = 60_000;
+  const policy = { graceMs: grace };
+  const facts = {
+    liveSessions: 0,
+    attachedSockets: 0,
+    lastActivityAt: new Date(NOW - grace - 1).toISOString(),
+  };
+  expect(
+    decidePieceSleepWithHysteresis(
+      "terminal",
+      facts,
+      new Date(NOW - 1_000).toISOString(),
+      NOW,
+      policy,
+    ),
+  ).toEqual({ action: "keep", reason: "hysteresis" });
+  expect(
+    decidePieceSleepWithHysteresis(
+      "terminal",
+      facts,
+      new Date(NOW - grace).toISOString(),
+      NOW,
+      policy,
+    ),
+  ).toEqual({ action: "sleep", reason: "idle" });
+  expect(decidePieceSleepWithHysteresis("terminal", facts, null, NOW, policy)).toEqual(
+    { action: "keep", reason: "hysteresis" },
+  );
+  // The base rule still wins over a long idle window.
+  expect(
+    decidePieceSleepWithHysteresis(
+      "terminal",
+      { ...facts, liveSessions: 1 },
+      new Date(NOW - grace * 2).toISOString(),
+      NOW,
+      policy,
+    ),
+  ).toEqual({ action: "keep", reason: "live-sessions" });
 });
