@@ -6,10 +6,13 @@
 // read-only status command reads them. Nothing here starts, stops, or kills
 // a process.
 //
-// Location: SUPERVISOR_DIR, default data/run/ (gitignored local state).
+// Location: the supervisor's state dir from slots.ts - the active blue/green
+// slot under SUPERVISOR_DIR when the pointer exists, else SUPERVISOR_DIR
+// itself (default data/run/, gitignored local state).
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
+import { activeStateDir } from "./slots";
 
 /** The pieces the supervisor knows. This is the single runtime list; the
  *  type derives from it, so adding a piece is one edit here. */
@@ -28,8 +31,10 @@ export interface PidRecord {
   startedAt: string;
 }
 
+/** Where supervisor state lives: the active blue/green slot when the
+ *  pointer exists, the root itself otherwise (see slots.ts). */
 export function supervisorDir(): string {
-  return resolve(process.env.SUPERVISOR_DIR ?? "data/run");
+  return activeStateDir();
 }
 
 function fileFor(piece: SupervisedPiece): string {

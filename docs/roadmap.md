@@ -132,6 +132,15 @@ active copy, logged); the shared DB runs WAL with a busy timeout, so a
 second copy's writer waits instead of failing; it never takes traffic;
 the swap and rollback remain.
 
+**Slot identity (2026-12-23):** the supervisor's state is per slot now.
+`SUPERVISOR_DIR` is the slots root, an `active` pointer names the served
+slot, and the state dir is `<root>/<slot>` (no pointer keeps the legacy
+root layout, so an existing install is untouched). `scripts/slots.ts`
+reads and sets the pointer; every supervisor command, its lifecycle
+lock, the event log, idle/crash history, and the pieces' pidfiles
+resolve through it. The swap itself (start the idle slot, verify, then
+point) and rollback remain.
+
 ## Placement summary
 
 | Piece | Phone | Computer |
