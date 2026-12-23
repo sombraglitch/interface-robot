@@ -1374,6 +1374,129 @@ test("restart and ensure serialize on the same lock", async () => {
   }
 });
 
+test("sleep and ensure serialize: a queued wake never double-starts", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  const post = async (action: string, args: unknown) => {
+    const res = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, args }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { session: { id: string } };
+  };
+  // The sleep command's gate, read-only: true while a sleep holds the lock
+  // and has opened its drain.
+  const draining = async (): Promise<boolean> => {
+    try {
+      const res = await fetch(`${base}/internal/terminal/drain`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ op: "status" }),
+        signal: AbortSignal.timeout(500),
+      });
+      return ((await res.json()) as { draining?: boolean }).draining === true;
+    } catch {
+      return false;
+    }
+  };
+  const spawnCommand = (args: string[]) =>
+    Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "supervisor.ts"), ...args],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        SUPERVISOR_DIR: dir,
+        PORT: String(ports.app),
+        TERMINAL_PORT: String(ports.terminal),
+        SIDECAR_PORT: String(ports.sidecar),
+        TERMINAL_SERVICE_URL: "",
+        BRAIN_URL: "",
+        OPENCODE_SERVICE_URL: "",
+        SUPERVISOR_LOG_DIR: join(dir, "logs"),
+        ...extraEnv,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  const collect = async (proc: ReturnType<typeof Bun.spawn>) => {
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return { code, stdout, stderr };
+  };
+  try {
+    expect(
+      (await runEnsure(dir, "terminal", ports, extraEnv)).code,
+    ).toBe(SUPERVISOR_EXIT.ok);
+    // Give the sleep rule real activity to measure, with no live session:
+    // a real PTY shell emits its prompt shortly after opening.
+    const opened = await post("openTerminalSession", {
+      title: "Race",
+      command: "shell",
+    });
+    const activityDeadline = Date.now() + 5_000;
+    const active = async (): Promise<boolean> => {
+      try {
+        const res = await fetch(`${base}/internal/terminal/facts`, {
+          signal: AbortSignal.timeout(500),
+        });
+        const body = (await res.json()) as {
+          facts?: { lastActivityAt?: string | null };
+        };
+        return !!body.facts?.lastActivityAt;
+      } catch {
+        return false;
+      }
+    };
+    while (Date.now() < activityDeadline && !(await active())) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await post("closeTerminalSession", { id: opened.session.id });
+    const before = await readPidRecord(dir);
+
+    // Sleep first, and wait until it owns the lock and opened its drain;
+    // the ensure then queues behind it. The ensure child never attaches a
+    // socket, so it cannot cancel the drain: the sleep finishes its stop.
+    const sleeper = spawnCommand(["sleep", "terminal"]);
+    const deadline = Date.now() + 20_000;
+    while (
+      Date.now() < deadline &&
+      sleeper.exitCode === null &&
+      !(await draining())
+    ) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const ensurer = spawnCommand(["ensure", "terminal"]);
+    const [slept, woken] = await Promise.all([
+      collect(sleeper),
+      collect(ensurer),
+    ]);
+
+    expect(slept.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(slept.stdout).toContain("asleep on");
+    // The queued demand wakes it exactly once after the sleep released, and
+    // the wake leaves no marker behind a live service.
+    expect(woken.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(woken.stdout.split("starting on").length - 1).toBe(1);
+    const after = await readPidRecord(dir);
+    expect(after.pid).not.toBe(before.pid);
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    await expect(stat(join(dir, "terminal.asleep.json"))).rejects.toThrow();
+  } finally {
+    await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the lock releases on success and on throw", async () => {
   const dir = await tempDir();
   try {

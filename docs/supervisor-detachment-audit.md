@@ -207,8 +207,10 @@ The audit above is the record; this section is the current state.
 - **Demand wake** (`server/src/terminal-wake.ts`): the main server's
   terminal proxy is the demand signal. When a terminal socket arrives and
   the service does not answer, it runs `ensure terminal` once (coalesced
-  across tabs, bounded by a child timeout and a readiness poll) before
-  connecting the backend; a failed wake closes the socket honestly. It
+  across tabs, bounded by a wait timeout and a readiness poll) before
+  connecting the backend; a failed wake closes the socket honestly. The
+  timeout never kills the ensure child: it may hold the supervisor lock
+  mid-start, and a killed holder would let a second copy start. It
   never stops the service and never opens a PTY session. `terminal-wake.test.ts`
   injects the spawn and health seams; the real path was verified against a
   throwaway server with temp data.

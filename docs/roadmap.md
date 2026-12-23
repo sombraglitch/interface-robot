@@ -251,7 +251,9 @@ Detached status, per piece:
   restart and ensure share a cross-process lock; `ensure` starts a
   missing piece, proven end-to-end against a throwaway service, and
   refuses orphan, mismatched, or unhealthy ones; the terminal proxy
-  wakes the service on demand with a bounded, coalesced ensure; the
+  wakes the service on demand with a bounded, coalesced ensure that is
+  never killed on timeout (a wake that gives up leaves the child to
+  finish its start); the
   terminal service exposes read-only idle facts — live sessions,
   attached sockets, last activity; restart verifies the PID's program,
   aborts while old ports still answer, and creates its log dir; exposed

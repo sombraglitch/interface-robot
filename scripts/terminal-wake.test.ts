@@ -72,7 +72,7 @@ test("readiness polling is bounded", async () => {
   expect(Date.now() - started).toBeLessThan(1_000);
 });
 
-test("a hung wake is killed at the timeout", async () => {
+test("a hung wake gives up at the timeout without killing the child", async () => {
   let killed = false;
   let resolveExit: ((code: number) => void) | null = null;
   const exited = new Promise<number>((r) => {
@@ -86,11 +86,15 @@ test("a hung wake is killed at the timeout", async () => {
       exited,
       kill: () => {
         killed = true;
-        resolveExit?.(143);
       },
     }),
   });
   expect(ok).toBe(false);
-  expect(killed).toBe(true);
+  // The ensure child is abandoned, never killed: it may hold the supervisor
+  // lock mid-start, and a killed holder lets a second copy start.
+  expect(killed).toBe(false);
   expect(Date.now() - started).toBeLessThan(1_000);
+  // It may still finish later; that must not throw or hang the test.
+  resolveExit!(0);
+  expect(await exited).toBe(0);
 });

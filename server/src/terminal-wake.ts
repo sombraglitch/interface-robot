@@ -10,10 +10,18 @@
 // starts the service when it is genuinely absent (it refuses an orphan port,
 // a mismatched PID, or an unhealthy process). A browser connecting is the
 // user's demand, not the agent's unasked terminal channel.
+//
+// The bound is on waiting, never on the child: a timed-out ensure is left to
+// finish (it may hold the supervisor lock mid-start, and killing it there
+// would release the lock while a half-started piece is booting).
 
 import { join } from "node:path";
 
-export const WAKE_TIMEOUT_MS = 20_000;
+/** How long the wake waits for the ensure child. This is a wait bound, not a
+ *  kill: the child keeps running to completion if it outlives it. Longer than
+ *  the supervisor's lock wait (25 s) plus a piece's start timeout (15 s), so
+ *  a normal ensure finishes inside it even behind a tick or a sleep. */
+export const WAKE_TIMEOUT_MS = 45_000;
 export const READY_WAIT_MS = 10_000;
 const READY_POLL_MS = 250;
 const HEALTH_TIMEOUT_MS = 750;
@@ -99,13 +107,15 @@ async function spawnEnsure(opts: TerminalWakeOptions): Promise<boolean> {
     ],
     env,
   );
-  const timer = setTimeout(() => {
-    try {
-      child.kill(9);
-    } catch {}
-  }, timeoutMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), timeoutMs);
+  });
   try {
-    return (await child.exited) === 0;
+    // Never kill the child on timeout: it may hold the supervisor lock in
+    // the middle of a start, and a killed holder lets a second copy start.
+    const result = await Promise.race([child.exited, timedOut]);
+    return result !== "timeout" && result === 0;
   } finally {
     clearTimeout(timer);
   }
