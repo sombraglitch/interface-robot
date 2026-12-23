@@ -234,10 +234,12 @@ Detached status, per piece:
   restart and ensure share a cross-process lock; `ensure` starts a
   missing piece, proven end-to-end against a throwaway service, and
   refuses orphan, mismatched, or unhealthy ones; the terminal proxy
-  wakes the service on demand with a bounded, coalesced ensure; restart
-  verifies the PID's program, aborts while old ports still answer, and
-  creates its log dir; exposed to the agent through the approval-gated
-  shell; the idle rule for lazy-start and the MCP adapter remain)
+  wakes the service on demand with a bounded, coalesced ensure; the
+  terminal service exposes read-only idle facts — live sessions,
+  attached sockets, last activity; restart verifies the PID's program,
+  aborts while old ports still answer, and creates its log dir; exposed
+  to the agent through the approval-gated shell; the idle rule for
+  lazy-start and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and

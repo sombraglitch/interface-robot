@@ -212,6 +212,12 @@ The audit above is the record; this section is the current state.
   never stops the service and never opens a PTY session. `terminal-wake.test.ts`
   injects the spawn and health seams; the real path was verified against a
   throwaway server with temp data.
+- **Idle facts** (`GET /internal/terminal/facts`): read-only facts a future
+  idle rule would read — live sessions, attached sockets, and last activity
+  (PTY output or client input) — behind the loopback Host guard. There is no
+  sleep, stop, or policy yet; the facts are exposed so the rule can be
+  audited before it can act. `terminal-idle-facts.test.ts` verifies them
+  against a throwaway terminal service.
 - **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
   `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
   or the live services. It covers the report schema and drift rejection,

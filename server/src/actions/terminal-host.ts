@@ -75,6 +75,17 @@ export type TerminalHostStatus = {
   shell: string | null;
 };
 
+/** Read-only idle facts: what an idle policy would need to decide,
+ *  and nothing it would act on. */
+export type TerminalIdleFacts = {
+  /** Sessions whose process is live (starting or running). */
+  liveSessions: number;
+  /** Client sockets currently attached to a live session. */
+  attachedSockets: number;
+  /** Last PTY output or client input, ISO time; null if none yet. */
+  lastActivityAt: string | null;
+};
+
 /** The slice of a WebSocket the data plane needs — satisfied by
  *  Bun's ServerWebSocket and by test doubles alike. */
 export interface TerminalSocketLike {
@@ -111,6 +122,9 @@ export interface TerminalHost {
   ): void;
   /** Kill every session (server shutdown). */
   closeAll?(): Promise<void>;
+  /** Read-only idle facts (live sessions, attached sockets, last
+   *  activity). Never changes anything. */
+  facts?(): TerminalIdleFacts;
   /** Capability channel (real hosts only): the agent types into
    *  a live session through here — the server-side twin of a
    *  client "input" frame. Returns false when no live session
@@ -139,6 +153,9 @@ const stubHost: TerminalHost = {
     return "idle";
   },
   async onClose(): Promise<void> {},
+  facts(): TerminalIdleFacts {
+    return { liveSessions: 0, attachedSockets: 0, lastActivityAt: null };
+  },
 };
 
 // The real PTY host (adapters/terminal-pty.ts), selected only by

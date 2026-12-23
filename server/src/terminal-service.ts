@@ -271,6 +271,19 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     if (url.pathname.startsWith("/internal/terminal/") && req.method === "POST") {
       return handleInternal(req, url.pathname);
     }
+    // Read-only idle facts (no policy, no sleep): what a future idle rule
+    // would read, so it can be audited before it can act.
+    if (url.pathname === "/internal/terminal/facts" && req.method === "GET") {
+      return Response.json({
+        ok: true,
+        service: "interface-terminal",
+        facts: terminalHost.facts?.() ?? {
+          liveSessions: 0,
+          attachedSockets: 0,
+          lastActivityAt: null,
+        },
+      });
+    }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
     }

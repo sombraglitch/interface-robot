@@ -155,6 +155,8 @@ async function runSupervisor(
       PORT: String(ports.app),
       TERMINAL_PORT: String(ports.terminal),
       SIDECAR_PORT: String(ports.sidecar),
+      // A throwaway terminal must never delegate to the live one.
+      TERMINAL_SERVICE_URL: "",
       // Keep the probe offline and fast: the brain is optional here.
       BRAIN_URL: "",
       OPENCODE_SERVICE_URL: "",

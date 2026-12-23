@@ -153,6 +153,11 @@ function loadXterm() {
 export function createPtyTerminalHost(): TerminalHost {
   const sessions = new Map<string, Runtime>();
   const relaunching = new Map<string, Promise<boolean>>();
+  // Read-only idle fact: last PTY output or client input, never a timer.
+  let lastActivityMs: number | null = null;
+  const markActivity = () => {
+    lastActivityMs = Date.now();
+  };
 
   const setState = (rt: Runtime, state: TerminalSessionMeta["state"]) => {
     rt.state = state;
@@ -260,7 +265,10 @@ export function createPtyTerminalHost(): TerminalHost {
       rows: meta.rows,
       cwd: meta.cwd || process.cwd(),
       env: scrubbedEnv(),
-      onData: (chunk) => appendScrollback(rt, chunk),
+      onData: (chunk) => {
+        markActivity();
+        appendScrollback(rt, chunk);
+      },
     });
     sessions.set(meta.id, rt);
     setState(rt, "running");
@@ -310,6 +318,22 @@ export function createPtyTerminalHost(): TerminalHost {
     onClose,
     async closeAll() {
       await Promise.all([...sessions.keys()].map((id) => onClose(id)));
+    },
+    facts() {
+      let liveSessions = 0;
+      let attachedSockets = 0;
+      for (const rt of sessions.values()) {
+        if (rt.state === "starting" || rt.state === "running") liveSessions++;
+        attachedSockets += rt.sockets.size;
+      }
+      return {
+        liveSessions,
+        attachedSockets,
+        lastActivityAt:
+          lastActivityMs === null
+            ? null
+            : new Date(lastActivityMs).toISOString(),
+      };
     },
     attach(id, socket) {
       const rt = sessions.get(id);
@@ -406,6 +430,7 @@ export function createPtyTerminalHost(): TerminalHost {
       const rt = sessions.get(id);
       if (!rt) return;
       if (typeof data !== "string") {
+        markActivity();
         try {
           rt.proc.terminal.write(data);
         } catch {}
@@ -418,6 +443,7 @@ export function createPtyTerminalHost(): TerminalHost {
         return;
       }
       if (msg.type === "input" && typeof msg.data === "string") {
+        markActivity();
         try {
           rt.proc.terminal.write(msg.data);
         } catch {}
