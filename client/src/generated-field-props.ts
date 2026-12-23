@@ -1966,6 +1966,7 @@ export const FIELDS = {
       "name": "tabs"
     }
   },
+  "getSupervisorStatus": {},
   "listTerminalSessions": {},
   "openTerminalSession": {
     "title": {

@@ -88,7 +88,7 @@ origin — the standalone server does not read it).
 ## One-to-one rule
 
 The hosted version and this version share one codebase: same client,
-same 47 actions, same prompts and schemas. The harness adapter is the
+same 48 actions, same prompts and schemas. The harness adapter is the
 single point of difference. Keep it that way — a behavior difference
 between the two versions must be a harness difference, never an app
 difference. The actions entry and modules differ from the hosted version only in
@@ -126,7 +126,7 @@ IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 plus `runtime`, the harness-provided wording for the platform paragraph
 and the voice (see HARNESS.md). Adapters live in `server/src/adapters/`. The app owns the prompts and
 the zod schemas; the harness owns the model call. See `HARNESS.md`
-for the contracts and `API.md` for the 47 actions.
+for the contracts and `API.md` for the 48 actions.
 
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a

@@ -359,15 +359,17 @@ works, the piece is not finished), **planned** (decided, not built).
   sidecar's stable port (Serve 8443), drain on flip, and pointing
   Tailscale Serve at the door (deployment-side, outside the repo).
 - **UI Manager - partial.** implemented: the boundary
-  (`docs/ui-manager-boundary.md`) and its first proof - the menu
+  (`docs/ui-manager-boundary.md`) and both proofs. First: the menu
   arrangement as stored JSON (`menu_arrangement`, `getMenuArrangement` /
   `saveMenuArrangement`): the sheet renders in the stored order and the
   protected entries (chat chip, menu button, camera off) are normalized to
   always stay at their registry position, whatever the document says.
   The robot is wired to it: the menu instruction set (`ins-menu`, map
-  document v10) rides the place and draw passes and tells it to call
-  those actions - never to build a mock menu in the slots.
-  Next: the read-only supervisor-status projection (the boundary's
-  meeting seam).
+  document v10) rides the place and draw passes and returns a `menu`
+  order the client persists - never a mock menu in the slots. Second:
+  the read-only supervisor-status projection (`getSupervisorStatus`):
+  the Settings tab renders the supervisor's typed report (one shared
+  builder behind the CLI and the action), with no lifecycle writes -
+  lifecycle stays behind the gated shell/MCP commands.
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).

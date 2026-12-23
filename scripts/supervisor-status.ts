@@ -1,127 +1,37 @@
 // Read-only supervisor status (the supervisor's first slice).
 //
-// Reads the pidfiles the pieces write at startup, checks that each PID is
-// alive and still the expected program, and reuses the connectivity probe to
-// see whether the port actually answers. It reports stale pidfiles and
-// orphan ports; it never starts, stops, or kills anything.
+// Prints the typed report built by supervisor-report.ts: pidfiles, live
+// PIDs, program checks, and port reachability. It never starts, stops, or
+// kills anything.
 //
 // Run: bun ./scripts/supervisor-status.ts [--json]
 // Exit: 0 when every piece is healthy or intentionally asleep and the
 // sidecar answers; 1 otherwise.
 
 import {
-  isPidAlive,
-  readAsleepMarker,
-  readPidfile,
-  SUPERVISED_PIECES,
-  supervisorDir,
-  type AsleepRecord,
-  type PidRecord,
-  type SupervisedPiece,
-} from "../server/src/pidfile";
-import {
-  probeConnectivity,
-  type ConnectivityReport,
-  type Reach,
-} from "./connectivity";
-import {
-  classifyPiece,
-  defaultPortFor,
   healthFromReach,
-  isSleepablePiece,
-  PIECE_PROGRAMS,
-  piecesOk,
-  processCmdline,
-  supervisorReportSchema,
+  sidecarPort,
   SUPERVISOR_EXIT,
-  SUPERVISOR_REPORT_VERSION,
-  type PieceState,
 } from "./supervisor-contract";
+import { buildSupervisorReport } from "./supervisor-report";
 
-interface Row {
-  piece: SupervisedPiece;
-  record: PidRecord | null;
-  asleep: AsleepRecord | null;
-  alive: boolean;
-  health: Reach;
-  state: PieceState;
-}
-
-const records = await Promise.all(
-  SUPERVISED_PIECES.map(async (piece) => ({
-    piece,
-    record: await readPidfile(piece),
-    asleep: await readAsleepMarker(piece),
-  })),
-);
-
-const portFor = (piece: SupervisedPiece): number => {
-  const found = records.find((r) => r.piece === piece);
-  return found?.record?.port ?? defaultPortFor(piece);
-};
-
-const report: ConnectivityReport = await probeConnectivity({
-  app: portFor("main"),
-  terminal: portFor("terminal"),
-});
-
-const rows: Row[] = [];
-for (const { piece, record, asleep } of records) {
-  const alive = record ? isPidAlive(record.pid) : false;
-  const health =
-    piece === "main"
-      ? report.reachability.app
-      : report.reachability.terminal;
-  const line = record && alive ? await processCmdline(record.pid) : "";
-  const state = classifyPiece({
-    hasRecord: !!record,
-    alive,
-    cmdlineMismatch: !!line && !line.includes(PIECE_PROGRAMS[piece]),
-    health: healthFromReach(health),
-    asleep: !!asleep,
-    canSleep: isSleepablePiece(piece),
-  });
-  rows.push({ piece, record, asleep, alive, health, state });
-}
-
+const doc = await buildSupervisorReport();
 const asJson = process.argv.includes("--json");
-const brain = report.reachability.brain;
-const sidecarHealth = healthFromReach(report.reachability.sidecar);
-const allOk = piecesOk(
-  rows.map((r) => r.state),
-  sidecarHealth.ok,
-);
-
-// One report shape, validated at the source: field drift fails here
-// instead of silently changing what a consumer sees.
-const doc = supervisorReportSchema.parse({
-  version: SUPERVISOR_REPORT_VERSION,
-  pidfiles: supervisorDir(),
-  ok: allOk,
-  pieces: rows.map((r) => ({
-    piece: r.piece,
-    pid: r.record?.pid ?? null,
-    port: r.record?.port ?? null,
-    alive: r.alive,
-    state: r.state,
-    health: r.health,
-  })),
-  sidecar: report.reachability.sidecar,
-  brain,
-});
 
 if (asJson) {
   console.log(JSON.stringify(doc, null, 2));
 } else {
   const pad = (v: string, n: number) => v.padEnd(n);
+  const sidecarHealth = healthFromReach(doc.sidecar);
+  const brain = doc.brain;
   console.log(`supervisor status  (pidfiles: ${doc.pidfiles})`);
   console.log(
     `${pad("piece", 10)}${pad("pid", 9)}${pad("port", 7)}${pad("health", 9)}state`,
   );
-  for (const r of rows) {
+  for (const r of doc.pieces) {
     console.log(
-      `${pad(r.piece, 10)}${pad(String(r.record?.pid ?? "-"), 9)}${pad(
-        String(r.record?.port ?? "-"),
+      `${pad(r.piece, 10)}${pad(String(r.pid ?? "-"), 9)}${pad(
+        String(r.port ?? "-"),
         7,
       )}${pad(
         r.state === "asleep" ? "asleep" : String(r.health.status ?? "down"),
@@ -130,10 +40,10 @@ if (asJson) {
     );
   }
   console.log(
-    `${pad("sidecar", 10)}${pad("-", 9)}${pad(String(report.ports.sidecar), 7)}${pad(
-      sidecarHealth.label,
-      9,
-    )}${
+    `${pad("sidecar", 10)}${pad("-", 9)}${pad(
+      String(sidecarPort()),
+      7,
+    )}${pad(sidecarHealth.label, 9)}${
       sidecarHealth.ok
         ? "ok (shares the main process)"
         : sidecarHealth.reachable
@@ -149,4 +59,4 @@ if (asJson) {
   );
 }
 
-process.exit(allOk ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
+process.exit(doc.ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);

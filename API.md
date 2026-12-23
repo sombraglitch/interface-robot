@@ -1,4 +1,4 @@
-# API — the 47 actions
+# API — the 48 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -761,6 +761,29 @@ Saves the Settings toggle's choice server-side so it survives sessions.
 
 ```ts
 request = { enabled: boolean }
+```
+
+### `getSupervisorStatus` → supervisor report · read-only, nothing persisted
+
+Returns the supervisor's typed status report: per supervised piece
+(`main`, `terminal`) the pidfile record, whether the PID is alive, its
+classified state (`ok`, `stale`, `stale+orphan`, `unhealthy`, `orphan`,
+`down`, `asleep`, `pid-mismatch`), and port health, plus the sidecar and
+brain reachability. `ok` is true only when every piece is healthy or
+intentionally asleep and the sidecar answers. This is a display
+projection: it starts, stops, and signals nothing, and writes no state —
+lifecycle stays behind the supervisor's gated shell/MCP commands.
+
+```ts
+request = {}
+response = {
+  version: 1,
+  pidfiles: string,
+  ok: boolean,
+  pieces: [{ piece, pid, port, alive, state, health }],
+  sidecar: { url, reachable, status?, error? },
+  brain: { url, reachable, status?, error? } | { configured: false },
+}
 ```
 
 ## Terminal

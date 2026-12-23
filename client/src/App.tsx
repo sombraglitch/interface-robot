@@ -966,6 +966,14 @@ export function App() {
     queryFn: () => api.getMenuArrangement({}),
     enabled: menuOpen,
   });
+  // The supervisor's typed status report, projected read-only (the UI
+  // Manager renders it; lifecycle stays with the supervisor's gated shell
+  // and MCP commands). Fetched only while the sheet's Settings tab is up.
+  const supervisorStatusQuery = useQuery({
+    queryKey: ["supervisor-status"],
+    queryFn: () => api.getSupervisorStatus({}),
+    enabled: menuOpen && menuTab === "settings",
+  });
   const introWallpaper =
     wallpaperQuery.data?.intro ?? DEFAULT_INTRO_WALLPAPER;
   const canvasWallpaper =
@@ -8120,6 +8128,128 @@ export function App() {
             />
           </MenuRowShell>
         );
+      case "supervisor-status": {
+        const report = supervisorStatusQuery.data;
+        const stateLabel = (state: string): string =>
+          (
+            {
+              ok: "Healthy",
+              asleep: "Stopped on purpose",
+              stale: "Stale record",
+              "stale+orphan": "Stale · port busy",
+              orphan: "No pidfile",
+              unhealthy: "Not responding",
+              unreachable: "No answer",
+              down: "Not running",
+              "pid-mismatch": "PID mismatch",
+            } as Record<string, string>
+          )[state] ?? state;
+        const statusLine = (
+          key: string,
+          name: string,
+          detail: string,
+          state?: string,
+        ) => (
+          <li
+            key={key}
+            className="flex min-w-0 items-start justify-between gap-3 rounded-lg border border-[var(--border)] px-2.5 py-2"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-sm font-medium leading-snug">
+                {name}
+              </p>
+              <p className="mt-0.5 break-all text-[11px] leading-snug text-[var(--dim)]">
+                {detail}
+              </p>
+            </div>
+            {state ? (
+              <span
+                className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold ${
+                  state === "ok" || state === "asleep"
+                    ? "border-[var(--accent)] text-[var(--accent)]"
+                    : "border-[var(--danger)] text-[var(--danger)]"
+                }`}
+              >
+                {stateLabel(state)}
+              </span>
+            ) : null}
+          </li>
+        );
+        return (
+          <div className="px-3 py-2.5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <p className="min-w-0 flex-1 text-sm font-medium leading-snug">
+                {def.label}
+              </p>
+              <button
+                type="button"
+                aria-label="Refresh supervisor status"
+                disabled={supervisorStatusQuery.isFetching}
+                onClick={() => void supervisorStatusQuery.refetch()}
+                className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-xs font-medium disabled:opacity-60"
+              >
+                {supervisorStatusQuery.isFetching ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
+            <p className="mt-0.5 break-words text-xs leading-snug text-[var(--dim)]">
+              {supervisorStatusQuery.isPending
+                ? "Reading the supervisor's report…"
+                : supervisorStatusQuery.isError
+                  ? "Couldn't read the supervisor's report. Refresh tries again."
+                  : report?.ok
+                    ? "Supervised pieces are healthy or intentionally stopped. Read-only view."
+                    : "Something needs attention — details below. Read-only view."}
+            </p>
+            {report ? (
+              <ul className="mt-2 flex flex-col gap-1.5">
+                {report.pieces.map((piece) =>
+                  statusLine(
+                    piece.piece,
+                    piece.piece === "main" ? "App" : "Terminal",
+                    [
+                      piece.pid == null
+                        ? "no pidfile"
+                        : `pid ${piece.pid}`,
+                      piece.port == null
+                        ? "no port recorded"
+                        : `:${piece.port}`,
+                      piece.alive ? "process alive" : "process not alive",
+                      piece.health.reachable
+                        ? `HTTP ${piece.health.status ?? "?"}`
+                        : (piece.health.error ?? "no answer"),
+                    ].join(" · "),
+                    piece.state,
+                  ),
+                )}
+                {statusLine(
+                  "sidecar",
+                  "Cartridges",
+                  [
+                    report.sidecar.reachable
+                      ? `HTTP ${report.sidecar.status ?? "?"}`
+                      : (report.sidecar.error ?? "no answer"),
+                    "shares the app process",
+                  ].join(" · "),
+                  report.sidecar.reachable && report.sidecar.status === 200
+                    ? "ok"
+                    : report.sidecar.reachable
+                      ? "unhealthy"
+                      : "unreachable",
+                )}
+                {statusLine(
+                  "brain",
+                  "Brain",
+                  "configured" in report.brain
+                    ? "Not configured · not supervised"
+                    : report.brain.reachable
+                      ? "Answers · not supervised"
+                      : `${report.brain.error ?? "no answer"} · not supervised`,
+                )}
+              </ul>
+            ) : null}
+          </div>
+        );
+      }
       case "chip-positions-reset": {
         const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat || chipSpots.terminal);
         return (

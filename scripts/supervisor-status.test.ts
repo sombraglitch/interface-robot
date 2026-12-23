@@ -1,0 +1,105 @@
+// Supervisor status projection: getSupervisorStatus returns the typed
+// report and writes nothing. Throwaway server on scratch ports with a temp
+// DB, blobs, cartridges, and SUPERVISOR_DIR; the live app is never touched.
+
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { supervisorReportSchema } from "./supervisor-contract";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/supervisor-status-test-";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const port = server.port;
+  server.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+async function healthy(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(500) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function snapshot(dir: string): Promise<string> {
+  const names = (await readdir(dir)).sort();
+  const parts: string[] = [];
+  for (const name of names) {
+    parts.push(`${name}:${await readFile(join(dir, name), "utf8")}`);
+  }
+  return parts.join("\n");
+}
+
+test("getSupervisorStatus returns the typed report and writes nothing", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const port = freePort();
+  const sidecar = freePort();
+  const terminal = freePort();
+  const proc = Bun.spawn({
+    cmd: [process.execPath, "server/src/server.ts"],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      SIDECAR_PORT: String(sidecar),
+      TERMINAL_PORT: String(terminal),
+      SUPERVISOR_DIR: join(dir, "run"),
+      DATABASE_URL: `file:${join(dir, "app.db")}`,
+      BLOB_DIR: join(dir, "blobs"),
+      SIDECAR_DIR: join(dir, "cartridges"),
+      TERMINAL_SERVICE_URL: "",
+      BRAIN_URL: "",
+      OPENCODE_SERVICE_URL: "",
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    const deadline = Date.now() + 20_000;
+    let up = false;
+    while (Date.now() < deadline) {
+      up =
+        (await healthy(`http://127.0.0.1:${port}/health`)) &&
+        (await healthy(`http://127.0.0.1:${sidecar}/api/health`));
+      if (up) break;
+      await sleep(100);
+    }
+    expect(up).toBe(true);
+
+    const before = await snapshot(join(dir, "run"));
+    const res = await fetch(`http://127.0.0.1:${port}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "getSupervisorStatus", args: {} }),
+    });
+    expect(res.status).toBe(200);
+    const report = supervisorReportSchema.parse(await res.json());
+    expect(report.version).toBe(1);
+    expect(report.pidfiles).toBe(join(dir, "run"));
+    expect(report.pieces.map((p) => p.piece)).toEqual(["main", "terminal"]);
+    expect(report.pieces.find((p) => p.piece === "main")?.state).toBe("ok");
+    expect(report.pieces.find((p) => p.piece === "terminal")?.state).toBe("down");
+    expect(report.sidecar.status).toBe(200);
+    expect(report.brain).toEqual({ configured: false });
+    expect(report.ok).toBe(false);
+
+    // Read-only: the supervisor state dir is byte-identical afterwards.
+    expect(await snapshot(join(dir, "run"))).toBe(before);
+  } finally {
+    try {
+      proc.kill("SIGTERM");
+    } catch {}
+    await proc.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

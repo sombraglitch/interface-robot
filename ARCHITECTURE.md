@@ -9,7 +9,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, tabs, chains (11,433 lines)       │
+│  App.tsx        stage, chips, tabs, chains (11,594 lines)       │
 │  use-dock.ts    dock state hook (slot machine, drag/drop, library)        │
 │  use-chat.ts    chat page hook (session chat, map dock, auto-voice)       │
 │  use-camera.ts  camera source / feed-lifecycle hook                         │
@@ -38,7 +38,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 47 actions (273 lines)        │
+│ server/src/actions.ts  entry registering all 48 actions (276 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
 │   templates (the structured-template engine), terminal, settings          │
@@ -53,7 +53,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 47 actions, their
+shape change to an action breaks the client build.** The 48 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -188,7 +188,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 47 actions
+## Server: the 48 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -210,6 +210,7 @@ Grouped by what they touch. Full request/response schemas:
 | Dock | `saveDockWindow`, `listDockWindows`, `deleteDockWindow`, `updateDockWindow`, `updateDockWindowThumb` |
 | Settings | `getApprovalGates`, `setApprovalGates` |
 | Menu arrangement | `getMenuArrangement`, `saveMenuArrangement` |
+| Supervisor status | `getSupervisorStatus` (read-only projection) |
 | Terminal | `listTerminalSessions`, `openTerminalSession`, `closeTerminalSession` |
 
 Eleven actions have the agent's inference at their core (`askAboutRegion`,
@@ -293,7 +294,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 47 actions at the same paths/shapes,
+  a small HTTP server exposing the same 48 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

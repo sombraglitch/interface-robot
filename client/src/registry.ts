@@ -460,6 +460,14 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "supervisor-status",
+    label: "Supervisor status",
+    tab: "settings",
+    kind: "info",
+    availability: "always",
+    shortcuts: [],
+  },
+  {
     id: "chip-positions-reset",
     label: "Reset chip positions",
     tab: "settings",
