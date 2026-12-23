@@ -359,7 +359,7 @@ works, the piece is not finished), **planned** (decided, not built).
   sidecar's stable port (Serve 8443), drain on flip, and pointing
   Tailscale Serve at the door (deployment-side, outside the repo).
 - **UI Manager - partial.** implemented: the boundary
-  (`docs/ui-manager-boundary.md`) and both proofs. First: the menu
+  (`docs/ui-manager-boundary.md`) and its proofs. First: the menu
   arrangement as stored JSON (`menu_arrangement`, `getMenuArrangement` /
   `saveMenuArrangement`): the sheet renders in the stored order and the
   protected entries (chat chip, menu button, camera off) are normalized to
@@ -370,6 +370,12 @@ works, the piece is not finished), **planned** (decided, not built).
   the read-only supervisor-status projection (`getSupervisorStatus`):
   the Settings tab renders the supervisor's typed report (one shared
   builder behind the CLI and the action), with no lifecycle writes -
-  lifecycle stays behind the gated shell/MCP commands.
+  lifecycle stays behind the gated shell/MCP commands. Third: the stage
+  chips' arrangement as stored JSON (`chip_arrangement`,
+  `getChipArrangement` / `saveChipArrangement`): spots and the basket in
+  one document (localStorage kept as the instant-paint cache, migrating
+  up on first read), with the chat chip protected - it can be dragged
+  anywhere but is always stripped from the basket, so the way back to
+  chat can never be hidden away. Chip colors stay session-only.
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).

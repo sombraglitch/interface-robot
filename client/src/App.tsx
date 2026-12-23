@@ -622,9 +622,67 @@ export function App() {
     blue: "#6bd6ff",
   };
   const [chipBasket, setChipBasket] = useState<ChipId[]>([]);
+  const chipBasketRef = useRef(chipBasket);
+  chipBasketRef.current = chipBasket;
   const [chipColors, setChipColors] = useState<Partial<Record<ChipId, string>>>(
     {},
   );
+  // ---- The chips' stored arrangement (the UI Manager's second document) ----
+  // Spots were localStorage-only and the basket was session memory; both now
+  // live in the server document. localStorage stays the instant-paint cache:
+  // the server document overwrites the state once it lands, and a device with
+  // local spots but no stored document migrates them up. The chat chip is
+  // protected: it can be dragged anywhere but never basketed/hidden.
+  const chipArrangementQuery = useQuery({
+    queryKey: ["chip-arrangement"],
+    queryFn: () => api.getChipArrangement({}),
+  });
+  const saveChipArrangementMutation = useMutation({
+    mutationFn: (doc: {
+      spots?: Partial<Record<ChipId, { x: number; y: number } | null>>;
+      basket?: string[];
+    }) => api.saveChipArrangement(doc),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["chip-arrangement"], data);
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["chip-arrangement"] });
+    },
+  });
+  const saveChipArrangementMutateRef = useRef(
+    saveChipArrangementMutation.mutate,
+  );
+  saveChipArrangementMutateRef.current = saveChipArrangementMutation.mutate;
+  /** Write the arrangement through: every spot/basket change funnels here. */
+  const persistChipArrangement = useCallback(
+    (spots: ChipSpots, basket: ChipId[]) => {
+      saveChipArrangementMutateRef.current({
+        spots,
+        basket: basket.filter((id) => id !== "chat"),
+      });
+    },
+    [],
+  );
+  const chipDocAppliedRef = useRef(false);
+  useEffect(() => {
+    if (chipDocAppliedRef.current || !chipArrangementQuery.data) return;
+    chipDocAppliedRef.current = true;
+    const doc = chipArrangementQuery.data;
+    if (doc.stored) {
+      chipSpotsRef.current = doc.spots;
+      setChipSpots(doc.spots);
+      saveChipSpots(doc.spots);
+      const basket = (doc.basket as ChipId[]).filter((id) => id !== "chat");
+      chipBasketRef.current = basket;
+      setChipBasket(basket);
+    } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
+      // First device to arrive: migrate its local spots into the document.
+      saveChipArrangementMutateRef.current({
+        spots: chipSpotsRef.current,
+        basket: [],
+      });
+    }
+  }, [chipArrangementQuery.data]);
   // Several chips to one spot would stack; lay them out in a spaced
   // grid instead (chips are 40px, centers 56/52px apart, whole grid
   // clamped on screen). Percent coords, like the drag spots.
@@ -699,6 +757,7 @@ export function App() {
         chipSpotsRef.current = next;
         setChipSpots(next);
         saveChipSpots(next);
+        persistChipArrangement(next, chipBasketRef.current);
       } else if (detail.op === "recolor") {
         const hex = CHIP_COLOR_HEX[detail.value];
         if (hex === undefined) return;
@@ -711,10 +770,24 @@ export function App() {
           return next;
         });
       } else if (detail.op === "basket") {
+        // The chat chip is protected: it can be moved, never hidden away.
         if (detail.value === "put") {
-          setChipBasket((prev) => [...new Set([...prev, ...targets])]);
+          const next = [
+            ...new Set([
+              ...chipBasketRef.current,
+              ...targets.filter((t) => t !== "chat"),
+            ]),
+          ];
+          chipBasketRef.current = next;
+          setChipBasket(next);
+          persistChipArrangement(chipSpotsRef.current, next);
         } else if (detail.value === "take") {
-          setChipBasket((prev) => prev.filter((c) => !targets.includes(c)));
+          const next = chipBasketRef.current.filter(
+            (c) => !targets.includes(c),
+          );
+          chipBasketRef.current = next;
+          setChipBasket(next);
+          persistChipArrangement(chipSpotsRef.current, next);
         }
       }
     };
@@ -824,6 +897,7 @@ export function App() {
     // The drop is the save: the chip stays where it landed,
     // across sessions.
     saveChipSpots(chipSpotsRef.current);
+    persistChipArrangement(chipSpotsRef.current, chipBasketRef.current);
     if (!cancelled) chipClickGuardRef.current = drag.which;
     setNotice({
       kind: "ok",
@@ -7198,6 +7272,9 @@ export function App() {
     const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
     setChipSpots(home);
     saveChipSpots(home);
+    chipBasketRef.current = [];
+    setChipBasket([]);
+    persistChipArrangement(home, []);
     setDockMode("windows");
     applyWallpaperResult({ wallpaper: { intro: "default", canvas: "default" } });
     setResetArmed(false);
@@ -8251,7 +8328,13 @@ export function App() {
         );
       }
       case "chip-positions-reset": {
-        const moved = !!(chipSpots.dock || chipSpots.camera || chipSpots.chat || chipSpots.terminal);
+        const moved = !!(
+          chipSpots.dock ||
+          chipSpots.camera ||
+          chipSpots.chat ||
+          chipSpots.terminal ||
+          chipBasket.length > 0
+        );
         return (
           <MenuActionRow
             label={def.label}
@@ -8267,6 +8350,9 @@ export function App() {
               const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
               setChipSpots(home);
               saveChipSpots(home);
+              chipBasketRef.current = [];
+              setChipBasket([]);
+              persistChipArrangement(home, []);
               setNotice({
                 kind: "ok",
                 text: "Chips are back at their home spots. Drag any of them to move it again.",
@@ -9895,9 +9981,12 @@ export function App() {
                 key={id}
                 type="button"
                 aria-label={`Take the ${id} chip out of the basket`}
-                onClick={() =>
-                  setChipBasket((prev) => prev.filter((c) => c !== id))
-                }
+                onClick={() => {
+                  const next = chipBasketRef.current.filter((c) => c !== id);
+                  chipBasketRef.current = next;
+                  setChipBasket(next);
+                  persistChipArrangement(chipSpotsRef.current, next);
+                }}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] font-mono text-xs text-[var(--accent)]"
               >
                 {CHIP_GLYPHS[id]}

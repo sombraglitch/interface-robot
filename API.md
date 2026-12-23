@@ -1,4 +1,4 @@
-# API — the 48 actions
+# API — the 50 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -664,6 +664,43 @@ request = {
   tabs?: Record<string, string[]>,   // control ids, max 200 per group
 }
 response = { version: 1, tabs: Record<group, string[]> }
+```
+
+## Chip arrangement (the UI Manager)
+
+The stage chips' stored arrangement: per chip (`dock`, `camera`, `chat`,
+`terminal`, `canvas`, `avatar`) its spot — the chip's center as percents of
+the stage, or null for its fixed home — plus the basket (chips put away in
+the tray). The chat chip is protected: it can be dragged anywhere but is
+always stripped from the basket, so the way back to chat can never be hidden
+away (on the chat page the tray itself is covered). The client keeps its
+localStorage spots as an instant-paint cache; a device with local spots and
+no stored document migrates them up on first read (`stored: false`).
+
+### `getChipArrangement` → `{ version, spots, basket, stored }`
+
+```ts
+request = {}
+response = {
+  version: 1,
+  spots: Record<"dock"|"camera"|"chat"|"terminal"|"canvas"|"avatar", {x,y} | null>,
+  basket: string[],
+  stored: boolean,
+}
+```
+
+### `saveChipArrangement` → same · persists to `chip_arrangement`
+
+Partial: unmentioned chips keep their spot; an explicit null sends that chip
+home; `basket` replaces the put-away list. Coordinates clamp to 0–100,
+unknown ids are dropped.
+
+```ts
+request = {
+  version?: 1,
+  spots?: Record<string, { x: number, y: number } | null>,
+  basket?: string[],
+}
 ```
 
 ## Dock

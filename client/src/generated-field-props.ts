@@ -1967,6 +1967,20 @@ export const FIELDS = {
     }
   },
   "getSupervisorStatus": {},
+  "getChipArrangement": {},
+  "saveChipArrangement": {
+    "version": {
+      "name": "version"
+    },
+    "spots": {
+      "name": "spots"
+    },
+    "basket": {
+      "name": "basket",
+      "minLength": 1,
+      "maxLength": 60
+    }
+  },
   "listTerminalSessions": {},
   "openTerminalSession": {
     "title": {

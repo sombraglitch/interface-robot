@@ -190,7 +190,7 @@
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 48 actions in their original order.
+// file registers all 50 actions in their original order.
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -207,6 +207,7 @@
 //   actions/settings.ts      approval-gates toggle state
 //   actions/menu.ts          the UI Manager's menu arrangement
 //   actions/supervisor.ts    the read-only supervisor status projection
+//   actions/chips.ts         the stage chips' stored arrangement
 //   actions/terminal.ts      terminal registry + WS protocol
 //   actions/terminal-host.ts the PTY host seam (stub in main)
 
@@ -220,6 +221,7 @@ import { mapActions } from "./actions/map";
 import { menuActions } from "./actions/menu";
 import { settingsActions } from "./actions/settings";
 import { supervisorActions } from "./actions/supervisor";
+import { chipActions } from "./actions/chips";
 import { terminalActions } from "./actions/terminal";
 import { wallpaperActions } from "./actions/wallpaper";
 export { MAX_TARGETS, cleanTargeting } from "./actions/shared";
@@ -267,6 +269,8 @@ export const Actions = {
   getMenuArrangement: menuActions.getMenuArrangement,
   saveMenuArrangement: menuActions.saveMenuArrangement,
   getSupervisorStatus: supervisorActions.getSupervisorStatus,
+  getChipArrangement: chipActions.getChipArrangement,
+  saveChipArrangement: chipActions.saveChipArrangement,
   listTerminalSessions: terminalActions.listTerminalSessions,
   openTerminalSession: terminalActions.openTerminalSession,
   closeTerminalSession: terminalActions.closeTerminalSession,

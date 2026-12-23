@@ -175,6 +175,25 @@ export const menuArrangement = sqliteTable("menu_arrangement", {
     .$defaultFn(() => new Date()),
 });
 
+// chip_arrangement: the stage chips' stored arrangement - a
+// single row (id = 1) holding one JSON document
+// ({ version, spots: { <chip>: {x, y} | null }, basket: [...] }).
+// A spot is a chip's center as percents of the stage (null =
+// its fixed home); the basket lists the chips put away in the
+// tray. The chat chip is protected: normalization always strips
+// it from the basket, so no stored document can hide the way
+// back to chat (or it on the chat page, where the tray is
+// covered). No row = home spots, empty basket; the client
+// keeps its localStorage spots as an instant-paint cache and
+// migrates them up on first read.
+export const chipArrangement = sqliteTable("chip_arrangement", {
+  id: integer("id").primaryKey(),
+  arrangementJson: text("arrangement_json"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // terminal_registry: the terminal window's session registry —
 // a single row (id = 1) holding the whole registry as one JSON
 // document ({ version, sessions: [{ id, title, command, cwd,
