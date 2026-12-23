@@ -310,11 +310,33 @@ export async function setTerminalSessionState(
   });
 }
 
+/** The branch host's size write-back: a resize updates the
+ *  remembered tab's cols/rows, so a relaunch after a restart spawns
+ *  at the size the user last saw instead of a stale one. */
+export async function setTerminalSessionSize(
+  ctx: Ctx,
+  id: string,
+  cols: number,
+  rows: number,
+): Promise<void> {
+  await withRegistry(async () => {
+    const doc = await loadTerminalRegistry(ctx);
+    const session = doc.sessions.find((s) => s.id === id);
+    if (!session || (session.cols === cols && session.rows === rows)) return;
+    session.cols = cols;
+    session.rows = rows;
+    await saveTerminalRegistry(ctx, doc);
+  });
+}
+
 // The PTY host reports lifecycle transitions (running/exited)
 // through this hook so the registry copy above stays truthful;
 // the stub host never fires it.
 ptyHooks.onState = (id, state) => {
   void setTerminalSessionState(createCtx(), id, state).catch(() => {});
+};
+ptyHooks.onResize = (id, cols, rows) => {
+  void setTerminalSessionSize(createCtx(), id, cols, rows).catch(() => {});
 };
 
 // Relaunch-after-restart lookup: a remembered tab whose process

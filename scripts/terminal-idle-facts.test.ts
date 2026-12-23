@@ -81,6 +81,28 @@ async function postAction(
   return (await res.json()) as Record<string, unknown>;
 }
 
+async function waitRegistrySize(
+  base: string,
+  id: string,
+  cols: number,
+  rows: number,
+  timeoutMs = 8_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const res = await postAction(base, "listTerminalSessions", {});
+    const sessions = res.sessions as Array<{
+      id: string;
+      cols: number;
+      rows: number;
+    }>;
+    const session = sessions.find((s) => s.id === id);
+    if (session && session.cols === cols && session.rows === rows) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
 test("idle facts are read-only and reflect sessions, sockets, activity", async () => {
   const dir = await mkdtemp(TEST_PREFIX);
   if (!dir.startsWith(TEST_PREFIX)) {
@@ -143,6 +165,10 @@ test("idle facts are read-only and reflect sessions, sockets, activity", async (
     expect(facts.liveSessions).toBe(1);
     expect(facts.attachedSockets).toBe(1);
     expect(typeof facts.lastActivityAt).toBe("string");
+
+    // The size is persisted for relaunch-after-restart.
+    ws.send(JSON.stringify({ type: "resize", cols: 100, rows: 30 }));
+    expect(await waitRegistrySize(base, id, 100, 30)).toBe(true);
   } finally {
     try {
       ws?.close();

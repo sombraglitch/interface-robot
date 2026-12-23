@@ -53,6 +53,20 @@ export function createTerminalTouchController(ports: TouchPorts) {
     gesture?.cancelHold?.();
     gesture = null;
   };
+  /** Keep a gesture inside the terminal: coordinates that left the grid
+   *  must never reach the application mouse protocol. */
+  const clamped = (
+    point: TerminalPoint,
+    grid: TerminalMetrics,
+  ): TerminalPoint => ({
+    x: Math.min(Math.max(point.x, grid.left), grid.left + Math.max(0, grid.width - 1)),
+    y: Math.min(Math.max(point.y, grid.top), grid.top + Math.max(0, grid.height - 1)),
+  });
+  const inside = (point: TerminalPoint, grid: TerminalMetrics): boolean =>
+    point.x >= grid.left &&
+    point.x < grid.left + grid.width &&
+    point.y >= grid.top &&
+    point.y < grid.top + grid.height;
   const select = (point: TerminalPoint) => {
     if (!gesture) return;
     const start = terminalCellAt(gesture.origin, gesture.grid);
@@ -67,6 +81,19 @@ export function createTerminalTouchController(ports: TouchPorts) {
     const current = gesture;
     if (!current) return;
     if (current.mode === "select") {
+      // The layout can change mid-gesture (rotation, keyboard, output):
+      // map the finger against the current geometry and grid size, but
+      // keep the scrollback position the gesture started on.
+      const now = ports.metrics();
+      current.grid = {
+        ...current.grid,
+        left: now.left,
+        top: now.top,
+        width: now.width,
+        height: now.height,
+        cols: now.cols,
+        rows: now.rows,
+      };
       select(point);
       return;
     }
@@ -75,13 +102,14 @@ export function createTerminalTouchController(ports: TouchPorts) {
       current.mode = "scroll";
     }
     if (current.mode !== "scroll") return;
+    const bounded = clamped(point, current.grid);
     const cellHeight = Math.max(1, current.grid.height / current.grid.rows);
     const lines = Math.max(-24, Math.min(24,
-      Math.trunc((current.lastY - point.y) / cellHeight)));
+      Math.trunc((current.lastY - bounded.y) / cellHeight)));
     if (!lines) return;
     current.lastY -= lines * cellHeight;
     ports.scrollIntent?.(lines);
-    ports.scroll(point, lines);
+    ports.scroll(bounded, lines);
   };
 
   return {
@@ -89,9 +117,7 @@ export function createTerminalTouchController(ports: TouchPorts) {
       cancel();
       const grid = { ...ports.metrics() };
       // Padding is not a terminal cell and must not activate an edge button.
-      if (point.x < grid.left || point.x >= grid.left + grid.width ||
-          point.y < grid.top || point.y >= grid.top + grid.height ||
-          !terminalCellAt(point, grid)) return;
+      if (!inside(point, grid) || !terminalCellAt(point, grid)) return;
       const current = gesture = {
         origin: point, lastY: point.y, grid, mode: "tap",
       } as NonNullable<typeof gesture>;
@@ -106,10 +132,12 @@ export function createTerminalTouchController(ports: TouchPorts) {
     },
     move,
     end(point: TerminalPoint) {
+      // A release outside the terminal is not a click on its edge cell.
+      const contained = inside(point, ports.metrics());
       move(point);
       const current = gesture;
       cancel();
-      if (current?.mode === "tap") ports.tap(point);
+      if (contained && current?.mode === "tap") ports.tap(point);
     },
     cancel,
   };
@@ -178,6 +206,15 @@ export function restoreTerminalMouse(
   term: Pick<Terminal, "modes" | "write">,
 ): void {
   if (term.modes.mouseTrackingMode === "none") term.write("\x1b[?1000;1006h");
+}
+
+/** Turn application mouse reporting OFF in the emulator only (no PTY
+ *  write): for a shell that inherited a TUI's tracking mode. */
+export function resetTerminalMouse(
+  term: Pick<Terminal, "modes" | "write">,
+): void {
+  if (term.modes.mouseTrackingMode === "none") return;
+  term.write("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l");
 }
 
 

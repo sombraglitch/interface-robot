@@ -59,6 +59,7 @@ import {
   bindTerminalTouchInput,
   createTerminalScrollKeeper,
   resetTerminalInputState,
+  resetTerminalMouse,
   restoreTerminalMouse,
   setTerminalKeyboard,
   terminalBinaryBytes,
@@ -100,6 +101,23 @@ type SessionConn =
   | "unavailable"
   | "error";
 
+/** Bounded retries for a 4404: the tab may still be relaunching. */
+const MAX_RELAUNCH_ATTEMPTS = 3;
+
+/** Folders offered for a new session. The legacy phone presets
+ *  (/root, Termux home) are gone; a stored value outside this list
+ *  falls back to the project folder. */
+const TERMINAL_CWD_PRESETS = new Set(["", "/tmp/opencode"]);
+
+/** Mirrors the host-shell check in server/src/adapters/terminal-pty.ts:
+ *  these tabs are shells, so a leftover TUI mouse mode is not theirs. */
+function isShellCommand(command: string): boolean {
+  const raw = command.trim().toLowerCase();
+  return (
+    raw === "" || raw === "shell" || /^(powershell|pwsh)(\.exe)?$/.test(raw)
+  );
+}
+
 type SessionHandle = {
   send: (data: string) => void;
   focus: () => void;
@@ -107,6 +125,10 @@ type SessionHandle = {
   keyboardOpen: () => boolean;
   resetInputState: (opts: { termuxMode: boolean }) => void;
   restoreMouse: () => void;
+  resetMouse: () => void;
+  mouseTracking: () => boolean;
+  /** The fitted grid size, so a new PTY can spawn at the size it is shown at. */
+  size: () => { cols: number; rows: number } | null;
   applicationCursorKeys: () => boolean;
   setFontSize: (px: number) => void;
   getSelection: () => string;
@@ -433,9 +455,22 @@ function TerminalSessionView({
               break;
             case "replay-end":
               report("live");
+              // A shell tab must not inherit a TUI's mouse tracking across a
+              // reconnect/restart. A running TUI owns the alternate buffer
+              // and keeps its own modes; the Mouse control can re-enable.
+              if (
+                term &&
+                term.buffer.active.type === "normal" &&
+                isShellCommand(session.command)
+              ) {
+                resetTerminalMouse(term);
+              }
               break;
             case "state":
               if (msg.state === "exited") {
+                // Nothing is running in the tab: drop any leftover mouse
+                // tracking so the shell prompt does not receive mouse bytes.
+                if (term) resetTerminalMouse(term);
                 report(
                   "exited",
                   msg.exitCode != null
@@ -473,6 +508,15 @@ function TerminalSessionView({
         ws = null;
         if (disposed) return;
         if (ev.code === 4403 || ev.code === 4404) {
+          // Refused (non-localhost) is final. An unknown session may be a
+          // tab still relaunching after a restart, so retry it a few times
+          // before calling it gone.
+          if (ev.code === 4404 && attempt < MAX_RELAUNCH_ATTEMPTS) {
+            attempt += 1;
+            report("reconnecting", "Session relaunching…");
+            reconnectTimer = window.setTimeout(connect, 400 * attempt);
+            return;
+          }
           // Refused (non-localhost) or unknown session: the
           // protocol says stop retrying for good.
           report(
@@ -754,6 +798,12 @@ function TerminalSessionView({
         restoreMouse: () => {
           if (term) restoreTerminalMouse(term);
         },
+        resetMouse: () => {
+          if (term) resetTerminalMouse(term);
+        },
+        mouseTracking: () =>
+          !!term && term.modes.mouseTrackingMode !== "none",
+        size: () => (term ? { cols: term.cols, rows: term.rows } : null),
         applicationCursorKeys: () =>
           term?.modes.applicationCursorKeysMode ?? false,
         setFontSize: (px) => {
@@ -976,7 +1026,9 @@ export function TerminalWindow({
   const [renameDraft, setRenameDraft] = useState("");
   const [newSessionCwd, setNewSessionCwd] = useState<string>(() => {
     try {
-      return window.localStorage.getItem("interface-robot.terminal-cwd") ?? "";
+      const saved =
+        window.localStorage.getItem("interface-robot.terminal-cwd") ?? "";
+      return TERMINAL_CWD_PRESETS.has(saved) ? saved : "";
     } catch {
       return "";
     }
@@ -997,6 +1049,22 @@ export function TerminalWindow({
   const activeSession =
     sessions.find((s) => s.id === activeId) ?? sessions[0] ?? null;
   activeIdRef.current = activeSession?.id ?? null;
+  // Every terminal tab shares one viewport, so any mounted handle's fitted
+  // grid is the size a new tab will be shown at. Passing it at open time
+  // spawns the PTY at that size; the first prompt then never has to reflow
+  // and redraw after the client's initial resize (the duplicate-prompt look).
+  // The last fitted size survives closing every tab.
+  const lastFittedSizeRef = useRef<{ cols: number; rows: number } | null>(null);
+  const fittedSize = (): { cols?: number; rows?: number } => {
+    const active = activeSession
+      ? handlesRef.current.get(activeSession.id)
+      : undefined;
+    const size =
+      active?.size() ?? [...handlesRef.current.values()][0]?.size() ?? null;
+    if (size) lastFittedSizeRef.current = size;
+    const s = size ?? lastFittedSizeRef.current;
+    return s ? { cols: s.cols, rows: s.rows } : {};
+  };
   // The latest sessions for title lookup inside callbacks.
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
@@ -1033,6 +1101,8 @@ export function TerminalWindow({
       command?: string;
       cwd?: string;
       owner?: "user" | "agent";
+      cols?: number;
+      rows?: number;
     }) => api.openTerminalSession(args),
     onSuccess: (data) => {
       applyRegistry(data);
@@ -1102,7 +1172,7 @@ export function TerminalWindow({
     if (!sessionsQuery.isSuccess) return;
     autoOpenedRef.current = true;
     if (sessions.length === 0)
-      openMutateRef.current({ cwd: newSessionCwd || undefined });
+      openMutateRef.current({ cwd: newSessionCwd || undefined, ...fittedSize() });
   }, [open, sessionsQuery.isSuccess, sessions.length]);
 
   // Keep the active tab real as sessions come and go.
@@ -1210,13 +1280,15 @@ export function TerminalWindow({
     const handle = handlesRef.current.get(activeSession.id);
     handle?.setKeyboardOpen(!handle.keyboardOpen());
   };
-  const restoreMouse = () => {
+  const releaseMouse = () => {
     if (!activeSession) return;
-    const confirmed = window.confirm(
-      "Restore mouse clicks for the terminal app currently running in this tab? " +
-      "Use this while OpenCode or another mouse-enabled app is on screen, not at a shell prompt.",
-    );
-    if (confirmed) handlesRef.current.get(activeSession.id)?.restoreMouse();
+    const handle = handlesRef.current.get(activeSession.id);
+    // Mouse tracking belongs to the app running in the tab: a TUI turns it
+    // on itself when it needs clicks. This control only releases a leftover
+    // mode, so it can never be the thing that makes a shell prompt print
+    // mouse coordinates. Text selection (drag, or long-press on touch)
+    // works without tracking.
+    handle?.resetMouse();
   };
   const resetControls = () => {
     if (!activeSession) return;
@@ -1412,7 +1484,7 @@ export function TerminalWindow({
       aria-label={`Open a ${label} terminal session`}
       disabled={openMutation.isPending}
       onClick={() =>
-        openMutation.mutate({ ...args, cwd: newSessionCwd || undefined })
+        openMutation.mutate({ ...args, cwd: newSessionCwd || undefined, ...fittedSize() })
       }
       className="rounded-full border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-60"
     >
@@ -1493,8 +1565,6 @@ export function TerminalWindow({
         >
           <option value="">Project folder</option>
           <option value="/tmp/opencode">/tmp/opencode</option>
-          <option value="/root">/root</option>
-          <option value="/data/data/com.termux/files/home">Termux home</option>
         </select>
         <button
           type="button"
@@ -1518,11 +1588,11 @@ export function TerminalWindow({
             Reset is hidden at md+, so keep just those two here. */}
         <button
           type="button"
-          aria-label="Restore application mouse clicks"
-          title="Restore mouse clicks"
+          aria-label="Release application mouse mode"
+          title="Release mouse mode (selection works without it)"
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
-          onClick={restoreMouse}
+          onClick={releaseMouse}
           className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
         >
           Mouse
@@ -1718,7 +1788,7 @@ export function TerminalWindow({
           aria-label="New shell terminal session"
           disabled={openMutation.isPending}
           onClick={() =>
-            openMutation.mutate({ cwd: newSessionCwd || undefined })
+            openMutation.mutate({ cwd: newSessionCwd || undefined, ...fittedSize() })
           }
           className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center self-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] text-base font-bold text-[var(--accent)] disabled:opacity-60"
         >
@@ -1940,7 +2010,7 @@ export function TerminalWindow({
                 aria: "Toggle phone keyboard",
                 act: toggleKeyboard,
               },
-              { label: "MOUSE", aria: "Restore application mouse clicks", act: restoreMouse },
+              { label: "MOUSE", aria: "Release application mouse mode", act: releaseMouse },
               { label: "RESET", aria: "Reset terminal controls", act: resetControls },
               { label: "ENTER", aria: "Send Enter", act: () => sendKey("\r") },
               { label: "COPY", aria: "Copy selected terminal text", act: () => void copySelection() },
@@ -2020,7 +2090,7 @@ export function TerminalWindow({
         {(
           [
             { label: "⌨", aria: "Toggle phone keyboard", act: toggleKeyboard },
-            { label: "Mouse", aria: "Restore application mouse clicks", act: restoreMouse },
+            { label: "Mouse", aria: "Release application mouse mode", act: releaseMouse },
             { label: "Reset", aria: "Reset terminal controls", act: resetControls },
             { label: "Enter", aria: "Send Enter key", act: () => sendKey("\r") },
             { label: "Esc", aria: "Send Escape key", act: () => sendKey("\x1b") },

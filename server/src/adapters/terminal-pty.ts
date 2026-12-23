@@ -38,6 +38,9 @@ export type TerminalStateHook = (
  *  owns the registry) so this adapter needs no import cycle. */
 export const ptyHooks: {
   onState?: TerminalStateHook;
+  /** Size write-back: a resize updates the remembered tab so a
+   *  relaunch spawns at the size the user last saw. */
+  onResize?: (id: string, cols: number, rows: number) => void;
   /** Registry lookup for relaunch-after-restart: the remembered
    *  metadata for an id, or null when unknown/exited. */
   loadSession?: (id: string) => Promise<TerminalSessionMeta | null>;
@@ -153,10 +156,31 @@ function loadXterm() {
 export function createPtyTerminalHost(): TerminalHost {
   const sessions = new Map<string, Runtime>();
   const relaunching = new Map<string, Promise<boolean>>();
+  // A resize that arrives while its session is still launching (relaunch
+  // after a restart) has no runtime to talk to yet. It is the one early
+  // frame worth keeping: it decides the PTY size the replay and the app
+  // draw at. Last one wins; applied as soon as the session spawns.
+  const pendingResize = new Map<string, { cols: number; rows: number }>();
   // Read-only idle fact: last PTY output or client input, never a timer.
   let lastActivityMs: number | null = null;
   const markActivity = () => {
     lastActivityMs = Date.now();
+  };
+
+  /** One resize path: no-op when unchanged, otherwise resize PTY + screen
+   *  and report the size for the registry write-back. */
+  const applyResize = (rt: Runtime, cols: number, rows: number) => {
+    if (cols === rt.meta.cols && rows === rt.meta.rows) return;
+    rt.meta = { ...rt.meta, cols, rows };
+    try {
+      rt.proc.terminal.resize?.(cols, rows);
+    } catch {}
+    try {
+      rt.screen?.resize(cols, rows);
+    } catch {}
+    try {
+      ptyHooks.onResize?.(rt.meta.id, cols, rows);
+    } catch {}
   };
 
   const setState = (rt: Runtime, state: TerminalSessionMeta["state"]) => {
@@ -272,6 +296,11 @@ export function createPtyTerminalHost(): TerminalHost {
     });
     sessions.set(meta.id, rt);
     setState(rt, "running");
+    const pending = pendingResize.get(meta.id);
+    if (pending) {
+      pendingResize.delete(meta.id);
+      applyResize(rt, pending.cols, pending.rows);
+    }
     rt.proc.exited.then((code) => {
       if (rt.state !== "running" && rt.state !== "starting") return;
       rt.exitCode = code;
@@ -428,7 +457,26 @@ export function createPtyTerminalHost(): TerminalHost {
     },
     handleMessage(id, socket, data) {
       const rt = sessions.get(id);
-      if (!rt) return;
+      if (!rt) {
+        // Keep a resize sent while the session is relaunching; drop input
+        // (the protocol never queues input into whatever session comes back).
+        if (typeof data === "string") {
+          try {
+            const early = JSON.parse(data) as {
+              type?: unknown;
+              cols?: unknown;
+              rows?: unknown;
+            };
+            if (early.type === "resize") {
+              pendingResize.set(id, {
+                cols: Math.min(300, Math.max(20, Number(early.cols) || 80)),
+                rows: Math.min(100, Math.max(5, Number(early.rows) || 24)),
+              });
+            }
+          } catch {}
+        }
+        return;
+      }
       if (typeof data !== "string") {
         markActivity();
         try {
@@ -448,15 +496,11 @@ export function createPtyTerminalHost(): TerminalHost {
           rt.proc.terminal.write(msg.data);
         } catch {}
       } else if (msg.type === "resize") {
-        const cols = Math.min(300, Math.max(20, Number(msg.cols) || rt.meta.cols));
-        const rows = Math.min(100, Math.max(5, Number(msg.rows) || rt.meta.rows));
-        rt.meta = { ...rt.meta, cols, rows };
-        try {
-          rt.proc.terminal.resize?.(cols, rows);
-        } catch {}
-        try {
-          rt.screen?.resize(cols, rows);
-        } catch {}
+        applyResize(
+          rt,
+          Math.min(300, Math.max(20, Number(msg.cols) || rt.meta.cols)),
+          Math.min(100, Math.max(5, Number(msg.rows) || rt.meta.rows)),
+        );
       } else if (msg.type === "ping") {
         try {
           socket.send(JSON.stringify({ type: "pong" }));

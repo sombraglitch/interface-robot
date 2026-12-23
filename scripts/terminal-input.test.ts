@@ -8,6 +8,7 @@ import {
   createTerminalTouchController,
   dispatchTerminalTap,
   resetTerminalInputState,
+  resetTerminalMouse,
   restoreTerminalMouse,
   setTerminalKeyboard,
   terminalBinaryBytes,
@@ -22,13 +23,17 @@ function gestureHarness(selection = false) {
   };
   const taps: unknown[] = [];
   const scrolls: number[] = [];
+  const scrollPoints: unknown[] = [];
   const selections: number[][] = [];
   const timers = new Set<() => void>();
   const controller = createTerminalTouchController({
     metrics: () => grid,
     selectionEnabled: () => selection,
     tap: (p) => taps.push(p),
-    scroll: (_point, lines) => scrolls.push(lines),
+    scroll: (point, lines) => {
+      scrolls.push(lines);
+      scrollPoints.push(point);
+    },
     select: (...args) => selections.push(args),
     after: (_ms, callback) => {
       timers.add(callback);
@@ -36,7 +41,7 @@ function gestureHarness(selection = false) {
     },
   });
   return {
-    ...controller, grid, taps, scrolls, selections, timers,
+    ...controller, grid, taps, scrolls, scrollPoints, selections, timers,
     hold: () => { for (const callback of [...timers]) callback(); },
   };
 }
@@ -141,6 +146,17 @@ describe("terminal touch gestures", () => {
     h.end({ x: 36, y: 44 });
     expect(h.taps).toEqual([]);
     expect(terminalCellAt({ x: 36, y: 44 }, h.grid)).toBeNull();
+  });
+
+  test("a gesture that leaves the grid is contained to its edge", () => {
+    const h = gestureHarness();
+    h.start({ x: 36, y: 104 });
+    // Far below the grid (top 4 + height 200): the wheel point is clamped.
+    h.move({ x: 36, y: 500 });
+    expect(h.scrollPoints.at(-1)).toEqual({ x: 36, y: 203 });
+    // Released outside: no click on the edge cell.
+    h.end({ x: 36, y: 500 });
+    expect(h.taps).toEqual([]);
   });
 
   test("repeated touches do not accumulate listeners or hold timers", () => {
@@ -282,6 +298,16 @@ describe("terminal protocol and keyboard controls", () => {
     restoreTerminalMouse({ modes: { mouseTrackingMode: "none" }, write } as any);
     restoreTerminalMouse({ modes: { mouseTrackingMode: "drag" }, write } as any);
     expect(writes).toEqual(["\x1b[?1000;1006h"]);
+  });
+
+  test("mouse reset disables tracking only when it is on", () => {
+    const writes: string[] = [];
+    const write = (data: string) => writes.push(data);
+    resetTerminalMouse({ modes: { mouseTrackingMode: "none" }, write } as any);
+    expect(writes).toEqual([]);
+    resetTerminalMouse({ modes: { mouseTrackingMode: "drag" }, write } as any);
+    expect(writes.join("")).toContain("\x1b[?1000l");
+    expect(writes.join("")).toContain("\x1b[?1006l");
   });
 });
 
