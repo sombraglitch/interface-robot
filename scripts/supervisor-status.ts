@@ -23,6 +23,7 @@ import {
 } from "./connectivity";
 import {
   classifyPiece,
+  defaultPortFor,
   healthFromReach,
   PIECE_PROGRAMS,
   processCmdline,
@@ -32,10 +33,6 @@ import {
   type PieceState,
 } from "./supervisor-contract";
 
-interface PieceSpec {
-  fallbackPort: number;
-}
-
 interface Row {
   piece: SupervisedPiece;
   record: PidRecord | null;
@@ -44,23 +41,16 @@ interface Row {
   state: PieceState;
 }
 
-// Keyed by the one piece list: a missing entry is a compile error.
-const specs: Record<SupervisedPiece, PieceSpec> = {
-  main: { fallbackPort: Number(process.env.PORT ?? 3000) },
-  terminal: { fallbackPort: Number(process.env.TERMINAL_PORT ?? 3001) },
-};
-
 const records = await Promise.all(
   SUPERVISED_PIECES.map(async (piece) => ({
     piece,
-    spec: specs[piece],
     record: await readPidfile(piece),
   })),
 );
 
 const portFor = (piece: SupervisedPiece): number => {
   const found = records.find((r) => r.piece === piece);
-  return found?.record?.port ?? found?.spec.fallbackPort ?? 0;
+  return found?.record?.port ?? defaultPortFor(piece);
 };
 
 const report: ConnectivityReport = await probeConnectivity({

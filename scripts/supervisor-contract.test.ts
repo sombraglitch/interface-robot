@@ -8,7 +8,7 @@
 // touch data/run or the live services.
 
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isSupervisedPiece,
@@ -20,6 +20,7 @@ import {
   supervisorReportSchema,
   SUPERVISOR_EXIT,
   SUPERVISOR_REPORT_VERSION,
+  withSupervisorLock,
   type Health,
   type SupervisorReport,
 } from "./supervisor-contract";
@@ -110,6 +111,12 @@ async function runStatus(dir: string, ports: Ports) {
 
 async function runRestart(dir: string, piece: string, ports: Ports) {
   return runSupervisor(["restart", piece], dir, ports, {
+    SUPERVISOR_LOG_DIR: join(dir, "logs"),
+  });
+}
+
+async function runEnsure(dir: string, piece: string, ports: Ports) {
+  return runSupervisor(["ensure", piece], dir, ports, {
     SUPERVISOR_LOG_DIR: join(dir, "logs"),
   });
 }
@@ -360,6 +367,159 @@ test("restart aborts instead of starting a second copy while the port answers", 
       fake.kill();
     } catch {}
     await fake.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Ensure: start only when absent, refuse everything else, under one lock
+
+function fakePiece(program: string) {
+  return Bun.spawn({
+    cmd: [process.execPath, "-e", "setTimeout(() => {}, 60000)", program],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+}
+
+test("ensure: a healthy owned piece is a no-op", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const fake = fakePiece("server.ts");
+  const app = listen(ports.app);
+  const sidecar = listen(ports.sidecar);
+  try {
+    await writePid(dir, "main", fake.pid, ports.app);
+    const res = await runEnsure(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(res.stdout).toContain("ok pid");
+    const record = JSON.parse(
+      await readFile(join(dir, "main.json"), "utf8"),
+    ) as { pid: number };
+    expect(record.pid).toBe(fake.pid);
+    expect(fake.exitCode).toBeNull();
+  } finally {
+    app.stop(true);
+    sidecar.stop(true);
+    try {
+      fake.kill();
+    } catch {}
+    await fake.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure: refuses an orphan port", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const app = listen(ports.app);
+  try {
+    const res = await runEnsure(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("refusing to adopt");
+    await expect(readFile(join(dir, "main.json"), "utf8")).rejects.toThrow();
+  } finally {
+    app.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure: refuses a stale pidfile with an occupied port", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const app = listen(ports.app);
+  try {
+    await writePid(dir, "main", await deadPid(), ports.app);
+    const res = await runEnsure(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("refusing to adopt");
+  } finally {
+    app.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure: refuses a pidfile naming another program", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const child = Bun.spawn({
+    cmd: ["sleep", "30"],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await writePid(dir, "main", child.pid, ports.app);
+    const res = await runEnsure(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("refusing to adopt");
+    expect(child.exitCode).toBeNull();
+  } finally {
+    if (child.exitCode === null) child.kill();
+    await child.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure: refuses an unhealthy running piece without killing it", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const fake = fakePiece("server.ts");
+  try {
+    await writePid(dir, "main", fake.pid, ports.app);
+    const res = await runEnsure(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("unhealthy");
+    expect(fake.exitCode).toBeNull();
+  } finally {
+    try {
+      fake.kill();
+    } catch {}
+    await fake.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the supervisor lock is exclusive, breaks stale locks, and always releases", async () => {
+  const dir = await tempDir();
+  const lock = join(dir, "supervisor.lock");
+  try {
+    // A fresh foreign lock: bounded wait, the work never runs.
+    await writeFile(lock, "999999\n");
+    let ran = false;
+    await expect(
+      withSupervisorLock(
+        async () => {
+          ran = true;
+        },
+        { dir, waitMs: 150, staleMs: 60_000 },
+      ),
+    ).rejects.toThrow("busy");
+    expect(ran).toBe(false);
+    expect(await readFile(lock, "utf8")).toContain("999999");
+
+    // An old lock is broken and taken.
+    const old = new Date(Date.now() - 120_000);
+    await utimes(lock, old, old);
+    expect(
+      await withSupervisorLock(async () => "ran", {
+        dir,
+        waitMs: 1_000,
+        staleMs: 1_000,
+      }),
+    ).toBe("ran");
+    await expect(readFile(lock, "utf8")).rejects.toThrow();
+
+    // A throwing body still releases the lock.
+    await expect(
+      withSupervisorLock(
+        async () => {
+          throw new Error("boom");
+        },
+        { dir },
+      ),
+    ).rejects.toThrow("boom");
+    await expect(readFile(lock, "utf8")).rejects.toThrow();
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

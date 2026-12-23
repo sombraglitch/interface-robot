@@ -213,8 +213,9 @@ Since then, pushed:
   (card title/summary, terminal tab title and what happened,
   per-session debounce) and the card summary in host context.
 - **supervisor:** owned pidfiles, read-only status over the
-  connectivity probe, and restart of the terminal piece behind a
-  health check.
+  connectivity probe, restart of the terminal piece behind a
+  health check, a typed report contract with tests, safety-checked
+  restart, and `ensure` under a cross-process lock.
 
 Seam audits written this round in `docs/`: tracking-camera, voice,
 brain, cartridges, avatar awareness, mesh helper, supervisor.
@@ -229,10 +230,12 @@ Detached status, per piece:
   eSpeak voice live in the main app)
 - brain: **partial** (pure-HTTP endpoint; no separate brain process yet)
 - mesh helper: **decided connectivity only**; the read-only probe is built
-- supervisor: **partial** (typed, tested status/restart contract; restart
-  verifies the PID's program before killing, aborts while old ports still
-  answer, and creates its log dir; exposed to the agent through the
-  approval-gated shell; lazy-start and the MCP adapter remain)
+- supervisor: **partial** (typed, tested status/restart/ensure contract;
+  `ensure` starts a missing piece under a cross-process lock and refuses
+  orphan, mismatched, or unhealthy ones; restart verifies the PID's
+  program, aborts while old ports still answer, and creates its log dir;
+  exposed to the agent through the approval-gated shell; the demand/idle
+  policy for lazy-start and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -244,7 +247,7 @@ Before the shell: **audits of each piece's seams** (render paths,
 who owns the state, which copy is live), like the canvas chip
 audit, so the shell is wired to known-good pieces.
 
-Next foundational slices: supervisor lazy-start and the MCP adapter over
-the typed contract, Phase 5 blue-green. Dock migration and cartridge
-backends deliberately not started. Mesh Helper slot decided:
-connectivity only.
+Next foundational slices: supervisor lazy-start policy (a demand signal
+and an idle rule) and the MCP adapter over the typed contract, Phase 5
+blue-green. Dock migration and cartridge backends deliberately not
+started. Mesh Helper slot decided: connectivity only.

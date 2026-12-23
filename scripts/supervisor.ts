@@ -1,8 +1,8 @@
-// The supervisor CLI: read-only status, and restartable pieces.
+// The supervisor CLI: read-only status, restartable pieces, and ensure.
 //
 //   bun ./scripts/supervisor.ts status [--json]
-//   bun ./scripts/supervisor.ts restart terminal
-//   bun ./scripts/supervisor.ts restart main
+//   bun ./scripts/supervisor.ts ensure main|terminal
+//   bun ./scripts/supervisor.ts restart main|terminal
 //
 // `status` is docs/supervisor-detachment-audit.md Slice A (pidfiles +
 // connectivity probe). `restart <piece>` is Slice B: it stops the recorded
@@ -12,6 +12,11 @@
 //     relaunch when a terminal view reconnects.
 //   - main: the app server and its in-process sidecar. In-flight passes are
 //     interrupted; the terminal service (a separate process) is untouched.
+// `ensure <piece>` starts a piece only when it is genuinely absent, under a
+// cross-process lock. It is a no-op when the piece is healthy, and it refuses
+// an orphan port, a mismatched PID, or an unhealthy process rather than
+// adopting or killing something it did not start.
+//
 // The warning is printed before anything stops. Safety before the kill:
 // the recorded PID must still be the piece's program, and no new copy starts
 // while the old ports still answer.
@@ -30,10 +35,14 @@ import {
 } from "../server/src/pidfile";
 import { reach } from "./connectivity";
 import {
+  classifyPiece,
+  defaultPortFor,
   healthFromReach,
   PIECE_PROGRAMS,
   processCmdline,
+  sidecarPort,
   SUPERVISOR_EXIT,
+  withSupervisorLock,
   type Health,
 } from "./supervisor-contract";
 
@@ -60,10 +69,9 @@ async function terminalHealth(port: number): Promise<Health> {
 }
 
 async function mainHealth(port: number): Promise<Health> {
-  const sidecarPort = Number(process.env.SIDECAR_PORT ?? 3002);
   const [app, sidecar] = await Promise.all([
     httpHealth(`http://127.0.0.1:${port}/health`),
-    httpHealth(`http://127.0.0.1:${sidecarPort}/api/health`),
+    httpHealth(`http://127.0.0.1:${sidecarPort()}/api/health`),
   ]);
   return {
     ok: app.ok && sidecar.ok,
@@ -91,6 +99,22 @@ const PIECES: Record<SupervisedPiece, PieceConfig> = {
   },
 };
 
+/** Every port a piece binds: the app/terminal port, plus the sidecar for main. */
+function portsFor(name: SupervisedPiece, port: number): number[] {
+  return [
+    ...new Set(name === "main" ? [port, sidecarPort()] : [port]),
+  ];
+}
+
+async function anyAnswering(ports: number[]): Promise<boolean> {
+  const answers = await Promise.all(
+    ports.map(
+      async (p) => (await reach(`http://127.0.0.1:${p}/health`)).reachable,
+    ),
+  );
+  return answers.some(Boolean);
+}
+
 async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -98,6 +122,50 @@ async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
     await sleep(100);
   }
   return !isPidAlive(pid);
+}
+
+/** Spawn one detached copy and wait until a fresh pidfile owner is healthy. */
+async function spawnAndWait(
+  cfg: PieceConfig,
+  port: number,
+  previousPid: number | null,
+): Promise<boolean> {
+  const name = cfg.piece;
+  const logDir = process.env.SUPERVISOR_LOG_DIR ?? "/tmp/opencode";
+  await mkdir(logDir, { recursive: true });
+  const logFd = openSync(join(logDir, cfg.logFile), "a");
+  const child = spawn(process.execPath, cfg.command, {
+    cwd: process.cwd(),
+    detached: true,
+    stdio: ["ignore", logFd, logFd],
+    env: {
+      ...process.env,
+      SUPERVISOR_DIR: supervisorDir(),
+      ...(name === "terminal"
+        ? { TERMINAL_PORT: String(port) }
+        : { PORT: String(port) }),
+    },
+  });
+  child.unref();
+  closeSync(logFd);
+
+  const deadline = Date.now() + START_TIMEOUT_MS;
+  let next = null;
+  let after: Health | null = null;
+  while (Date.now() < deadline) {
+    next = await readPidfile(name);
+    if (next && next.pid !== previousPid) {
+      after = await cfg.health(port);
+      if (after.ok) break;
+    }
+    await sleep(200);
+  }
+  after ??= await cfg.health(port);
+  const ok = !!next && next.pid !== previousPid && !!after && after.ok;
+  console.log(
+    `${name}: ${ok ? "ok" : "FAILED"} pid ${next?.pid ?? "?"} on :${port} (${after?.label ?? "down"})`,
+  );
+  return ok;
 }
 
 async function restartPiece(cfg: PieceConfig): Promise<boolean> {
@@ -130,9 +198,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
   }
   const port = record.port;
   const before = await cfg.health(port);
-  console.log(
-    `${name}: pid ${record.pid} on :${port} (${before.label})`,
-  );
+  console.log(`${name}: pid ${record.pid} on :${port} (${before.label})`);
   console.log(cfg.warning);
 
   try {
@@ -152,25 +218,11 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
 
   // No second copy: wait for every port this piece binds to stop answering,
   // and abort (never spawn) if one is still held by something else.
-  const portsToRelease = [
-    ...new Set(
-      name === "main"
-        ? [port, Number(process.env.SIDECAR_PORT ?? 3002)]
-        : [port],
-    ),
-  ];
-  const anyAnswering = async () =>
-    (
-      await Promise.all(
-        portsToRelease.map(
-          async (p) => (await reach(`http://127.0.0.1:${p}/health`)).reachable,
-        ),
-      )
-    ).some(Boolean);
-  let released = !(await anyAnswering());
+  const portsToRelease = portsFor(name, port);
+  let released = !(await anyAnswering(portsToRelease));
   for (let i = 0; i < 20 && !released; i++) {
     await sleep(150);
-    released = !(await anyAnswering());
+    released = !(await anyAnswering(portsToRelease));
   }
   if (!released) {
     console.error(
@@ -179,61 +231,94 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
 
-  const logDir = process.env.SUPERVISOR_LOG_DIR ?? "/tmp/opencode";
-  await mkdir(logDir, { recursive: true });
-  const logFd = openSync(join(logDir, cfg.logFile), "a");
-  const child = spawn(process.execPath, cfg.command, {
-    cwd: process.cwd(),
-    detached: true,
-    stdio: ["ignore", logFd, logFd],
-    env: {
-      ...process.env,
-      SUPERVISOR_DIR: supervisorDir(),
-      ...(name === "terminal"
-        ? { TERMINAL_PORT: String(port) }
-        : { PORT: String(port) }),
-    },
-  });
-  child.unref();
-  closeSync(logFd);
+  return spawnAndWait(cfg, port, record.pid);
+}
 
-  const deadline = Date.now() + START_TIMEOUT_MS;
-  let next = null;
-  let after: Health | null = null;
-  while (Date.now() < deadline) {
-    next = await readPidfile(name);
-    if (next && next.pid !== record.pid) {
-      after = await cfg.health(port);
-      if (after.ok) break;
+/**
+ * Start a piece only when it is absent, under the cross-process lock.
+ * Healthy: no-op. Orphan, mismatched PID, unhealthy: refuse and report.
+ */
+async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
+  const name = cfg.piece;
+  return withSupervisorLock(async () => {
+    const record = await readPidfile(name);
+    const port = record?.port ?? defaultPortFor(name);
+    const alive = record ? isPidAlive(record.pid) : false;
+    const line = record && alive ? await processCmdline(record.pid) : "";
+    const health = await cfg.health(port);
+    const state = classifyPiece({
+      hasRecord: !!record,
+      alive,
+      // Ensure fails closed: an unreadable command line is not trusted.
+      cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
+      health,
+    });
+
+    switch (state) {
+      case "ok":
+        console.log(
+          `${name}: ok pid ${record?.pid} on :${port} (${health.label})`,
+        );
+        return true;
+      case "pid-mismatch":
+        console.error(
+          `supervisor: ${name} pidfile names ${record?.pid}, but ${
+            line
+              ? `its command line is not ${PIECE_PROGRAMS[name]} (${line})`
+              : "its command line is unreadable"
+          }; refusing to adopt it.`,
+        );
+        return false;
+      case "unhealthy":
+        console.error(
+          `supervisor: ${name} is running (pid ${record?.pid}) but unhealthy (${health.label}); use restart ${name}.`,
+        );
+        return false;
+      case "orphan":
+      case "stale+orphan":
+        console.error(
+          `supervisor: port :${port} answers without a live ${name} owner; refusing to adopt it.`,
+        );
+        return false;
+      case "down":
+      case "stale": {
+        const ports = portsFor(name, port);
+        if (await anyAnswering(ports)) {
+          console.error(
+            `supervisor: ports ${ports.join(", ")} answer; refusing to start a second copy.`,
+          );
+          return false;
+        }
+        console.log(
+          `${name}: ${
+            record ? `stale pidfile (pid ${record.pid})` : "not running"
+          }; starting on :${port}`,
+        );
+        return spawnAndWait(cfg, port, record?.pid ?? null);
+      }
     }
-    await sleep(200);
-  }
-  after ??= await cfg.health(port);
-  const ok = !!next && next.pid !== record.pid && !!after && after.ok;
-  console.log(
-    `${name}: ${ok ? "ok" : "FAILED"} pid ${next?.pid ?? "?"} on :${port} (${after?.label ?? "down"})`,
-  );
-  return ok;
+    return false;
+  });
 }
 
 const [command, piece] = process.argv.slice(2);
+const cfg = piece && isSupervisedPiece(piece) ? PIECES[piece] : undefined;
 
 if (command === "status") {
   await import("./supervisor-status");
-} else if (command === "restart") {
-  const cfg = piece && isSupervisedPiece(piece) ? PIECES[piece] : undefined;
+} else if (command === "restart" || command === "ensure") {
   if (!cfg) {
     console.error(
-      `supervisor: restart supports ${SUPERVISED_PIECES.join(" or ")}.`,
+      `supervisor: ${command} supports ${SUPERVISED_PIECES.join(" or ")}.`,
     );
     process.exit(SUPERVISOR_EXIT.usage);
   }
-  process.exit(
-    (await restartPiece(cfg)) ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy,
-  );
+  const ok =
+    command === "restart" ? await restartPiece(cfg) : await ensurePiece(cfg);
+  process.exit(ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
 } else {
   console.error(
-    `usage: supervisor.ts status [--json] | supervisor.ts restart ${SUPERVISED_PIECES.join("|")}`,
+    `usage: supervisor.ts status [--json] | supervisor.ts ensure|restart ${SUPERVISED_PIECES.join("|")}`,
   );
   process.exit(SUPERVISOR_EXIT.usage);
 }
