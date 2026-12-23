@@ -123,6 +123,13 @@ shape settled, the user understands/calls for it.
 **Exit / verify:** update applied to idle copy, swap with no dead
 terminal/robot, rollback to previous copy works.
 
+**First slice done:** a shadow copy (second main + sidecar, scratch
+ports, its own supervisor dir, shared DB and blobs) starts beside the
+active one, passes both health checks, takes the SQLite write lock and
+a blob write, and stops without the active copy's records or health
+changing. It never takes traffic; the swap, migration gate, and
+rollback remain.
+
 ## Placement summary
 
 | Piece | Phone | Computer |
@@ -273,6 +280,7 @@ wake, a logged cron tick installed every five minutes, persisted
 zero-live hysteresis, and a drain gate; the crash-restart decision
 runs from the cron tick under the same lock, and the stdio MCP adapter
 exposes gated supervisor tools; a supervisor daemon remains) and
-Phase 5 blue-green. Dock migration and cartridge
-backends deliberately not started. Mesh Helper slot decided:
-connectivity only.
+Phase 5 blue-green (the shadow copy beside the active one is proven;
+the traffic swap, migration gate, and rollback remain). Dock migration
+and cartridge backends deliberately not started. Mesh Helper slot
+decided: connectivity only.
