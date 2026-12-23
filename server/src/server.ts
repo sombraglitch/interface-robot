@@ -36,7 +36,17 @@ const TERMINAL_SERVICE_URL = (process.env.TERMINAL_SERVICE_URL ?? "")
 const TERMINAL_SERVICE_WS = TERMINAL_SERVICE_URL.replace(/^http/, "ws");
 const CLIENT_DIR = "./client/dist";
 
-await migrateDb();
+// Migration gate: only the active copy migrates. A shadow/green copy starts
+// with IR_MIGRATE_ON_START=0 so it can never change the shared schema while
+// the active copy is serving; the swap owns migrations.
+const MIGRATE_ON_START = (process.env.IR_MIGRATE_ON_START ?? "1") !== "0";
+if (MIGRATE_ON_START) {
+  await migrateDb();
+} else {
+  console.log(
+    "migrations: skipped (IR_MIGRATE_ON_START=0; only the active copy migrates)",
+  );
+}
 
 type ActionBody = { action?: unknown; args?: unknown };
 

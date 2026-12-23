@@ -90,8 +90,10 @@ const shadow = Bun.spawn({
     BLOB_DIR: blobDir,
     // Never reach the live terminal or brain from a shadow.
     TERMINAL_SERVICE_URL: "",
+    // Never migrate the shared schema from a shadow: the active copy owns it.
+    IR_MIGRATE_ON_START: "0",
   },
-  stdout: "ignore",
+  stdout: "pipe",
   stderr: "pipe",
 });
 
@@ -161,6 +163,12 @@ for (let i = 0; i < 40; i++) {
   }
   await sleep(150);
 }
+const [shadowOut] = await Promise.all([
+  new Response(shadow.stdout).text(),
+  // Drain stderr too so a chatty failure can never block on the pipe.
+  new Response(shadow.stderr).text(),
+]);
+const migrationsSkipped = shadowOut.includes("migrations: skipped");
 
 const after = await snapshotDir(activeDir);
 const recordsUntouched = JSON.stringify(before) === JSON.stringify(after);
@@ -170,6 +178,7 @@ const ok =
   sidecarOk &&
   dbWrite === "ok" &&
   blobWrite === "ok" &&
+  migrationsSkipped &&
   recordsUntouched &&
   activeHealthyAfter;
 
@@ -178,6 +187,7 @@ await rm(shadowDir, { recursive: true, force: true });
 console.log(
   `shadow: app ${appOk ? "ok" : "FAIL"} · sidecar ${sidecarOk ? "ok" : "FAIL"} · ` +
     `db ${dbWrite} · blob ${blobWrite} · ` +
+    `migrations ${migrationsSkipped ? "skipped" : "RAN (unexpected)"} · ` +
     `blue-record ${recordsUntouched ? "untouched" : "CHANGED"} · ` +
     `blue-health ${activeHealthyAfter ? "ok" : "FAIL"}`,
 );
