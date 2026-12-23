@@ -16,11 +16,16 @@ import {
 } from "../server/src/pidfile";
 import {
   classifyPiece,
+  clearCrashHistory,
+  CRASH_POLICY,
+  decideCrashRestart,
+  EMPTY_CRASH_HISTORY,
   decidePieceSleep,
   decidePieceSleepWithHysteresis,
   healthFromReach,
   isSleepablePiece,
   piecesOk,
+  recordCrashAttempt,
   SLEEPABLE_PIECES,
   supervisorReportSchema,
   SUPERVISOR_EXIT,
@@ -1506,4 +1511,110 @@ test("sleep needs both a quiet window and continuous zero-live", () => {
       policy,
     ),
   ).toEqual({ action: "keep", reason: "live-sessions" });
+});
+
+// ---------------------------------------------------------------------------
+// Crash restart (pure; nothing acts on it yet)
+
+test("crash restart: only a stale pidfile is ever restarted", () => {
+  for (const state of [
+    "ok",
+    "down",
+    "asleep",
+    "orphan",
+    "unhealthy",
+    "pid-mismatch",
+    "stale+orphan",
+  ] as const) {
+    expect(decideCrashRestart(state, EMPTY_CRASH_HISTORY, NOW)).toEqual({
+      action: "hold",
+      reason: state,
+    });
+  }
+  expect(decideCrashRestart("stale", EMPTY_CRASH_HISTORY, NOW)).toEqual({
+    action: "restart",
+    attempt: 1,
+    reason: "crashed",
+  });
+});
+
+test("crash restart: exponential backoff, capped", () => {
+  const at = (attempts: number, elapsed: number) => ({
+    attempts,
+    lastAttemptAt: new Date(NOW - elapsed).toISOString(),
+    streakStartedAt: new Date(NOW - elapsed - 1_000).toISOString(),
+  });
+  const base = CRASH_POLICY.backoffBaseMs;
+  // The first attempt is immediate; the next waits one base interval.
+  expect(decideCrashRestart("stale", at(1, 0), NOW)).toEqual({
+    action: "wait",
+    attempt: 2,
+    waitMs: base,
+    reason: "backoff",
+  });
+  expect(decideCrashRestart("stale", at(1, base / 2), NOW)).toEqual({
+    action: "wait",
+    attempt: 2,
+    waitMs: base / 2,
+    reason: "backoff",
+  });
+  expect(decideCrashRestart("stale", at(1, base), NOW)).toEqual({
+    action: "restart",
+    attempt: 2,
+    reason: "crashed",
+  });
+  // Each further attempt doubles the wait...
+  expect(decideCrashRestart("stale", at(2, 0), NOW)).toMatchObject({
+    waitMs: base * 2,
+  });
+  expect(decideCrashRestart("stale", at(3, 0), NOW)).toMatchObject({
+    waitMs: base * 4,
+  });
+  // ...up to the cap (a wide policy so the breaker doesn't mask it).
+  const wide = { ...CRASH_POLICY, limit: 20 };
+  expect(decideCrashRestart("stale", at(10, 0), NOW, wide)).toMatchObject({
+    waitMs: CRASH_POLICY.backoffMaxMs,
+  });
+});
+
+test("crash restart: the breaker holds a loop and retires after the window", () => {
+  const atLimit = {
+    attempts: CRASH_POLICY.limit,
+    lastAttemptAt: new Date(NOW - 1_000).toISOString(),
+    streakStartedAt: new Date(NOW - 5_000).toISOString(),
+  };
+  expect(decideCrashRestart("stale", atLimit, NOW)).toEqual({
+    action: "hold",
+    reason: "breaker",
+  });
+  // Quiet past the window: one fresh attempt is allowed again.
+  expect(
+    decideCrashRestart(
+      "stale",
+      {
+        ...atLimit,
+        lastAttemptAt: new Date(NOW - CRASH_POLICY.windowMs - 1).toISOString(),
+      },
+      NOW,
+    ),
+  ).toEqual({ action: "restart", attempt: 1, reason: "crashed" });
+});
+
+test("crash restart: attempts grow the streak; a start clears it", () => {
+  let history = { ...EMPTY_CRASH_HISTORY };
+  history = recordCrashAttempt(history, NOW);
+  expect(history).toEqual({
+    attempts: 1,
+    lastAttemptAt: new Date(NOW).toISOString(),
+    streakStartedAt: new Date(NOW).toISOString(),
+  });
+  history = recordCrashAttempt(history, NOW + 1_000);
+  expect(history.attempts).toBe(2);
+  expect(history.streakStartedAt).toBe(new Date(NOW).toISOString());
+  // After the window a new streak starts at one.
+  const later = NOW + CRASH_POLICY.windowMs + 2_000;
+  history = recordCrashAttempt(history, later);
+  expect(history.attempts).toBe(1);
+  expect(history.streakStartedAt).toBe(new Date(later).toISOString());
+  expect(clearCrashHistory()).toEqual(EMPTY_CRASH_HISTORY);
 });

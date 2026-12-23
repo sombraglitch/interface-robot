@@ -127,6 +127,107 @@ export function piecesOk(states: PieceState[], sidecarOk: boolean): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Crash restart (pure): only a stale pidfile is restarted, with exponential
+// backoff and a breaker. Nothing here starts, stops, or kills anything.
+
+/** Consecutive attempts before the breaker holds, the backoff curve, and the
+ *  quiet window that retires an old streak. */
+export interface CrashPolicy {
+  limit: number;
+  backoffBaseMs: number;
+  backoffMaxMs: number;
+  windowMs: number;
+}
+
+export const CRASH_POLICY: CrashPolicy = {
+  limit: 5,
+  backoffBaseMs: 2_000,
+  backoffMaxMs: 60_000,
+  windowMs: 15 * 60_000,
+};
+
+/** Persisted per piece: how many restarts this crash streak has taken. */
+export interface CrashHistory {
+  attempts: number;
+  lastAttemptAt: string | null;
+  streakStartedAt: string | null;
+}
+
+export const EMPTY_CRASH_HISTORY: CrashHistory = {
+  attempts: 0,
+  lastAttemptAt: null,
+  streakStartedAt: null,
+};
+
+export type CrashRestartDecision =
+  | { action: "restart"; attempt: number; reason: "crashed" }
+  | { action: "wait"; attempt: number; waitMs: number; reason: "backoff" }
+  | { action: "hold"; reason: "breaker" | PieceState };
+
+function parsed(value: string | null): number {
+  return value === null ? Number.NaN : Date.parse(value);
+}
+
+/** Decide whether to restart a crashed piece now. Only `stale` (a dead
+ *  recorded PID with a silent port) is ever restarted: `asleep` is
+ *  intentional, `down` is absent, `orphan` has an unknown owner, and
+ *  `unhealthy`/`pid-mismatch` need a human. */
+export function decideCrashRestart(
+  state: PieceState,
+  history: CrashHistory,
+  nowMs: number,
+  policy: CrashPolicy = CRASH_POLICY,
+): CrashRestartDecision {
+  if (state !== "stale") return { action: "hold", reason: state };
+  const last = parsed(history.lastAttemptAt);
+  // An old streak is retired: it neither delays nor trips the breaker.
+  const inactive =
+    !Number.isFinite(last) ||
+    !Number.isFinite(nowMs) ||
+    nowMs - last > policy.windowMs;
+  const attempts = inactive ? 0 : Math.max(0, history.attempts);
+  if (attempts >= policy.limit) return { action: "hold", reason: "breaker" };
+  const backoff =
+    attempts === 0
+      ? 0
+      : Math.min(policy.backoffMaxMs, policy.backoffBaseMs * 2 ** (attempts - 1));
+  const waitMs = Number.isFinite(last)
+    ? Math.max(0, backoff - (nowMs - last))
+    : 0;
+  if (waitMs > 0) {
+    return { action: "wait", attempt: attempts + 1, waitMs, reason: "backoff" };
+  }
+  return { action: "restart", attempt: attempts + 1, reason: "crashed" };
+}
+
+/** Record one attempted restart in the streak. */
+export function recordCrashAttempt(
+  history: CrashHistory,
+  nowMs: number,
+  policy: CrashPolicy = CRASH_POLICY,
+): CrashHistory {
+  const last = parsed(history.lastAttemptAt);
+  const inactive =
+    !Number.isFinite(last) ||
+    !Number.isFinite(nowMs) ||
+    nowMs - last > policy.windowMs;
+  const attempts = inactive ? 0 : Math.max(0, history.attempts);
+  const now = Number.isFinite(nowMs)
+    ? new Date(nowMs).toISOString()
+    : new Date().toISOString();
+  return {
+    attempts: attempts + 1,
+    lastAttemptAt: now,
+    streakStartedAt: inactive ? now : (history.streakStartedAt ?? now),
+  };
+}
+
+/** A start succeeded: the streak is over. */
+export function clearCrashHistory(): CrashHistory {
+  return { ...EMPTY_CRASH_HISTORY };
+}
+
+// ---------------------------------------------------------------------------
 // Sleep decision (pure): the strict zero-live rule and its grace window.
 //
 // Sleeping a piece is destructive (the terminal service's PTYs die with
