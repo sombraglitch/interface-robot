@@ -109,6 +109,94 @@ export function classifyPiece(input: {
   return "down";
 }
 
+// ---------------------------------------------------------------------------
+// Sleep decision (pure): the strict zero-live rule and its grace window.
+//
+// Sleeping a piece is destructive (the terminal service's PTYs die with
+// it), so the rule is conservative and conjunctive, and any doubt keeps the
+// piece awake. This module starts nothing, stops nothing, and kills nothing:
+// it only decides.
+
+/** Pieces that may ever sleep. `main` serves the app and its sidecar, so it
+ *  never sleeps; the brain is not a supervised piece. */
+export const SLEEPABLE_PIECES = [
+  "terminal",
+] as const satisfies readonly SupervisedPiece[];
+
+export function isSleepablePiece(piece: SupervisedPiece): boolean {
+  return (SLEEPABLE_PIECES as readonly string[]).includes(piece);
+}
+
+/** What a sleep decision needs from a piece's idle facts. */
+export interface SleepFacts {
+  liveSessions: number;
+  attachedSockets: number;
+  /** ISO time of the last PTY output or client input; null = unknown. */
+  lastActivityAt: string | null;
+}
+
+export interface SleepPolicy {
+  /** Quiet time required before a fully idle piece may sleep. */
+  graceMs: number;
+}
+
+/** Conservative default: ten quiet minutes. */
+export const TERMINAL_SLEEP_POLICY: SleepPolicy = { graceMs: 10 * 60_000 };
+
+export type SleepDecision =
+  | {
+      action: "keep";
+      reason:
+        | "not-sleepable"
+        | "live-sessions"
+        | "attached-sockets"
+        | "unknown-activity"
+        | "grace";
+    }
+  | { action: "sleep"; reason: "idle" };
+
+/** Decide whether a piece may sleep now. Pure: it reads facts and a clock,
+ *  never starts, stops, or kills anything. Strict rule: only a piece with
+ *  zero live sessions, zero attached sockets, and known activity older than
+ *  the grace window may sleep. Unknown activity, bad numbers, a future
+ *  timestamp, or an unusable policy all keep the piece awake. */
+export function decidePieceSleep(
+  piece: SupervisedPiece,
+  facts: SleepFacts,
+  nowMs: number,
+  policy: SleepPolicy = TERMINAL_SLEEP_POLICY,
+): SleepDecision {
+  if (!isSleepablePiece(piece)) {
+    return { action: "keep", reason: "not-sleepable" };
+  }
+  // Strict comparisons: NaN, negative, or any nonzero count keeps it awake.
+  if (facts.liveSessions !== 0) {
+    return { action: "keep", reason: "live-sessions" };
+  }
+  if (facts.attachedSockets !== 0) {
+    return { action: "keep", reason: "attached-sockets" };
+  }
+  if (facts.lastActivityAt === null) {
+    return { action: "keep", reason: "unknown-activity" };
+  }
+  const last = Date.parse(facts.lastActivityAt);
+  if (!Number.isFinite(last)) {
+    return { action: "keep", reason: "unknown-activity" };
+  }
+  const quietFor = nowMs - last;
+  // Clock skew (a future timestamp) is not proof of idleness.
+  if (!Number.isFinite(quietFor) || quietFor < 0) {
+    return { action: "keep", reason: "grace" };
+  }
+  if (!Number.isFinite(policy.graceMs) || policy.graceMs < 0) {
+    return { action: "keep", reason: "grace" };
+  }
+  if (quietFor < policy.graceMs) {
+    return { action: "keep", reason: "grace" };
+  }
+  return { action: "sleep", reason: "idle" };
+}
+
 const reachSchema = z.object({
   url: z.string(),
   reachable: z.boolean(),

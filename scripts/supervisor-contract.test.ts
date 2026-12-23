@@ -16,12 +16,17 @@ import {
 } from "../server/src/pidfile";
 import {
   classifyPiece,
+  decidePieceSleep,
   healthFromReach,
+  isSleepablePiece,
+  SLEEPABLE_PIECES,
   supervisorReportSchema,
   SUPERVISOR_EXIT,
   SUPERVISOR_REPORT_VERSION,
+  TERMINAL_SLEEP_POLICY,
   withSupervisorLock,
   type Health,
+  type SleepFacts,
   type SupervisorReport,
 } from "./supervisor-contract";
 
@@ -724,4 +729,84 @@ test("an unknown piece is a usage error (exit 2)", () => {
     stderr: "pipe",
   });
   expect(proc.exitCode).toBe(SUPERVISOR_EXIT.usage);
+});
+
+// ---------------------------------------------------------------------------
+// Sleep decision (pure; nothing acts on it yet)
+
+const NOW = Date.parse("2026-12-22T12:00:00.000Z");
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+/** Fully idle facts, one millisecond past the default grace window. */
+const idle = (over: Partial<SleepFacts> = {}): SleepFacts => ({
+  liveSessions: 0,
+  attachedSockets: 0,
+  lastActivityAt: ago(TERMINAL_SLEEP_POLICY.graceMs + 1),
+  ...over,
+});
+
+test("sleep: only pieces allowed to sleep are ever considered", () => {
+  expect(SLEEPABLE_PIECES).not.toContain("main");
+  expect(isSleepablePiece("terminal")).toBe(true);
+  expect(isSleepablePiece("main")).toBe(false);
+  expect(decidePieceSleep("main", idle(), NOW)).toEqual({
+    action: "keep",
+    reason: "not-sleepable",
+  });
+});
+
+test("sleep: any live session or attached socket keeps the piece awake", () => {
+  expect(decidePieceSleep("terminal", idle({ liveSessions: 1 }), NOW)).toEqual({
+    action: "keep",
+    reason: "live-sessions",
+  });
+  expect(decidePieceSleep("terminal", idle({ attachedSockets: 1 }), NOW)).toEqual({
+    action: "keep",
+    reason: "attached-sockets",
+  });
+  // A bad count is never read as zero.
+  expect(
+    decidePieceSleep("terminal", idle({ liveSessions: Number.NaN }), NOW),
+  ).toEqual({ action: "keep", reason: "live-sessions" });
+});
+
+test("sleep: unknown activity never sleeps", () => {
+  expect(decidePieceSleep("terminal", idle({ lastActivityAt: null }), NOW)).toEqual({
+    action: "keep",
+    reason: "unknown-activity",
+  });
+  expect(
+    decidePieceSleep("terminal", idle({ lastActivityAt: "not a date" }), NOW),
+  ).toEqual({ action: "keep", reason: "unknown-activity" });
+});
+
+test("sleep: grace window, its boundary, and clock skew", () => {
+  const grace = TERMINAL_SLEEP_POLICY.graceMs;
+  expect(
+    decidePieceSleep("terminal", idle({ lastActivityAt: ago(grace - 1) }), NOW),
+  ).toEqual({ action: "keep", reason: "grace" });
+  expect(
+    decidePieceSleep("terminal", idle({ lastActivityAt: ago(grace) }), NOW),
+  ).toEqual({ action: "sleep", reason: "idle" });
+  // A future timestamp (clock skew) is not proof of idleness.
+  expect(
+    decidePieceSleep(
+      "terminal",
+      idle({ lastActivityAt: new Date(NOW + 5_000).toISOString() }),
+      NOW,
+    ),
+  ).toEqual({ action: "keep", reason: "grace" });
+  expect(decidePieceSleep("terminal", idle(), Number.NaN)).toEqual({
+    action: "keep",
+    reason: "grace",
+  });
+});
+
+test("sleep: an unusable policy keeps the piece awake", () => {
+  expect(
+    decidePieceSleep("terminal", idle(), NOW, { graceMs: Number.NaN }),
+  ).toEqual({ action: "keep", reason: "grace" });
+  expect(decidePieceSleep("terminal", idle(), NOW, { graceMs: -1 })).toEqual({
+    action: "keep",
+    reason: "grace",
+  });
 });
