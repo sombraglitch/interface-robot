@@ -247,9 +247,10 @@ Detached status, per piece:
   installed every five minutes, persisted zero-live hysteresis, a
   drain gate that lets demand cancel a pending sleep, and a
   size-capped JSON-lines event log (keep/sleep/wake/restart/refusal);
-  the crash-restart decision is pure and tested (stale pidfile only,
-  exponential backoff, breaker; nothing calls it yet); a supervisor
-  daemon and the MCP adapter remain)
+  the crash-restart decision (stale pidfile only, exponential
+  backoff, breaker) runs from `supervisor tick` with persisted
+  history, alongside the sleep rule under one lock, and cron calls
+  it; a supervisor daemon and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -266,8 +267,9 @@ terminal proxy now wakes the service on demand; the strict zero-live rule
 plus a grace window is applied by an approval-gated manual `sleep` under
 the lock, with asleep status, ensure-wake, parked tabs relaunching on
 wake, a logged cron tick installed every five minutes, persisted
-zero-live hysteresis, and a drain gate; a daemon wiring the
-crash-restart decision remains) and the
+zero-live hysteresis, and a drain gate; the crash-restart decision
+runs from the cron tick under the same lock; a supervisor daemon
+remains) and the
 MCP adapter over the typed contract, Phase 5 blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.

@@ -1231,6 +1231,96 @@ test("event log: keep, sleep, wake, restart, refusal from real commands", async 
   }
 });
 
+test("tick: restarts a stale piece once, persists the attempt, then holds", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  try {
+    const dead = await deadPid();
+    await writePid(dir, "terminal", dead, ports.terminal);
+    const first = await runSupervisor(["tick"], dir, ports, {
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      ...extraEnv,
+    });
+    expect(first.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(first.stdout).toContain("restarting (attempt 1)");
+    expect((await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status).toBe(200);
+    const started = await readPidRecord(dir);
+    expect(started.pid).not.toBe(dead);
+    const crash = JSON.parse(
+      await readFile(join(dir, "crash-state.json"), "utf8"),
+    ) as { pieces: { terminal?: { attempts: number } } };
+    expect(crash.pieces.terminal?.attempts).toBe(1);
+
+    // Healthy now: a second tick restarts nothing and the streak is untouched.
+    const second = await runSupervisor(["tick"], dir, ports, {
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      ...extraEnv,
+    });
+    expect(second.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(second.stdout).not.toContain("restarting (attempt");
+    expect((await readPidRecord(dir)).pid).toBe(started.pid);
+    const events = (await readFile(join(dir, "supervisor-events.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as { event: string });
+    expect(events.some((e) => e.event === "restart")).toBe(true);
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("tick: never restarts an asleep piece, and the breaker holds a loop", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
+  try {
+    // Asleep: a marker, no pidfile. The tick must leave the port silent.
+    await writeFile(
+      join(dir, "terminal.asleep.json"),
+      JSON.stringify({ piece: "terminal", since: new Date().toISOString() }),
+    );
+    const asleep = await runSupervisor(["tick"], dir, ports, extraEnv);
+    expect(asleep.code).toBe(SUPERVISOR_EXIT.ok);
+    await expect(readPidRecord(dir)).rejects.toThrow();
+    await expect(
+      fetch(`http://127.0.0.1:${ports.terminal}/health`, {
+        signal: AbortSignal.timeout(300),
+      }),
+    ).rejects.toThrow();
+
+    // Breaker: a stale pidfile with a full streak must not restart.
+    const dead = await deadPid();
+    await writePid(dir, "terminal", dead, ports.terminal);
+    await rm(join(dir, "terminal.asleep.json"), { force: true });
+    await writeFile(
+      join(dir, "crash-state.json"),
+      JSON.stringify({
+        version: 1,
+        pieces: {
+          terminal: {
+            attempts: CRASH_POLICY.limit,
+            lastAttemptAt: new Date().toISOString(),
+            streakStartedAt: new Date().toISOString(),
+          },
+        },
+      }),
+    );
+    const held = await runSupervisor(["tick"], dir, ports, extraEnv);
+    expect(held.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(held.stdout).toContain("crash restart held (breaker)");
+    expect((await readPidRecord(dir)).pid).toBe(dead);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent ensures start a piece exactly once", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();

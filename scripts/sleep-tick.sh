@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cron tick for the supervisor's idle rule: sleep the terminal piece only
-# when the strict zero-live rule allows it (decidePieceSleep).
+# Cron tick for the supervisor: restart crashed pieces, then sleep the
+# terminal only when the strict zero-live rule allows it (decidePieceSleep).
 #
 # Idempotent: a kept-awake piece and an already-asleep piece are successful
 # no-ops (exit 0). A real failure exits nonzero, so cron can mail it.
@@ -27,7 +27,7 @@ fi
 
 {
   echo "== $(date -Is) tick (cwd $PWD)"
-  bun ./scripts/supervisor.ts sleep terminal
+  bun ./scripts/supervisor.ts tick
   code=$?
   echo "exit $code"
 } >> "$LOG" 2>&1

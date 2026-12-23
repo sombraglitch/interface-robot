@@ -40,12 +40,14 @@ import {
 import { reach } from "./connectivity";
 import {
   classifyPiece,
+  decideCrashRestart,
   decidePieceSleepWithHysteresis,
   defaultPortFor,
   healthFromReach,
   isSleepablePiece,
   PIECE_PROGRAMS,
   processCmdline,
+  recordCrashAttempt,
   sidecarPort,
   SUPERVISOR_EXIT,
   TERMINAL_SLEEP_POLICY,
@@ -55,6 +57,7 @@ import {
   type SleepFacts,
   type SleepPolicy,
 } from "./supervisor-contract";
+import { crashHistoryFor, setCrashHistory } from "./crash-state";
 import { readIdleState, setIdleSince } from "./idle-state";
 import { logSupervisorEvent } from "./supervisor-log";
 
@@ -645,11 +648,108 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// One cron tick: restart crashed pieces, then apply the idle rule. The
+// caller holds the supervisor lock for the whole tick, so a restart and a
+// sleep never decide at once.
+
+/** Crash-restart one piece when the pure decision allows it. */
+async function tickPiece(cfg: PieceConfig): Promise<boolean> {
+  const name = cfg.piece;
+  const record = await readPidfile(name);
+  const asleep = await readAsleepMarker(name);
+  const port = record?.port ?? defaultPortFor(name);
+  const alive = record ? isPidAlive(record.pid) : false;
+  const line = record && alive ? await processCmdline(record.pid) : "";
+  const health = await cfg.health(port);
+  const state = classifyPiece({
+    hasRecord: !!record,
+    alive,
+    cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
+    health,
+    asleep: !!asleep,
+    canSleep: isSleepablePiece(name),
+  });
+  const history = await crashHistoryFor(name);
+  const now = Date.now();
+  const decision = decideCrashRestart(state, history, now);
+  if (decision.action === "hold") {
+    if (state === "stale") {
+      console.log(`${name}: crash restart held (${decision.reason})`);
+      logSupervisorEvent({
+        event: "keep",
+        piece: name,
+        reason: "crash-breaker",
+        port,
+      });
+    }
+    return true;
+  }
+  if (decision.action === "wait") {
+    console.log(
+      `${name}: crash restart in ${Math.ceil(decision.waitMs / 1000)}s (attempt ${decision.attempt})`,
+    );
+    logSupervisorEvent({
+      event: "keep",
+      piece: name,
+      reason: "crash-backoff",
+      port,
+      detail: `attempt ${decision.attempt} in ${decision.waitMs}ms`,
+    });
+    return true;
+  }
+  console.log(
+    `${name}: stale pidfile (pid ${record?.pid}); restarting (attempt ${decision.attempt})`,
+  );
+  const ok = await spawnAndWait(cfg, port, record?.pid ?? null);
+  // Count the attempt either way: the breaker watches crashes, not successes.
+  await setCrashHistory(name, recordCrashAttempt(history, now));
+  if (ok) {
+    // The marker belonged to an earlier intentional stop, not this crash.
+    await removeAsleepMarker(name);
+    await setIdleSince(name, null);
+    await cancelDrainQuietly(name, port);
+    logSupervisorEvent({
+      event: "restart",
+      piece: name,
+      port,
+      pid: (await readPidfile(name))?.pid,
+    });
+  } else {
+    logSupervisorEvent({
+      event: "refusal",
+      piece: name,
+      reason: "crash-restart-failed",
+      port,
+    });
+  }
+  return ok;
+}
+
+/** One tick: every piece's crash restart, then the terminal's sleep rule. */
+async function tick(cfgs: PieceConfig[]): Promise<boolean> {
+  let ok = true;
+  for (const cfg of cfgs) {
+    if (!(await tickPiece(cfg))) ok = false;
+  }
+  const terminal = cfgs.find((c) => c.piece === "terminal");
+  // Sleep failures are logged as events; they are not cron errors (a
+  // deliberately stopped piece simply has nothing to sleep).
+  if (terminal) await sleepPiece(terminal);
+  return ok;
+}
+
 const [command, piece] = process.argv.slice(2);
 const cfg = piece && isSupervisedPiece(piece) ? PIECES[piece] : undefined;
 
 if (command === "status") {
   await import("./supervisor-status");
+} else if (command === "tick") {
+  // The cron tick: crash restarts and the idle rule under one lock.
+  const ok = await withSupervisorLock(() =>
+    tick(SUPERVISED_PIECES.map((p) => PIECES[p])),
+  );
+  process.exit(ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
 } else if (
   command === "restart" ||
   command === "ensure" ||
@@ -673,7 +773,7 @@ if (command === "status") {
   process.exit(ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
 } else {
   console.error(
-    `usage: supervisor.ts status [--json] | supervisor.ts ensure|restart|sleep ${SUPERVISED_PIECES.join("|")}`,
+    `usage: supervisor.ts status [--json] | supervisor.ts tick | supervisor.ts ensure|restart|sleep ${SUPERVISED_PIECES.join("|")}`,
   );
   process.exit(SUPERVISOR_EXIT.usage);
 }
