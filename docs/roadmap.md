@@ -244,9 +244,10 @@ Detached status, per piece:
   reads and ensure clears, and an approval-gated manual `sleep` that
   stops a piece only when the rule allows (under the lock) and parks
   remembered tabs so wake relaunches them, with a logged cron tick
-  installed every five minutes, persisted zero-live hysteresis, and a
-  drain gate that lets demand cancel a pending sleep; a supervisor
-  daemon (crash restart) and the MCP adapter remain)
+  installed every five minutes, persisted zero-live hysteresis, a
+  drain gate that lets demand cancel a pending sleep, and a
+  size-capped JSON-lines event log (keep/sleep/wake/restart/refusal);
+  a supervisor daemon (crash restart) and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
