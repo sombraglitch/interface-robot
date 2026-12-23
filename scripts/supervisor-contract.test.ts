@@ -8,7 +8,7 @@
 // touch data/run or the live services.
 
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   isSupervisedPiece,
@@ -59,6 +59,77 @@ async function tempDir(): Promise<string> {
     throw new Error(`Refusing to use "${dir}" as a test dir.`);
   }
   return dir;
+}
+
+interface PidRecord {
+  pid: number;
+  port: number;
+}
+
+async function readPidRecord(dir: string, piece = "terminal"): Promise<PidRecord> {
+  return JSON.parse(
+    await readFile(join(dir, `${piece}.json`), "utf8"),
+  ) as PidRecord;
+}
+
+/** Env for a throwaway service: temp SQLite DB and blobs, never data/. */
+async function throwawayEnv(dir: string): Promise<Record<string, string>> {
+  await mkdir(join(dir, "db"), { recursive: true });
+  await mkdir(join(dir, "blobs"), { recursive: true });
+  return {
+    DATABASE_URL: `file:${join(dir, "db", "app.db")}`,
+    BLOB_DIR: join(dir, "blobs"),
+  };
+}
+
+/** Stop a throwaway service by its recorded PID (numeric, never a pattern
+ *  kill), then wait for its port to stop answering. */
+async function stopThrowawayService(dir: string, port: number): Promise<void> {
+  try {
+    process.kill((await readPidRecord(dir)).pid, "SIGTERM");
+  } catch {}
+  for (let i = 0; i < 60; i++) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/health`, {
+        signal: AbortSignal.timeout(300),
+      });
+    } catch {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await stat(path);
+      return;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+/** A separate process that holds the supervisor lock until killed. */
+async function spawnLockHolder(dir: string, marker: string, holdMs: number) {
+  const script = join(dir, "lock-holder.ts");
+  await writeFile(
+    script,
+    `import { writeFileSync } from "node:fs";\n` +
+      `import { withSupervisorLock } from ${JSON.stringify(join(import.meta.dir, "supervisor-contract.ts"))};\n` +
+      `await withSupervisorLock(async () => {\n` +
+      `  writeFileSync(process.env.MARKER!, "held");\n` +
+      `  await new Promise((r) => setTimeout(r, ${holdMs}));\n` +
+      `}, { dir: process.env.LOCK_DIR!, waitMs: 10000 });\n`,
+  );
+  return Bun.spawn({
+    cmd: [process.execPath, script],
+    env: { ...process.env, MARKER: marker, LOCK_DIR: dir },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
 }
 
 interface Ports {
@@ -115,9 +186,15 @@ async function runRestart(dir: string, piece: string, ports: Ports) {
   });
 }
 
-async function runEnsure(dir: string, piece: string, ports: Ports) {
+async function runEnsure(
+  dir: string,
+  piece: string,
+  ports: Ports,
+  extraEnv: Record<string, string> = {},
+) {
   return runSupervisor(["ensure", piece], dir, ports, {
     SUPERVISOR_LOG_DIR: join(dir, "logs"),
+    ...extraEnv,
   });
 }
 
@@ -479,37 +556,90 @@ test("ensure: refuses an unhealthy running piece without killing it", async () =
   }
 });
 
-test("the supervisor lock is exclusive, breaks stale locks, and always releases", async () => {
+test("ensure: starts a down piece once, then no-ops (throwaway service)", async () => {
   const dir = await tempDir();
-  const lock = join(dir, "supervisor.lock");
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
   try {
-    // A fresh foreign lock: bounded wait, the work never runs.
-    await writeFile(lock, "999999\n");
-    let ran = false;
-    await expect(
-      withSupervisorLock(
-        async () => {
-          ran = true;
-        },
-        { dir, waitMs: 150, staleMs: 60_000 },
-      ),
-    ).rejects.toThrow("busy");
-    expect(ran).toBe(false);
-    expect(await readFile(lock, "utf8")).toContain("999999");
-
-    // An old lock is broken and taken.
-    const old = new Date(Date.now() - 120_000);
-    await utimes(lock, old, old);
+    const first = await runEnsure(dir, "terminal", ports, extraEnv);
+    expect(first.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(first.stdout).toContain("starting on");
+    const started = await readPidRecord(dir);
+    expect(started.port).toBe(ports.terminal);
+    const health = await fetch(`http://127.0.0.1:${ports.terminal}/health`);
+    expect(health.status).toBe(200);
+    // The log dir did not exist before: proving the mkdir fix end-to-end.
     expect(
-      await withSupervisorLock(async () => "ran", {
-        dir,
-        waitMs: 1_000,
-        staleMs: 1_000,
-      }),
-    ).toBe("ran");
-    await expect(readFile(lock, "utf8")).rejects.toThrow();
+      (await stat(join(dir, "logs", "terminal-service.log"))).isFile(),
+    ).toBe(true);
 
-    // A throwing body still releases the lock.
+    const second = await runEnsure(dir, "terminal", ports, extraEnv);
+    expect(second.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(second.stdout).toContain("ok pid");
+    expect((await readPidRecord(dir)).pid).toBe(started.pid);
+  } finally {
+    await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent ensures start a piece exactly once", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
+  try {
+    const [a, b] = await Promise.all([
+      runEnsure(dir, "terminal", ports, extraEnv),
+      runEnsure(dir, "terminal", ports, extraEnv),
+    ]);
+    expect(a.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(b.code).toBe(SUPERVISOR_EXIT.ok);
+    const starts = [a, b].filter((r) =>
+      r.stdout.includes("starting on"),
+    ).length;
+    expect(starts).toBe(1);
+    const record = await readPidRecord(dir);
+    expect(record.port).toBe(ports.terminal);
+    expect(
+      (await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status,
+    ).toBe(200);
+  } finally {
+    await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("restart and ensure serialize on the same lock", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
+  try {
+    const started = await runEnsure(dir, "terminal", ports, extraEnv);
+    expect(started.code).toBe(SUPERVISOR_EXIT.ok);
+    const before = await readPidRecord(dir);
+    const [restart, ensure] = await Promise.all([
+      runRestart(dir, "terminal", ports),
+      runEnsure(dir, "terminal", ports, extraEnv),
+    ]);
+    expect(restart.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(ensure.code).toBe(SUPERVISOR_EXIT.ok);
+    const after = await readPidRecord(dir);
+    // Whichever got the lock first, restart ran exactly once and the
+    // ensure never started a second copy.
+    expect(after.pid).not.toBe(before.pid);
+    expect(
+      (await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status,
+    ).toBe(200);
+  } finally {
+    await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the lock releases on success and on throw", async () => {
+  const dir = await tempDir();
+  try {
+    expect(await withSupervisorLock(async () => "ran", { dir })).toBe("ran");
     await expect(
       withSupervisorLock(
         async () => {
@@ -518,8 +648,63 @@ test("the supervisor lock is exclusive, breaks stale locks, and always releases"
         { dir },
       ),
     ).rejects.toThrow("boom");
-    await expect(readFile(lock, "utf8")).rejects.toThrow();
+    expect(await withSupervisorLock(async () => "again", { dir })).toBe(
+      "again",
+    );
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the lock is exclusive across processes", async () => {
+  const dir = await tempDir();
+  const marker = join(dir, "held");
+  const holder = await spawnLockHolder(dir, marker, 1_200);
+  try {
+    await waitForFile(marker);
+    // A short wait fails loudly instead of racing the holder.
+    let ran = false;
+    await expect(
+      withSupervisorLock(
+        async () => {
+          ran = true;
+        },
+        { dir, waitMs: 100 },
+      ),
+    ).rejects.toThrow("busy");
+    expect(ran).toBe(false);
+    // A patient waiter gets it after the holder finishes.
+    const started = Date.now();
+    expect(
+      await withSupervisorLock(async () => "after", { dir, waitMs: 5_000 }),
+    ).toBe("after");
+    expect(Date.now() - started).toBeGreaterThanOrEqual(500);
+  } finally {
+    try {
+      holder.kill();
+    } catch {}
+    await holder.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the lock is released when its holder is killed", async () => {
+  const dir = await tempDir();
+  const marker = join(dir, "held");
+  const holder = await spawnLockHolder(dir, marker, 60_000);
+  try {
+    await waitForFile(marker);
+    holder.kill(9);
+    await holder.exited;
+    expect(
+      await withSupervisorLock(async () => "recovered", {
+        dir,
+        waitMs: 5_000,
+      }),
+    ).toBe("recovered");
+  } finally {
+    if (holder.exitCode === null) holder.kill(9);
+    await holder.exited;
     await rm(dir, { recursive: true, force: true });
   }
 });

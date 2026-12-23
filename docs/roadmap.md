@@ -231,11 +231,12 @@ Detached status, per piece:
 - brain: **partial** (pure-HTTP endpoint; no separate brain process yet)
 - mesh helper: **decided connectivity only**; the read-only probe is built
 - supervisor: **partial** (typed, tested status/restart/ensure contract;
-  `ensure` starts a missing piece under a cross-process lock and refuses
-  orphan, mismatched, or unhealthy ones; restart verifies the PID's
-  program, aborts while old ports still answer, and creates its log dir;
-  exposed to the agent through the approval-gated shell; the demand/idle
-  policy for lazy-start and the MCP adapter remain)
+  restart and ensure share a cross-process lock; `ensure` starts a
+  missing piece, proven end-to-end against a throwaway service, and
+  refuses orphan, mismatched, or unhealthy ones; restart verifies the
+  PID's program, aborts while old ports still answer, and creates its
+  log dir; exposed to the agent through the approval-gated shell; the
+  demand/idle policy for lazy-start and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and

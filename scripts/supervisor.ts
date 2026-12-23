@@ -12,10 +12,11 @@
 //     relaunch when a terminal view reconnects.
 //   - main: the app server and its in-process sidecar. In-flight passes are
 //     interrupted; the terminal service (a separate process) is untouched.
-// `ensure <piece>` starts a piece only when it is genuinely absent, under a
-// cross-process lock. It is a no-op when the piece is healthy, and it refuses
-// an orphan port, a mismatched PID, or an unhealthy process rather than
-// adopting or killing something it did not start.
+// `ensure <piece>` starts a piece only when it is genuinely absent. It is a
+// no-op when the piece is healthy, and it refuses an orphan port, a mismatched
+// PID, or an unhealthy process rather than adopting or killing something it
+// did not start. `ensure` and `restart` share one cross-process lock, so two
+// supervisor commands never decide at the same time.
 //
 // The warning is printed before anything stops. Safety before the kill:
 // the recorded PID must still be the piece's program, and no new copy starts
@@ -235,70 +236,68 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
 }
 
 /**
- * Start a piece only when it is absent, under the cross-process lock.
- * Healthy: no-op. Orphan, mismatched PID, unhealthy: refuse and report.
+ * Start a piece only when it is absent. The caller holds the supervisor
+ * lock. Healthy: no-op. Orphan, mismatched PID, unhealthy: refuse and report.
  */
 async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
-  return withSupervisorLock(async () => {
-    const record = await readPidfile(name);
-    const port = record?.port ?? defaultPortFor(name);
-    const alive = record ? isPidAlive(record.pid) : false;
-    const line = record && alive ? await processCmdline(record.pid) : "";
-    const health = await cfg.health(port);
-    const state = classifyPiece({
-      hasRecord: !!record,
-      alive,
-      // Ensure fails closed: an unreadable command line is not trusted.
-      cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
-      health,
-    });
-
-    switch (state) {
-      case "ok":
-        console.log(
-          `${name}: ok pid ${record?.pid} on :${port} (${health.label})`,
-        );
-        return true;
-      case "pid-mismatch":
-        console.error(
-          `supervisor: ${name} pidfile names ${record?.pid}, but ${
-            line
-              ? `its command line is not ${PIECE_PROGRAMS[name]} (${line})`
-              : "its command line is unreadable"
-          }; refusing to adopt it.`,
-        );
-        return false;
-      case "unhealthy":
-        console.error(
-          `supervisor: ${name} is running (pid ${record?.pid}) but unhealthy (${health.label}); use restart ${name}.`,
-        );
-        return false;
-      case "orphan":
-      case "stale+orphan":
-        console.error(
-          `supervisor: port :${port} answers without a live ${name} owner; refusing to adopt it.`,
-        );
-        return false;
-      case "down":
-      case "stale": {
-        const ports = portsFor(name, port);
-        if (await anyAnswering(ports)) {
-          console.error(
-            `supervisor: ports ${ports.join(", ")} answer; refusing to start a second copy.`,
-          );
-          return false;
-        }
-        console.log(
-          `${name}: ${
-            record ? `stale pidfile (pid ${record.pid})` : "not running"
-          }; starting on :${port}`,
-        );
-        return spawnAndWait(cfg, port, record?.pid ?? null);
-      }
-    }
-    return false;
+  const record = await readPidfile(name);
+  const port = record?.port ?? defaultPortFor(name);
+  const alive = record ? isPidAlive(record.pid) : false;
+  const line = record && alive ? await processCmdline(record.pid) : "";
+  const health = await cfg.health(port);
+  const state = classifyPiece({
+    hasRecord: !!record,
+    alive,
+    // Ensure fails closed: an unreadable command line is not trusted.
+    cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
+    health,
   });
+
+  switch (state) {
+    case "ok":
+      console.log(
+        `${name}: ok pid ${record?.pid} on :${port} (${health.label})`,
+      );
+      return true;
+    case "pid-mismatch":
+      console.error(
+        `supervisor: ${name} pidfile names ${record?.pid}, but ${
+          line
+            ? `its command line is not ${PIECE_PROGRAMS[name]} (${line})`
+            : "its command line is unreadable"
+        }; refusing to adopt it.`,
+      );
+      return false;
+    case "unhealthy":
+      console.error(
+        `supervisor: ${name} is running (pid ${record?.pid}) but unhealthy (${health.label}); use restart ${name}.`,
+      );
+      return false;
+    case "orphan":
+    case "stale+orphan":
+      console.error(
+        `supervisor: port :${port} answers without a live ${name} owner; refusing to adopt it.`,
+      );
+      return false;
+    case "down":
+    case "stale": {
+      const ports = portsFor(name, port);
+      if (await anyAnswering(ports)) {
+        console.error(
+          `supervisor: ports ${ports.join(", ")} answer; refusing to start a second copy.`,
+        );
+        return false;
+      }
+      console.log(
+        `${name}: ${
+          record ? `stale pidfile (pid ${record.pid})` : "not running"
+        }; starting on :${port}`,
+      );
+      return spawnAndWait(cfg, port, record?.pid ?? null);
+    }
+  }
+  return false;
 }
 
 const [command, piece] = process.argv.slice(2);
@@ -313,8 +312,10 @@ if (command === "status") {
     );
     process.exit(SUPERVISOR_EXIT.usage);
   }
-  const ok =
-    command === "restart" ? await restartPiece(cfg) : await ensurePiece(cfg);
+  // One lock for both: a restart and an ensure never decide at once.
+  const ok = await withSupervisorLock(() =>
+    command === "restart" ? restartPiece(cfg) : ensurePiece(cfg),
+  );
   process.exit(ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
 } else {
   console.error(

@@ -8,8 +8,9 @@
 //
 // This module starts nothing, stops nothing, and kills nothing.
 
-import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { Reach } from "./connectivity";
 import {
@@ -138,62 +139,65 @@ export type SupervisorReport = z.infer<typeof supervisorReportSchema>;
 // ---------------------------------------------------------------------------
 // Cross-process lock
 
-/** A start may wait up to the start timeout, so a held lock is stale only
- *  well after that. */
-export const SUPERVISOR_LOCK_STALE_MS = 60_000;
 export const SUPERVISOR_LOCK_WAIT_MS = 25_000;
 
 export interface SupervisorLockOptions {
-  /** Lock directory; defaults to SUPERVISOR_DIR. */
+  /** Lock database directory; defaults to SUPERVISOR_DIR. */
   dir?: string;
-  staleMs?: number;
+  /** How long to wait behind another holder. */
   waitMs?: number;
 }
 
+let lockQueue: Promise<unknown> = Promise.resolve();
+
 /**
- * Take the supervisor's on-disk lock, run `fn`, and release it. The lock
- * file is created exclusively (`wx`): a second process waits, not races.
- * A lock left by a crashed process is broken after `staleMs`, and waiting
- * is bounded so a wedged holder fails loudly instead of hanging forever.
+ * Run `fn` under the supervisor's cross-process lock: one queue per process,
+ * one SQLite write transaction (`BEGIN IMMEDIATE`) across processes. A killed
+ * holder's lock is released by the kernel, so there is no stale lock file to
+ * break over and no takeover race.
  */
-export async function withSupervisorLock<T>(
+export function withSupervisorLock<T>(
   fn: () => Promise<T>,
   opts: SupervisorLockOptions = {},
 ): Promise<T> {
-  const staleMs = opts.staleMs ?? SUPERVISOR_LOCK_STALE_MS;
+  const run = lockQueue.then(
+    () => withSqliteLock(fn, opts),
+    () => withSqliteLock(fn, opts),
+  );
+  lockQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function withSqliteLock<T>(
+  fn: () => Promise<T>,
+  opts: SupervisorLockOptions,
+): Promise<T> {
   const waitMs = opts.waitMs ?? SUPERVISOR_LOCK_WAIT_MS;
   const dir = opts.dir ?? supervisorDir();
   await mkdir(dir, { recursive: true });
-  const lock = join(dir, "supervisor.lock");
-  const started = Date.now();
-  for (;;) {
-    let handle;
+  const db = new Database(join(dir, "supervisor.lock.db"));
+  try {
+    db.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(waitMs))}`);
     try {
-      handle = await open(lock, "wx");
+      db.exec("BEGIN IMMEDIATE");
     } catch (err) {
-      if ((err as { code?: string }).code !== "EEXIST") throw err;
-      try {
-        const st = await stat(lock);
-        if (Date.now() - st.mtimeMs > staleMs) {
-          await rm(lock, { force: true });
-          continue;
-        }
-      } catch {
-        // The holder released it between the open and the stat: retry now.
-        continue;
+      if (
+        (err as { code?: string }).code === "SQLITE_BUSY" ||
+        /locked|busy/i.test(String(err))
+      ) {
+        throw new Error("The supervisor is busy; try again.", { cause: err });
       }
-      if (Date.now() - started > waitMs) {
-        throw new Error("The supervisor is busy; try again.");
-      }
-      await new Promise((r) => setTimeout(r, 20 + Math.random() * 30));
-      continue;
+      throw err;
     }
     try {
-      await handle.writeFile(`${process.pid}\n`);
       return await fn();
     } finally {
-      await handle.close().catch(() => {});
-      await rm(lock, { force: true }).catch(() => {});
+      db.exec("ROLLBACK");
     }
+  } finally {
+    db.close();
   }
 }

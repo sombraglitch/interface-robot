@@ -195,12 +195,26 @@ The audit above is the record; this section is the current state.
     stop answering; if one is still held, it aborts instead of starting a
     second copy;
   - `SUPERVISOR_LOG_DIR` is created before the log file is opened.
+- **Ensure** (`ensure <piece>`): the start primitive lazy-start will call.
+  It starts only a genuinely absent piece, is a no-op when the piece is
+  healthy, and refuses an orphan port, a mismatched PID, or an unhealthy
+  process instead of adopting or killing it.
+- **One lock** (`withSupervisorLock`): restart and ensure serialize on a
+  SQLite write transaction in `SUPERVISOR_DIR` (`BEGIN IMMEDIATE`, bounded
+  wait). A killed holder's lock is released by the kernel, so there is no
+  stale lock file to break and no takeover race; an in-process queue also
+  serializes callers inside one process.
 - **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
   `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
   or the live services. It covers the report schema and drift rejection,
   all seven piece states, and end-to-end status for down / stale / orphan /
   pid-mismatch, plus restart refusing a foreign live PID and aborting while
-  a port stays held.
-- **Still open**: lazy-start (no demand signal or idle owner yet), a
-  supervisor daemon, a cross-process lock around restart/ensure, uniform
-  `/health` endpoints, log rotation, and the MCP adapter.
+  a port stays held. It also starts a throwaway terminal service end-to-end
+  (temp `SUPERVISOR_DIR`, scratch port, temp SQLite DB, blobs, and log dir):
+  the first `ensure` starts it, the second no-ops on the same PID, two
+  concurrent ensures start it exactly once, and restart + ensure serialize
+  on the lock. Lock tests prove cross-process exclusivity and kernel
+  release when a holder is killed.
+- **Still open**: the demand signal and idle rule for lazy-start, a
+  supervisor daemon, uniform `/health` endpoints, log rotation, and the
+  MCP adapter.
