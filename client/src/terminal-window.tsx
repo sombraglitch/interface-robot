@@ -60,7 +60,6 @@ import {
   createTerminalScrollKeeper,
   resetTerminalInputState,
   resetTerminalMouse,
-  restoreTerminalMouse,
   setTerminalKeyboard,
   terminalBinaryBytes,
   terminalNavigationKey,
@@ -124,9 +123,6 @@ type SessionHandle = {
   setKeyboardOpen: (open: boolean) => void;
   keyboardOpen: () => boolean;
   resetInputState: (opts: { termuxMode: boolean }) => void;
-  restoreMouse: () => void;
-  resetMouse: () => void;
-  mouseTracking: () => boolean;
   /** The fitted grid size, so a new PTY can spawn at the size it is shown at. */
   size: () => { cols: number; rows: number } | null;
   applicationCursorKeys: () => boolean;
@@ -795,14 +791,6 @@ function TerminalSessionView({
           // scroll pin so the next write doesn't restore it.
           keeper?.clear();
         },
-        restoreMouse: () => {
-          if (term) restoreTerminalMouse(term);
-        },
-        resetMouse: () => {
-          if (term) resetTerminalMouse(term);
-        },
-        mouseTracking: () =>
-          !!term && term.modes.mouseTrackingMode !== "none",
         size: () => (term ? { cols: term.cols, rows: term.rows } : null),
         applicationCursorKeys: () =>
           term?.modes.applicationCursorKeysMode ?? false,
@@ -1280,16 +1268,6 @@ export function TerminalWindow({
     const handle = handlesRef.current.get(activeSession.id);
     handle?.setKeyboardOpen(!handle.keyboardOpen());
   };
-  const releaseMouse = () => {
-    if (!activeSession) return;
-    const handle = handlesRef.current.get(activeSession.id);
-    // Mouse tracking belongs to the app running in the tab: a TUI turns it
-    // on itself when it needs clicks. This control only releases a leftover
-    // mode, so it can never be the thing that makes a shell prompt print
-    // mouse coordinates. Text selection (drag, or long-press on touch)
-    // works without tracking.
-    handle?.resetMouse();
-  };
   const resetControls = () => {
     if (!activeSession) return;
     ctrlRef.current = false;
@@ -1586,17 +1564,6 @@ export function TerminalWindow({
         </button>
         {/* Desktop recovery: the phone key row that carries Mouse /
             Reset is hidden at md+, so keep just those two here. */}
-        <button
-          type="button"
-          aria-label="Release application mouse mode"
-          title="Release mouse mode (selection works without it)"
-          disabled={!keysLive}
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={releaseMouse}
-          className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
-        >
-          Mouse
-        </button>
         <button
           type="button"
           aria-label="Reset terminal controls"
@@ -2010,7 +1977,6 @@ export function TerminalWindow({
                 aria: "Toggle phone keyboard",
                 act: toggleKeyboard,
               },
-              { label: "MOUSE", aria: "Release application mouse mode", act: releaseMouse },
               { label: "RESET", aria: "Reset terminal controls", act: resetControls },
               { label: "ENTER", aria: "Send Enter", act: () => sendKey("\r") },
               { label: "COPY", aria: "Copy selected terminal text", act: () => void copySelection() },
@@ -2090,7 +2056,6 @@ export function TerminalWindow({
         {(
           [
             { label: "⌨", aria: "Toggle phone keyboard", act: toggleKeyboard },
-            { label: "Mouse", aria: "Release application mouse mode", act: releaseMouse },
             { label: "Reset", aria: "Reset terminal controls", act: resetControls },
             { label: "Enter", aria: "Send Enter key", act: () => sendKey("\r") },
             { label: "Esc", aria: "Send Escape key", act: () => sendKey("\x1b") },
