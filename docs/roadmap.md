@@ -242,8 +242,9 @@ Detached status, per piece:
   lazy-start has its pure sleep decision built and tested (strict
   zero-live rule plus a grace window), an asleep marker that status
   reads and ensure clears, and an approval-gated manual `sleep` that
-  stops a piece only when the rule allows (under the lock); the
-  automatic idle trigger and the MCP adapter remain)
+  stops a piece only when the rule allows (under the lock) and parks
+  remembered tabs so wake relaunches them; the automatic idle trigger
+  and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -258,7 +259,8 @@ audit, so the shell is wired to known-good pieces.
 Next foundational slices: the supervisor idle rule for lazy-start (the
 terminal proxy now wakes the service on demand; the strict zero-live rule
 plus a grace window is applied by an approval-gated manual `sleep` under
-the lock, with asleep status and ensure-wake in place) and the MCP adapter
-over the typed contract, Phase 5 blue-green. Dock migration and cartridge
+the lock, with asleep status, ensure-wake, and parked tabs relaunching on
+wake in place) and the MCP adapter over the typed contract, Phase 5
+blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.

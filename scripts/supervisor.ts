@@ -380,6 +380,34 @@ async function readSleepFacts(port: number): Promise<SleepFacts | null> {
   }
 }
 
+/** Park a sleeping terminal's remembered tabs so a wake relaunches them
+ *  instead of refusing an exited tab. Best effort is not enough here: a
+ *  failed park means a lossy wake, so the caller keeps the piece awake. */
+async function parkRememberedTabs(
+  name: SupervisedPiece,
+  port: number,
+): Promise<boolean> {
+  if (name !== "terminal") return true;
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${port}/internal/terminal/park`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+        signal: AbortSignal.timeout(1500),
+      },
+    );
+    if (!res.ok) return false;
+    const body = (await res.json()) as { parked?: unknown };
+    const parked = typeof body.parked === "number" ? body.parked : 0;
+    console.log(`${name}: parked ${parked} remembered tab(s) for wake.`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Stop a sleepable piece under the strict rule. Any doubt keeps it awake. */
 async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
@@ -427,6 +455,14 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   }
 
   const health = await cfg.health(port);
+  // Wake must be lossless: park remembered tabs before stopping, or a
+  // returning client finds its tab refused. No park, no sleep.
+  if (!(await parkRememberedTabs(name, port))) {
+    console.error(
+      `supervisor: could not park ${name}'s remembered tabs; keeping it awake.`,
+    );
+    return false;
+  }
   console.log(`${name}: sleeping pid ${record.pid} on :${port} (${health.label})`);
   try {
     process.kill(record.pid, "SIGTERM");

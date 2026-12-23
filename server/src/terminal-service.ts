@@ -12,6 +12,10 @@
 import { networkInterfaces } from "node:os";
 import { Actions } from "./actions";
 import {
+  loadTerminalRegistry,
+  setTerminalSessionState,
+} from "./actions/terminal";
+import {
   terminalHost,
   type TerminalSessionMeta,
 } from "./actions/terminal-host";
@@ -154,6 +158,18 @@ async function handleInternal(
           ? await terminalHost.relaunch(id).catch(() => false)
           : false,
       });
+    case "/internal/terminal/park": {
+      // An intentional sleep parks remembered tabs: an exited tab is
+      // otherwise refused by the relaunch lookup, so a wake would drop it.
+      // Only the supervisor calls this, and only with zero live sessions.
+      const ctx = createCtx();
+      const doc = await loadTerminalRegistry(ctx);
+      const exited = doc.sessions.filter((s) => s.state === "exited");
+      for (const s of exited) {
+        await setTerminalSessionState(ctx, s.id, "idle");
+      }
+      return Response.json({ parked: exited.length });
+    }
     case "/internal/terminal/write":
       if (!id || typeof body.data !== "string") {
         return Response.json({ error: "id and data are required." }, { status: 400 });

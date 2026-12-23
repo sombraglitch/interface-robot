@@ -769,6 +769,106 @@ test("sleep: strict rule refuses a live session, sleeps an idle piece, ensure wa
   }
 });
 
+test("sleep: a remembered exited tab relaunches after wake", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  const post = async (action: string, args: unknown) => {
+    const res = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, args }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Record<string, unknown>;
+  };
+  let ws: WebSocket | null = null;
+  try {
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    const opened = await post("openTerminalSession", {
+      title: "Remembered",
+      command: "shell",
+    });
+    const id = (opened.session as { id: string }).id;
+
+    // End the shell: the tab is remembered as exited. Then detach so the
+    // strict rule sees no attached socket.
+    ws = new WebSocket(`ws://127.0.0.1:${ports.terminal}/terminal/${id}`);
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = () => {};
+    await new Promise<void>((resolve, reject) => {
+      ws!.onopen = () => resolve();
+      ws!.onerror = () => reject(new Error("terminal socket failed"));
+    });
+    ws.send(new TextEncoder().encode("exit\r"));
+    const deadline = Date.now() + 8000;
+    let state = "";
+    while (Date.now() < deadline) {
+      const list = await post("listTerminalSessions", {});
+      state =
+        (list.sessions as Array<{ id: string; state: string }>).find(
+          (s) => s.id === id,
+        )?.state ?? "";
+      if (state === "exited") break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(state).toBe("exited");
+    ws.close();
+    ws = null;
+    await new Promise((r) => setTimeout(r, 300));
+
+    const slept = await runSleep(dir, "terminal", ports, extraEnv);
+    expect(slept.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(slept.stdout).toContain("parked 1 remembered tab(s)");
+    expect(slept.stdout).toContain("asleep on");
+    const silent = await (async () => {
+      try {
+        await fetch(`${base}/health`, { signal: AbortSignal.timeout(300) });
+        return false;
+      } catch {
+        return true;
+      }
+    })();
+    expect(silent).toBe(true);
+
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+
+    // The wake attach relaunches the parked tab instead of closing 4404.
+    const back = new WebSocket(
+      `ws://127.0.0.1:${ports.terminal}/terminal/${id}`,
+    );
+    back.binaryType = "arraybuffer";
+    const strings: string[] = [];
+    back.onmessage = (e) => {
+      if (typeof e.data === "string") strings.push(e.data);
+    };
+    await new Promise<void>((resolve, reject) => {
+      back.onopen = () => resolve();
+      back.onerror = () => reject(new Error("wake socket failed"));
+    });
+    await new Promise((r) => setTimeout(r, 800));
+    expect(strings[0]).toBe(JSON.stringify({ type: "replay-start" }));
+    expect(strings.some((s) => s.includes('"state":"running"'))).toBe(true);
+    back.close();
+  } finally {
+    try {
+      ws?.close();
+    } catch {}
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent ensures start a piece exactly once", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
