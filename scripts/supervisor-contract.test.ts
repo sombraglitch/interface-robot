@@ -32,6 +32,10 @@ import {
   type SleepFacts,
   type SupervisorReport,
 } from "./supervisor-contract";
+import {
+  logSupervisorEvent,
+  SUPERVISOR_EVENT_VERSION,
+} from "./supervisor-log";
 
 const repoRoot = join(import.meta.dir, "..");
 const TEST_PREFIX = "/tmp/opencode/supervisor-test-";
@@ -1088,6 +1092,132 @@ test("drain gate: idempotent begin, demand cancels, bounded timeout", async () =
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "closeTerminalSession", args: { id } }),
     });
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("event log: JSON lines, allowlisted fields, size-capped", async () => {
+  const dir = await tempDir();
+  const previous = process.env.SUPERVISOR_DIR;
+  process.env.SUPERVISOR_DIR = dir;
+  const path = join(dir, "supervisor-events.log");
+  try {
+    logSupervisorEvent({ event: "keep", piece: "terminal", reason: "grace", live: 0 });
+    logSupervisorEvent({ event: "refusal", piece: "main", reason: "not-sleepable" });
+    const lines = (await readFile(path, "utf8")).trim().split("\n");
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const rec = JSON.parse(line) as Record<string, unknown>;
+      expect(rec.v).toBe(SUPERVISOR_EVENT_VERSION);
+      expect(typeof rec.ts).toBe("string");
+      expect(["keep", "sleep", "wake", "restart", "refusal"]).toContain(
+        rec.event as string,
+      );
+      expect(typeof rec.piece).toBe("string");
+    }
+    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
+      event: "keep",
+      piece: "terminal",
+      reason: "grace",
+      live: 0,
+    });
+
+    // No secrets: the environment is never serialized.
+    process.env.SUPER_LOG_SENTINEL = "do-not-log-this-sentinel";
+    logSupervisorEvent({ event: "wake", piece: "terminal" });
+    expect(await readFile(path, "utf8")).not.toContain(
+      "do-not-log-this-sentinel",
+    );
+
+    // Size cap: rotate to whole lines and stay under the limit.
+    const seeded = JSON.stringify({
+      v: 1,
+      ts: new Date().toISOString(),
+      event: "keep",
+      piece: "terminal",
+      pad: "x".repeat(300),
+    });
+    await writeFile(path, `${seeded}\n`.repeat(3000));
+    logSupervisorEvent({ event: "sleep", piece: "terminal" }, { maxBytes: 1000 });
+    const capped = await readFile(path, "utf8");
+    expect(capped.length).toBeLessThanOrEqual(1000);
+    for (const line of capped.split("\n").filter(Boolean)) {
+      expect(() => JSON.parse(line)).not.toThrow();
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SUPERVISOR_DIR;
+    else process.env.SUPERVISOR_DIR = previous;
+    delete process.env.SUPER_LOG_SENTINEL;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("event log: keep, sleep, wake, restart, refusal from real commands", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  try {
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    const opened = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "openTerminalSession",
+        args: { title: "Events", command: "shell" },
+      }),
+    });
+    const id = ((await opened.json()) as { session: { id: string } }).session.id;
+    // A live session: keep.
+    expect((await runSleep(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "closeTerminalSession", args: { id } }),
+    });
+    // Idle: sleep, then wake, then restart, then a refusal.
+    expect((await runSleep(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    expect(
+      (
+        await runSupervisor(["restart", "terminal"], dir, ports, {
+          SUPERVISOR_LOG_DIR: join(dir, "logs"),
+          ...extraEnv,
+        })
+      ).code,
+    ).toBe(SUPERVISOR_EXIT.ok);
+    expect((await runSleep(dir, "main", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.unhealthy,
+    );
+
+    const events = (await readFile(join(dir, "supervisor-events.log"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const names = new Set(events.map((e) => e.event));
+    for (const name of ["keep", "sleep", "wake", "restart", "refusal"]) {
+      expect(names.has(name)).toBe(true);
+    }
+    for (const event of events) {
+      expect(event.v).toBe(SUPERVISOR_EVENT_VERSION);
+      expect(typeof event.ts).toBe("string");
+      expect(typeof event.piece).toBe("string");
+    }
   } finally {
     try {
       await stopThrowawayService(dir, ports.terminal);

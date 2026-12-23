@@ -56,6 +56,7 @@ import {
   type SleepPolicy,
 } from "./supervisor-contract";
 import { readIdleState, setIdleSince } from "./idle-state";
+import { logSupervisorEvent } from "./supervisor-log";
 
 const STOP_TIMEOUT_MS = 8000;
 const START_TIMEOUT_MS = 15000;
@@ -193,6 +194,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
       console.error(
         `supervisor: ${name} is marked asleep but ports ${ports.join(", ")} answer; refusing to start a second copy.`,
       );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "ports-held" });
       return false;
     }
     console.log(`${name}: asleep since ${asleep.since}; starting on :${port}`);
@@ -200,18 +202,26 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     if (ok) await removeAsleepMarker(name);
     if (ok) await setIdleSince(name, null);
     if (ok) await cancelDrainQuietly(name, port);
+    if (ok) {
+      logSupervisorEvent({
+        event: "restart", piece: name, port,
+        pid: (await readPidfile(name))?.pid,
+      });
+    }
     return ok;
   }
   if (!record) {
     console.error(
       `supervisor: no ${name} pidfile in ${supervisorDir()} — start it once first.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "no-pidfile" });
     return false;
   }
   if (!isPidAlive(record.pid)) {
     console.error(
       `supervisor: ${name} pidfile names ${record.pid}, which is not running; refusing to guess.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "pid-dead" });
     return false;
   }
   // A PID can be recycled. Kill only when the command line still names the
@@ -225,6 +235,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
           : "its command line is unreadable"
       }; refusing to kill it.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "pid-mismatch" });
     return false;
   }
   const port = record.port;
@@ -238,12 +249,14 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: could not stop ${record.pid}: ${err instanceof Error ? err.message : String(err)}`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-failed" });
     return false;
   }
   if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
     console.error(
       `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms; not starting a second copy.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-timeout" });
     return false;
   }
 
@@ -259,12 +272,19 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: ports ${portsToRelease.join(", ")} still answer after ${name} stopped; not starting a second copy.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "ports-held" });
     return false;
   }
 
   const ok = await spawnAndWait(cfg, port, record.pid);
   if (ok) await setIdleSince(name, null);
   if (ok) await cancelDrainQuietly(name, port);
+  if (ok) {
+    logSupervisorEvent({
+      event: "restart", piece: name, port,
+      pid: (await readPidfile(name))?.pid,
+    });
+  }
   return ok;
 }
 
@@ -304,17 +324,20 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
             : "its command line is unreadable"
         }; refusing to adopt it.`,
       );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "pid-mismatch" });
       return false;
     case "unhealthy":
       console.error(
         `supervisor: ${name} is running (pid ${record?.pid}) but unhealthy (${health.label}); use restart ${name}.`,
       );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "unhealthy" });
       return false;
     case "orphan":
     case "stale+orphan":
       console.error(
         `supervisor: port :${port} answers without a live ${name} owner; refusing to adopt it.`,
       );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "orphan" });
       return false;
     case "down":
     case "stale":
@@ -324,6 +347,7 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
         console.error(
           `supervisor: ports ${ports.join(", ")} answer; refusing to start a second copy.`,
         );
+        logSupervisorEvent({ event: "refusal", piece: name, reason: "ports-held" });
         return false;
       }
       console.log(
@@ -341,6 +365,12 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       if (ok) await removeAsleepMarker(name);
       if (ok) await setIdleSince(name, null);
       if (ok) await cancelDrainQuietly(name, port);
+      if (ok) {
+        logSupervisorEvent({
+          event: "wake", piece: name, port,
+          pid: (await readPidfile(name))?.pid,
+        });
+      }
       return ok;
     }
   }
@@ -458,6 +488,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
   if (!isSleepablePiece(name)) {
     console.error(`supervisor: ${name} never sleeps.`);
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "not-sleepable" });
     return false;
   }
   const record = await readPidfile(name);
@@ -467,9 +498,11 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   if (!record || !alive) {
     if (asleep) {
       console.log(`${name}: already asleep since ${asleep.since}.`);
+      logSupervisorEvent({ event: "keep", piece: name, reason: "already-asleep" });
       return true;
     }
     console.error(`supervisor: ${name} is not running; nothing to sleep.`);
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "not-running" });
     return false;
   }
   const line = await processCmdline(record.pid);
@@ -481,6 +514,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
           : "its command line is unreadable"
       }; refusing to stop it.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "pid-mismatch" });
     return false;
   }
   const facts = await readSleepFacts(port);
@@ -488,6 +522,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: no idle facts from ${name} on :${port}; keeping it awake.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "facts-unavailable" });
     return false;
   }
   // Hysteresis: the piece must have been fully idle for the whole grace
@@ -510,6 +545,11 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
         `sockets ${facts.attachedSockets}, last activity ${facts.lastActivityAt ?? "unknown"}, ` +
         `zero-live since ${zeroLiveSince ?? "-"}).`,
     );
+    logSupervisorEvent({
+      event: "keep", piece: name, reason: decision.reason, port,
+      live: facts.liveSessions, sockets: facts.attachedSockets,
+      lastActivityAt: facts.lastActivityAt, zeroLiveSince,
+    });
     return true;
   }
 
@@ -524,6 +564,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: could not drain ${name} on :${port}; keeping it awake.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "drain-unavailable" });
     return false;
   }
   const epoch = begun.epoch;
@@ -544,6 +585,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   if (!stillIdle || !(await drainHeld())) {
     await cancelDrainQuietly(name, port);
     console.log(`${name}: demand arrived during drain; staying awake.`);
+    logSupervisorEvent({ event: "keep", piece: name, reason: "demand", port, epoch });
     return true;
   }
   // Wake must be lossless: park remembered tabs before stopping, or a
@@ -553,11 +595,13 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: could not park ${name}'s remembered tabs; keeping it awake.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "park-failed" });
     return false;
   }
   if (!(await drainHeld())) {
     await cancelDrainQuietly(name, port);
     console.log(`${name}: demand arrived during drain; staying awake.`);
+    logSupervisorEvent({ event: "keep", piece: name, reason: "demand", port, epoch });
     return true;
   }
   console.log(`${name}: sleeping pid ${record.pid} on :${port} (${health.label})`);
@@ -568,6 +612,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: could not stop ${record.pid}: ${err instanceof Error ? err.message : String(err)}`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-failed" });
     return false;
   }
   if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
@@ -575,6 +620,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms; not marking it asleep.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-timeout" });
     return false;
   }
   // No marker while anything still answers on the piece's ports.
@@ -588,12 +634,14 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     console.error(
       `supervisor: ports ${ports.join(", ")} still answer after ${name} stopped; not marking it asleep.`,
     );
+    logSupervisorEvent({ event: "refusal", piece: name, reason: "ports-held" });
     return false;
   }
   await writeAsleepMarker(name, "manual sleep");
   // The clock restarts when it wakes, not from when it went idle.
   await setIdleSince(name, null);
   console.log(`${name}: asleep on :${port}; ensure wakes it.`);
+  logSupervisorEvent({ event: "sleep", piece: name, port, pid: record.pid });
   return true;
 }
 
