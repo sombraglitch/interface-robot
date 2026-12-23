@@ -131,11 +131,21 @@ const TAILNET_ORIGIN = /^https:\/\/([a-z0-9-]+\.)+ts\.net(:\d+)?$/i;
 /** App origins include the Tailscale Serve door (see server.ts):
  *  the phone browser, on this machine's *.ts.net HTTPS name, reaches
  *  the sidecar only through the tailnet-only Serve proxies (app on
- *  443, sidecar on 8443). A foreign website's Origin never matches. */
-function isAppOrigin(origin: string | null): origin is string {
-  return (
-    !!origin && (APP_ORIGINS.has(origin) || TAILNET_ORIGIN.test(origin))
-  );
+ *  443, sidecar on 8443). A foreign website's Origin never matches.
+ *  When the addressed Host is known (the request guard), a ts.net
+ *  origin must name that same host: another tailnet's page is not
+ *  this app. The CORS reflection passes no host, so an origin that
+ *  already cleared the guard keeps its headers. */
+function isAppOrigin(
+  origin: string | null,
+  addressedHost: string | null = null,
+): origin is string {
+  if (!origin) return false;
+  if (APP_ORIGINS.has(origin)) return true;
+  if (!TAILNET_ORIGIN.test(origin)) return false;
+  if (addressedHost === null) return true;
+  const name = (value: string) => value.replace(/:\d+$/, "").toLowerCase();
+  return name(origin.replace(/^https:\/\//, "")) === name(addressedHost);
 }
 
 /** Terminal-socket peer check (same rule as server.ts): loopback or
@@ -338,7 +348,7 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
         ) {
           return new Response("Forbidden.", { status: 403 });
         }
-        if (origin && !isAppOrigin(origin)) {
+        if (origin && !isAppOrigin(origin, host)) {
           return new Response("Forbidden.", { status: 403 });
         }
         if (req.method === "OPTIONS") {

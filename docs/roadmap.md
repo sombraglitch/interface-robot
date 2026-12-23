@@ -226,6 +226,10 @@ Since then, pushed:
   cross-process SQLite lock shared by the main server and the
   terminal service, so concurrent open/close/resize write-backs
   cannot drop tabs.
+- **guards:** the browser guard covers `GET /blobs/*` (a rebinding
+  page could otherwise read private camera captures), and the
+  sidecar accepts a `*.ts.net` Origin only when it names the Host it
+  addressed, not any tailnet's page.
 - **avatar awareness:** precise card and terminal observations
   (card title/summary, terminal tab title and what happened,
   per-session debounce) and the card summary in host context.

@@ -388,6 +388,7 @@ const server = Bun.serve<WsData>({
       (url.pathname.startsWith("/actions") ||
         url.pathname === "/events/canvas" ||
         url.pathname.startsWith("/terminal/") ||
+        url.pathname.startsWith("/blobs/") ||
         url.pathname === "/sidecar" ||
         url.pathname.startsWith("/sidecar/")) &&
       !browserRequestAllowed(req)
