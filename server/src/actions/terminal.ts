@@ -86,6 +86,7 @@ import {
   type TerminalSessionMeta,
 } from "./terminal-host";
 import { ptyHooks } from "../adapters/terminal-pty";
+import { withRegistryLock } from "../registry-lock";
 import { loadApprovalGates } from "./settings";
 import type { GuideSet } from "./map";
 import { createCtx } from "../ctx";
@@ -279,19 +280,11 @@ async function saveTerminalRegistry(
   ctx.invalidateQueries();
 }
 
-/** Registry mutations are whole-doc load→save: serialize them so
- *  concurrent lifecycle write-backs (PTY state changes during
- *  spawn/relaunch/shutdown) can never save a stale snapshot over
- *  a newer one — that race silently dropped whole tabs. */
-let registryQueue: Promise<unknown> = Promise.resolve();
-function withRegistry<T>(fn: () => Promise<T>): Promise<T> {
-  const run = registryQueue.then(fn, fn);
-  registryQueue = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
-}
+/** Registry mutations are whole-doc load→save, written by this process
+ *  AND by the terminal service's lifecycle write-backs: serialize them
+ *  across processes (SQLite write lock) so a concurrent save can never
+ *  overwrite a newer snapshot — that race silently dropped whole tabs. */
+const withRegistry = withRegistryLock;
 
 /** The branch host's state write-back: when a PTY starts,
  *  idles, or exits, the registry's copy of its state follows,

@@ -222,6 +222,10 @@ Since then, pushed:
   values in `.env`.
 - **cartridges:** the sidecar is the only cartridge writer, and the
   registry lock is cross-process safe.
+- **terminal:** the session registry document is mutated under a
+  cross-process SQLite lock shared by the main server and the
+  terminal service, so concurrent open/close/resize write-backs
+  cannot drop tabs.
 - **avatar awareness:** precise card and terminal observations
   (card title/summary, terminal tab title and what happened,
   per-session debounce) and the card summary in host context.
