@@ -128,8 +128,9 @@ ports, its own supervisor dir, shared DB and blobs) starts beside the
 active one, passes both health checks, takes the SQLite write lock and
 a blob write, and stops without the active copy's records or health
 changing. It never migrates (the startup gate keeps that to the
-active copy, logged); it never takes traffic; the swap and rollback
-remain.
+active copy, logged); the shared DB runs WAL with a busy timeout, so a
+second copy's writer waits instead of failing; it never takes traffic;
+the swap and rollback remain.
 
 ## Placement summary
 

@@ -14,7 +14,7 @@ import { Actions } from "./actions";
 import { terminalHost } from "./actions/terminal-host";
 import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
-import { migrateDb } from "./db";
+import { configureDb, migrateDb } from "./db";
 import { startSidecar } from "./sidecar";
 import { removePidfile, writePidfile } from "./pidfile";
 import { ensureTerminalForDemand } from "./terminal-wake";
@@ -40,6 +40,8 @@ const CLIENT_DIR = "./client/dist";
 // with IR_MIGRATE_ON_START=0 so it can never change the shared schema while
 // the active copy is serving; the swap owns migrations.
 const MIGRATE_ON_START = (process.env.IR_MIGRATE_ON_START ?? "1") !== "0";
+// WAL and the busy timeout apply to every copy, migrating or not.
+await configureDb();
 if (MIGRATE_ON_START) {
   await migrateDb();
 } else {
