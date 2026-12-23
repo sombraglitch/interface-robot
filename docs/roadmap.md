@@ -336,16 +336,34 @@ Before the shell: **audits of each piece's seams** (render paths,
 who owns the state, which copy is live), like the canvas chip
 audit, so the shell is wired to known-good pieces.
 
-Next foundational slices: the supervisor idle rule for lazy-start (the
-terminal proxy now wakes the service on demand; the strict zero-live rule
-plus a grace window is applied by an approval-gated manual `sleep` under
-the lock, with asleep status, ensure-wake, parked tabs relaunching on
-wake, a logged cron tick installed every five minutes, persisted
-zero-live hysteresis, and a drain gate; the crash-restart decision
-runs from the cron tick under the same lock, and the stdio MCP adapter
-exposes gated supervisor tools; a supervisor daemon remains) and
-Phase 5 blue-green (the shadow copy beside the active one is proven,
-with the migration gate in place; the traffic swap and rollback
-remain). Dock migration
-and cartridge backends deliberately not started. Mesh Helper slot
-decided: connectivity only.
+## Next slices (2026-12-23 refresh)
+
+Status words: **implemented** (in main, tested), **partial** (a slice
+works, the piece is not finished), **planned** (decided, not built).
+
+- **Supervisor - partial.**
+  - implemented: status / ensure / restart / sleep and the cron `tick`;
+    the cross-process lifecycle lock; idle hysteresis, the drain gate,
+    and the event log; crash restart with backoff and a breaker; the
+    gated stdio MCP adapter.
+  - **cron vs daemon:** the five-minute cron tick is the timer today
+    and stays the fallback; a **daemon is planned, not built** - it
+    would observe continuously instead of every five minutes, seal the
+    last-round-trip wake window, and own the crash-restart loop between
+    ticks. It replaces the tick, not the rules.
+  - planned: uniform `/health` endpoints and log rotation.
+- **Blue-green - partial.** implemented: the shadow copy with the
+  migration gate and WAL, slot identity (the `active` pointer), the
+  stable front door (HTTP / SSE / WebSocket), and the deploy sequence
+  (start, health gate, flip, verify, rollback). Remaining: the
+  sidecar's stable port (Serve 8443), drain on flip, and pointing
+  Tailscale Serve at the door (deployment-side, outside the repo).
+- **UI Manager - planned; its first proof is next.** implemented: the
+  boundary only (`docs/ui-manager-boundary.md`). The first proof: the
+  menu's arrangement as stored JSON with the protected entries (chat
+  chip, menu button, camera off) enforced - the registry's "future JSON
+  arrangement layer" made real, before any window composition moves.
+  A read-only supervisor-status projection is the second proof (the
+  boundary's meeting seam).
+- Deliberately not started: dock migration and cartridge backends.
+- Mesh Helper slot: connectivity only (the read-only probe is built).
