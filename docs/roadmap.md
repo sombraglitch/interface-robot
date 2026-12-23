@@ -244,8 +244,8 @@ Detached status, per piece:
   reads and ensure clears, and an approval-gated manual `sleep` that
   stops a piece only when the rule allows (under the lock) and parks
   remembered tabs so wake relaunches them, with a logged cron tick
-  driving it; a supervisor daemon with hysteresis and the MCP adapter
-  remain)
+  installed every five minutes; a supervisor daemon with hysteresis
+  and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -261,7 +261,8 @@ Next foundational slices: the supervisor idle rule for lazy-start (the
 terminal proxy now wakes the service on demand; the strict zero-live rule
 plus a grace window is applied by an approval-gated manual `sleep` under
 the lock, with asleep status, ensure-wake, parked tabs relaunching on
-wake, and a logged cron tick; a daemon with hysteresis remains) and the
+wake, and a logged cron tick installed every five minutes; a daemon with
+hysteresis remains) and the
 MCP adapter over the typed contract, Phase 5 blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.

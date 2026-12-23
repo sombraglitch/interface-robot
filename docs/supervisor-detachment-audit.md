@@ -218,16 +218,54 @@ The audit above is the record; this section is the current state.
   sleep, stop, or policy yet; the facts are exposed so the rule can be
   audited before it can act. `terminal-idle-facts.test.ts` verifies them
   against a throwaway terminal service.
+- **Sleep decision** (`decidePieceSleep` in `supervisor-contract.ts`): the
+  strict zero-live rule plus a grace window, pure and tested. Only
+  sleepable pieces are considered (`terminal`; `main` never sleeps), and
+  any doubt keeps the piece awake: unknown or invalid activity, NaN
+  counts, a future timestamp, or an unusable policy.
+- **Asleep marker** (`server/src/pidfile.ts` and status/ensure): a marker
+  records an intentional stop so status can say `asleep` instead of
+  `down`. It is believed only with no pidfile, no live PID, and a silent
+  port, and only for a sleepable piece; a leftover pidfile (a crash) or an
+  answering port wins, and `main` can never be asleep. `asleep` counts as
+  ok for the report's exit code; ensure and restart start the piece and
+  clear the marker.
+- **Manual sleep** (`supervisor sleep <piece>`, approval-gated): runs under
+  the supervisor lock. It reads the service's idle facts, applies the
+  strict rule, refuses `main`, verifies the recorded PID is still the
+  piece's program, parks remembered tabs, stops the process, waits for
+  every port to release, and only then writes the marker. A failed stop or
+  a still-answering port leaves no marker. `SUPERVISOR_SLEEP_GRACE_MS`
+  overrides the grace window for tests.
+- **Lossless wake**: `POST /internal/terminal/park` (loopback Host guard,
+  Origin-rejected) flips remembered `exited` tabs to `idle` before the
+  stop; the relaunch lookup refuses `exited`, so a returning attach would
+  otherwise close 4404 and the tab would look gone. If parking fails, the
+  sleep command keeps the piece awake instead.
+- **Cron tick** (`scripts/sleep-tick.sh`): the timer owner is the
+  supervisor side, never the terminal (a piece cannot own its lifecycle)
+  or the agent runtime. The tick pins cwd (the repo root) and
+  PATH/`SUPERVISOR_DIR`, runs `sleep terminal`, and appends a timestamped,
+  size-capped block to `$SUPERVISOR_DIR/sleep-tick.log`. It is idempotent
+  (kept-awake and already-asleep both exit 0) and is installed locally
+  every five minutes. A daemon would add what cron cannot: hysteresis
+  across ticks, a drain gate for the wake race (a session can open between
+  the facts snapshot and the stop), and richer event logging.
 - **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
   `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
   or the live services. It covers the report schema and drift rejection,
-  all seven piece states, and end-to-end status for down / stale / orphan /
-  pid-mismatch, plus restart refusing a foreign live PID and aborting while
-  a port stays held. It also starts a throwaway terminal service end-to-end
-  (temp `SUPERVISOR_DIR`, scratch port, temp SQLite DB, blobs, and log dir):
-  the first `ensure` starts it, the second no-ops on the same PID, two
-  concurrent ensures start it exactly once, and restart + ensure serialize
-  on the lock. Lock tests prove cross-process exclusivity and kernel
-  release when a holder is killed.
-- **Still open**: the idle rule for lazy-start, a supervisor daemon,
-  uniform `/health` endpoints, log rotation, and the MCP adapter.
+  every piece state (including asleep), and end-to-end status for down /
+  stale / orphan / pid-mismatch, plus restart refusing a foreign live PID
+  and aborting while a port stays held. It also starts a throwaway terminal
+  service end-to-end (temp `SUPERVISOR_DIR`, scratch port, temp SQLite DB,
+  blobs, and log dir): the first `ensure` starts it, the second no-ops on
+  the same PID, two concurrent ensures start it exactly once, and restart +
+  ensure serialize on the lock. Sleep coverage: `main` is refused, a live
+  session keeps the piece awake, an idle piece sleeps (status then reads
+  asleep), ensure wakes it, a remembered exited tab relaunches after wake,
+  and the cron tick logs a keep and an idempotent second sleep. Lock tests
+  prove cross-process exclusivity and kernel release when a holder is
+  killed.
+- **Still open**: hysteresis and a drain gate for the idle rule, a
+  supervisor daemon, uniform `/health` endpoints, log rotation, and the
+  MCP adapter.
