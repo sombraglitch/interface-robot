@@ -204,6 +204,14 @@ The audit above is the record; this section is the current state.
   wait). A killed holder's lock is released by the kernel, so there is no
   stale lock file to break and no takeover race; an in-process queue also
   serializes callers inside one process.
+- **Demand wake** (`server/src/terminal-wake.ts`): the main server's
+  terminal proxy is the demand signal. When a terminal socket arrives and
+  the service does not answer, it runs `ensure terminal` once (coalesced
+  across tabs, bounded by a child timeout and a readiness poll) before
+  connecting the backend; a failed wake closes the socket honestly. It
+  never stops the service and never opens a PTY session. `terminal-wake.test.ts`
+  injects the spawn and health seams; the real path was verified against a
+  throwaway server with temp data.
 - **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
   `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
   or the live services. It covers the report schema and drift rejection,
@@ -215,6 +223,5 @@ The audit above is the record; this section is the current state.
   concurrent ensures start it exactly once, and restart + ensure serialize
   on the lock. Lock tests prove cross-process exclusivity and kernel
   release when a holder is killed.
-- **Still open**: the demand signal and idle rule for lazy-start, a
-  supervisor daemon, uniform `/health` endpoints, log rotation, and the
-  MCP adapter.
+- **Still open**: the idle rule for lazy-start, a supervisor daemon,
+  uniform `/health` endpoints, log rotation, and the MCP adapter.

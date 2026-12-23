@@ -17,6 +17,7 @@ import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
 import { startSidecar } from "./sidecar";
 import { removePidfile, writePidfile } from "./pidfile";
+import { ensureTerminalForDemand } from "./terminal-wake";
 
 const PORT = Number(process.env.PORT ?? 3000);
 // Bind address. Default stays loopback; HOST=0.0.0.0 exposes the app
@@ -268,12 +269,25 @@ const server = Bun.serve<WsData>({
         // Relay to the sidecar: open the backend socket and pipe both
         // ways. Messages sent before the backend opens are queued.
         const data = ws.data;
+        data.queue = [];
+        if (data.base) {
+          // Terminal demand: wake the detached service if it is asleep.
+          // Bounded inside; a failed wake closes the socket honestly.
+          const awake = await ensureTerminalForDemand({
+            terminalUrl: data.base,
+          });
+          if (!awake) {
+            try {
+              ws.close(1011, "terminal service unavailable");
+            } catch {}
+            return;
+          }
+        }
         const backend = new WebSocket(
           `${data.base ?? `ws://127.0.0.1:${SIDECAR_PORT}`}${data.path}`,
         );
         backend.binaryType = "arraybuffer";
         data.backend = backend;
-        data.queue = [];
         backend.onopen = () => {
           for (const msg of data.queue ?? []) backend.send(msg);
           data.queue = [];

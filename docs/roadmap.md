@@ -233,10 +233,11 @@ Detached status, per piece:
 - supervisor: **partial** (typed, tested status/restart/ensure contract;
   restart and ensure share a cross-process lock; `ensure` starts a
   missing piece, proven end-to-end against a throwaway service, and
-  refuses orphan, mismatched, or unhealthy ones; restart verifies the
-  PID's program, aborts while old ports still answer, and creates its
-  log dir; exposed to the agent through the approval-gated shell; the
-  demand/idle policy for lazy-start and the MCP adapter remain)
+  refuses orphan, mismatched, or unhealthy ones; the terminal proxy
+  wakes the service on demand with a bounded, coalesced ensure; restart
+  verifies the PID's program, aborts while old ports still answer, and
+  creates its log dir; exposed to the agent through the approval-gated
+  shell; the idle rule for lazy-start and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -248,7 +249,8 @@ Before the shell: **audits of each piece's seams** (render paths,
 who owns the state, which copy is live), like the canvas chip
 audit, so the shell is wired to known-good pieces.
 
-Next foundational slices: supervisor lazy-start policy (a demand signal
-and an idle rule) and the MCP adapter over the typed contract, Phase 5
-blue-green. Dock migration and cartridge backends deliberately not
-started. Mesh Helper slot decided: connectivity only.
+Next foundational slices: the supervisor idle rule for lazy-start (the
+terminal proxy now wakes the service on demand) and the MCP adapter over
+the typed contract, Phase 5 blue-green. Dock migration and cartridge
+backends deliberately not started. Mesh Helper slot decided:
+connectivity only.
