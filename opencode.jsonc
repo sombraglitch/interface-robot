@@ -42,6 +42,11 @@
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts ensure *", "effect": "ask" },
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts restart *", "effect": "ask" },
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts sleep *", "effect": "ask" },
+    // The supervisor MCP server's mutating tools also stop for approval;
+    // the read-only status tool is not gated.
+    { "action": "interface-robot_supervisor_ensure", "resource": "*", "effect": "ask" },
+    { "action": "interface-robot_supervisor_restart", "resource": "*", "effect": "ask" },
+    { "action": "interface-robot_supervisor_sleep", "resource": "*", "effect": "ask" },
     { "action": "shell", "resource": "rm *", "effect": "ask" },
     // Approval-gated, never silent: each sudo command stops and asks first.
     // Narrow this to specific commands (e.g. "sudo systemctl reboot") if you

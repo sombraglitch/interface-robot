@@ -1,9 +1,11 @@
-// Stdio MCP adapter for the supervisor: one read-only tool for now.
+// Stdio MCP adapter for the supervisor.
 //
-// Mutating supervisor commands (ensure/restart/sleep/tick) stay on the
-// approval-gated shell until a real user-facing gate exists for MCP tool
-// calls. This server only reads the typed status report through the CLI,
-// so it can never start, stop, or restart anything.
+// Read-only status is always safe. The mutating tools (ensure/restart/sleep)
+// are gated twice: OpenCode's per-tool `ask` permission rules in
+// opencode.jsonc, and a server-side elicitation confirmation here for the
+// destructive ones (restart/sleep) so a client without that permission
+// engine still asks a human. There is deliberately no `tick` tool: the cron
+// tick owns the timer.
 //
 // The instance is pinned here, never taken from a tool argument: a client
 // may spawn this process from any cwd, and a model-supplied directory
@@ -12,6 +14,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { isAbsolute, join, resolve } from "node:path";
+import { z } from "zod";
+import {
+  isSupervisedPiece,
+  SUPERVISED_PIECES,
+  type SupervisedPiece,
+} from "./server/src/pidfile";
 
 const REPO_ROOT = resolve(import.meta.dir);
 const rawDir = process.env.SUPERVISOR_DIR;
@@ -21,14 +29,22 @@ const SUPERVISOR_DIR = rawDir
     : resolve(REPO_ROOT, rawDir)
   : join(REPO_ROOT, "data", "run");
 
-/** Run the read-only status CLI and return its typed report. */
-async function supervisorStatus(): Promise<unknown> {
+/** Run one supervisor CLI command with the pinned instance. */
+async function runSupervisor(
+  command: string,
+  piece?: string,
+  extra: string[] = [],
+): Promise<{ text: string; ok: boolean }> {
+  if (piece !== undefined && !isSupervisedPiece(piece)) {
+    return { text: `Unknown supervisor piece "${piece}".`, ok: false };
+  }
   const proc = Bun.spawn({
     cmd: [
       process.execPath,
       join(REPO_ROOT, "scripts", "supervisor.ts"),
-      "status",
-      "--json",
+      command,
+      ...(piece === undefined ? [] : [piece]),
+      ...extra,
     ],
     // Pinned: the CLI resolves relative state and .env from the repo root.
     cwd: REPO_ROOT,
@@ -41,19 +57,24 @@ async function supervisorStatus(): Promise<unknown> {
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
-  if (!stdout.trim()) {
-    throw new Error(
-      stderr.trim() || `supervisor status exited ${exitCode} with no report`,
-    );
-  }
-  // A nonzero exit still carries a valid report (ok: false): parse it.
-  return JSON.parse(stdout) as unknown;
+  const text = `${stdout}${stderr}`.trim();
+  return {
+    text: text || `supervisor ${command} exited ${exitCode}`,
+    ok: exitCode === 0,
+  };
 }
+
+const textResult = (text: string, isError = false) => ({
+  content: [{ type: "text" as const, text }],
+  ...(isError ? { isError: true } : {}),
+});
 
 const server = new McpServer({
   name: "interface-robot-supervisor",
   version: "0.1.0",
 });
+
+const pieceSchema = z.enum(SUPERVISED_PIECES);
 
 server.registerTool(
   "supervisor_status",
@@ -64,24 +85,110 @@ server.registerTool(
     annotations: { readOnlyHint: true },
   },
   async () => {
-    try {
-      const report = await supervisorStatus();
-      return {
-        content: [
-          { type: "text" as const, text: JSON.stringify(report, null, 2) },
-        ],
-      };
-    } catch (err) {
-      return {
-        isError: true,
-        content: [
-          {
-            type: "text" as const,
-            text: err instanceof Error ? err.message : String(err),
-          },
-        ],
-      };
+    const result = await runSupervisor("status", undefined, ["--json"]);
+    if (!result.ok && !result.text.trim().startsWith("{")) {
+      return textResult(result.text, true);
     }
+    // A nonzero status still carries a valid report (ok: false).
+    try {
+      const report = JSON.parse(result.text) as unknown;
+      return textResult(JSON.stringify(report, null, 2));
+    } catch {
+      return textResult(result.text, true);
+    }
+  },
+);
+
+server.registerTool(
+  "supervisor_ensure",
+  {
+    title: "Supervisor ensure",
+    description:
+      "Start a supervised piece only when it is genuinely absent (no-op when healthy; refuses an orphan port, a mismatched PID, or an unhealthy process).",
+    inputSchema: { piece: pieceSchema },
+    annotations: { destructiveHint: false },
+  },
+  async ({ piece }) => {
+    const result = await runSupervisor("ensure", piece);
+    return textResult(result.text, !result.ok);
+  },
+);
+
+/** Ask the user before a destructive command. Returns null when confirmed,
+ *  or the refusal text. The confirmation is a form with an explicit boolean,
+ *  not a bare accept. */
+async function confirmDestructive(
+  command: "restart" | "sleep",
+  piece: SupervisedPiece,
+): Promise<{ text: string; isError: boolean } | null> {
+  const consequence =
+    command === "restart"
+      ? piece === "terminal"
+        ? "Live PTY sessions end; remembered tabs relaunch when a terminal view reconnects."
+        : "The app server and its sidecar restart; in-flight passes are interrupted."
+      : "It stops only with zero live sessions and sockets, after the idle grace window. Remembered tabs are parked and relaunch on wake.";
+  try {
+    const answer = await server.server.elicitInput({
+      message: `Run supervisor ${command} on "${piece}"?\n${consequence}`,
+      requestedSchema: {
+        type: "object" as const,
+        properties: {
+          confirm: {
+            type: "boolean" as const,
+            title: "Confirm",
+            description: `Yes, ${command} ${piece}.`,
+            default: false,
+          },
+        },
+        required: ["confirm"],
+      },
+    });
+    if (answer.action !== "accept") {
+      return { text: `Declined (${answer.action}); nothing changed.`, isError: false };
+    }
+    if (answer.content?.confirm !== true) {
+      return { text: "Not confirmed; nothing changed.", isError: false };
+    }
+    return null;
+  } catch {
+    return {
+      text: "This client cannot confirm destructive supervisor actions; use the approval-gated shell instead.",
+      isError: true,
+    };
+  }
+}
+
+server.registerTool(
+  "supervisor_restart",
+  {
+    title: "Supervisor restart",
+    description:
+      "Restart one supervised piece (main or terminal). Destructive: asks for confirmation first. Terminal PTY sessions end; main restarts the app and sidecar.",
+    inputSchema: { piece: pieceSchema },
+    annotations: { destructiveHint: true },
+  },
+  async ({ piece }) => {
+    const refusal = await confirmDestructive("restart", piece);
+    if (refusal) return textResult(refusal.text, refusal.isError);
+    const result = await runSupervisor("restart", piece);
+    return textResult(result.text, !result.ok);
+  },
+);
+
+server.registerTool(
+  "supervisor_sleep",
+  {
+    title: "Supervisor sleep",
+    description:
+      "Stop the terminal piece if the strict idle rule allows it. Destructive: asks for confirmation first. Remembered tabs are parked and relaunch on wake.",
+    inputSchema: { piece: pieceSchema },
+    annotations: { destructiveHint: true },
+  },
+  async ({ piece }) => {
+    const refusal = await confirmDestructive("sleep", piece);
+    if (refusal) return textResult(refusal.text, refusal.isError);
+    const result = await runSupervisor("sleep", piece);
+    return textResult(result.text, !result.ok);
   },
 );
 
