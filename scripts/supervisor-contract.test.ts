@@ -218,6 +218,36 @@ async function runSleep(
   });
 }
 
+/** Run the cron tick from a deliberately wrong cwd: the script pins its own. */
+async function runSleepTick(
+  dir: string,
+  ports: Ports,
+  extraEnv: Record<string, string> = {},
+) {
+  const proc = Bun.spawn({
+    cmd: [join(repoRoot, "scripts", "sleep-tick.sh")],
+    cwd: "/",
+    env: {
+      ...process.env,
+      SUPERVISOR_DIR: dir,
+      PORT: String(ports.app),
+      TERMINAL_PORT: String(ports.terminal),
+      SIDECAR_PORT: String(ports.sidecar),
+      TERMINAL_SERVICE_URL: "",
+      BRAIN_URL: "",
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      ...extraEnv,
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const code = await proc.exited;
+  const log = await readFile(join(dir, "sleep-tick.log"), "utf8").catch(
+    () => "",
+  );
+  return { code, log };
+}
+
 function scratchPorts(): Ports {
   return { app: freePort(), terminal: freePort(), sidecar: freePort() };
 }
@@ -862,6 +892,60 @@ test("sleep: a remembered exited tab relaunches after wake", async () => {
     try {
       ws?.close();
     } catch {}
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("cron tick: pinned cwd, logged, idempotent sleep", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  try {
+    expect((await runEnsure(dir, "terminal", ports, extraEnv)).code).toBe(
+      SUPERVISOR_EXIT.ok,
+    );
+    const opened = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "openTerminalSession",
+        args: { title: "Tick", command: "shell" },
+      }),
+    });
+    const id = ((await opened.json()) as { session: { id: string } }).session.id;
+
+    // A live session: the tick logs a keep and leaves the service up.
+    const busy = await runSleepTick(dir, ports, extraEnv);
+    expect(busy.code).toBe(0);
+    expect(busy.log).toContain(`tick (cwd ${repoRoot})`);
+    expect(busy.log).toContain("staying awake");
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+
+    await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "closeTerminalSession",
+        args: { id },
+      }),
+    });
+
+    // Idle: the first tick sleeps, the second is a logged no-op.
+    const first = await runSleepTick(dir, ports, extraEnv);
+    expect(first.code).toBe(0);
+    expect(first.log).toContain("asleep on");
+    const second = await runSleepTick(dir, ports, extraEnv);
+    expect(second.code).toBe(0);
+    expect(second.log).toContain("already asleep");
+    expect((await stat(join(dir, "terminal.asleep.json"))).isFile()).toBe(true);
+  } finally {
     try {
       await stopThrowawayService(dir, ports.terminal);
     } catch {}
