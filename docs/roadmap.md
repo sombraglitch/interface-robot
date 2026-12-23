@@ -358,12 +358,13 @@ works, the piece is not finished), **planned** (decided, not built).
   (start, health gate, flip, verify, rollback). Remaining: the
   sidecar's stable port (Serve 8443), drain on flip, and pointing
   Tailscale Serve at the door (deployment-side, outside the repo).
-- **UI Manager - planned; its first proof is next.** implemented: the
-  boundary only (`docs/ui-manager-boundary.md`). The first proof: the
-  menu's arrangement as stored JSON with the protected entries (chat
-  chip, menu button, camera off) enforced - the registry's "future JSON
-  arrangement layer" made real, before any window composition moves.
-  A read-only supervisor-status projection is the second proof (the
-  boundary's meeting seam).
+- **UI Manager - partial.** implemented: the boundary
+  (`docs/ui-manager-boundary.md`) and its first proof - the menu
+  arrangement as stored JSON (`menu_arrangement`, `getMenuArrangement` /
+  `saveMenuArrangement`): the sheet renders in the stored order and the
+  protected entries (chat chip, menu button, camera off) are normalized to
+  always stay at their registry position, whatever the document says.
+  Next: the read-only supervisor-status projection (the boundary's
+  meeting seam).
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).

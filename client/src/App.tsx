@@ -64,10 +64,10 @@ import { DockApp } from "./dock-app";
 import { emitObservation, setObservationMuted } from "./observation-feed";
 import { summarizeCardText } from "./card-text";
 import {
-CONTROL_REGISTRY,
 type ControlDef,
 MENU_TABS,
 type MenuTabId,
+orderedControls,
 } from "./registry";
 import {
 LIBRARY_APPS,
@@ -956,6 +956,15 @@ export function App() {
   const wallpaperQuery = useQuery({
     queryKey: ["wallpaper"],
     queryFn: () => api.getWallpaper({}),
+  });
+  // The UI Manager's first document: the menu's arrangement (per-group
+  // control order; protected controls are enforced server-side). Fetched
+  // when the sheet opens, so an agent reorder shows on the next open; the
+  // registry's own order is the default and the fallback.
+  const menuArrangementQuery = useQuery({
+    queryKey: ["menu-arrangement"],
+    queryFn: () => api.getMenuArrangement({}),
+    enabled: menuOpen,
   });
   const introWallpaper =
     wallpaperQuery.data?.intro ?? DEFAULT_INTRO_WALLPAPER;
@@ -10641,11 +10650,14 @@ export function App() {
             </p>
             <div className="mt-2 max-h-[56dvh] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]">
               <div className="divide-y divide-[var(--border)]">
-                {CONTROL_REGISTRY.filter(
-                  (def) => def.tab === menuTab && !def.advanced,
-                ).map((def) => (
-                  <div key={def.id}>{renderMenuControl(def)}</div>
-                ))}
+                {orderedControls(
+                  menuTab,
+                  menuArrangementQuery.data?.tabs[menuTab],
+                )
+                  .filter((def) => !def.advanced)
+                  .map((def) => (
+                    <div key={def.id}>{renderMenuControl(def)}</div>
+                  ))}
               </div>
               {menuTab === "windows" && (
                 <div className="border-t border-[var(--border)]">
@@ -10677,11 +10689,14 @@ export function App() {
                   </button>
                   {menuAdvancedOpen && (
                     <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
-                      {CONTROL_REGISTRY.filter(
-                        (def) => def.tab === "windows" && def.advanced,
-                      ).map((def) => (
-                        <div key={def.id}>{renderMenuControl(def)}</div>
-                      ))}
+                      {orderedControls(
+                        "windows",
+                        menuArrangementQuery.data?.tabs.windows,
+                      )
+                        .filter((def) => def.advanced)
+                        .map((def) => (
+                          <div key={def.id}>{renderMenuControl(def)}</div>
+                        ))}
                     </div>
                   )}
                 </div>

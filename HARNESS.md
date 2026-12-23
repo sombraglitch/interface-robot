@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The hosted version (running in the host) and this standalone version share
-one codebase: the same client, the same 45 actions, the same prompts and
+one codebase: the same client, the same 47 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -70,7 +70,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
-  `quickReply`, `chatReply`, `reactToNoticed` — 11 of the 45 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply`, `reactToNoticed` — 11 of the 47 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -112,14 +112,15 @@ web_search(query: string, opts?: { timeout_secs?: number })
 ### 3. `db` — Drizzle ORM
 
 ```ts
-db: Drizzle instance over the 10 tables in server/src/schema.ts
+db: Drizzle instance over the 11 tables in server/src/schema.ts
     (region_questions, captures,
      canvas_state, canvas_creations, dock_windows, canvas_tabs,
-     wallpaper_state, map_doc, approval_gate_state, terminal_registry)
+     wallpaper_state, map_doc, approval_gate_state, terminal_registry,
+     menu_arrangement)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0014` replay as-is
+  database. Migrations `drizzle/0001–0015` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
@@ -169,7 +170,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 45 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 47 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.

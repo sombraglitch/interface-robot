@@ -1957,6 +1957,15 @@ export const FIELDS = {
       "name": "enabled"
     }
   },
+  "getMenuArrangement": {},
+  "saveMenuArrangement": {
+    "version": {
+      "name": "version"
+    },
+    "tabs": {
+      "name": "tabs"
+    }
+  },
   "listTerminalSessions": {},
   "openTerminalSession": {
     "title": {

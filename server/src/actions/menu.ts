@@ -1,0 +1,120 @@
+// The UI Manager's first document: the menu arrangement.
+//
+// The control registry (client/src/registry.ts) is the interface's default
+// arrangement, plain data. This module stores a reordering of it as JSON and
+// serves it to the client, which renders the menu from it. The registry is
+// imported (never copied), so the server and the client cannot disagree about
+// which controls exist.
+//
+// Protected controls (the chat chip, the menu button, camera off) can never be
+// hidden or moved away: normalization always keeps them at their registry
+// position, so no stored document can remove the way back to chat, the menu,
+// or turning the camera off. Everything else may be reordered; unknown ids are
+// dropped and unnamed controls keep registry order (a new control appears).
+
+import { defineAction, z, type Ctx } from "../sdk-shim";
+import { eq } from "drizzle-orm";
+import * as schema from "../schema";
+import { CONTROL_GROUPS, CONTROL_REGISTRY } from "../../../client/src/registry";
+
+const idList = z.array(z.string().min(1).max(60)).max(200);
+
+/** Partial on purpose: a caller names what it wants ordered and everything it
+ *  leaves out keeps registry order. Unknown groups are ignored. */
+export const menuArrangementRequest = z.object({
+  version: z.literal(1).optional(),
+  tabs: z.record(z.string(), idList).optional(),
+});
+
+/** The normalized document, always complete: every group, every control. */
+export const menuArrangementDoc = z.object({
+  version: z.literal(1),
+  tabs: z.record(z.enum(CONTROL_GROUPS), z.array(z.string())),
+});
+
+export type MenuArrangementDoc = z.infer<typeof menuArrangementDoc>;
+
+/** Normalize any stored or requested arrangement against the registry. */
+export function normalizeMenuArrangement(raw: unknown): MenuArrangementDoc {
+  const parsed = menuArrangementRequest.safeParse(raw);
+  const named = parsed.success ? (parsed.data.tabs ?? {}) : {};
+  const tabs: Record<string, string[]> = {};
+  for (const group of CONTROL_GROUPS) {
+    const defs = CONTROL_REGISTRY.filter((def) => def.tab === group);
+    const byId = new Map(defs.map((def) => [def.id, def] as const));
+    const wanted: string[] = [];
+    for (const id of named[group] ?? []) {
+      if (byId.has(id) && !wanted.includes(id)) wanted.push(id);
+    }
+    for (const def of defs) {
+      if (!wanted.includes(def.id)) wanted.push(def.id);
+    }
+    // Protected controls keep their registry slot; the rest fill the other
+    // slots in the arranged order.
+    const movable = wanted.filter((id) => !byId.get(id)?.protected);
+    let next = 0;
+    tabs[group] = defs.map((def) =>
+      def.protected ? def.id : (movable[next++] ?? def.id),
+    );
+  }
+  return { version: 1, tabs };
+}
+
+/** Read the stored arrangement (the registry's order when none is stored). */
+export async function loadMenuArrangement(
+  ctx: Ctx,
+): Promise<MenuArrangementDoc> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.menuArrangement)
+    .where(eq(schema.menuArrangement.id, 1))
+    .limit(1);
+  const json = rows[0]?.arrangementJson;
+  if (!json) return normalizeMenuArrangement(null);
+  try {
+    return normalizeMenuArrangement(JSON.parse(json));
+  } catch {
+    return normalizeMenuArrangement(null);
+  }
+}
+
+export const menuActions = {
+  getMenuArrangement: defineAction({
+    description:
+      "Returns the menu's arrangement as stored JSON: per control group (the four menu tabs plus the stage entries), the ordered control ids. The menu renders in this order. Protected controls - the chat chip, the menu button, camera off - are always present at their registry position; a group the arrangement does not name, or an unknown id, falls back to registry order. No stored arrangement means the registry's own order.",
+    request: z.object({}),
+    response: menuArrangementDoc,
+    async handler(ctx): Promise<MenuArrangementDoc> {
+      return loadMenuArrangement(ctx);
+    },
+  }),
+
+  saveMenuArrangement: defineAction({
+    description:
+      "Persists a reordering of the menu's controls: a partial document naming, per group (controls / camera / windows / settings / stage), the control ids in the order they should render. Unnamed controls keep registry order after the named ones, unknown ids are dropped, and protected controls (chat chip, menu button, camera off) can never be hidden or moved away - they stay at their registry position whatever the document says. Returns the normalized document that was stored.",
+    request: menuArrangementRequest,
+    response: menuArrangementDoc,
+    async handler(
+      ctx,
+      args,
+    ): Promise<MenuArrangementDoc> {
+      const db = ctx.db<typeof schema>();
+      const next = normalizeMenuArrangement(args);
+      const now = new Date();
+      await db
+        .insert(schema.menuArrangement)
+        .values({
+          id: 1,
+          arrangementJson: JSON.stringify(next),
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: schema.menuArrangement.id,
+          set: { arrangementJson: JSON.stringify(next), updatedAt: now },
+        });
+      ctx.invalidateQueries();
+      return next;
+    },
+  }),
+};

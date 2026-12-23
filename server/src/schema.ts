@@ -158,6 +158,23 @@ export const approvalGateState = sqliteTable("approval_gate_state", {
     .$defaultFn(() => new Date()),
 });
 
+// menu_arrangement: the UI Manager's first document - a single
+// row (id = 1) holding the menu's arrangement as one JSON
+// document ({ version, tabs: { <group>: [controlId, ...] } }).
+// The control registry (client/src/registry.ts) is the default;
+// this document reorders it per group and the client renders
+// from it. Protected controls (chat chip, menu button, camera
+// off) are normalized to always be present at their registry
+// position, so no stored document can remove them. No row =
+// the registry's own order.
+export const menuArrangement = sqliteTable("menu_arrangement", {
+  id: integer("id").primaryKey(),
+  arrangementJson: text("arrangement_json"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // terminal_registry: the terminal window's session registry —
 // a single row (id = 1) holding the whole registry as one JSON
 // document ({ version, sessions: [{ id, title, command, cwd,

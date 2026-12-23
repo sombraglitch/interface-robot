@@ -25,16 +25,27 @@
 // whole inventory, not just the sheet's slice of it.
 //
 // This file is deliberately plain data with no imports: it is
-// the clean default arrangement the JSON layer will rearrange
-// later, and it mirrors to the public repo as-is (the
-// one-to-one rule — the Space and the repo share one codebase).
+// the clean default arrangement the JSON layer rearranges
+// (the stored `menu_arrangement` document - see orderedControls
+// at the bottom), and it mirrors to the public repo as-is
+// (the one-to-one rule — the Space and the repo share one
+// codebase).
 
 export type MenuTabId = "controls" | "camera" | "windows" | "settings";
 
 /** Where a control's home is. "stage" entries live on the
  *  stage / chat bar as shortcuts and are tracked here so
- *  nothing exists only as a gesture or a chip. */
-type ControlTab = MenuTabId | "stage";
+ *  nothing exists only as a gesture or a chip. This is also the
+ *  group list the stored menu arrangement covers. */
+export const CONTROL_GROUPS = [
+  "controls",
+  "camera",
+  "windows",
+  "settings",
+  "stage",
+] as const;
+export type ControlGroup = (typeof CONTROL_GROUPS)[number];
+export type ControlTab = ControlGroup;
 
 type ControlKind =
   | "toggle"
@@ -605,3 +616,31 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     shortcuts: ["Settings → How it works"],
   },
 ];
+
+/** A stored arrangement: per group, the control order. The server owns the
+ *  document (`menu_arrangement`) and normalizes it; protected controls are
+ *  always present. */
+export type MenuArrangement = {
+  version: 1;
+  tabs: Record<ControlGroup, string[]>;
+};
+
+/** One group's controls in arrangement order. Unknown ids are skipped, and
+ *  controls the arrangement does not name (a new control) follow in registry
+ *  order, so nothing ever disappears from the menu. */
+export function orderedControls(
+  group: ControlGroup,
+  ids: readonly string[] | undefined,
+): ControlDef[] {
+  const inGroup = CONTROL_REGISTRY.filter((def) => def.tab === group);
+  const byId = new Map(inGroup.map((def) => [def.id, def] as const));
+  const out: ControlDef[] = [];
+  for (const id of ids ?? []) {
+    const def = byId.get(id);
+    if (def && !out.includes(def)) out.push(def);
+  }
+  for (const def of inGroup) {
+    if (!out.includes(def)) out.push(def);
+  }
+  return out;
+}

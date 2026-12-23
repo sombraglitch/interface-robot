@@ -1,4 +1,4 @@
-# API — the 45 actions
+# API — the 47 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -630,6 +630,40 @@ request = {
   canvas: wallpaperSpec | "default" | null,
 }
 response = { intro: wallpaperSpec | null, canvas: wallpaperSpec | null }
+```
+
+## Menu arrangement (the UI Manager)
+
+The control registry (`client/src/registry.ts`) is the menu's default
+arrangement. The stored document reorders it per group: the four menu tabs
+(`controls`, `camera`, `windows`, `settings`) and the `stage` entries (tracked
+in the inventory). Protected controls — the chat chip, the menu button, camera
+off (`camera-power`) — can never be hidden or moved away: normalization keeps
+them at their registry position whatever the document says. Unknown ids are
+dropped, and controls not named keep registry order, so a new control always
+appears.
+
+### `getMenuArrangement` → `{ version, tabs }`
+
+```ts
+request = {}
+response = {
+  version: 1,
+  tabs: Record<"controls" | "camera" | "windows" | "settings" | "stage", string[]>,
+}
+```
+
+### `saveMenuArrangement` → `{ version, tabs }` · persists to `menu_arrangement`
+
+Partial: name what you want ordered, per group; everything else keeps registry
+order. Returns the normalized document that was stored.
+
+```ts
+request = {
+  version?: 1,
+  tabs?: Record<string, string[]>,   // control ids, max 200 per group
+}
+response = { version: 1, tabs: Record<group, string[]> }
 ```
 
 ## Dock

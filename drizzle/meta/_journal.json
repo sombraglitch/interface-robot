@@ -99,6 +99,13 @@
       "when": 1797361873592,
       "tag": "0014_add_terminal_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797412000000,
+      "tag": "0015_add_menu_arrangement_table",
+      "breakpoints": true
     }
   ]
 }
