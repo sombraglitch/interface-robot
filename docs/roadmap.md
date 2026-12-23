@@ -174,6 +174,10 @@ only when needed, so the system stays lighter/faster. Today the
 agent does this babysitting by running commands; the supervisor
 exists so the agent just activates it instead. Prove deterministically,
 then expose as agent capability (agent plugs into supervisor).
+The timer today is the cron tick (`sleep-tick.sh` → `supervisor tick`,
+every five minutes, with hysteresis and crash history persisted in
+`SUPERVISOR_DIR`); a daemon would replace the tick with continuous
+observation and own the crash-restart loop, not add new rules.
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 

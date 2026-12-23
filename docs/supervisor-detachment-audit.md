@@ -245,12 +245,30 @@ The audit above is the record; this section is the current state.
 - **Cron tick** (`scripts/sleep-tick.sh`): the timer owner is the
   supervisor side, never the terminal (a piece cannot own its lifecycle)
   or the agent runtime. The tick pins cwd (the repo root) and
-  PATH/`SUPERVISOR_DIR`, runs `sleep terminal`, and appends a timestamped,
+  PATH/`SUPERVISOR_DIR`, runs `supervisor tick`, and appends a timestamped,
   size-capped block to `$SUPERVISOR_DIR/sleep-tick.log`. It is idempotent
   (kept-awake and already-asleep both exit 0) and is installed locally
-  every five minutes. A daemon would add what cron cannot: hysteresis
-  across ticks, a drain gate for the wake race (a session can open between
-  the facts snapshot and the stop), and richer event logging.
+  every five minutes.
+- **Persisted hysteresis** (`scripts/idle-state.ts`): the tick requires the
+  piece to have been fully idle for the whole grace window, not merely
+  quiet: `updateIdleSince()` keeps a per-piece clock in
+  `SUPERVISOR_DIR/idle-state.json`, cleared by demand, and
+  `decidePieceSleepWithHysteresis()` applies it.
+- **Crash-restart tick**: the same `tick` also runs `decideCrashRestart()`
+  per piece with persisted history (`crash-state.json`): only a stale
+  pidfile, exponential backoff, and a breaker; never asleep, down, orphan,
+  unhealthy, or a mismatched PID.
+- **Event log** (`scripts/supervisor-log.ts`): JSON lines with a closed
+  vocabulary (keep/sleep/wake/restart/refusal), allowlisted fields only
+  (never the environment), size-capped by whole lines.
+- **MCP adapter** (`mcp-server.ts`): stdio, official SDK. `supervisor_status`
+  is read-only; `ensure`/`restart`/`sleep` are gated by explicit per-tool
+  `ask` rules plus elicitation for restart/sleep. No `tick` tool.
+- **Blue-green shadow + migration gate** (`scripts/shadow-check.ts`): a
+  second main+sidecar on scratch ports with its own supervisor dir and
+  shared data is health-checked, takes the SQLite write lock and a blob
+  write, and stops with the active copy's records untouched. The shadow
+  starts with `IR_MIGRATE_ON_START=0`, so only the active copy migrates.
 - **Tests**: `scripts/supervisor-contract.test.ts` runs over a throwaway
   `SUPERVISOR_DIR` under `/tmp/opencode` and scratch ports, never `data/run`
   or the live services. It covers the report schema and drift rejection,
@@ -263,9 +281,14 @@ The audit above is the record; this section is the current state.
   ensure serialize on the lock. Sleep coverage: `main` is refused, a live
   session keeps the piece awake, an idle piece sleeps (status then reads
   asleep), ensure wakes it, a remembered exited tab relaunches after wake,
-  and the cron tick logs a keep and an idempotent second sleep. Lock tests
-  prove cross-process exclusivity and kernel release when a holder is
-  killed.
-- **Still open**: hysteresis and a drain gate for the idle rule, a
-  supervisor daemon, uniform `/health` endpoints, log rotation, and the
-  MCP adapter.
+  and the cron tick logs a keep and an idempotent second sleep. The tick
+  restarts a stale piece once and holds on the breaker; the event log covers
+  all five names; the MCP adapter is exercised over stdio with elicitation
+  accept/decline; the shadow copy leaves blue untouched; and a gated copy
+  creates no database while the active one migrates. Lock tests prove
+  cross-process exclusivity and kernel release when a holder is killed.
+- **Still open**: a supervisor daemon (what cron cannot do: continuous
+  observation instead of five-minute ticks, a seal for the last-round-trip
+  wake window, and owning the crash-restart loop between ticks), uniform
+  `/health` endpoints, and log rotation. Blue-green still needs the traffic
+  swap and rollback.
