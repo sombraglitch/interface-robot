@@ -152,6 +152,16 @@ browser-facing port (`PUBLIC_PORT`) so its origin guard accepts the
 door's origin; the `/sidecar` proxy forwards Host verbatim for the same
 reason. The sidecar's stable port, drain on flip, and rollback remain.
 
+**Deploy sequence (2026-12-23):** `scripts/deploy.ts` starts the inactive
+slot through `supervisor ensure`, gates it on app + sidecar health, flips
+the active pointer, verifies the pointer, the target's health, and the
+front door, and restores the pointer on failure (the failed copy is left
+running for inspection). The terminal service is shared
+(`TERMINAL_SERVICE_URL`) and is never started or stopped by the deploy;
+the target starts with the migration gate closed, so schema migrations
+stay an explicit operator step. Slot ports are conventions: blue
+3010/3012, green 3020/3022, front door 3080 (overridable).
+
 ## Placement summary
 
 | Piece | Phone | Computer |

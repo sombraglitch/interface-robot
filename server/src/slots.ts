@@ -12,7 +12,7 @@
 // the swap (start, health-check, then point) stays the supervisor's job.
 
 import { readFileSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 export const SLOTS = ["blue", "green"] as const;
@@ -70,4 +70,10 @@ export async function writeActiveSlot(
   const tmp = `${file}.${process.pid}.tmp`;
   await writeFile(tmp, `${slot}\n`);
   await rename(tmp, file);
+}
+
+/** Remove the pointer: back to the root layout (a deploy rollback to the
+ *  legacy state). */
+export async function clearActiveSlot(root = slotsRoot()): Promise<void> {
+  await rm(join(root, ACTIVE_POINTER), { force: true });
 }

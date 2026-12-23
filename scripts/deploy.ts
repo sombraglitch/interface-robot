@@ -1,0 +1,187 @@
+// Deploy one blue/green slot: start the inactive copy, gate it on health,
+// flip the active pointer, verify, and roll back on failure.
+//
+//   bun ./scripts/deploy.ts [--slot blue|green]
+//
+// The target defaults to the inactive slot (blue when the layout is the
+// legacy root). Ports: blue app/sidecar 3010/3012, green 3020/3022, overridable
+// with BLUE_APP_PORT, BLUE_SIDECAR_PORT, GREEN_APP_PORT, GREEN_SIDECAR_PORT.
+// The front door is FRONT_PORT (default 3080) and must be running: the flip
+// only moves traffic through it, so a deploy that cannot verify the door
+// rolls back.
+//
+// The terminal service is SHARED: TERMINAL_SERVICE_URL (default
+// http://127.0.0.1:3001) is handed to the copy and is never started or stopped
+// here. The copy starts with the migration gate closed
+// (IR_MIGRATE_ON_START=0): the active copy owns schema migrations, and a flip
+// cannot un-migrate. Run `bun run migrate` deliberately before deploying a
+// schema change.
+//
+// The start goes through `supervisor ensure` for the target slot, so its
+// safety checks (pidfile, program, port) apply. One deploy at a time.
+
+import { isPidAlive, readPidfileAt } from "../server/src/pidfile";
+import {
+  clearActiveSlot,
+  isSlot,
+  otherSlot,
+  readActiveSlot,
+  slotDir,
+  slotsRoot,
+  writeActiveSlot,
+  type Slot,
+} from "../server/src/slots";
+import { join } from "node:path";
+
+const repoRoot = join(import.meta.dir, "..");
+const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
+const TERMINAL_URL = (
+  process.env.TERMINAL_SERVICE_URL ?? "http://127.0.0.1:3001"
+).replace(/\/+$/, "");
+const HEALTH_TIMEOUT_MS = Number(process.env.DEPLOY_HEALTH_TIMEOUT_MS ?? 30_000);
+
+const SLOT_PORTS: Record<Slot, { app: number; sidecar: number }> = {
+  blue: {
+    app: Number(process.env.BLUE_APP_PORT ?? 3010),
+    sidecar: Number(process.env.BLUE_SIDECAR_PORT ?? 3012),
+  },
+  green: {
+    app: Number(process.env.GREEN_APP_PORT ?? 3020),
+    sidecar: Number(process.env.GREEN_SIDECAR_PORT ?? 3022),
+  },
+};
+
+const log = (line: string) => console.log(`deploy: ${line}`);
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function flag(name: string): string | null {
+  const at = process.argv.indexOf(name);
+  return at >= 0 ? (process.argv[at + 1] ?? null) : null;
+}
+
+async function healthy(url: string, timeoutMs = 700): Promise<boolean> {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitHealthy(url: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await healthy(url)) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+/** Both the app and its in-process sidecar answer. */
+function slotHealthy(ports: { app: number; sidecar: number }, timeoutMs: number) {
+  return Promise.all([
+    waitHealthy(`http://127.0.0.1:${ports.app}/health`, timeoutMs),
+    waitHealthy(`http://127.0.0.1:${ports.sidecar}/api/health`, timeoutMs),
+  ]).then(([app, sidecar]) => app && sidecar);
+}
+
+async function supervisor(args: string[], env: Record<string, string>) {
+  const proc = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "supervisor.ts"), ...args],
+    cwd: repoRoot,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { ok: code === 0, out: `${stdout}${stderr}`.trim() };
+}
+
+/** The live main-server port recorded in one state dir (no slot resolution). */
+async function recordedPort(dir: string): Promise<number | null> {
+  const record = await readPidfileAt(dir, "main");
+  return record && isPidAlive(record.pid) ? record.port : null;
+}
+
+const root = slotsRoot();
+const previous = readActiveSlot(root);
+const requested = flag("--slot");
+const target: Slot = isSlot(requested)
+  ? requested
+  : previous
+    ? otherSlot(previous)
+    : "blue";
+
+if (previous === target) {
+  console.error(`deploy: ${target} is already the active slot.`);
+  process.exit(1);
+}
+
+const ports = SLOT_PORTS[target];
+const targetDir = slotDir(target, root);
+log(
+  `active ${previous ?? "legacy root"}; deploying ${target} ` +
+    `(app :${ports.app}, sidecar :${ports.sidecar}, shared terminal ${TERMINAL_URL || "none"})`,
+);
+
+// 1. Start the inactive copy (the supervisor's safety checks apply).
+const started = await supervisor(["ensure", "main"], {
+  SUPERVISOR_DIR: targetDir,
+  PORT: String(ports.app),
+  SIDECAR_PORT: String(ports.sidecar),
+  PUBLIC_PORT: String(FRONT_PORT),
+  TERMINAL_SERVICE_URL: TERMINAL_URL,
+  IR_MIGRATE_ON_START: "0",
+});
+if (started.out) console.log(started.out);
+if (!started.ok) {
+  log(`${target} did not start; nothing changed`);
+  process.exit(1);
+}
+
+// 2. Health gate before any traffic moves.
+if (!(await slotHealthy(ports, HEALTH_TIMEOUT_MS))) {
+  log(`${target} failed the health gate; nothing changed`);
+  process.exit(1);
+}
+log(`health gate ok on ${target}`);
+
+// 3. Flip.
+await writeActiveSlot(target, root);
+log(`active pointer -> ${target}`);
+
+// 4. Verify: the pointer stuck, the target is still healthy, and the front
+//    door answers (it resolves the slot per request, so it follows at once).
+const active = readActiveSlot(root);
+const stillHealthy = await slotHealthy(ports, 5_000);
+const doorOk = await waitHealthy(`http://127.0.0.1:${FRONT_PORT}/health`, 5_000);
+if (active === target && stillHealthy && doorOk) {
+  log(`verified: ${target} active and healthy, front door on :${FRONT_PORT} answering`);
+  process.exit(0);
+}
+
+// 5. Roll back.
+const reason =
+  active !== target
+    ? "the pointer did not stick"
+    : !stillHealthy
+      ? `${target} became unhealthy`
+      : `the front door on :${FRONT_PORT} did not answer`;
+log(`verification failed (${reason}); rolling back`);
+if (previous) await writeActiveSlot(previous, root);
+else await clearActiveSlot(root);
+const previousDir = previous ? slotDir(previous, root) : root;
+const previousPort = await recordedPort(previousDir);
+const restored =
+  previousPort !== null &&
+  (await waitHealthy(`http://127.0.0.1:${previousPort}/health`, 10_000));
+log(
+  restored
+    ? `rolled back to ${previous ?? "the legacy root"}`
+    : `ROLLBACK UNVERIFIED: ${previous ?? "the legacy root"} does not answer`,
+);
+log(`the ${target} copy is left running in ${targetDir} for inspection`);
+process.exit(1);

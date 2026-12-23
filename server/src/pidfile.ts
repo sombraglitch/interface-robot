@@ -66,13 +66,14 @@ export async function removePidfile(piece: SupervisedPiece): Promise<void> {
   await rm(fileFor(piece), { force: true });
 }
 
-/** The recorded owner, or null when absent/malformed. */
-export async function readPidfile(
+/** The recorded owner in one specific state dir (no slot resolution). */
+export async function readPidfileAt(
+  dir: string,
   piece: SupervisedPiece,
 ): Promise<PidRecord | null> {
   try {
     const parsed = JSON.parse(
-      await readFile(fileFor(piece), "utf8"),
+      await readFile(join(dir, `${piece}.json`), "utf8"),
     ) as Partial<PidRecord>;
     if (
       parsed.piece !== piece ||
@@ -91,6 +92,13 @@ export async function readPidfile(
   } catch {
     return null;
   }
+}
+
+/** The recorded owner in the active state dir, or null when absent. */
+export async function readPidfile(
+  piece: SupervisedPiece,
+): Promise<PidRecord | null> {
+  return readPidfileAt(supervisorDir(), piece);
 }
 
 /** A piece stopped on purpose, so status can say `asleep` instead of

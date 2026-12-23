@@ -1,0 +1,160 @@
+// Deploy sequence: start the inactive slot, gate it on health, flip, verify,
+// roll back on failure.
+//
+// Throwaway app copies on scratch ports, a temp SQLite DB / blobs /
+// cartridges / slot root, and a real front door. Nothing live is touched.
+
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { readActiveSlot, writeActiveSlot } from "../server/src/slots";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/deploy-test-";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const port = server.port;
+  server.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+async function healthy(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(700) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitHealthy(url: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await healthy(url)) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function waitDown(port: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await healthy(`http://127.0.0.1:${port}/health`))) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function run(
+  args: string[],
+  env: Record<string, string>,
+): Promise<{ code: number; out: string }> {
+  const proc = Bun.spawn({
+    cmd: [process.execPath, ...args],
+    cwd: repoRoot,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, out: `${stdout}${stderr}` };
+}
+
+test("deploy flips to the healthy slot and rolls back a failed verify", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  for (const sub of ["db", "blobs", "cartridges"]) {
+    await mkdir(join(dir, sub), { recursive: true });
+  }
+  const blue = { app: freePort(), sidecar: freePort() };
+  const green = { app: freePort(), sidecar: freePort() };
+  const front = freePort();
+  const baseEnv: Record<string, string> = {
+    SUPERVISOR_DIR: root,
+    DATABASE_URL: `file:${join(dir, "db", "app.db")}`,
+    BLOB_DIR: join(dir, "blobs"),
+    SIDECAR_DIR: join(dir, "cartridges"),
+    TERMINAL_SERVICE_URL: "",
+    BRAIN_URL: "",
+    FRONT_PORT: String(front),
+    BLUE_APP_PORT: String(blue.app),
+    BLUE_SIDECAR_PORT: String(blue.sidecar),
+    GREEN_APP_PORT: String(green.app),
+    GREEN_SIDECAR_PORT: String(green.sidecar),
+    DEPLOY_HEALTH_TIMEOUT_MS: "30000",
+  };
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: { ...process.env, ...baseEnv },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    // Blue is active first (a fresh DB: this copy migrates).
+    await writeActiveSlot("blue", root);
+    const started = await run(["scripts/supervisor.ts", "ensure", "main"], {
+      ...baseEnv,
+      SUPERVISOR_DIR: join(root, "blue"),
+      PORT: String(blue.app),
+      SIDECAR_PORT: String(blue.sidecar),
+      PUBLIC_PORT: String(front),
+    });
+    expect(started.code).toBe(0);
+    expect(await waitHealthy(`http://127.0.0.1:${blue.app}/health`, 30_000)).toBe(true);
+    expect(await waitHealthy(`http://127.0.0.1:${blue.sidecar}/api/health`, 30_000)).toBe(true);
+    expect(await waitHealthy(`http://127.0.0.1:${front}/health`, 10_000)).toBe(true);
+
+    // Happy path: deploy the inactive slot.
+    const deployed = await run(["scripts/deploy.ts"], baseEnv);
+    expect(deployed.out).toContain("health gate ok");
+    expect(deployed.out).toContain("verified");
+    expect(deployed.code).toBe(0);
+    expect(readActiveSlot(root)).toBe("green");
+    expect(await healthy(`http://127.0.0.1:${green.app}/health`)).toBe(true);
+    expect(await healthy(`http://127.0.0.1:${green.sidecar}/api/health`)).toBe(true);
+    // The old copy keeps running (rollback stays possible).
+    expect(await healthy(`http://127.0.0.1:${blue.app}/health`)).toBe(true);
+
+    // The door now serves green: stopping blue must not disturb it.
+    const blueRecord = JSON.parse(
+      await readFile(join(root, "blue", "main.json"), "utf8"),
+    ) as { pid: number };
+    process.kill(blueRecord.pid, "SIGTERM");
+    expect(await waitDown(blue.app, 10_000)).toBe(true);
+    expect(await waitHealthy(`http://127.0.0.1:${front}/health`, 10_000)).toBe(true);
+
+    // Rollback path: with no door, the flip happens but verify fails and the
+    // pointer goes back to the previous slot.
+    door.kill("SIGTERM");
+    await door.exited;
+    const failed = await run(["scripts/deploy.ts"], baseEnv);
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("rolling back");
+    expect(failed.out).toContain("rolled back to green");
+    expect(readActiveSlot(root)).toBe("green");
+  } finally {
+    for (const slot of ["blue", "green"]) {
+      try {
+        const record = JSON.parse(
+          await readFile(join(root, slot, "main.json"), "utf8"),
+        ) as { pid: number };
+        process.kill(record.pid, "SIGTERM");
+      } catch {}
+    }
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited.catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 180_000);

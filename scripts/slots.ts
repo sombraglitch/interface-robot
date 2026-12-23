@@ -9,9 +9,7 @@
 // Sequence a swap yourself (start the target slot, verify it, then point) -
 // the supervisor's own commands stay the gated way to touch the pieces.
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { isPidAlive, SUPERVISED_PIECES } from "../server/src/pidfile";
+import { isPidAlive, readPidfileAt, SUPERVISED_PIECES } from "../server/src/pidfile";
 import {
   activeStateDir,
   isSlot,
@@ -27,18 +25,14 @@ async function piecesIn(dir: string): Promise<{ text: string; live: number }> {
   const parts: string[] = [];
   let live = 0;
   for (const piece of SUPERVISED_PIECES) {
-    try {
-      const record = JSON.parse(
-        await readFile(join(dir, `${piece}.json`), "utf8"),
-      ) as { pid?: unknown };
-      const pid = typeof record.pid === "number" ? record.pid : null;
-      if (pid !== null && isPidAlive(pid)) live += 1;
-      parts.push(
-        `${piece} ${pid === null ? "?" : isPidAlive(pid) ? `pid ${pid}` : `pid ${pid} dead`}`,
-      );
-    } catch {
+    const record = await readPidfileAt(dir, piece);
+    if (!record) {
       parts.push(`${piece} -`);
+      continue;
     }
+    const alive = isPidAlive(record.pid);
+    if (alive) live += 1;
+    parts.push(`${piece} ${alive ? `pid ${record.pid}` : `pid ${record.pid} dead`}`);
   }
   return { text: parts.join(" · "), live };
 }
