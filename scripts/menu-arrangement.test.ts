@@ -69,6 +69,23 @@ test("normalization enforces protected controls and keeps every control", () => 
   expect(normalizeMenuArrangement({ tabs: { nope: ["x"] } })).toEqual(base);
 });
 
+test("the passes carry a menu order field", async () => {
+  const { drawResponse, placeResponse } = await import(
+    "../server/src/actions/canvas"
+  );
+  for (const schema of [drawResponse, placeResponse]) {
+    expect(schema.shape.menu.safeParse(null).success).toBe(true);
+    expect(
+      schema.shape.menu.safeParse({ tabs: { controls: ["transcript"] } })
+        .success,
+    ).toBe(true);
+    // Junk is rejected by the same normalization schema the action uses.
+    expect(schema.shape.menu.safeParse({ tabs: { controls: "nope" } }).success).toBe(
+      false,
+    );
+  }
+});
+
 test("the arrangement round-trips through the running server", async () => {
   const dir = await mkdtemp(TEST_PREFIX);
   if (!dir.startsWith(TEST_PREFIX)) {

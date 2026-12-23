@@ -297,6 +297,10 @@ export interface UsePassesDeps {
   applyWallpaperResult: (data: {
     wallpaper?: WallpaperOrder | null;
   }) => void;
+  /** A menu arrangement order: persisted through saveMenuArrangement. */
+  applyMenuResult: (data: {
+    menu?: { version?: 1; tabs?: Record<string, string[]> } | null;
+  }) => void;
 }
 
 export function usePasses(deps: UsePassesDeps) {
@@ -378,6 +382,7 @@ export function usePasses(deps: UsePassesDeps) {
     applyLibraryResult,
     applyTerminalResult,
     applyWallpaperResult,
+    applyMenuResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
    *  means the agent left the system exactly as it stands. An
@@ -1093,6 +1098,8 @@ export function usePasses(deps: UsePassesDeps) {
       // And a wallpaper restyle, when the user asked for one
       // (the server nulls the order on automatic passes).
       applyWallpaperResult(data);
+      // And a menu reorder, under the same rule.
+      applyMenuResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -1525,6 +1532,8 @@ export function usePasses(deps: UsePassesDeps) {
         // one — it lands with the job, behind the intro like
         // everything else the job carries.
         applyWallpaperResult(data);
+        // And a menu reorder, under the same rule.
+        applyMenuResult(data);
         // The closing beat: the avatar responds once more —
         // the completing pass's closing, performed in place
         // by the perch robot as the build sits on screen, its

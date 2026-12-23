@@ -66,6 +66,7 @@ import {
   templatesWired,
 } from "./templates";
 import { loadWallpaper, wallpaperLines, wallpaperOrder } from "./wallpaper";
+import { menuArrangementRequest } from "./menu";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -194,6 +195,12 @@ export const drawResponse = z.object({
   // other pass; the defaults (or the last restyle the user
   // asked for) stand until the user asks again.
   wallpaper: wallpaperOrder.nullable(),
+  // The menu arrangement (see menuArrangementRequest above): a
+  // reordering of the menu's controls, returned ONLY when the user
+  // asked for one on this pass - the client persists it through
+  // saveMenuArrangement. Null on every other pass; protected
+  // controls are enforced server-side whatever it says.
+  menu: menuArrangementRequest.nullable(),
   // The template fill that actually landed (see templates.ts):
   // the agent may select a proven shape from the template
   // library and fill its fields instead of hand-writing slot
@@ -633,6 +640,7 @@ export const canvasActions = {
             libraryAction: libraryAction.nullable().optional(),
             terminalAction: terminalAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
+            menu: menuArrangementRequest.nullable().optional(),
             template: templateFill.nullable().optional(),
             annotations: z
               .array(
@@ -826,6 +834,9 @@ export const canvasActions = {
         // defaults (or the last asked-for restyle) stand until
         // the user requests a change.
         wallpaper: args.instruction ? (result.wallpaper ?? null) : null,
+        // The menu arrangement changes ONLY at the user's ask, same
+        // rule as the wallpapers.
+        menu: args.instruction ? (result.menu ?? null) : null,
       };
     },
   }),
@@ -1107,6 +1118,7 @@ export const canvasActions = {
             libraryAction: libraryAction.nullable().optional(),
             terminalAction: terminalAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
+            menu: menuArrangementRequest.nullable().optional(),
             template: templateFill.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
@@ -1371,6 +1383,12 @@ export const canvasActions = {
           (result.intro && !args.chainStep) || result.failed
             ? null
             : (result.wallpaper ?? null),
+        // The menu arrangement: same rule as the wallpapers - it
+        // lands with the job, never from an intro-only or failed step.
+        menu:
+          (result.intro && !args.chainStep) || result.failed
+            ? null
+            : (result.menu ?? null),
         // The general chain: a planning pass hands back the
         // steps still to run and the client works them one at a
         // time. A chain-step pass never re-plans — any steps it

@@ -1016,6 +1016,36 @@ export function App() {
     [queryClient],
   );
 
+  // The menu arrangement (the UI Manager's first document): the sheet reads
+  // it when it opens, and a pass's `menu` order saves a new order.
+  const saveMenuMutation = useMutation({
+    mutationFn: (order: { version?: 1; tabs?: Record<string, string[]> }) =>
+      api.saveMenuArrangement(order),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["menu-arrangement"], data);
+    },
+    onError: () => {
+      setNotice({
+        kind: "err",
+        text: "The menu order didn't save — it may be back to the old one next time you open the menu. Try again.",
+      });
+      void queryClient.invalidateQueries({ queryKey: ["menu-arrangement"] });
+    },
+  });
+  const saveMenuMutateRef = useRef(saveMenuMutation.mutate);
+  saveMenuMutateRef.current = saveMenuMutation.mutate;
+  /** Carry out a pass's menu order: the sheet picks it up on its next open. */
+  const applyMenuResult = useCallback(
+    (data: {
+      menu?: { version?: 1; tabs?: Record<string, string[]> } | null;
+    }) => {
+      const order = data.menu;
+      if (!order) return;
+      saveMenuMutateRef.current(order);
+    },
+    [],
+  );
+
   // ---- Approval gates: ask before external actions ----
   // The Settings toggle for the laptop capability layer's
   // approval prompts (the user, 2026-12-15 — they get annoying).
@@ -4617,6 +4647,7 @@ export function App() {
     applyLibraryResult,
     applyTerminalResult,
     applyWallpaperResult,
+    applyMenuResult,
   });
 
 
