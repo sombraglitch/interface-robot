@@ -158,6 +158,17 @@ test("/blobs/ is guarded and a ts.net Origin must name its Host", async () => {
       "Pinned",
     );
     expect(pinned.status).toBe(200);
+
+    // Through the app's /sidecar proxy the Host is forwarded verbatim, so a
+    // tailnet Origin that names it still works: the proxy must never
+    // rewrite Host to loopback.
+    const viaProxy = await call(app, "/sidecar/api/cartridges", {
+      method: "POST",
+      host: `foo.ts.net:${app}`,
+      origin: "https://foo.ts.net",
+      body: JSON.stringify({ title: "ViaProxy", slots: { html: "<p>x</p>" } }),
+    });
+    expect(viaProxy.status).toBe(200);
   } finally {
     try {
       proc.kill("SIGTERM");

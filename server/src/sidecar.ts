@@ -114,8 +114,9 @@ const TERMINAL_SERVICE_OWNS_PTYS = !!(
 ).trim();
 // The main app's port, derived exactly as server.ts derives it (review
 // note): hardcoding 3000 silently broke the cartridge view under a
-// different PORT.
-const APP_PORT = Number(process.env.PORT ?? 3000);
+// different PORT. PUBLIC_PORT is the port the browser addresses when a
+// front door proxies the app.
+const APP_PORT = Number(process.env.PUBLIC_PORT ?? process.env.PORT ?? 3000);
 // Same origin set as the main server's browser guard: loopback plus
 // this device's own IPv4 addresses (the app served on a LAN / tailnet
 // address from the device itself). A foreign website's Origin never

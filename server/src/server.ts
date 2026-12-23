@@ -1,4 +1,4 @@
-// Standalone server entry: serves the built client, the 26 actions at
+// Standalone server entry: serves the built client, the 45 actions at
 // `POST /actions`, and blob files at `GET /blobs/*`.
 //
 // Run from the repo root: `bun run start` (after `bun run build`).
@@ -6,8 +6,12 @@
 
 import { watch } from "node:fs";
 import { mkdir, readdir, stat } from "node:fs/promises";
-import { networkInterfaces } from "node:os";
 import { join, resolve, sep } from "node:path";
+import {
+  browserRequestAllowed,
+  isAllowedTerminalPeer,
+} from "./browser-guard";
+import { hopFreeHeaders } from "./proxy-headers";
 import { subscribeCanvasChanges } from "./canvas-events";
 import { importDelegationSlots } from "./actions/canvas-state";
 import { Actions } from "./actions";
@@ -20,6 +24,10 @@ import { removePidfile, writePidfile } from "./pidfile";
 import { ensureTerminalForDemand } from "./terminal-wake";
 
 const PORT = Number(process.env.PORT ?? 3000);
+// The port the browser actually addresses: a front door's stable port when
+// one proxies this copy, else this copy's own port. The browser guard's
+// allowed origins are built from it.
+const PUBLIC_PORT = Number(process.env.PUBLIC_PORT ?? PORT);
 // Bind address. Default stays loopback; HOST=0.0.0.0 exposes the app
 // on every interface (LAN / Tailscale) at the owner's request.
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -135,120 +143,31 @@ async function handleBlob(pathname: string): Promise<Response> {
   });
 }
 
-/** Hop-by-hop headers never forwarded by the /sidecar proxy. */
-const HOP_HEADERS = [
-  "host",
-  "connection",
-  "keep-alive",
-  "transfer-encoding",
-  "te",
-  "trailer",
-  "upgrade",
-  "proxy-authorization",
-  "proxy-connection",
-] as const;
-
 /** Forward one HTTP request to the loopback sidecar. The browser guard
- *  in fetch() has already pinned Host/Origin, so the sidecar can stay
- *  loopback-only while every interface the app is served on (LAN IP,
- *  tailnet IP, Tailscale Serve https) reaches it through this origin. */
+ *  in fetch() has already pinned Host/Origin, and Host is forwarded
+ *  verbatim (proxy-headers.ts), so the sidecar can stay loopback-only
+ *  while every interface the app is served on (LAN IP, tailnet IP,
+ *  Tailscale Serve https) reaches it through this origin. */
 async function proxyToSidecar(req: Request, target: string): Promise<Response> {
-  const headers = new Headers(req.headers);
-  for (const name of HOP_HEADERS) headers.delete(name);
+  const headers = hopFreeHeaders(req.headers);
   const init: RequestInit = { method: req.method, headers, redirect: "manual" };
   if (req.method !== "GET" && req.method !== "HEAD") {
     init.body = await req.arrayBuffer();
   }
   try {
     const res = await fetch(target, init);
-    const outHeaders = new Headers(res.headers);
-    for (const name of HOP_HEADERS) outHeaders.delete(name);
-    return new Response(res.body, { status: res.status, headers: outHeaders });
+    return new Response(res.body, {
+      status: res.status,
+      headers: hopFreeHeaders(res.headers),
+    });
   } catch {
     return new Response("Sidecar unreachable.", { status: 502 });
   }
 }
 
-/** This device's own IPv4 addresses — terminal sockets are
- *  accepted from loopback, from the device itself (the phone
- *  browsing its own server over its LAN address), and from
- *  Tailscale CGNAT peers (the RFC 6598 shared range, WireGuard-authenticated
- *  tailnet devices — the same trust class as the Serve door,
- *  whose proxy peer is loopback; the fetch guard below has
- *  already pinned Host/Origin before upgrade). LAN peers from
- *  other machines stay refused. A terminal socket is remote
- *  code execution by design; see actions/terminal-host.ts. */
-function ownIpv4Addresses(): Set<string> {
-  const out = new Set<string>();
-  for (const addrs of Object.values(networkInterfaces())) {
-    for (const addr of addrs ?? []) {
-      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
-    }
-  }
-  return out;
-}
-
-function isAllowedTerminalPeer(ip: string | undefined): boolean {
-  if (!ip) return false;
-  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  if (
-    bare === "127.0.0.1" ||
-    bare === "::1" ||
-    ownIpv4Addresses().has(bare)
-  ) {
-    return true;
-  }
-  // Tailscale CGNAT range (RFC 6598): WireGuard-authenticated
-  // tailnet peers only — never LAN peers.
-  const parts = bare.split(".");
-  if (parts.length === 4 && parts[0] === "100") {
-    const second = Number(parts[1]);
-    return second >= 64 && second <= 127;
-  }
-  return false;
-}
-
-/** Localhost-service guard for the browser-reachable surfaces
- *  (actions, the canvas event stream, terminal sockets): reject
- *  cross-origin browser requests and non-local Host headers.
- *  Without this, any website the user visits while the server runs
- *  could fire-and-forget POSTs at 127.0.0.1:3000 (the request
- *  executes server-side even though SOP hides the response) —
- *  spending credits or wiping canvas state. Non-browser clients
- *  (curl, the harness) send no Origin and pass via the Host check.
- *  One deliberate non-local door: Tailscale Serve (tailnet-only,
- *  forwards to loopback) serves the app over HTTPS at this
- *  machine's MagicDNS name (<machine>.<tailnet>.ts.net) for the
- *  phone; the Origin check pins the browser to the exact https
- *  origin of the .ts.net host it addressed, so a foreign site's
- *  Origin still never matches. */
-function browserRequestAllowed(req: Request): boolean {
-  const host = req.headers.get("host") ?? "";
-  const hostname = host
-    .replace(/:\d+$/, "")
-    .replace(/^\[|\]$/g, "")
-    .toLowerCase();
-  const tailnetHost = hostname.endsWith(".ts.net");
-  const hostOk =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    ownIpv4Addresses().has(hostname) ||
-    tailnetHost;
-  if (!hostOk) return false;
-  const origin = req.headers.get("origin");
-  if (!origin) return true;
-  const allowedOrigins = new Set(
-    [
-      "localhost",
-      "127.0.0.1",
-      "[::1]",
-      ...ownIpv4Addresses(),
-    ].map((h) => `http://${h}:${PORT}`),
-  );
-  if (allowedOrigins.has(origin)) return true;
-  return tailnetHost && origin === `https://${hostname}`;
-}
+// The browser guard (browser-guard.ts) pins Host/Origin for the
+// browser-reachable surfaces (actions, the canvas event stream, terminal
+// sockets); the terminal peer rule lives beside it.
 
 type TerminalWsData = { kind: "terminal"; sessionId: string; ip?: string };
 /** A WebSocket on its way to the sidecar: the proxy relays it to the
@@ -391,7 +310,7 @@ const server = Bun.serve<WsData>({
         url.pathname.startsWith("/blobs/") ||
         url.pathname === "/sidecar" ||
         url.pathname.startsWith("/sidecar/")) &&
-      !browserRequestAllowed(req)
+      !browserRequestAllowed(req, PUBLIC_PORT)
     ) {
       return new Response("Forbidden.", { status: 403 });
     }

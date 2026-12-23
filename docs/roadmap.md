@@ -141,6 +141,17 @@ lock, the event log, idle/crash history, and the pieces' pidfiles
 resolve through it. The swap itself (start the idle slot, verify, then
 point) and rollback remain.
 
+**Front door (2026-12-23):** `scripts/front-door.ts` is one stable
+loopback port in front of the active slot: HTTP, SSE, and WebSocket
+upgrades are forwarded to the active slot's main server, resolved per
+request from its pidfile, so a flip is only the pointer (`slots.ts set`)
+and Tailscale Serve never moves. Host and Origin are forwarded verbatim,
+and the door runs the browser guard and the terminal peer rule itself
+(the backend only ever sees loopback). The backend learns the
+browser-facing port (`PUBLIC_PORT`) so its origin guard accepts the
+door's origin; the `/sidecar` proxy forwards Host verbatim for the same
+reason. The sidecar's stable port, drain on flip, and rollback remain.
+
 ## Placement summary
 
 | Piece | Phone | Computer |
