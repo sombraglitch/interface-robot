@@ -115,7 +115,7 @@ web_search(query: string, opts?: { timeout_secs?: number })
 db: Drizzle instance over the 10 tables in server/src/schema.ts
     (region_questions, captures,
      canvas_state, canvas_creations, dock_windows, canvas_tabs,
-     wallpaper_state, map_doc)
+     wallpaper_state, map_doc, approval_gate_state, terminal_registry)
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
@@ -255,7 +255,7 @@ it ("how do I use the timer?"). Hidden by default, findable on ask, never
 sealed away.
 
 Notes on the apps themselves: Notes persists in the browser's localStorage
-on the phone; Weather fetches live your location conditions from
+on the device; Weather fetches live your location conditions from
 Open-Meteo (no key, CORS-open) and covers your location only — other places
 go through a web lookup; Media shows the user's own photos and videos and
 plays their audio files from the device file picker (nothing uploaded or
@@ -508,7 +508,7 @@ avatar's expression channel, never a big show that slows the look.
 Chat mode holds a diagram of the robot's brain (`client/src/robotmap.tsx`):
 instruction sets, brain passes, senses, library tools, foundation
 pieces, and storage tables as nodes, their composition as wires —
-59 pieces extracted one-to-one from the source
+66 pieces extracted one-to-one from the source
 (`server/src/robotMapSeed.ts` is the seed and reset point). The stored
 document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
 / `resetMap`) IS the instruction ledger: every instruction piece —

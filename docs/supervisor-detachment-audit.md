@@ -294,3 +294,15 @@ The audit above is the record; this section is the current state.
   wake window, and owning the crash-restart loop between ticks), uniform
   `/health` endpoints, and log rotation. Blue-green still needs the traffic
   swap and rollback.
+
+## 11. UI Manager boundary (2026-12-23, documented)
+
+The supervisor owns process lifecycle, never interface composition; the
+UI Manager owns composition and the interface's JSON documents, never
+process lifecycle. They meet only at a read-only projection of the
+supervisor's typed report, the approval-gated action channels (shell /
+MCP), and park-on-sleep (the supervisor asks the terminal service to
+park remembered tabs; it does not edit the registry). The supervisor lock
+and the registry lock stay separate, each guarding its own owner's
+writes. Documented in `docs/ui-manager-boundary.md`; nothing is
+implemented.

@@ -78,7 +78,7 @@ time, never a fixed script.
   mounted and running in the background (switching back finds its
   window exactly as left, mid-countdown included).
 - **Wiring map (the instruction ledger)** — chat mode holds a diagram
-  of the robot's whole brain: 59 pieces (instruction sets, brain
+  of the robot's whole brain: 66 pieces (instruction sets, brain
   passes, senses, library tools, foundation, storage) and their wires,
   extracted one-to-one from the source. Ask "how do you work?" and the
   robot opens the diagram over the conversation and lights the pieces
@@ -200,7 +200,7 @@ delegation to that separate service, set
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
-On a fresh clone with no hosted access:
+On a fresh clone:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
@@ -208,8 +208,8 @@ On a fresh clone with no hosted access:
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
       the client + the 45 actions.
-- [x] Smoke test: 56/56 checks pass against the stub agent (54/54 with
-      no keys, AI actions failing honestly) — dock
+- [x] Smoke test: 56/56 checks pass against the stub agent (56/56 with
+      no API keys in the environment, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
       dock link, tab strip save/get round-trip,
       wiring-map seed/save/reset round-trip with guide text present,
@@ -253,7 +253,7 @@ server-side boxes are checked; the live boxes are yours.
 - **`app.db` + `blobs/`** — the live data (canvas memory, dock windows,
   build log, stored crops/captures, the edited wiring-map document). Deliberately private: the code is
   public, the owner's saved windows are not. The repo starts empty; the
-  hosted environment remains the live home until cutover.
+  local `data/` directory is the live home.
 - **`icon.webp`** — the app icon (29 KB WebP). The GitHub snapshot push
   carries UTF-8 text only, so the binary couldn't ride along. Add it via
   the GitHub web UI if you want it in the repo.
@@ -271,6 +271,6 @@ server-side boxes are checked; the live boxes are yours.
 
 ## Origin
 
-repository is its standalone home, so any agent harness — OpenCode or
+This repository is its standalone home, so any agent harness — OpenCode or
 otherwise — can connect to it. The JSON is the instruction set; the harness
 is the cook.

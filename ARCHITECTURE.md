@@ -9,7 +9,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, tabs, chains (10,830 lines)       │
+│  App.tsx        stage, chips, tabs, chains (11,418 lines)       │
 │  use-dock.ts    dock state hook (slot machine, drag/drop, library)        │
 │  use-chat.ts    chat page hook (session chat, map dock, auto-voice)       │
 │  use-camera.ts  camera source / feed-lifecycle hook                         │
@@ -38,15 +38,15 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 45 actions (239 lines)        │
+│ server/src/actions.ts  entry registering all 45 actions (269 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
-│   templates (the structured-template engine), settings                               │
-│ server/src/schema.ts   Drizzle tables (9)                                    │
+│   templates (the structured-template engine), terminal, settings          │
+│ server/src/schema.ts   Drizzle tables (10)                                   │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
 │ drizzle/0001–0014      migrations (SQLite dialect)                           │
-│ ctx.* (Muse)           inference, db, blobs, web_search, executePrivileged  │
+│ ctx.* (the seam)       inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -177,12 +177,14 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   against the manifest and injects it deterministically into the
   template code (bundled as text imports), shipping rendered slots.
   Always optional: `template: null`, an invalid fill, the catalog
-  wire cut in the wiring map (`ins-templates`, seed v5 — 61 pieces /
-  99 wires), or `enabled: false` in the manifest all mean freeform
+  wire cut in the wiring map (`ins-templates`, seed v6 — 66 pieces /
+  107 wires), or `enabled: false` in the manifest all mean freeform
   slot code exactly as before. The dock saves the rendered slots
   like any window.
-- **Voice** — replies synthesized (server-side, `speakReply`) in the app's
-  configured text-to-speech voice; input via browser SpeechRecognition. Voice on by default
+- **Voice** — replies synthesized server-side (`speakReply`) by the API voice
+  or the local eSpeak NG voice (a Settings choice; one shared
+  speaking/listening lease keeps the robot and the orb from overlapping);
+  input via browser SpeechRecognition. Voice on by default
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
@@ -251,6 +253,7 @@ the `approval_gate_state` table; 0014 adds the `terminal_registry` table).
 | `wallpaper_state` | Customizable wallpapers: intro + blank-canvas specs |
 | `terminal_registry` | Terminal session registry JSON (metadata only; scrollback never stored) |
 | `map_doc` | The wiring-map / instruction-ledger document: single row, the JSON the chat-mode diagram edits — instruction texts and wires included |
+| `approval_gate_state` | Single row (id=1): the approval-gates toggle, read by capability routing (`loadApprovalGates`) |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
 Conversation memory is per-session only, held by the client and sent per

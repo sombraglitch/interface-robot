@@ -102,7 +102,7 @@ server/sidecar.
 it; overlay mode passes touches to what's underneath except its own
 controls; main-screen mode works with no video behind it.
 
-## Phase 4 — Avatar as its own system (upgrade installed 2026-12-21; observer feed next)
+## Phase 4 — Avatar as its own system (upgrade installed 2026-12-21; observer feed landed)
 
 Face/voice detachable from brain and canvas, assembled by the
 environment like every other piece. Computer build, same placement
@@ -182,7 +182,23 @@ observation and own the crash-restart loop, not add new rules.
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 
-## Current position (2026-12-22)
+## UI Manager boundary (2026-12-23, documented)
+
+The interface side and the process side get separate owners: the UI
+Manager owns composition and the JSON documents (slot arrangement,
+dock windows, tab strip, targeting config, wallpaper, avatar spec, the
+wiring-map instruction ledger, the menu registry's arrangement), while
+the supervisor owns process lifecycle (pidfiles, health,
+start/stop/restart/sleep/ensure, crash recovery). Neither writes the
+other's documents: the UI never signals a process, the supervisor never
+edits interface JSON. They meet only at a read-only projection of the
+supervisor's typed report, at the approval-gated action channels
+(shell / MCP), and at park-on-sleep (the supervisor asks the terminal
+service to park remembered tabs; it does not edit the registry). The
+locks stay split: lifecycle lock vs registry lock. See
+`docs/ui-manager-boundary.md`. Nothing is built.
+
+## Current position (2026-12-23)
 
 Phase 1 sidecar + Phase 2 static cartridges done in main.
 Phase 3 detached canvas and Phase 4 detached avatar first slices
@@ -192,7 +208,7 @@ proxy). Chip overlay toggle: terminal/canvas/avatar overlay on the
 main page, one instance each. Avatar upgrade (orb, skin registry:
 Orb/Retro/3D, pinch, mute/poke-unmute, direct-talk via the sidecar
 respond route, input bar belongs to the Interface Robot only)
-installed and verified earlier today. The canvas chip hides/shows
+installed and verified 2026-12-21. The canvas chip hides/shows
 the real creation (stays mounted and running) and the chip basket
 tray governs the stage chips.
 
@@ -239,12 +255,14 @@ Since then, pushed:
   restart, and `ensure` under a cross-process lock.
 
 Seam audits written this round in `docs/`: tracking-camera, voice,
-brain, cartridges, avatar awareness, mesh helper, supervisor.
+brain, cartridges, avatar awareness, mesh helper, supervisor, terminal
+scroll/render.
 
 Detached status, per piece:
 
 - terminal: **partial** (window + Clip clipboard relay on the main page;
-  the supervisor can now restart it behind a health check)
+  the supervisor can start, restart, and sleep/wake it behind health and
+  idle checks)
 - dock / library: pending
 - tracking: pending as a detached piece (compute is a worker in the main app)
 - voice: **partial** (seams audited; cross-document lease and the local
