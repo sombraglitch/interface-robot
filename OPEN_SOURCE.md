@@ -29,6 +29,7 @@ below remain under their own licenses.
 | React / ReactDOM | 19.2.5 | MIT | facebook/react |
 | @tanstack/react-query | 5.100.10 | MIT | TanStack/query |
 | zod | 4.4.3 | MIT | colinhacks/zod |
+| @modelcontextprotocol/sdk | 1.32.3 | MIT | modelcontextprotocol/typescript-sdk |
 | drizzle-orm | 0.45.2 | Apache-2.0 | drizzle-team/drizzle-orm |
 | @libsql/client | 0.14.0 | MIT | tursodatabase/libsql-client-ts |
 | @mediapipe/tasks-vision | ^1.3.0 | Apache-2.0 | google-ai-edge/mediapipe |

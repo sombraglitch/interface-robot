@@ -250,7 +250,9 @@ Detached status, per piece:
   the crash-restart decision (stale pidfile only, exponential
   backoff, breaker) runs from `supervisor tick` with persisted
   history, alongside the sleep rule under one lock, and cron calls
-  it; a supervisor daemon and the MCP adapter remain)
+  it; the MCP adapter is a stdio server exposing the read-only
+  supervisor_status (official SDK), and a supervisor daemon plus the
+  gate for mutating MCP tools remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -268,8 +270,8 @@ plus a grace window is applied by an approval-gated manual `sleep` under
 the lock, with asleep status, ensure-wake, parked tabs relaunching on
 wake, a logged cron tick installed every five minutes, persisted
 zero-live hysteresis, and a drain gate; the crash-restart decision
-runs from the cron tick under the same lock; a supervisor daemon
-remains) and the
-MCP adapter over the typed contract, Phase 5 blue-green. Dock migration and cartridge
+runs from the cron tick under the same lock, and the stdio MCP adapter
+exposes read-only supervisor_status; a supervisor daemon and the
+mutating-tool gate remain) and Phase 5 blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.
