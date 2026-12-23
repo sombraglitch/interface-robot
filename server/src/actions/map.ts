@@ -35,6 +35,7 @@ import {
   VIDEO_GUIDE,
   VISUAL_ANSWER_GUIDE,
   WALLPAPER_GUIDE,
+  MENU_GUIDE,
 } from "./guides";
 
 // ---- The wiring map (in chat mode) ----
@@ -200,6 +201,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-visual-answer": VISUAL_ANSWER_GUIDE,
   "ins-video": VIDEO_GUIDE,
   "ins-wallpaper": WALLPAPER_GUIDE,
+  "ins-menu": MENU_GUIDE,
   "ins-dock": DOCK_GUIDE,
   "ins-library": LIBRARY_GUIDE,
   "ins-templates": TEMPLATE_GUIDE,
@@ -234,6 +236,7 @@ export const GUIDE_WIRING: Record<string, string[]> = {
   "ins-visual-answer": ["pass-place"],
   "ins-video": ["pass-place", "pass-draw"],
   "ins-wallpaper": ["pass-place", "pass-draw"],
+  "ins-menu": ["pass-place", "pass-draw"],
   "ins-dock": ["pass-place", "pass-draw"],
   "ins-library": ["pass-place", "pass-draw"],
   "ins-templates": ["pass-place", "pass-draw"],
@@ -464,7 +467,45 @@ function addDockAndDelegationTexts(map: RobotMapDoc): RobotMapDoc {
   };
 }
 
+/** Menu-arrangement addition (2026-12-23, the UI Manager's first proof):
+ *  the menu instruction set. Stored documents predate it; add the piece and
+ *  its wires once on read, like the templates. Version 10 marks it done. */
+const MENU_PIECES = ["ins-menu"];
+
+function addMenuPieces(map: RobotMapDoc): RobotMapDoc {
+  const nodes = [...map.nodes];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of MENU_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...map.edges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!MENU_PIECES.includes(e.from) && !MENU_PIECES.includes(e.to)) continue;
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+  }
+  return { ...map, version: 10, nodes, edges };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
+  if (map.version >= 10) return map;
+  return addMenuPieces(upgradeToV9(map));
+}
+
+/** The pre-v10 chain, unchanged: reconciles any stored document to
+ *  version 9. */
+function upgradeToV9(map: RobotMapDoc): RobotMapDoc {
   if (map.version >= 9) return map;
   return addDockAndDelegationTexts(upgradeToV8(map));
 }

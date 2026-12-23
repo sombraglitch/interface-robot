@@ -78,7 +78,7 @@ time, never a fixed script.
   mounted and running in the background (switching back finds its
   window exactly as left, mid-countdown included).
 - **Wiring map (the instruction ledger)** — chat mode holds a diagram
-  of the robot's whole brain: 66 pieces (instruction sets, brain
+  of the robot's whole brain: 67 pieces (instruction sets, brain
   passes, senses, library tools, foundation, storage) and their wires,
   extracted one-to-one from the source. Ask "how do you work?" and the
   robot opens the diagram over the conversation and lights the pieces

@@ -364,6 +364,9 @@ works, the piece is not finished), **planned** (decided, not built).
   `saveMenuArrangement`): the sheet renders in the stored order and the
   protected entries (chat chip, menu button, camera off) are normalized to
   always stay at their registry position, whatever the document says.
+  The robot is wired to it: the menu instruction set (`ins-menu`, map
+  document v10) rides the place and draw passes and tells it to call
+  those actions - never to build a mock menu in the slots.
   Next: the read-only supervisor-status projection (the boundary's
   meeting seam).
 - Deliberately not started: dock migration and cartridge backends.
