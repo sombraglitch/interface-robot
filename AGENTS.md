@@ -1,53 +1,45 @@
 # Interface Robot — standalone repo
 
-## Environment — read this first (live memory, updated 2026-12-19)
+## Environment — read this first (live memory, updated 2026-12-22)
 
-This stack now runs **on the user's computer** (a Linux computer — discover the exact machine with `hostnamectl`, `uname -a`, and `cat /etc/os-release`). It migrated off the Android
-phone (Termux / proot) on 2026-12-18; the phone-era operating
-notes replaced here remain in git history. Do **not** apply
-phone/proot instructions on this machine. Work accordingly:
+This stack runs **on the user's computer** (a Linux desktop; discover
+the exact machine with `hostnamectl`, `uname -a`, and
+`cat /etc/os-release`). It migrated off the Android phone
+(Termux / proot) on 2026-12-18: the phone-era notes remain in git
+history, and phone device tooling (Shizuku, adb, the bridge) is not on
+this machine. Do **not** apply phone/proot instructions here. Device
+work stays harness-owned, never wired into the robot's tool
+definitions. Work accordingly:
 
-- Repo: the checkout you are in (`pwd`, `whoami`). There is **no**
-  sibling phone-setup repo on this machine — its `docs/queued-tasks.md`
-  and `docs/roadmap.md` are not present (checked 2026-12-19), so don't
-  treat parked phone tasks as live here.
+- Repo: the checkout you are in (`pwd`, `whoami`); this repo's own docs
+  (`docs/roadmap.md`) are the live ones.
 - Server: Bun (`bun run start` → `server/src/server.ts`) on
   `127.0.0.1:3000` (**loopback only** — bound in `server.ts`,
   hardened 2026-12-17; not reachable from the LAN), SQLite at
-  `data/app.db` (present), blobs at `data/blobs/`.
-  At the 2026-12-19 check it was running detached under init
-  (PPID 1, started 2026-12-18 23:25 via an SSH session) — a detached
-  `setsid nohup bun run start > /tmp/opencode/ir-server.log 2>&1 </dev/null &`
-  start survives session disconnect on this desktop; no systemd unit
-  is configured for the app. Scratch space is `/tmp/opencode`.
-  To restart: find the PID numerically (`pgrep -f "server[.]ts"`) and
-  `kill <pid>` — pattern kills like `pkill -f server.ts` match the
-  agent's own shell command line too. (The mtime poll in `server.ts`
-  for delegation hot-reload stays — it is harmless here.)
+  `data/app.db` (present), blobs at `data/blobs/`. It runs as a
+  supervised piece: the pidfiles in `data/run/` are the identity
+  record and `bun ./scripts/supervisor.ts status` is the read-only
+  source of truth. Restart with
+  `bun ./scripts/supervisor.ts restart main` (the detached terminal
+  service is a separate piece: `restart terminal`); every supervisor
+  command is approval-gated. Never pattern-kill
+  (`pkill -f server.ts` matches the agent's own shell). The mtime poll
+  in `server.ts` for delegation hot-reload stays. Scratch space is
+  `/tmp/opencode`.
 - Toolchain on PATH: `bun` 1.5.0 (`~/.local/bin/bun`), `opencode`
-  v2.6.4 (`~/.local/bin/opencode`), `git` 2.53.0, `python3` 3.14.4.
-  **Not installed** (checked 2026-12-19): `node` (Bun-only here),
-  `gh`, `adb`, `tmux` — GitHub work goes through `git` over HTTPS
-  until `gh` is installed.
+  v2.6.7 (`~/.local/bin/opencode`), `git` 2.53.0, `python3` 3.14.4,
+  `gh` 2.108.0 (`~/.local/bin/gh`). `node` is only Bun's compatibility
+  shim; `adb` and `tmux` are not installed.
 - Resources are desktop-class: 14 GiB RAM, 16 threads, 468 GB disk
-  (~432 GB free at the 2026-12-19 check) — no phone-class limits.
-  The client is served from `client/dist/`, so after any client change
-  run `bun run build` and tell the user to refresh the app. If a UI
-  change doesn't appear after a refresh, suspect the PWA service
-  worker cache: bump `CACHE` in `client/sw.js` (done 2026-12-19,
-  v1 → v2, for the terminal-chip dot removal), rebuild, and have the
-  user close/reopen the app and refresh again.
+  (~430 GB free) — no phone-class limits. The client is served from
+  `client/dist/`, so after any client change run `bun run build` and
+  tell the user to refresh the app. If a UI change doesn't appear,
+  suspect the PWA service-worker cache: bump `CACHE` in the matching
+  `client/*-sw.js`, rebuild, and have the user close/reopen and refresh.
 - Network exists (OpenAI API, Open-Meteo, GitHub via `git`).
-- Phone shell access is **not present on this computer** (checked
-  2026-12-19): no `adb`, no Shizuku, no `~/rish`, nothing listening
-  on :5555. The phone-era Shizuku/adbd recovery procedure was
-  removed with the migration — if phone device work is ever needed
-  again from here, it must be set up and verified on this machine
-  first; don't assume the old per-boot flow applies.
-- Sidecar server (roadmap Phase 1; the phone-setup repo's
-  `docs/roadmap.md` is not on this machine): `server/src/sidecar.ts`, started by `server.ts`
-  alongside the main app, loopback-only on `127.0.0.1:3002`
-  (`SIDECAR_PORT`). Cartridges are jailed folders under
+- Sidecar server (roadmap Phase 1): `server/src/sidecar.ts`, started
+  by `server.ts` alongside the main app, loopback-only on
+  `127.0.0.1:3002` (`SIDECAR_PORT`). Cartridges are jailed folders under
   `data/cartridges/` (`SIDECAR_DIR`): served, file-watched (hot
   swap), with an atomic state bridge (`state.json`). The client view
   is `client/src/cartridge-mount.tsx`, mounted via
@@ -67,29 +59,13 @@ phone/proot instructions on this machine. Work accordingly:
   (roadmap: migrate only after the slice proves). Tests:
   `SIDECAR_DIR=/tmp/opencode/cartridge-test bun test
   scripts/cartridge-store.test.ts`.
-- Device automation bridge: **not present on this computer**
-  (checked 2026-12-19: no `~/bridge.py`, no `~/.bridge-token`,
-  nothing on `127.0.0.1:8765`). The phone-era bridge (token-auth'd
-  `X-Bridge-Token`, dynamic Shizuku device discovery, CDP-over-adb
-  UI regression pattern) was harness/OpenCode-owned and phone-only;
-  it is unavailable here unless reinstalled against a real device.
-  The standing decision still holds either way: device work stays
-  harness-owned, never wired into the robot's tool definitions.
-- Brain/model setup **on this computer** (checked 2026-12-19):
-  this checkout's `.env` contains only `TERMINAL_HOST=pty`, and the
-  running server's environment has no `LLM_*` / `TTS_*` / `SEARCH_*`
-  keys either (names only, value-blind check). The phone-era setup
-  (direct OpenAI adapter, `LLM_MODEL=gpt-5.6-luna`, key in `.env`,
-  verified 2026-12-17 on the phone) does **not** describe this
-  machine. OpenCode's default here is `opencode/muse-ember-1.1-free`
-  (`opencode.jsonc`) and OpenCode is installed/authenticated (this
-  harness runs on it), so the adapter's built-in local-OpenCode
-  fallback (`LLM_FALLBACK_MODELS=opencode/muse-ember-1.1-free`) may
-  carry live replies — but that was **not re-verified on this
-  machine**; confirm with one real pass before promising live agent
-  behaviour, and only add provider keys to `.env` at the owner's
-  word. Keys live only in `.env` / the OpenCode credential store —
-  never print or commit them.
+- Brain and keys: the robot's brain is the pure-HTTP endpoint set by
+  `BRAIN_URL` / `BRAIN_TOKEN`; the detached terminal service is
+  `TERMINAL_SERVICE_URL`; model and voice settings live in `.env` too
+  (see the Keys section). `opencode.jsonc` holds this project's default
+  OpenCode model. Only add provider keys to `.env` at the owner's word.
+  Keys live only in `.env` / the OpenCode credential store — never print
+  or commit them.
 - Open source: free to use, properly documented — `OPEN_SOURCE.md`
   (repo root) is the register. Add a row there for every new
   dependency *before* it ships (name, version, license, upstream);
@@ -98,11 +74,8 @@ phone/proot instructions on this machine. Work accordingly:
   decision before anything copyleft gets linked/shipped.
 - The repo working tree is usually dirty with the user's in-flight
   work. Don't commit, push, or clean up unasked. (Git state checked
-  2026-12-19: local branch `main`, origin
-  `https://github.com/sombraglitch/interface-robot.git` (HTTPS;
-  `gh` not installed here). The uncommitted work at that check:
-  terminal-chip bottom-dot removal + service-worker cache v2, on top
-  of earlier in-flight client edits.)
+  2026-12-22: local branch `main`, origin
+  `https://github.com/sombraglitch/interface-robot.git`.)
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
@@ -121,7 +94,7 @@ between the two versions must be a harness difference, never an app
 difference. The actions entry and modules differ from the hosted version only in
 their import lines (`../sdk-shim` / `../privileged` in the modules,
 `./sdk-shim` in the entry) plus the harness-aware wording substitution
-(`ctx.runtime` — the seam supplies the platform paragraph and voice
+(`seam.runtime` — the seam supplies the platform paragraph and voice
 wording, substituted into the chat guide text as passes load it from
 the wiring-map ledger; absent a runtime description the guide's own
 hosted wording stands, so the hosted version keeps its wording).
@@ -137,7 +110,7 @@ bun run build          # client bundle -> client/dist/
 bun run start          # serves client + POST /actions on $PORT (default 3000)
 bun run dev            # build + start
 bun run typecheck      # client + server
-bun run migrate        # replay drizzle/0001-0012 (also runs on start)
+bun run migrate        # replay drizzle/0001-0014 (also runs on start)
 ```
 
 Smoke test (stub agent, no keys needed):
@@ -158,8 +131,8 @@ for the contracts and `API.md` for the 45 actions.
 - To add a provider, add an adapter behind the seam — never change
   the action names, schemas, prompts, or handler logic to fit a
   provider.
-- `server/src/adapters/muse-reference.ts` documents what the hosted versions
-  version would implement through the same seam. It cannot run here.
+- `server/src/adapters/muse-reference.ts` documents what the hosted version
+  would implement through the same seam. It cannot run here.
 - Without keys, adapters fail honestly with a message naming the
   missing key. `IR_STUB_AGENT=1` returns deterministic "[stub]"-marked
   replies for UI smoke tests only — never a live agent reply.
