@@ -96,7 +96,7 @@ test("only the active copy migrates; a green copy skips with a clear log", async
     try {
       db = new Database(dbPath, { readonly: true });
     } catch {
-      // No file at all: nothing opened the database (the skip worked).
+      // No file at all: nothing opened the database.
       return [];
     }
     try {
