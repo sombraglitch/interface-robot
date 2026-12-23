@@ -34,11 +34,13 @@ import {
   removeAsleepMarker,
   SUPERVISED_PIECES,
   supervisorDir,
+  writeAsleepMarker,
   type SupervisedPiece,
 } from "../server/src/pidfile";
 import { reach } from "./connectivity";
 import {
   classifyPiece,
+  decidePieceSleep,
   defaultPortFor,
   healthFromReach,
   isSleepablePiece,
@@ -46,8 +48,11 @@ import {
   processCmdline,
   sidecarPort,
   SUPERVISOR_EXIT,
+  TERMINAL_SLEEP_POLICY,
   withSupervisorLock,
   type Health,
+  type SleepFacts,
+  type SleepPolicy,
 } from "./supervisor-contract";
 
 const STOP_TIMEOUT_MS = 8000;
@@ -332,26 +337,158 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Manual sleep: stop one sleepable piece only when the strict idle rule says
+// it may. Approval-gated at the shell; this function is always called under
+// the supervisor lock.
+
+/** The policy, with an env override for tests and tuning. */
+function sleepPolicy(): SleepPolicy {
+  const raw = process.env.SUPERVISOR_SLEEP_GRACE_MS;
+  if (raw !== undefined) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return { graceMs: n };
+  }
+  return TERMINAL_SLEEP_POLICY;
+}
+
+/** The service's read-only idle facts, or null when it cannot answer. */
+async function readSleepFacts(port: number): Promise<SleepFacts | null> {
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${port}/internal/terminal/facts`,
+      { signal: AbortSignal.timeout(1500) },
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { facts?: Partial<SleepFacts> };
+    const facts = body.facts;
+    if (
+      !facts ||
+      typeof facts.liveSessions !== "number" ||
+      typeof facts.attachedSockets !== "number"
+    ) {
+      return null;
+    }
+    return {
+      liveSessions: facts.liveSessions,
+      attachedSockets: facts.attachedSockets,
+      lastActivityAt:
+        typeof facts.lastActivityAt === "string" ? facts.lastActivityAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Stop a sleepable piece under the strict rule. Any doubt keeps it awake. */
+async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
+  const name = cfg.piece;
+  if (!isSleepablePiece(name)) {
+    console.error(`supervisor: ${name} never sleeps.`);
+    return false;
+  }
+  const record = await readPidfile(name);
+  const asleep = await readAsleepMarker(name);
+  const port = record?.port ?? defaultPortFor(name);
+  const alive = record ? isPidAlive(record.pid) : false;
+  if (!record || !alive) {
+    if (asleep) {
+      console.log(`${name}: already asleep since ${asleep.since}.`);
+      return true;
+    }
+    console.error(`supervisor: ${name} is not running; nothing to sleep.`);
+    return false;
+  }
+  const line = await processCmdline(record.pid);
+  if (!line.includes(PIECE_PROGRAMS[name])) {
+    console.error(
+      `supervisor: ${name} pidfile names ${record.pid}, but ${
+        line
+          ? `its command line is not ${PIECE_PROGRAMS[name]} (${line})`
+          : "its command line is unreadable"
+      }; refusing to stop it.`,
+    );
+    return false;
+  }
+  const facts = await readSleepFacts(port);
+  if (!facts) {
+    console.error(
+      `supervisor: no idle facts from ${name} on :${port}; keeping it awake.`,
+    );
+    return false;
+  }
+  const decision = decidePieceSleep(name, facts, Date.now(), sleepPolicy());
+  if (decision.action === "keep") {
+    console.log(
+      `${name}: staying awake (${decision.reason}: live ${facts.liveSessions}, ` +
+        `sockets ${facts.attachedSockets}, last activity ${facts.lastActivityAt ?? "unknown"}).`,
+    );
+    return true;
+  }
+
+  const health = await cfg.health(port);
+  console.log(`${name}: sleeping pid ${record.pid} on :${port} (${health.label})`);
+  try {
+    process.kill(record.pid, "SIGTERM");
+  } catch (err) {
+    console.error(
+      `supervisor: could not stop ${record.pid}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return false;
+  }
+  if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
+    console.error(
+      `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms; not marking it asleep.`,
+    );
+    return false;
+  }
+  // No marker while anything still answers on the piece's ports.
+  const ports = portsFor(name, port);
+  let released = !(await anyAnswering(ports));
+  for (let i = 0; i < 20 && !released; i++) {
+    await sleep(150);
+    released = !(await anyAnswering(ports));
+  }
+  if (!released) {
+    console.error(
+      `supervisor: ports ${ports.join(", ")} still answer after ${name} stopped; not marking it asleep.`,
+    );
+    return false;
+  }
+  await writeAsleepMarker(name, "manual sleep");
+  console.log(`${name}: asleep on :${port}; ensure wakes it.`);
+  return true;
+}
+
 const [command, piece] = process.argv.slice(2);
 const cfg = piece && isSupervisedPiece(piece) ? PIECES[piece] : undefined;
 
 if (command === "status") {
   await import("./supervisor-status");
-} else if (command === "restart" || command === "ensure") {
+} else if (
+  command === "restart" ||
+  command === "ensure" ||
+  command === "sleep"
+) {
   if (!cfg) {
     console.error(
       `supervisor: ${command} supports ${SUPERVISED_PIECES.join(" or ")}.`,
     );
     process.exit(SUPERVISOR_EXIT.usage);
   }
-  // One lock for both: a restart and an ensure never decide at once.
+  // One lock for all three: a restart, an ensure, and a sleep never decide
+  // at once (a sleep must not race the wake that a demand just triggered).
   const ok = await withSupervisorLock(() =>
-    command === "restart" ? restartPiece(cfg) : ensurePiece(cfg),
+    command === "restart"
+      ? restartPiece(cfg)
+      : command === "sleep"
+        ? sleepPiece(cfg)
+        : ensurePiece(cfg),
   );
   process.exit(ok ? SUPERVISOR_EXIT.ok : SUPERVISOR_EXIT.unhealthy);
 } else {
   console.error(
-    `usage: supervisor.ts status [--json] | supervisor.ts ensure|restart ${SUPERVISED_PIECES.join("|")}`,
+    `usage: supervisor.ts status [--json] | supervisor.ts ensure|restart|sleep ${SUPERVISED_PIECES.join("|")}`,
   );
   process.exit(SUPERVISOR_EXIT.usage);
 }

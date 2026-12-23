@@ -206,6 +206,18 @@ async function runEnsure(
   });
 }
 
+async function runSleep(
+  dir: string,
+  piece: string,
+  ports: Ports,
+  extraEnv: Record<string, string> = {},
+) {
+  return runSupervisor(["sleep", piece], dir, ports, {
+    SUPERVISOR_LOG_DIR: join(dir, "logs"),
+    ...extraEnv,
+  });
+}
+
 function scratchPorts(): Ports {
   return { app: freePort(), terminal: freePort(), sidecar: freePort() };
 }
@@ -680,6 +692,79 @@ test("ensure: an asleep marker starts the piece and clears the marker", async ()
     await expect(stat(join(dir, "terminal.asleep.json"))).rejects.toThrow();
   } finally {
     await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("sleep: main never sleeps", async () => {
+  const dir = await tempDir();
+  try {
+    const res = await runSleep(dir, "main", scratchPorts());
+    expect(res.code).toBe(SUPERVISOR_EXIT.unhealthy);
+    expect(res.stderr).toContain("never sleeps");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("sleep: strict rule refuses a live session, sleeps an idle piece, ensure wakes it", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  // Zero grace so the idle path is reachable in a test; the strict
+  // zero-live rule is unchanged.
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  const post = async (action: string, args: unknown) => {
+    const res = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, args }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { session: { id: string } };
+  };
+  try {
+    expect(
+      (await runEnsure(dir, "terminal", ports, extraEnv)).code,
+    ).toBe(SUPERVISOR_EXIT.ok);
+
+    // A live shell session keeps the piece awake.
+    const opened = await post("openTerminalSession", {
+      title: "Sleep",
+      command: "shell",
+    });
+    const kept = await runSleep(dir, "terminal", ports, extraEnv);
+    expect(kept.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(kept.stdout).toContain("staying awake");
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+
+    // With no sessions and no sockets, the strict rule allows the stop.
+    await post("closeTerminalSession", { id: opened.session.id });
+    const slept = await runSleep(dir, "terminal", ports, extraEnv);
+    expect(slept.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(slept.stdout).toContain("asleep on");
+    expect((await stat(join(dir, "terminal.asleep.json"))).isFile()).toBe(true);
+
+    const status = await runStatus(dir, ports);
+    expect(
+      status.json.pieces.find(
+        (p: { piece: string }) => p.piece === "terminal",
+      ).state,
+    ).toBe("asleep");
+
+    // Ensure is the wake: the marker goes away and the port answers again.
+    expect(
+      (await runEnsure(dir, "terminal", ports, extraEnv)).code,
+    ).toBe(SUPERVISOR_EXIT.ok);
+    expect((await fetch(`${base}/health`)).status).toBe(200);
+    await expect(stat(join(dir, "terminal.asleep.json"))).rejects.toThrow();
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
     await rm(dir, { recursive: true, force: true });
   }
 });

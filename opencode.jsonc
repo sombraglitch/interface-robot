@@ -37,10 +37,11 @@
     { "action": "shell", "resource": "git log *", "effect": "allow" },
     { "action": "shell", "resource": "git push *", "effect": "ask" },
     // The supervisor is an agent capability: each command stops for approval
-    // (status is read-only; ensure and restart change a process).
+    // (status is read-only; ensure, restart and sleep change a process).
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts status*", "effect": "ask" },
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts ensure *", "effect": "ask" },
     { "action": "shell", "resource": "bun ./scripts/supervisor.ts restart *", "effect": "ask" },
+    { "action": "shell", "resource": "bun ./scripts/supervisor.ts sleep *", "effect": "ask" },
     { "action": "shell", "resource": "rm *", "effect": "ask" },
     // Approval-gated, never silent: each sudo command stops and asks first.
     // Narrow this to specific commands (e.g. "sudo systemctl reboot") if you

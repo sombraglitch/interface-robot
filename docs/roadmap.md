@@ -240,9 +240,10 @@ Detached status, per piece:
   aborts while old ports still answer, and creates its log dir; exposed
   to the agent through the approval-gated shell; the idle rule for
   lazy-start has its pure sleep decision built and tested (strict
-  zero-live rule plus a grace window) and an asleep marker that status
-  reads and ensure clears, with no sleep command yet; the MCP adapter
-  remains)
+  zero-live rule plus a grace window), an asleep marker that status
+  reads and ensure clears, and an approval-gated manual `sleep` that
+  stops a piece only when the rule allows (under the lock); the
+  automatic idle trigger and the MCP adapter remain)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -255,9 +256,9 @@ who owns the state, which copy is live), like the canvas chip
 audit, so the shell is wired to known-good pieces.
 
 Next foundational slices: the supervisor idle rule for lazy-start (the
-terminal proxy now wakes the service on demand; the pure sleep decision is
-the strict zero-live rule plus a grace window, and the asleep marker is
-read-only in status/ensure) and the MCP adapter over the typed
-contract, Phase 5 blue-green. Dock migration and cartridge
+terminal proxy now wakes the service on demand; the strict zero-live rule
+plus a grace window is applied by an approval-gated manual `sleep` under
+the lock, with asleep status and ensure-wake in place) and the MCP adapter
+over the typed contract, Phase 5 blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.
