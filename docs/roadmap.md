@@ -239,8 +239,10 @@ Detached status, per piece:
   attached sockets, last activity; restart verifies the PID's program,
   aborts while old ports still answer, and creates its log dir; exposed
   to the agent through the approval-gated shell; the idle rule for
-  lazy-start has its pure sleep decision built and tested (nothing calls
-  it yet); the MCP adapter remains)
+  lazy-start has its pure sleep decision built and tested (strict
+  zero-live rule plus a grace window) and an asleep marker that status
+  reads and ensure clears, with no sleep command yet; the MCP adapter
+  remains)
 - shell: **last**, after every piece above
 
 The separation payoff: every piece can be verified, swapped, and
@@ -254,8 +256,8 @@ audit, so the shell is wired to known-good pieces.
 
 Next foundational slices: the supervisor idle rule for lazy-start (the
 terminal proxy now wakes the service on demand; the pure sleep decision is
-the strict zero-live rule plus a grace window, with the asleep status
-semantics audited and still open) and the MCP adapter over the typed
+the strict zero-live rule plus a grace window, and the asleep marker is
+read-only in status/ensure) and the MCP adapter over the typed
 contract, Phase 5 blue-green. Dock migration and cartridge
 backends deliberately not started. Mesh Helper slot decided:
 connectivity only.

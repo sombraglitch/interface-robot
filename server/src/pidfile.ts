@@ -88,6 +88,64 @@ export async function readPidfile(
   }
 }
 
+/** A piece stopped on purpose, so status can say `asleep` instead of
+ *  `down` (a clean stop removes the pidfile, which otherwise looks like a
+ *  crash or a piece that never started). The marker is only believed while
+ *  no pidfile exists and the port does not answer. */
+export interface AsleepRecord {
+  piece: SupervisedPiece;
+  since: string;
+  reason?: string;
+}
+
+function asleepFileFor(piece: SupervisedPiece): string {
+  return join(supervisorDir(), `${piece}.asleep.json`);
+}
+
+/** Record an intentional stop (atomic write). Nothing here stops a piece:
+ *  the future sleep command writes this after a clean shutdown. */
+export async function writeAsleepMarker(
+  piece: SupervisedPiece,
+  reason?: string,
+): Promise<void> {
+  const file = asleepFileFor(piece);
+  await mkdir(dirname(file), { recursive: true });
+  const record: AsleepRecord = {
+    piece,
+    since: new Date().toISOString(),
+    ...(reason ? { reason } : {}),
+  };
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, `${JSON.stringify(record, null, 2)}\n`);
+  await rename(tmp, file);
+}
+
+/** The asleep marker, or null when absent, malformed, or for another piece. */
+export async function readAsleepMarker(
+  piece: SupervisedPiece,
+): Promise<AsleepRecord | null> {
+  try {
+    const parsed = JSON.parse(
+      await readFile(asleepFileFor(piece), "utf8"),
+    ) as Partial<AsleepRecord>;
+    if (parsed.piece !== piece || typeof parsed.since !== "string") return null;
+    return {
+      piece,
+      since: parsed.since,
+      ...(typeof parsed.reason === "string" ? { reason: parsed.reason } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Clear the marker (a piece started again). */
+export async function removeAsleepMarker(
+  piece: SupervisedPiece,
+): Promise<void> {
+  await rm(asleepFileFor(piece), { force: true });
+}
+
 /** Whether a PID names a live process (EPERM still means it exists). */
 export function isPidAlive(pid: number): boolean {
   try {

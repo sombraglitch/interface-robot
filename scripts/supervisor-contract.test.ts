@@ -19,6 +19,7 @@ import {
   decidePieceSleep,
   healthFromReach,
   isSleepablePiece,
+  piecesOk,
   SLEEPABLE_PIECES,
   supervisorReportSchema,
   SUPERVISOR_EXIT,
@@ -291,10 +292,35 @@ test("every piece state is classified from the same facts", () => {
       { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, false) },
       "down",
     ],
+    // An intentional stop: marker present, nothing running, port silent.
+    [
+      { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, false), asleep: true },
+      "asleep",
+    ],
+    // The marker never outranks a real signal: an answering port, a leftover
+    // pidfile (a crash), or a piece that may not sleep.
+    [
+      { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, true), asleep: true },
+      "orphan",
+    ],
+    [
+      { hasRecord: true, alive: false, cmdlineMismatch: false, health: health(false, false), asleep: true },
+      "stale",
+    ],
+    [
+      { hasRecord: false, alive: false, cmdlineMismatch: false, health: health(false, false), asleep: true, canSleep: false },
+      "down",
+    ],
   ];
   for (const [input, expected] of cases) {
     expect(classifyPiece(input)).toBe(expected);
   }
+});
+
+test("a report is ok with pieces healthy or asleep, and a healthy sidecar", () => {
+  expect(piecesOk(["ok", "asleep"], true)).toBe(true);
+  expect(piecesOk(["ok", "down"], true)).toBe(false);
+  expect(piecesOk(["ok", "asleep"], false)).toBe(false);
 });
 
 // ---------------------------------------------------------------------------
@@ -327,6 +353,12 @@ test("the report schema accepts the contract and rejects drift", () => {
     supervisorReportSchema.safeParse({
       ...sampleReport,
       pieces: [{ ...pieceRow, state: "asleep" }],
+    }).success,
+  ).toBe(true);
+  expect(
+    supervisorReportSchema.safeParse({
+      ...sampleReport,
+      pieces: [{ ...pieceRow, state: "sleeping" }],
     }).success,
   ).toBe(false);
   expect(
@@ -402,6 +434,46 @@ test("status: a live pid with the wrong program reads pid-mismatch", async () =>
 
 // ---------------------------------------------------------------------------
 // Restart safety (throwaway dir + scratch ports)
+
+test("status: an asleep marker with nothing running reads asleep", async () => {
+  const dir = await tempDir();
+  try {
+    const ports = scratchPorts();
+    await writeFile(
+      join(dir, "terminal.asleep.json"),
+      JSON.stringify({ piece: "terminal", since: new Date().toISOString() }),
+    );
+    const { json } = await runStatus(dir, ports);
+    const doc = supervisorReportSchema.parse(json);
+    expect(doc.pieces.find((p) => p.piece === "terminal")?.state).toBe(
+      "asleep",
+    );
+    // main is still down, so the report as a whole is not ok yet.
+    expect(doc.ok).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("status: a marker beside a live port is not believed", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const server = listen(ports.terminal);
+  try {
+    await writeFile(
+      join(dir, "terminal.asleep.json"),
+      JSON.stringify({ piece: "terminal", since: new Date().toISOString() }),
+    );
+    const { json } = await runStatus(dir, ports);
+    const doc = supervisorReportSchema.parse(json);
+    expect(doc.pieces.find((p) => p.piece === "terminal")?.state).toBe(
+      "orphan",
+    );
+  } finally {
+    server.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("restart refuses to kill a live PID that is not the piece", async () => {
   const dir = await tempDir();
@@ -584,6 +656,28 @@ test("ensure: starts a down piece once, then no-ops (throwaway service)", async 
     expect(second.code).toBe(SUPERVISOR_EXIT.ok);
     expect(second.stdout).toContain("ok pid");
     expect((await readPidRecord(dir)).pid).toBe(started.pid);
+  } finally {
+    await stopThrowawayService(dir, ports.terminal);
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("ensure: an asleep marker starts the piece and clears the marker", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
+  try {
+    await writeFile(
+      join(dir, "terminal.asleep.json"),
+      JSON.stringify({ piece: "terminal", since: new Date().toISOString() }),
+    );
+    const res = await runEnsure(dir, "terminal", ports, extraEnv);
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(res.stdout).toContain("asleep since");
+    expect(
+      (await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status,
+    ).toBe(200);
+    await expect(stat(join(dir, "terminal.asleep.json"))).rejects.toThrow();
   } finally {
     await stopThrowawayService(dir, ports.terminal);
     await rm(dir, { recursive: true, force: true });

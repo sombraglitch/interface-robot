@@ -29,7 +29,9 @@ import { join } from "node:path";
 import {
   isPidAlive,
   isSupervisedPiece,
+  readAsleepMarker,
   readPidfile,
+  removeAsleepMarker,
   SUPERVISED_PIECES,
   supervisorDir,
   type SupervisedPiece,
@@ -39,6 +41,7 @@ import {
   classifyPiece,
   defaultPortFor,
   healthFromReach,
+  isSleepablePiece,
   PIECE_PROGRAMS,
   processCmdline,
   sidecarPort,
@@ -172,6 +175,24 @@ async function spawnAndWait(
 async function restartPiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
   const record = await readPidfile(name);
+  const asleep = await readAsleepMarker(name);
+  // An intentionally stopped piece has no pidfile: start it, don't look for
+  // something to kill. A live process or an answering port makes the marker
+  // stale, and the normal path (or its refusal) wins.
+  if (asleep && !record) {
+    const port = defaultPortFor(name);
+    const ports = portsFor(name, port);
+    if (await anyAnswering(ports)) {
+      console.error(
+        `supervisor: ${name} is marked asleep but ports ${ports.join(", ")} answer; refusing to start a second copy.`,
+      );
+      return false;
+    }
+    console.log(`${name}: asleep since ${asleep.since}; starting on :${port}`);
+    const ok = await spawnAndWait(cfg, port, null);
+    if (ok) await removeAsleepMarker(name);
+    return ok;
+  }
   if (!record) {
     console.error(
       `supervisor: no ${name} pidfile in ${supervisorDir()} — start it once first.`,
@@ -242,6 +263,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
 async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
   const record = await readPidfile(name);
+  const asleep = await readAsleepMarker(name);
   const port = record?.port ?? defaultPortFor(name);
   const alive = record ? isPidAlive(record.pid) : false;
   const line = record && alive ? await processCmdline(record.pid) : "";
@@ -252,6 +274,8 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
     // Ensure fails closed: an unreadable command line is not trusted.
     cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
     health,
+    asleep: !!asleep,
+    canSleep: isSleepablePiece(name),
   });
 
   switch (state) {
@@ -281,7 +305,8 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       );
       return false;
     case "down":
-    case "stale": {
+    case "stale":
+    case "asleep": {
       const ports = portsFor(name, port);
       if (await anyAnswering(ports)) {
         console.error(
@@ -291,10 +316,17 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       }
       console.log(
         `${name}: ${
-          record ? `stale pidfile (pid ${record.pid})` : "not running"
+          state === "asleep"
+            ? `asleep since ${asleep?.since}`
+            : record
+              ? `stale pidfile (pid ${record.pid})`
+              : "not running"
         }; starting on :${port}`,
       );
-      return spawnAndWait(cfg, port, record?.pid ?? null);
+      const ok = await spawnAndWait(cfg, port, record?.pid ?? null);
+      // A started piece is awake: the intentional-stop marker is done.
+      if (ok) await removeAsleepMarker(name);
+      return ok;
     }
   }
   return false;

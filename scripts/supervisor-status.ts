@@ -6,13 +6,16 @@
 // orphan ports; it never starts, stops, or kills anything.
 //
 // Run: bun ./scripts/supervisor-status.ts [--json]
-// Exit: 0 when both pieces are healthy and the sidecar answers; 1 otherwise.
+// Exit: 0 when every piece is healthy or intentionally asleep and the
+// sidecar answers; 1 otherwise.
 
 import {
   isPidAlive,
+  readAsleepMarker,
   readPidfile,
   SUPERVISED_PIECES,
   supervisorDir,
+  type AsleepRecord,
   type PidRecord,
   type SupervisedPiece,
 } from "../server/src/pidfile";
@@ -25,7 +28,9 @@ import {
   classifyPiece,
   defaultPortFor,
   healthFromReach,
+  isSleepablePiece,
   PIECE_PROGRAMS,
+  piecesOk,
   processCmdline,
   supervisorReportSchema,
   SUPERVISOR_EXIT,
@@ -36,6 +41,7 @@ import {
 interface Row {
   piece: SupervisedPiece;
   record: PidRecord | null;
+  asleep: AsleepRecord | null;
   alive: boolean;
   health: Reach;
   state: PieceState;
@@ -45,6 +51,7 @@ const records = await Promise.all(
   SUPERVISED_PIECES.map(async (piece) => ({
     piece,
     record: await readPidfile(piece),
+    asleep: await readAsleepMarker(piece),
   })),
 );
 
@@ -59,7 +66,7 @@ const report: ConnectivityReport = await probeConnectivity({
 });
 
 const rows: Row[] = [];
-for (const { piece, record } of records) {
+for (const { piece, record, asleep } of records) {
   const alive = record ? isPidAlive(record.pid) : false;
   const health =
     piece === "main"
@@ -71,14 +78,19 @@ for (const { piece, record } of records) {
     alive,
     cmdlineMismatch: !!line && !line.includes(PIECE_PROGRAMS[piece]),
     health: healthFromReach(health),
+    asleep: !!asleep,
+    canSleep: isSleepablePiece(piece),
   });
-  rows.push({ piece, record, alive, health, state });
+  rows.push({ piece, record, asleep, alive, health, state });
 }
 
 const asJson = process.argv.includes("--json");
 const brain = report.reachability.brain;
 const sidecarHealth = healthFromReach(report.reachability.sidecar);
-const allOk = rows.every((r) => r.state === "ok") && sidecarHealth.ok;
+const allOk = piecesOk(
+  rows.map((r) => r.state),
+  sidecarHealth.ok,
+);
 
 // One report shape, validated at the source: field drift fails here
 // instead of silently changing what a consumer sees.
@@ -111,7 +123,10 @@ if (asJson) {
       `${pad(r.piece, 10)}${pad(String(r.record?.pid ?? "-"), 9)}${pad(
         String(r.record?.port ?? "-"),
         7,
-      )}${pad(String(r.health.status ?? "down"), 9)}${r.state}`,
+      )}${pad(
+        r.state === "asleep" ? "asleep" : String(r.health.status ?? "down"),
+        9,
+      )}${r.state}`,
     );
   }
   console.log(

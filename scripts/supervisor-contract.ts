@@ -40,6 +40,7 @@ export const PIECE_STATES = [
   "unhealthy",
   "orphan",
   "down",
+  "asleep",
   "pid-mismatch",
 ] as const;
 
@@ -99,14 +100,30 @@ export function classifyPiece(input: {
   alive: boolean;
   cmdlineMismatch: boolean;
   health: Health;
+  /** An asleep marker names this piece (see readAsleepMarker). */
+  asleep?: boolean;
+  /** Whether the piece is allowed to sleep at all (main never is). */
+  canSleep?: boolean;
 }): PieceState {
-  const { hasRecord, alive, cmdlineMismatch, health } = input;
+  const { hasRecord, alive, cmdlineMismatch, health, asleep, canSleep } = input;
   if (hasRecord && alive && cmdlineMismatch) return "pid-mismatch";
+  // An intentional stop is only believed when nothing is running and the
+  // port is silent. A leftover pidfile (a crash) or an answering port makes
+  // the marker stale, and the truthful state wins.
+  if (asleep && canSleep !== false && !hasRecord && !alive && !health.reachable) {
+    return "asleep";
+  }
   if (hasRecord && alive && health.ok) return "ok";
   if (hasRecord && !alive) return health.reachable ? "stale+orphan" : "stale";
   if (hasRecord && alive) return "unhealthy";
   if (health.reachable) return "orphan";
   return "down";
+}
+
+/** A report is ok when nothing needs attention: every piece is either
+ *  healthy or intentionally asleep, and the sidecar answers. */
+export function piecesOk(states: PieceState[], sidecarOk: boolean): boolean {
+  return sidecarOk && states.every((s) => s === "ok" || s === "asleep");
 }
 
 // ---------------------------------------------------------------------------
