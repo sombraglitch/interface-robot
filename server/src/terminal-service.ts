@@ -47,6 +47,8 @@ async function handleAction(req: Request): Promise<Response> {
     return Response.json({ error: "Request body must be JSON." }, { status: 400 });
   }
   const name = typeof body.action === "string" ? body.action : "";
+  // Demand cancels a pending sleep: the user is opening a tab.
+  if (name === "openTerminalSession") cancelDrain();
   if (!ALLOWED_ACTIONS.has(name)) {
     return Response.json(
       { error: `Action "${name}" is not available in the detached terminal service.` },
@@ -158,6 +160,36 @@ async function handleInternal(
           ? await terminalHost.relaunch(id).catch(() => false)
           : false,
       });
+    case "/internal/terminal/drain": {
+      // The sleep command's gate. Demand (a tab open or a socket attach)
+      // cancels it; the epoch lets sleep notice that before it stops.
+      const op = typeof body.op === "string" ? body.op : "status";
+      if (op === "begin") {
+        const d = beginDrain(
+          typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+        );
+        return Response.json({
+          draining: true,
+          epoch: d.epoch,
+          since: d.since,
+          expiresAt: d.expiresAt,
+        });
+      }
+      if (op === "cancel") return Response.json({ canceled: cancelDrain() });
+      if (op === "status") {
+        const d = activeDrain();
+        return Response.json({
+          draining: !!d,
+          epoch: d?.epoch ?? null,
+          since: d?.since ?? null,
+          expiresAt: d?.expiresAt ?? null,
+        });
+      }
+      return Response.json(
+        { error: "op must be begin, cancel, or status." },
+        { status: 400 },
+      );
+    }
     case "/internal/terminal/park": {
       // An intentional sleep parks remembered tabs: an exited tab is
       // otherwise refused by the relaunch lookup, so a wake would drop it.
@@ -219,6 +251,47 @@ function browserRequestAllowed(req: Request): boolean {
   );
 }
 
+// Drain gate: the supervisor's sleep asks the service to hold new work, and
+// demand cancels the request. In-memory (it is gone with the process),
+// bounded (a crashed supervisor cannot leave it stuck), and advisory: the
+// sleep command re-reads facts and the epoch before it stops anything.
+const DRAIN_TIMEOUT_MS = 10_000;
+const DRAIN_MAX_TIMEOUT_MS = 60_000;
+interface DrainState {
+  epoch: number;
+  since: number;
+  expiresAt: number;
+}
+let drain: DrainState | null = null;
+let drainEpoch = 0;
+
+function activeDrain(): DrainState | null {
+  if (drain && Date.now() >= drain.expiresAt) drain = null;
+  return drain;
+}
+
+function beginDrain(timeoutMs?: number): DrainState {
+  const current = activeDrain();
+  if (current) return current;
+  const bounded = Math.min(
+    DRAIN_MAX_TIMEOUT_MS,
+    Math.max(
+      500,
+      typeof timeoutMs === "number" && Number.isFinite(timeoutMs)
+        ? timeoutMs
+        : DRAIN_TIMEOUT_MS,
+    ),
+  );
+  drain = { epoch: ++drainEpoch, since: Date.now(), expiresAt: Date.now() + bounded };
+  return drain;
+}
+
+function cancelDrain(): boolean {
+  const was = activeDrain() !== null;
+  drain = null;
+  return was;
+}
+
 type TerminalWsData = { sessionId: string; ip?: string };
 
 const server: ReturnType<typeof Bun.serve> = Bun.serve({
@@ -232,6 +305,8 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
         ws.close(4403, "terminal sockets are loopback/own-device only");
         return;
       }
+      // Demand cancels a pending sleep: a client is attaching.
+      cancelDrain();
       const socket = ws as unknown as Parameters<
         NonNullable<typeof terminalHost.attach>
       >[1];

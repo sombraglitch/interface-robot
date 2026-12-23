@@ -1025,6 +1025,77 @@ test("cron tick: hysteresis needs continuous idle across ticks", async () => {
   }
 });
 
+test("drain gate: idempotent begin, demand cancels, bounded timeout", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const base = `http://127.0.0.1:${ports.terminal}`;
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const drain = async (body: Record<string, unknown>) => {
+    const res = await fetch(`${base}/internal/terminal/drain`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { draining: boolean; epoch: number | null };
+  };
+  try {
+    expect(
+      (await runEnsure(dir, "terminal", ports, await throwawayEnv(dir))).code,
+    ).toBe(SUPERVISOR_EXIT.ok);
+
+    const first = await drain({ op: "begin", timeoutMs: 5000 });
+    expect(first.draining).toBe(true);
+    // Idempotent: a second begin keeps the same epoch.
+    expect((await drain({ op: "begin", timeoutMs: 5000 })).epoch).toBe(
+      first.epoch,
+    );
+
+    // Demand cancels: opening a tab is the user coming back.
+    const opened = await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "openTerminalSession",
+        args: { title: "Drain", command: "shell" },
+      }),
+    });
+    const id = ((await opened.json()) as { session: { id: string } }).session.id;
+    expect((await drain({ op: "status" })).draining).toBe(false);
+
+    // Demand also cancels through a socket attach.
+    expect((await drain({ op: "begin", timeoutMs: 5000 })).draining).toBe(true);
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${ports.terminal}/terminal/${id}`,
+    );
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = () => {};
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("terminal socket failed"));
+    });
+    expect((await drain({ op: "status" })).draining).toBe(false);
+    ws.close();
+
+    // Bounded (the service clamps to a 500 ms minimum): a crashed
+    // supervisor cannot leave the gate stuck.
+    expect((await drain({ op: "begin", timeoutMs: 500 })).draining).toBe(true);
+    await wait(700);
+    expect((await drain({ op: "status" })).draining).toBe(false);
+
+    await fetch(`${base}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "closeTerminalSession", args: { id } }),
+    });
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("concurrent ensures start a piece exactly once", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();

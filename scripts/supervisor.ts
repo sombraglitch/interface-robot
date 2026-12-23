@@ -199,6 +199,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     const ok = await spawnAndWait(cfg, port, null);
     if (ok) await removeAsleepMarker(name);
     if (ok) await setIdleSince(name, null);
+    if (ok) await cancelDrainQuietly(name, port);
     return ok;
   }
   if (!record) {
@@ -263,6 +264,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
 
   const ok = await spawnAndWait(cfg, port, record.pid);
   if (ok) await setIdleSince(name, null);
+  if (ok) await cancelDrainQuietly(name, port);
   return ok;
 }
 
@@ -338,6 +340,7 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       // clock are both done.
       if (ok) await removeAsleepMarker(name);
       if (ok) await setIdleSince(name, null);
+      if (ok) await cancelDrainQuietly(name, port);
       return ok;
     }
   }
@@ -385,6 +388,41 @@ async function readSleepFacts(port: number): Promise<SleepFacts | null> {
   } catch {
     return null;
   }
+}
+
+interface DrainStatus {
+  draining: boolean;
+  epoch: number | null;
+}
+
+/** The terminal's drain gate. null = the call failed (treated as not held). */
+async function drainCall(
+  port: number,
+  body: Record<string, unknown>,
+): Promise<DrainStatus | null> {
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${port}/internal/terminal/drain`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(1500),
+      },
+    );
+    if (!res.ok) return null;
+    return (await res.json()) as DrainStatus;
+  } catch {
+    return null;
+  }
+}
+
+async function cancelDrainQuietly(
+  name: SupervisedPiece,
+  port: number,
+): Promise<void> {
+  if (name !== "terminal") return;
+  await drainCall(port, { op: "cancel" });
 }
 
 /** Park a sleeping terminal's remembered tabs so a wake relaunches them
@@ -476,24 +514,64 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
   }
 
   const health = await cfg.health(port);
+  // Drain gate: hold new work, then re-decide on fresh facts. Demand (an
+  // opened tab or an attached socket) cancels the drain, so an epoch change
+  // means someone came back and this sleep aborts. The window between the
+  // last check and the signal is not fully closable from another process;
+  // it is kept to one round trip.
+  const begun = await drainCall(port, { op: "begin", timeoutMs: 10_000 });
+  if (!begun?.draining || begun.epoch === null) {
+    console.error(
+      `supervisor: could not drain ${name} on :${port}; keeping it awake.`,
+    );
+    return false;
+  }
+  const epoch = begun.epoch;
+  const drainHeld = async (): Promise<boolean> => {
+    const status = await drainCall(port, { op: "status" });
+    return !!status?.draining && status.epoch === epoch;
+  };
+  const freshFacts = await readSleepFacts(port);
+  const stillIdle =
+    freshFacts !== null &&
+    decidePieceSleepWithHysteresis(
+      name,
+      freshFacts,
+      zeroLiveSince,
+      Date.now(),
+      sleepPolicy(),
+    ).action === "sleep";
+  if (!stillIdle || !(await drainHeld())) {
+    await cancelDrainQuietly(name, port);
+    console.log(`${name}: demand arrived during drain; staying awake.`);
+    return true;
+  }
   // Wake must be lossless: park remembered tabs before stopping, or a
   // returning client finds its tab refused. No park, no sleep.
   if (!(await parkRememberedTabs(name, port))) {
+    await cancelDrainQuietly(name, port);
     console.error(
       `supervisor: could not park ${name}'s remembered tabs; keeping it awake.`,
     );
     return false;
   }
+  if (!(await drainHeld())) {
+    await cancelDrainQuietly(name, port);
+    console.log(`${name}: demand arrived during drain; staying awake.`);
+    return true;
+  }
   console.log(`${name}: sleeping pid ${record.pid} on :${port} (${health.label})`);
   try {
     process.kill(record.pid, "SIGTERM");
   } catch (err) {
+    await cancelDrainQuietly(name, port);
     console.error(
       `supervisor: could not stop ${record.pid}: ${err instanceof Error ? err.message : String(err)}`,
     );
     return false;
   }
   if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
+    await cancelDrainQuietly(name, port);
     console.error(
       `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms; not marking it asleep.`,
     );
