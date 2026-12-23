@@ -283,6 +283,11 @@ Since then, pushed:
   connectivity probe, restart of the terminal piece behind a
   health check, a typed report contract with tests, safety-checked
   restart, and `ensure` under a cross-process lock.
+- **templates:** the structured-template engine now generates the
+  listen button from the manifest's audio declaration (the flag
+  actually gates it) and lets a fill rearrange the template's
+  declared blocks (`arrangement.blocks`, validated against the
+  manifest) - fill and arrange, never rewrite. Engine tests added.
 
 Seam audits written this round in `docs/`: tracking-camera, voice,
 brain, cartridges, avatar awareness, mesh helper, supervisor, terminal

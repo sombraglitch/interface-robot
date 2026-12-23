@@ -115,8 +115,23 @@ const templateEntry = z.object({
     .object({
       listenButton: z.boolean().optional(),
       reads: z.array(z.string().max(40)).max(12).optional(),
+      label: z.string().min(1).max(16).optional(),
+      className: z
+        .string()
+        .regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/)
+        .max(60)
+        .optional(),
+      ariaLabel: z.string().min(1).max(80).optional(),
     })
     .optional(),
+  /** Rearrangeable regions of the template's HTML, named by
+   *  <!-- block:<id> --> ... <!-- /block:<id> --> markers. A fill may
+   *  reorder them (arrangement.blocks); anything not declared here
+   *  stays exactly where the code puts it. */
+  blocks: z
+    .array(z.string().regex(/^[a-z][a-z0-9-]*$/).max(40))
+    .max(12)
+    .default([]),
   checklist: z.array(z.string().min(1).max(300)).max(12).default([]),
 });
 export type TemplateEntry = z.infer<typeof templateEntry>;
@@ -161,6 +176,13 @@ export function offeredTemplates(
 export const templateFill = z.object({
   id: z.string().trim().min(1).max(64),
   fields: z.record(z.string().max(40), fieldValue),
+  /** Optional rearrangement of the template's declared blocks: the
+   *  named blocks come first in this order, the rest keep their code
+   *  order after them. An undeclared or duplicated block voids the
+   *  fill (freeform fallback), like any other invalid fill. */
+  arrangement: z
+    .object({ blocks: z.array(z.string().min(1).max(40)).max(12) })
+    .optional(),
 });
 export type TemplateFill = z.infer<typeof templateFill>;
 
@@ -285,6 +307,67 @@ function cssValue(spec: TemplateFieldSpec | undefined, value: TemplateFieldValue
   return s.replace(/[^a-zA-Z0-9 #.,%()/-]/g, "");
 }
 
+/** The listen button's markup, generated from the manifest's audio
+ *  declaration (listenButton, reads via sayText, label, className,
+ *  ariaLabel) — the manifest is the source of truth for the button,
+ *  and listenButton:false ships no button at all. Template code
+ *  places it with a {{listenButton}} hole. */
+function listenButtonFor(entry: TemplateEntry, sayText: string): string {
+  if (!entry.audio?.listenButton) return "";
+  const cls = entry.audio.className ?? "tpl-listen";
+  const aria = entry.audio.ariaLabel ?? "Listen to this card";
+  const label = entry.audio.label ?? "🔊";
+  return (
+    `<button class="${escapeHtml(cls)}" data-say="${escapeHtml(sayText)}" ` +
+    `aria-label="${escapeHtml(aria)}">${escapeHtml(label)}</button>`
+  );
+}
+
+/** Reorder a template's declared blocks in its HTML. Blocks are marked
+ *  <!-- block:<id> --> ... <!-- /block:<id> -->; the named ones come
+ *  first in the requested order, the rest keep code order after them,
+ *  and everything outside blocks stays put. Null when the arrangement
+ *  names an undeclared or duplicated block (the fill then falls back
+ *  to freeform, like any invalid fill). */
+function arrangeBlocks(
+  html: string,
+  entry: TemplateEntry,
+  order: readonly string[] | undefined,
+): string | null {
+  if (!order || order.length === 0) return html;
+  const declared = new Set(entry.blocks ?? []);
+  if (order.some((id) => !declared.has(id))) return null;
+  if (new Set(order).size !== order.length) return null;
+  const BLOCK_RE =
+    /<!--\s*block:([a-z][a-z0-9-]*)\s*-->([\s\S]*?)<!--\s*\/block:\1\s*-->/g;
+  type Segment = { id: string | null; text: string };
+  const segments: Segment[] = [];
+  let last = 0;
+  for (const m of html.matchAll(BLOCK_RE)) {
+    if (!declared.has(m[1]!)) continue;
+    if (m.index > last) segments.push({ id: null, text: html.slice(last, m.index) });
+    segments.push({ id: m[1]!, text: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < html.length) segments.push({ id: null, text: html.slice(last) });
+  const present = segments.filter((s) => s.id !== null).map((s) => s.id!);
+  const named = order.filter((id) => present.includes(id));
+  const rest = present.filter((id) => !order.includes(id));
+  const byId = new Map(
+    segments.filter((s) => s.id !== null).map((s) => [s.id!, s.text] as const),
+  );
+  const reordered = [...named, ...rest].map((id) => byId.get(id)!).join("");
+  let emitted = false;
+  return segments
+    .map((s) => {
+      if (s.id === null) return s.text;
+      if (emitted) return "";
+      emitted = true;
+      return reordered;
+    })
+    .join("");
+}
+
 /** The spoken text for a template's listen button, derived from
  *  the manifest's audio.reads fields: their values as plain
  *  sentences, in order. Available to template code as {{sayText}}. */
@@ -322,6 +405,7 @@ function inject(
   entry: TemplateEntry,
   fields: Record<string, TemplateFieldValue>,
   sayText: string,
+  listenButton = "",
 ): string | null {
   let bad = false;
   // In JS a quoted hole — const title = "{{title}}"; — is replaced
@@ -332,6 +416,13 @@ function inject(
       ? code.replace(/"\{\{\s*([a-zA-Z][a-zA-Z0-9_]*)\s*\}\}"/g, "{{$1}}")
       : code;
   const out = prepared.replace(HOLE_RE, (_whole, name: string) => {
+    if (name === "listenButton") {
+      // Generated markup: only meaningful in HTML (a JSON string in JS,
+      // nothing in CSS). Already escaped by listenButtonFor.
+      if (slot === "js") return JSON.stringify(listenButton);
+      if (slot === "css") return "";
+      return listenButton;
+    }
     if (name === "sayText") {
       if (slot === "js") return JSON.stringify(sayText);
       if (slot === "css") return cssValue(undefined, sayText);
@@ -405,9 +496,12 @@ export function renderTemplate(
   if (!fields) return null;
   const tpl = code[entry.id]!;
   const sayText = sayTextFor(entry, fields);
-  const html = inject("html", tpl.html, entry, fields, sayText);
-  const css = inject("css", tpl.css, entry, fields, sayText);
-  const js = inject("js", tpl.js, entry, fields, sayText);
+  const listenButton = listenButtonFor(entry, sayText);
+  const arranged = arrangeBlocks(tpl.html, entry, fill.arrangement?.blocks);
+  if (arranged === null) return null;
+  const html = inject("html", arranged, entry, fields, sayText, listenButton);
+  const css = inject("css", tpl.css, entry, fields, sayText, listenButton);
+  const js = inject("js", tpl.js, entry, fields, sayText, listenButton);
   if (html === null || css === null || js === null) return null;
   if (
     html.length > SLOT_CAPS.html ||
@@ -467,6 +561,11 @@ export function templateCatalogText(
       if (t.audio?.listenButton) {
         lines.push(
           `  Audio: the template carries its own listen button reading ${(t.audio.reads ?? []).join(" + ") || "its fields"} — you write no button code.`,
+        );
+      }
+      if (t.blocks.length > 0) {
+        lines.push(
+          `  Blocks you may rearrange (arrangement: { blocks: [...] }, named blocks first, the rest keep their order): ${t.blocks.join(", ")}.`,
         );
       }
       if (t.checklist.length > 0) {

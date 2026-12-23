@@ -68,8 +68,15 @@
         "reads": [
           "title",
           "lines"
-        ]
+        ],
+        "label": "🔊",
+        "className": "tpl-answer-listen",
+        "ariaLabel": "Listen to this card"
       },
+      "blocks": [
+        "header",
+        "lines"
+      ],
       "checklist": [
         "Stage-fit: card column fills the stage height budget, content scrolls inside the card, nothing clipped",
         "Touch targets at least 44px (the listen button)",
