@@ -19,7 +19,7 @@ Run it on a phone or computer. The robot talks, builds live HTML/CSS/JS pieces o
 > answer is about.
 >
 > Around that core: a local SQLite database and standalone Bun server
-> serving all 50 actions, with provider-configurable adapters for the
+> serving all 52 actions, with provider-configurable adapters for the
 > LLM/vision brain, web search, and text-to-speech; a five-app tool
 > library the agent operates through the library channel; autonomous
 > tab chains scripted ahead of time by the agent in JSON; and the look
@@ -196,7 +196,7 @@ delegation to that separate service, set
 ## Verify it works
 
 ```sh
-# Stub mode: all 50 actions over HTTP, no keys needed.
+# Stub mode: all 52 actions over HTTP, no keys needed.
 IR_STUB_AGENT=1 bun ./scripts/smoke-test.ts http://localhost:3000
 ```
 
@@ -204,10 +204,10 @@ On a fresh clone:
 
 - [x] `bun install` completes from `bun.lock` / `package.json` with no
       `file:` dependency.
-- [x] Migrations replay on an empty database; all 12 tables exist
+- [x] Migrations replay on an empty database; all 13 tables exist
       (`bun run migrate`).
 - [x] `bun run build` produces the client bundle; `bun run start` serves
-      the client + the 50 actions.
+      the client + the 52 actions.
 - [x] Smoke test: 56/56 checks pass against the stub agent (56/56 with
       no API keys in the environment, AI actions failing honestly) — dock
       save/update/list/delete round-trips, canvas memory round-trip with
@@ -232,7 +232,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── README.md            # this file — what it is, quickstart, smoke test
 ├── ARCHITECTURE.md      # client/server, actions, DB, slots/dock/targeting
 ├── HARNESS.md           # the harness seam contract + wiring a harness
-├── API.md               # the 50-action reference (from the zod schemas)
+├── API.md               # the 52-action reference (from the zod schemas)
 ├── TROUBLESHOOTING.md   # known gaps + workarounds
 ├── AGENTS.md            # agent guidance: build/run/test, the seam, rules
 ├── OPEN_SOURCE.md       # third-party dependency/license register
@@ -240,7 +240,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
 ├── scripts/             # field-props generator + smoke test + terminal tests
-├── drizzle/             # migrations 0001–0016 + meta/_journal.json
+├── drizzle/             # migrations 0001–0017 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
 ├── space.json           # record of the hosted prototype this was exported from
@@ -266,7 +266,7 @@ server-side boxes are checked; the live boxes are yours.
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how the pieces fit.
 - [HARNESS.md](HARNESS.md) — the five-function seam any harness implements.
-- [API.md](API.md) — all 50 actions, request/response schemas.
+- [API.md](API.md) — all 52 actions, request/response schemas.
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — what breaks and what to do.
 
 ## Origin

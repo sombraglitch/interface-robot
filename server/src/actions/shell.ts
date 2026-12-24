@@ -1,0 +1,193 @@
+// The shell layout: one stored document over the surfaces' composition
+// state — which page the app opens on, transcript/canvas visibility, the
+// terminal window's mode/font/cwd, the dock's list mode, and the avatar's
+// skin/scale/mute. Menu and chip arrangements keep their own documents;
+// this one carries what was session-only or per-device localStorage, with
+// the client's local values as the instant-paint cache (migrated up on
+// first read, like the chip spots).
+//
+// Protection lives in normalization: enums are closed (page, dock mode,
+// skin), numbers clamp (font size, orb scale — the orb's own clamp), and
+// anything malformed falls back to the section default. Conversation
+// content is never layout: nothing here stores messages or work.
+
+import { defineAction, z, type Ctx } from "../sdk-shim";
+import { eq } from "drizzle-orm";
+import * as schema from "../schema";
+import {
+  clampOrbScale,
+  SKIN_IDS,
+  type SkinId,
+} from "../../../upgrades/avatar/action-library";
+
+const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
+
+export const shellLayoutRequest = z.object({
+  version: z.literal(1).optional(),
+  chat: section(
+    z.object({
+      page: z.enum(["canvas", "chat"]).optional(),
+      transcriptHidden: z.boolean().optional(),
+    }),
+  ).optional(),
+  canvas: section(
+    z.object({ hidden: z.boolean().optional() }),
+  ).optional(),
+  terminal: section(
+    z.object({
+      fullscreen: z.boolean().optional(),
+      termux: z.boolean().optional(),
+      fontSize: z.number().finite().optional(),
+      cwd: z.string().max(500).optional(),
+    }),
+  ).optional(),
+  dock: section(
+    z.object({ mode: z.enum(["windows", "library"]).optional() }),
+  ).optional(),
+  avatar: section(
+    z.object({
+      skin: z.enum(SKIN_IDS).optional(),
+      scale: z.number().finite().optional(),
+      muted: z.boolean().optional(),
+    }),
+  ).optional(),
+});
+
+export const shellLayoutDoc = z.object({
+  version: z.literal(1),
+  chat: z.object({
+    page: z.enum(["canvas", "chat"]),
+    transcriptHidden: z.boolean(),
+  }),
+  canvas: z.object({ hidden: z.boolean() }),
+  terminal: z.object({
+    fullscreen: z.boolean(),
+    termux: z.boolean(),
+    fontSize: z.number(),
+    cwd: z.string(),
+  }),
+  dock: z.object({ mode: z.enum(["windows", "library"]) }),
+  avatar: z.object({
+    skin: z.enum(SKIN_IDS),
+    scale: z.number(),
+    muted: z.boolean(),
+  }),
+});
+
+export type ShellLayoutDoc = z.infer<typeof shellLayoutDoc>;
+
+export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
+  version: 1,
+  chat: { page: "canvas", transcriptHidden: true },
+  canvas: { hidden: false },
+  terminal: { fullscreen: false, termux: false, fontSize: 13, cwd: "" },
+  dock: { mode: "windows" },
+  avatar: { skin: "orb", scale: 1, muted: false },
+};
+
+function clampFontSize(n: number): number {
+  return Math.min(20, Math.max(10, Math.round(n)));
+}
+
+/** Normalize any stored or requested layout against the defaults. */
+export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
+  const parsed = shellLayoutRequest.safeParse(raw);
+  const src = parsed.success ? parsed.data : {};
+  const d = SHELL_LAYOUT_DEFAULTS;
+  const skin: SkinId =
+    src.avatar?.skin && (SKIN_IDS as readonly string[]).includes(src.avatar.skin)
+      ? src.avatar.skin
+      : d.avatar.skin;
+  return {
+    version: 1,
+    chat: {
+      page: src.chat?.page ?? d.chat.page,
+      transcriptHidden: src.chat?.transcriptHidden ?? d.chat.transcriptHidden,
+    },
+    canvas: { hidden: src.canvas?.hidden ?? d.canvas.hidden },
+    terminal: {
+      fullscreen: src.terminal?.fullscreen ?? d.terminal.fullscreen,
+      termux: src.terminal?.termux ?? d.terminal.termux,
+      fontSize:
+        src.terminal?.fontSize !== undefined
+          ? clampFontSize(src.terminal.fontSize)
+          : d.terminal.fontSize,
+      cwd: src.terminal?.cwd ?? d.terminal.cwd,
+    },
+    dock: { mode: src.dock?.mode ?? d.dock.mode },
+    avatar: {
+      skin,
+      scale:
+        src.avatar?.scale !== undefined
+          ? clampOrbScale(src.avatar.scale)
+          : d.avatar.scale,
+      muted: src.avatar?.muted ?? d.avatar.muted,
+    },
+  };
+}
+
+/** Read the stored layout (defaults when none is stored). */
+export async function loadShellLayout(
+  ctx: Ctx,
+): Promise<ShellLayoutDoc & { stored: boolean }> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.shellLayout)
+    .where(eq(schema.shellLayout.id, 1))
+    .limit(1);
+  const json = rows[0]?.layoutJson;
+  if (!json) return { ...normalizeShellLayout(null), stored: false };
+  try {
+    return { ...normalizeShellLayout(JSON.parse(json)), stored: true };
+  } catch {
+    return { ...normalizeShellLayout(null), stored: true };
+  }
+}
+
+export const shellActions = {
+  getShellLayout: defineAction({
+    description:
+      "Returns the shell layout document: which page the app opens on, transcript and canvas visibility, the terminal window's mode/font/folder, the dock's list mode, and the avatar's skin/scale/mute. Menu order and chip spots live in their own documents (getMenuArrangement, getChipArrangement). `stored` is false while nothing has been saved yet, so the client keeps its local values (and migrates them up).",
+    request: z.object({}),
+    response: shellLayoutDoc.extend({ stored: z.boolean() }),
+    async handler(ctx): Promise<ShellLayoutDoc & { stored: boolean }> {
+      return loadShellLayout(ctx);
+    },
+  }),
+
+  saveShellLayout: defineAction({
+    description:
+      "Persists the shell layout: a partial document - name only the sections/fields being changed (chat.page chat|canvas, chat.transcriptHidden, canvas.hidden, terminal.fullscreen/termux/fontSize/cwd, dock.mode windows|library, avatar.skin orb|retro|3d, avatar.scale, avatar.muted); unmentioned fields keep their stored values and invalid ones keep the section default. Font size clamps to 10-20 and orb scale to the orb's own limits. Returns the normalized document that was stored.",
+    request: shellLayoutRequest,
+    response: shellLayoutDoc.extend({ stored: z.boolean() }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<ShellLayoutDoc & { stored: boolean }> {
+      const db = ctx.db<typeof schema>();
+      const current = await loadShellLayout(ctx);
+      const parsed = shellLayoutRequest.safeParse(args);
+      const src = parsed.success ? parsed.data : {};
+      const merged: ShellLayoutDoc = {
+        version: 1,
+        chat: { ...current.chat, ...(src.chat ?? {}) },
+        canvas: { ...current.canvas, ...(src.canvas ?? {}) },
+        terminal: { ...current.terminal, ...(src.terminal ?? {}) },
+        dock: { ...current.dock, ...(src.dock ?? {}) },
+        avatar: { ...current.avatar, ...(src.avatar ?? {}) },
+      };
+      const next = normalizeShellLayout(merged);
+      const now = new Date();
+      await db
+        .insert(schema.shellLayout)
+        .values({ id: 1, layoutJson: JSON.stringify(next), updatedAt: now })
+        .onConflictDoUpdate({
+          target: schema.shellLayout.id,
+          set: { layoutJson: JSON.stringify(next), updatedAt: now },
+        });
+      ctx.invalidateQueries();
+      return { ...next, stored: true };
+    },
+  }),
+};

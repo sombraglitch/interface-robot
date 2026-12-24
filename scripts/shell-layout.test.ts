@@ -1,0 +1,142 @@
+// Shell layout document: normalization (closed enums, clamps, defaults)
+// and the stored round-trip through a throwaway server with a temp DB.
+
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  normalizeShellLayout,
+  SHELL_LAYOUT_DEFAULTS,
+} from "../server/src/actions/shell";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/shell-layout-test-";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const port = server.port;
+  server.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+async function healthy(url: string): Promise<boolean> {
+  try {
+    return (await fetch(url, { signal: AbortSignal.timeout(500) })).ok;
+  } catch {
+    return false;
+  }
+}
+
+test("normalization defaults, clamps, and closes the enums", () => {
+  expect(normalizeShellLayout(null)).toEqual(SHELL_LAYOUT_DEFAULTS);
+  expect(normalizeShellLayout("garbage")).toEqual(SHELL_LAYOUT_DEFAULTS);
+
+  const doc = normalizeShellLayout({
+    version: 1,
+    chat: { page: "chat", transcriptHidden: false },
+    canvas: { hidden: true },
+    terminal: { fullscreen: true, termux: false, fontSize: 99, cwd: "/tmp/x" },
+    dock: { mode: "library" },
+    avatar: { skin: "retro", scale: 99, muted: true },
+  });
+  expect(doc.chat).toEqual({ page: "chat", transcriptHidden: false });
+  expect(doc.canvas.hidden).toBe(true);
+  expect(doc.terminal).toEqual({
+    fullscreen: true,
+    termux: false,
+    fontSize: 20,
+    cwd: "/tmp/x",
+  });
+  expect(doc.dock.mode).toBe("library");
+  expect(doc.avatar.skin).toBe("retro");
+  expect(doc.avatar.scale).toBeLessThanOrEqual(2.8);
+  expect(doc.avatar.muted).toBe(true);
+
+  // Invalid enum values fall back to defaults, never through.
+  const bad = normalizeShellLayout({
+    chat: { page: "mars" },
+    dock: { mode: "shelf" },
+    avatar: { skin: "hologram", scale: -5 },
+  });
+  expect(bad.chat.page).toBe("canvas");
+  expect(bad.dock.mode).toBe("windows");
+  expect(bad.avatar.skin).toBe("orb");
+  expect(bad.avatar.scale).toBeGreaterThanOrEqual(0.16);
+});
+
+test("the shell layout round-trips through the running server", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const port = freePort();
+  const sidecar = freePort();
+  for (const sub of ["blobs", "cartridges"]) {
+    await mkdir(join(dir, sub), { recursive: true });
+  }
+  const proc = Bun.spawn({
+    cmd: [process.execPath, "server/src/server.ts"],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(port),
+      SIDECAR_PORT: String(sidecar),
+      SUPERVISOR_DIR: join(dir, "run"),
+      DATABASE_URL: `file:${join(dir, "app.db")}`,
+      BLOB_DIR: join(dir, "blobs"),
+      SIDECAR_DIR: join(dir, "cartridges"),
+      TERMINAL_SERVICE_URL: "",
+      BRAIN_URL: "",
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  type Doc = typeof SHELL_LAYOUT_DEFAULTS & { stored: boolean };
+  const post = async (action: string, args: unknown): Promise<Doc> => {
+    const res = await fetch(`http://127.0.0.1:${port}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, args }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as Doc;
+  };
+  try {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline && !(await healthy(`http://127.0.0.1:${port}/health`))) {
+      await sleep(100);
+    }
+
+    const initial = await post("getShellLayout", {});
+    expect(initial.stored).toBe(false);
+    expect(initial.chat.page).toBe("canvas");
+
+    const saved = await post("saveShellLayout", {
+      chat: { page: "chat" },
+      terminal: { fontSize: 16, cwd: "/tmp/opencode" },
+      avatar: { skin: "3d", muted: true },
+    });
+    expect(saved.stored).toBe(true);
+    expect(saved.chat).toEqual({ page: "chat", transcriptHidden: true });
+    expect(saved.terminal.fontSize).toBe(16);
+    expect(saved.terminal.cwd).toBe("/tmp/opencode");
+    expect(saved.avatar.skin).toBe("3d");
+    expect(saved.avatar.muted).toBe(true);
+    expect(await post("getShellLayout", {})).toEqual(saved);
+
+    // Partial saves merge: touching canvas keeps the rest.
+    const merged = await post("saveShellLayout", { canvas: { hidden: true } });
+    expect(merged.canvas.hidden).toBe(true);
+    expect(merged.chat.page).toBe("chat");
+    expect(merged.avatar.skin).toBe("3d");
+  } finally {
+    try {
+      proc.kill("SIGTERM");
+    } catch {}
+    await proc.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

@@ -1981,6 +1981,60 @@ export const FIELDS = {
       "maxLength": 60
     }
   },
+  "getShellLayout": {},
+  "saveShellLayout": {
+    "version": {
+      "name": "version"
+    },
+    "chat": {
+      "page": {
+        "name": "page"
+      },
+      "transcriptHidden": {
+        "name": "transcriptHidden"
+      }
+    },
+    "canvas": {
+      "hidden": {
+        "name": "hidden"
+      }
+    },
+    "terminal": {
+      "fullscreen": {
+        "name": "fullscreen"
+      },
+      "termux": {
+        "name": "termux"
+      },
+      "fontSize": {
+        "name": "fontSize",
+        "type": "number",
+        "step": "any"
+      },
+      "cwd": {
+        "name": "cwd",
+        "maxLength": 500
+      }
+    },
+    "dock": {
+      "mode": {
+        "name": "mode"
+      }
+    },
+    "avatar": {
+      "skin": {
+        "name": "skin"
+      },
+      "scale": {
+        "name": "scale",
+        "type": "number",
+        "step": "any"
+      },
+      "muted": {
+        "name": "muted"
+      }
+    }
+  },
   "listTerminalSessions": {},
   "openTerminalSession": {
     "title": {

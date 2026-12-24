@@ -9,7 +9,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 ```
 ┌────────────────────────────── CLIENT (browser) ──────────────────────────────┐
 │ React 19 app — client/src/                                                  │
-│  App.tsx        stage, chips, tabs, chains (11,683 lines)       │
+│  App.tsx        stage, chips, tabs, chains (11,973 lines)       │
 │  use-dock.ts    dock state hook (slot machine, drag/drop, library)        │
 │  use-chat.ts    chat page hook (session chat, map dock, auto-voice)       │
 │  use-camera.ts  camera source / feed-lifecycle hook                         │
@@ -38,14 +38,14 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
                                     │  POST ./actions
                                     ▼
 ┌────────────────────────────── SERVER ────────────────────────────────────────┐
-│ server/src/actions.ts  entry registering all 50 actions (280 lines)        │
+│ server/src/actions.ts  entry registering all 52 actions (284 lines)        │
 │ server/src/actions/    domain modules: chat, map, camera, canvas,          │
 │   canvas-state, wallpaper, dock, shared, avatar, guides, search, slots,    │
 │   templates (the structured-template engine), terminal, settings          │
-│ server/src/schema.ts   Drizzle tables (12)                                   │
+│ server/src/schema.ts   Drizzle tables (13)                                   │
 │ server/src/privileged.ts  TTS contract (runs in-process via the seam's TTS  │
 │   adapter standalone; host `tts` CLI was the Muse-only Space mechanism)      │
-│ drizzle/0001–0016      migrations (SQLite dialect)                           │
+│ drizzle/0001–0017      migrations (SQLite dialect)                           │
 │ ctx.* (the seam)       inference, db, blobs, web_search, executePrivileged  │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -53,7 +53,7 @@ drives it — see [HARNESS.md](HARNESS.md) for the seam contract.
 The client is typed directly against the server actions: `api.ts` imports
 `type { Actions }` from `server/src/actions.ts` and `createActionClient`
 returns a proxy that POSTs `{action, args}` to `./actions`. **Any rename or
-shape change to an action breaks the client build.** The 50 actions, their
+shape change to an action breaks the client build.** The 52 actions, their
 names, and their zod schemas are the contract — see [API.md](API.md).
 
 ## Client: what runs in the browser
@@ -188,7 +188,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   for asks. A dedicated voice slot lets the agent answer on screen, by
   voice, or both.
 
-## Server: the 50 actions
+## Server: the 52 actions
 
 Grouped by what they touch. Full request/response schemas:
 [API.md](API.md).
@@ -212,6 +212,7 @@ Grouped by what they touch. Full request/response schemas:
 | Menu arrangement | `getMenuArrangement`, `saveMenuArrangement` |
 | Supervisor status | `getSupervisorStatus` (read-only projection) |
 | Chip arrangement | `getChipArrangement`, `saveChipArrangement` |
+| Shell layout | `getShellLayout`, `saveShellLayout` |
 | Terminal | `listTerminalSessions`, `openTerminalSession`, `closeTerminalSession` |
 
 Eleven actions have the agent's inference at their core (`askAboutRegion`,
@@ -237,14 +238,14 @@ Two request patterns to know:
 
 ## Database (Drizzle, SQLite dialect)
 
-`server/src/schema.ts`, migrations `drizzle/0001–0016` (replay in order; do
+`server/src/schema.ts`, migrations `drizzle/0001–0017` (replay in order; do
 not squash without replaying the backfill logic — 0001's `entries` table is
 dropped by 0002; 0007 backfills `dock_window_id` by matching `slots_json`;
 0008 adds `dock_windows.list`, default `"windows"`; 0009 adds the
 `canvas_tabs` table; 0010 adds the `wallpaper_state` table; 0011 adds
 the `map_doc` table; 0012 drops the `saved_interfaces` table; 0013 adds
 the `approval_gate_state` table; 0014 adds the `terminal_registry` table;
-0015 adds the `menu_arrangement` table; 0016 adds the `chip_arrangement` table).
+0015 adds the `menu_arrangement` table; 0016 adds the `chip_arrangement` table; 0017 adds the `shell_layout` table).
 
 | Table | Purpose |
 |---|---|
@@ -260,6 +261,7 @@ the `approval_gate_state` table; 0014 adds the `terminal_registry` table;
 | `approval_gate_state` | Single row (id=1): the approval-gates toggle, read by capability routing (`loadApprovalGates`) |
 | `menu_arrangement` | Single row (id=1): the UI Manager's menu arrangement JSON (per-group control order; protected entries enforced) |
 | `chip_arrangement` | Single row (id=1): the stage chips' spots + basket JSON (chat chip never basketed) |
+| `shell_layout` | Single row (id=1): the shell composition JSON (page, visibility, terminal mode/font/cwd, dock mode, avatar skin/scale/mute) |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.
 Conversation memory is per-session only, held by the client and sent per
@@ -296,7 +298,7 @@ schemas. See [HARNESS.md](HARNESS.md).
   `POST ./actions`), build tooling, the `ctx` object. Installed as a `file:`
   dependency (`file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz`)
   — **not an npm package, cannot be cloned from GitHub as-is**. Replaced by
-  a small HTTP server exposing the same 50 actions at the same paths/shapes,
+  a small HTTP server exposing the same 52 actions at the same paths/shapes,
   plus a plain client build (replacing `client/build.mjs`'s SDK delegate).
 - `space.json` — runtime `typescript`, `platformVersion` 33, entry
   `client/dist/index.html`. Kept in this repo as a record; the standalone

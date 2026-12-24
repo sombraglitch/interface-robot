@@ -1,4 +1,4 @@
-# API — the 50 actions
+# API — the 52 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -701,6 +701,37 @@ request = {
   spots?: Record<string, { x: number, y: number } | null>,
   basket?: string[],
 }
+```
+
+## Shell layout (the UI Manager)
+
+The whole shell's composition in one document: which page the app opens on,
+transcript and canvas visibility, the terminal window's mode/font/folder,
+the dock's list mode, and the avatar's skin/scale/mute. Menu order and chip
+spots keep their own documents. `stored` is false while nothing has been
+saved yet, so the client keeps its local values (and migrates them up).
+Saves are partial and merge; enums are closed and numbers clamp (font size
+10–20, orb scale to the orb's own limits).
+
+### `getShellLayout` → `{ version, chat, canvas, terminal, dock, avatar, stored }`
+
+```ts
+request = {}
+response = {
+  version: 1,
+  chat: { page: "canvas" | "chat", transcriptHidden: boolean },
+  canvas: { hidden: boolean },
+  terminal: { fullscreen: boolean, termux: boolean, fontSize: number, cwd: string },
+  dock: { mode: "windows" | "library" },
+  avatar: { skin: "orb" | "retro" | "3d", scale: number, muted: boolean },
+  stored: boolean,
+}
+```
+
+### `saveShellLayout` → same · persists to `shell_layout`
+
+```ts
+request = { ...same sections, every field optional }
 ```
 
 ## Dock

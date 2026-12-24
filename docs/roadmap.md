@@ -412,5 +412,11 @@ works, the piece is not finished), **planned** (decided, not built).
   up on first read), with the chat chip protected - it can be dragged
   anywhere but is always stripped from the basket, so the way back to
   chat can never be hidden away. Chip colors stay session-only.
+  Fourth: the shell layout (`shell_layout`, `getShellLayout` /
+  `saveShellLayout`) - one document over the surfaces' composition
+  state (page, transcript/canvas visibility, terminal mode/font/cwd,
+  dock mode, avatar skin/scale/mute) that was session-only or
+  per-device localStorage, with those values kept as the
+  instant-paint cache and migrated up on first read.
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).

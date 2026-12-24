@@ -2148,6 +2148,136 @@ export function App() {
     applyDockResult,
   } = dockApi;
 
+  // ---- The shell layout document (the UI Manager's composition) ----
+  // One stored document over the surfaces' layout state: page, transcript
+  // and canvas visibility, terminal mode/font/folder, dock list mode, and
+  // the avatar's skin/scale/mute. Menu and chip arrangements keep their own
+  // documents. localStorage values remain the instant-paint cache and
+  // migrate up on first read (like the chip spots); after that the server
+  // document is the source and every setter below saves through one funnel.
+  const shellLayoutQuery = useQuery({
+    queryKey: ["shell-layout"],
+    queryFn: () => api.getShellLayout({}),
+  });
+  const saveShellLayoutMutation = useMutation({
+    mutationFn: (doc: {
+      chat?: { page?: "canvas" | "chat"; transcriptHidden?: boolean };
+      canvas?: { hidden?: boolean };
+      terminal?: {
+        fullscreen?: boolean;
+        termux?: boolean;
+        fontSize?: number;
+        cwd?: string;
+      };
+      dock?: { mode?: "windows" | "library" };
+      avatar?: { skin?: SkinId; scale?: number; muted?: boolean };
+    }) => api.saveShellLayout(doc),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["shell-layout"], data);
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["shell-layout"] });
+    },
+  });
+  const saveShellLayoutMutateRef = useRef(saveShellLayoutMutation.mutate);
+  saveShellLayoutMutateRef.current = saveShellLayoutMutation.mutate;
+  const shellDocAppliedRef = useRef(false);
+  const assembleShellLayout = useCallback(() => {
+    const lsNum = (key: string): number | undefined => {
+      try {
+        const v = Number(window.localStorage.getItem(key));
+        return Number.isFinite(v) && v !== 0 ? v : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    const lsStr = (key: string): string | undefined => {
+      try {
+        return window.localStorage.getItem(key) ?? undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    return {
+      chat: { page, transcriptHidden },
+      canvas: { hidden: canvasHidden },
+      terminal: {
+        fullscreen: terminalFullscreen,
+        termux: terminalTermux,
+        fontSize: lsNum("interface-robot.terminal-font-size") ?? 13,
+        cwd: lsStr("interface-robot.terminal-cwd") ?? "",
+      },
+      dock: { mode: dockMode },
+      avatar: {
+        skin: avatarSkin,
+        scale: lsNum("interface-robot-avatar-scale") ?? 1,
+        muted: avatarMuted,
+      },
+    };
+  }, [
+    page,
+    transcriptHidden,
+    canvasHidden,
+    terminalFullscreen,
+    terminalTermux,
+    dockMode,
+    avatarSkin,
+    avatarMuted,
+  ]);
+  useEffect(() => {
+    const doc = shellLayoutQuery.data;
+    if (!doc || shellDocAppliedRef.current) return;
+    shellDocAppliedRef.current = true;
+    if (!doc.stored) {
+      // Nothing stored yet: migrate this device's current values up.
+      saveShellLayoutMutateRef.current(assembleShellLayout());
+      return;
+    }
+    if (doc.chat.page === "chat") showChatPage();
+    else showCanvasPage();
+    setTranscriptHidden(doc.chat.transcriptHidden);
+    setCanvasHidden(doc.canvas.hidden);
+    setTerminalFullscreen(doc.terminal.fullscreen);
+    setTerminalTermux(doc.terminal.termux);
+    setDockMode(doc.dock.mode);
+    setAvatarMuted(doc.avatar.muted);
+    if (doc.avatar.skin !== avatarSkin) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent("interface-robot:set-avatar-skin", {
+            detail: doc.avatar.skin,
+          }),
+        );
+      } catch {}
+    }
+    try {
+      window.localStorage.setItem(
+        "interface-robot.terminal-font-size",
+        String(doc.terminal.fontSize),
+      );
+      window.localStorage.setItem("interface-robot.terminal-cwd", doc.terminal.cwd);
+      window.localStorage.setItem(
+        "interface-robot-avatar-scale",
+        String(doc.avatar.scale),
+      );
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shellLayoutQuery.data]);
+  useEffect(() => {
+    if (!shellDocAppliedRef.current) return;
+    saveShellLayoutMutateRef.current(assembleShellLayout());
+  }, [
+    assembleShellLayout,
+    page,
+    transcriptHidden,
+    canvasHidden,
+    terminalFullscreen,
+    terminalTermux,
+    dockMode,
+    avatarSkin,
+    avatarMuted,
+  ]);
+
   // ---- Autonomous tab chains: the delegation registry ----
   // Chains the agent (or the user) delegated and that are
   // still working (see TabChain). State, not just a ref: the

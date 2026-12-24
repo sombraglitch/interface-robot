@@ -175,6 +175,24 @@ export const menuArrangement = sqliteTable("menu_arrangement", {
     .$defaultFn(() => new Date()),
 });
 
+// shell_layout: the whole shell's composition in one stored
+// document - a single row (id = 1) holding one JSON document
+// ({ version, chat, canvas, terminal, dock, avatar }): which page
+// the app opens on, transcript/canvas visibility, the terminal
+// window's mode and font/cwd, the dock's list mode, and the
+// avatar's skin/scale/mute. Menu and chip arrangements keep their
+// own documents and coexist; this one carries the state that was
+// session-only or per-device localStorage. No row = defaults;
+// the client keeps its localStorage values as the instant-paint
+// cache and migrates them up on first read.
+export const shellLayout = sqliteTable("shell_layout", {
+  id: integer("id").primaryKey(),
+  layoutJson: text("layout_json"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // chip_arrangement: the stage chips' stored arrangement - a
 // single row (id = 1) holding one JSON document
 // ({ version, spots: { <chip>: {x, y} | null }, basket: [...] }).
