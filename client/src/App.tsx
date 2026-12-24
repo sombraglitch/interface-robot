@@ -191,6 +191,12 @@ import {
   type CanvasCommandId,
 } from "./canvas-commands";
 import {
+  CAMERA_COMMAND_EVENT,
+  CAMERA_PASS_ORDER,
+  cameraCommandMeta,
+  type CameraCommandId,
+} from "./camera-commands";
+import {
 MenuActionRow,
 MenuNavRow,
 MenuRowShell,
@@ -4902,6 +4908,53 @@ export function App() {
     }
   }, [liveMode, applyTrackingOrder]);
 
+  // ---- The camera command dispatch (one vocabulary for chip, voice, seam) ----
+  // Camera ids run through applyCameraAction (the pass-order handler, notices
+  // included) — except flash, which stays on the direct setTorch path so a
+  // voice "flashlight on" never starts the camera unasked. Tracker ids set
+  // the active tracker; tracking ids work the gate. The avatar has no camera
+  // subset: activation/feed-visibility stay with the user and the charter-
+  // gated agent orders.
+  const runCameraCommand = useCallback(
+    (id: CameraCommandId) => {
+      if (id === "camera.flashOn") {
+        void setTorch(true);
+        return;
+      }
+      if (id === "camera.flashOff") {
+        void setTorch(false);
+        return;
+      }
+      if (id.startsWith("tracker.")) {
+        setActiveTracker(id.slice("tracker.".length) as "off" | "objects" | "hands" | "body");
+        return;
+      }
+      if (id === "tracking.on") {
+        applyTrackingOrder("on");
+        return;
+      }
+      if (id === "tracking.off") {
+        applyTrackingOrder("off");
+        return;
+      }
+      const order = CAMERA_PASS_ORDER[id];
+      if (order) void applyCameraAction(order);
+    },
+    [applyCameraAction, applyTrackingOrder, setActiveTracker, setTorch],
+  );
+  const runCameraCommandRef = useRef(runCameraCommand);
+  runCameraCommandRef.current = runCameraCommand;
+  useEffect(() => {
+    const onCameraCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!cameraCommandMeta(detail.command)) return;
+      runCameraCommandRef.current(detail.command as CameraCommandId);
+    };
+    window.addEventListener(CAMERA_COMMAND_EVENT, onCameraCommand);
+    return () => window.removeEventListener(CAMERA_COMMAND_EVENT, onCameraCommand);
+  }, []);
+
   // Spoken replies on/off. Silent is the default (the orb is the one
   // voice on the page) and not persisted; turning on primes the shared
   // audio element from inside this tap so the next reply plays, and
@@ -5799,25 +5852,20 @@ export function App() {
         t,
       )
     ) {
-      stopCamera();
-      setNotice({
-        kind: "ok",
-        text: "Camera off — the chat, the canvas, and my voice stay live. Say “camera on” when you want eyes again.",
-      });
+      runCameraCommand("camera.off");
       return;
     }
     if (
       /\bcamera on\b|\bturn on the camera\b|\bstart the camera\b/.test(t)
     ) {
-      void startCamera({ keepChat: true });
-      setNotice({ kind: "ok", text: "Camera on." });
+      runCameraCommand("camera.on");
       return;
     }
 
     // Flashlight (torch) on/off — setTorch reports back through the
     // notice, including when this camera can't be controlled.
     if (/\bflashlight\b|\bflash\b|\btorch\b/.test(t)) {
-      void setTorch(!/\boff\b/.test(t));
+      runCameraCommand(/\boff\b/.test(t) ? "camera.flashOff" : "camera.flashOn");
       return;
     }
 
@@ -9300,15 +9348,7 @@ export function App() {
                     }
                     onClick={() => {
                       setStartMenuOpen(false);
-                      if (source !== "none") {
-                        stopCamera();
-                        setNotice({
-                          kind: "ok",
-                          text: "Camera off — back to the plain canvas. The chat stays live, and the camera chip is still here when you want eyes again.",
-                        });
-                      } else {
-                        void startCamera({ keepChat: true });
-                      }
+                      runCameraCommand(source !== "none" ? "camera.off" : "camera.on");
                     }}
                     className={
                       source !== "none"

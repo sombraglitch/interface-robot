@@ -285,7 +285,14 @@ Since then, pushed:
   from agent-invocable ones; the dock itself gained a dispatch seam
   (`interface-robot:dock-command`: open/close/library/windows), and
   the avatar may raise/put it away (`dock.open`/`dock.close`) through
-  the same view-only path as terminal show. A command `dock.open`
+  the same view-only path as terminal show.
+- **camera/tracking:** the camera ops got the same treatment - one
+  command table (`camera-commands.ts`: power, lens, flash, feed
+  visibility, look, tracker modes, tracking gate) with an App-level
+  dispatch seam the chip power button and voice branches now route
+  through. The avatar is deliberately excluded (no camera subset):
+  activation and feed-hiding stay with the user and the charter-gated
+  agent orders. A command `dock.open`
   activates the feed (the chip tap still opens unselected).
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
