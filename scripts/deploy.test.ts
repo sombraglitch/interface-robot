@@ -5,6 +5,7 @@
 // cartridges / slot root, and a real front door. Nothing live is touched.
 
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readActiveSlot, writeActiveSlot } from "../server/src/slots";
@@ -278,6 +279,128 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
       door.kill("SIGTERM");
     } catch {}
     await door.exited.catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 180_000);
+
+// Branch: explicit --slot naming the already-active slot refuses before
+// anything is started (no slot dir is even created).
+test("deploy refuses the already-active slot without starting anything", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  try {
+    await writeActiveSlot("blue", root);
+    const refused = await run(["scripts/deploy.ts", "--slot", "blue"], {
+      SUPERVISOR_DIR: root,
+    });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("already the active slot");
+    expect(readActiveSlot(root)).toBe("blue");
+    expect(existsSync(join(root, "blue"))).toBe(false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// Branch: the target copy cannot start (its app port is held by a
+// foreign server, so the supervisor's ensure refuses it as an orphan) —
+// deploy exits 1 and the pointer is untouched.
+test("deploy exits without touching the pointer when the target cannot start", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  const dummy = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: () => new Response("ok"),
+  });
+  try {
+    await writeActiveSlot("green", root);
+    const refused = await run(["scripts/deploy.ts", "--slot", "blue"], {
+      SUPERVISOR_DIR: root,
+      FRONT_PORT: String(await freePort()),
+      BLUE_APP_PORT: String(dummy.port),
+      BLUE_SIDECAR_PORT: String(await freePort()),
+      GREEN_APP_PORT: String(await freePort()),
+      GREEN_SIDECAR_PORT: String(await freePort()),
+    });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("did not start; nothing changed");
+    expect(readActiveSlot(root)).toBe("green");
+  } finally {
+    dummy.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+// Branch: deploying from the legacy layout (no pointer) flips to blue,
+// verify fails with no front door answering, and rollback CLEARS the
+// pointer back to the legacy root — unverified here because the legacy
+// copy was stopped first (its recorded pid is dead).
+test("deploy from the legacy root rolls back to no pointer when verify fails", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  for (const sub of ["db", "blobs", "cartridges"]) {
+    await mkdir(join(dir, sub), { recursive: true });
+  }
+  const legacy = { app: await freePort(), sidecar: await freePort() };
+  const blue = { app: await freePort(), sidecar: await freePort() };
+  const front = await freePort();
+  const baseEnv: Record<string, string> = {
+    SUPERVISOR_DIR: root,
+    DATABASE_URL: `file:${join(dir, "db", "app.db")}`,
+    BLOB_DIR: join(dir, "blobs"),
+    SIDECAR_DIR: join(dir, "cartridges"),
+    TERMINAL_SERVICE_URL: "",
+    BRAIN_URL: "",
+    FRONT_PORT: String(front),
+    BLUE_APP_PORT: String(blue.app),
+    BLUE_SIDECAR_PORT: String(blue.sidecar),
+    GREEN_APP_PORT: String(await freePort()),
+    GREEN_SIDECAR_PORT: String(await freePort()),
+    DEPLOY_HEALTH_TIMEOUT_MS: "30000",
+  };
+  try {
+    // The legacy copy at the root migrates the fresh DB, then stops.
+    const started = await run(["scripts/supervisor.ts", "ensure", "main"], {
+      ...baseEnv,
+      PORT: String(legacy.app),
+      SIDECAR_PORT: String(legacy.sidecar),
+      PUBLIC_PORT: String(front),
+    });
+    expect(started.code).toBe(0);
+    expect(await waitHealthy(`http://127.0.0.1:${legacy.app}/health`, 30_000)).toBe(true);
+    const legacyRecord = JSON.parse(
+      await readFile(join(root, "main.json"), "utf8"),
+    ) as { pid: number };
+    process.kill(legacyRecord.pid, "SIGTERM");
+    expect(await waitDown(legacy.app, 10_000)).toBe(true);
+
+    // No front door is running, so post-flip verification must fail.
+    const failed = await run(["scripts/deploy.ts"], baseEnv);
+    expect(failed.code).toBe(1);
+    expect(failed.out).toContain("active pointer -> blue");
+    expect(failed.out).toContain("rolling back");
+    expect(failed.out).toContain("ROLLBACK UNVERIFIED");
+    expect(failed.out).toContain("left running in");
+    expect(readActiveSlot(root)).toBeNull();
+    // The blue copy is left running for inspection.
+    expect(await healthy(`http://127.0.0.1:${blue.app}/health`)).toBe(true);
+  } finally {
+    try {
+      const record = JSON.parse(
+        await readFile(join(root, "blue", "main.json"), "utf8"),
+      ) as { pid: number };
+      process.kill(record.pid, "SIGTERM");
+    } catch {}
     await rm(dir, { recursive: true, force: true });
   }
 }, 180_000);
