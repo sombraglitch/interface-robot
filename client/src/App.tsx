@@ -8808,7 +8808,7 @@ export function App() {
             termuxMode={terminalTermux}
           />
         )}
-        {terminalTermux && terminalOpen && (
+        {(terminalTermux || terminalFullscreen) && terminalOpen && (
           <button
             type="button"
             aria-label="Close terminal"

@@ -271,7 +271,11 @@ Since then, pushed:
 - **terminal:** the session registry document is mutated under a
   cross-process SQLite lock shared by the main server and the
   terminal service, so concurrent open/close/resize write-backs
-  cannot drop tabs.
+  cannot drop tabs. The window's buttons/keys run through one
+  command table (`terminal-commands.ts`) with a dispatch event seam
+  (`interface-robot:terminal-command`) the orb/voice/ask bar can
+  invoke by id, and the × put-away exit now shows in fullscreen as
+  well as Termux mode.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

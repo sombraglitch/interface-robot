@@ -53,6 +53,11 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { SIDECAR } from "./cartridge-mount";
+import {
+  TERMINAL_COMMAND_EVENT,
+  terminalCommandMeta,
+  type TerminalCommandId,
+} from "./terminal-commands";
 import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
@@ -1452,23 +1457,118 @@ export function TerminalWindow({
     return "var(--pin)";
   };
 
-  const presetButton = (
-    label: string,
-    args: { title?: string; command?: string; owner?: "user" | "agent" },
-  ) => (
+  // ---- The command table's dispatch ----
+  // Every button/key in this window runs through runTerminalCommand, by a
+  // stable id from terminal-commands.ts. The window also listens for
+  // interface-robot:terminal-command events ({command: id}) so the orb,
+  // voice, or the ask bar can invoke a window command by id.
+  const runTerminalCommand = (id: TerminalCommandId) => {
+    switch (id) {
+      case "terminal.search":
+        if (searchOpen) closeSearch();
+        else setSearchOpen(true);
+        return;
+      case "terminal.fontSmaller":
+        setFontSize((px) => Math.max(10, px - 1));
+        return;
+      case "terminal.fontLarger":
+        setFontSize((px) => Math.min(20, px + 1));
+        return;
+      case "terminal.reset":
+        resetControls();
+        return;
+      case "terminal.putAway":
+        onPutAway();
+        return;
+      case "terminal.keyboard":
+        toggleKeyboard();
+        return;
+      case "terminal.enter":
+        sendKey("\r");
+        return;
+      case "terminal.esc":
+        sendKey("\x1b");
+        return;
+      case "terminal.tab":
+        sendKey("\t");
+        return;
+      case "terminal.ctrl":
+        toggleCtrl();
+        return;
+      case "terminal.copy":
+        void copySelection();
+        return;
+      case "terminal.clip":
+        toggleClip();
+        return;
+      case "terminal.left":
+        sendArrow("D");
+        return;
+      case "terminal.up":
+        sendArrow("A");
+        return;
+      case "terminal.down":
+        sendArrow("B");
+        return;
+      case "terminal.right":
+        sendArrow("C");
+        return;
+      case "terminal.openShell":
+        openMutation.mutate({
+          cwd: newSessionCwd || undefined,
+          ...fittedSize(),
+        });
+        return;
+      case "terminal.openOpenCode":
+        openMutation.mutate({
+          title: "OpenCode",
+          command: "opencode",
+          cwd: newSessionCwd || undefined,
+          ...fittedSize(),
+        });
+        return;
+      case "terminal.openAgent":
+        openMutation.mutate({
+          owner: "agent",
+          cwd: newSessionCwd || undefined,
+          ...fittedSize(),
+        });
+        return;
+    }
+  };
+  const runTerminalCommandRef = useRef(runTerminalCommand);
+  runTerminalCommandRef.current = runTerminalCommand;
+  useEffect(() => {
+    const onCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!terminalCommandMeta(detail.command)) return;
+      runTerminalCommandRef.current(detail.command as TerminalCommandId);
+    };
+    window.addEventListener(TERMINAL_COMMAND_EVENT, onCommand);
+    return () => window.removeEventListener(TERMINAL_COMMAND_EVENT, onCommand);
+  }, []);
+
+  const presetButton = (label: string) => {
+    const commandId: TerminalCommandId =
+      label === "OpenCode"
+        ? "terminal.openOpenCode"
+        : label === "Agent"
+          ? "terminal.openAgent"
+          : "terminal.openShell";
+    return (
     <button
       key={label}
       type="button"
       aria-label={`Open a ${label} terminal session`}
       disabled={openMutation.isPending}
-      onClick={() =>
-        openMutation.mutate({ ...args, cwd: newSessionCwd || undefined, ...fittedSize() })
-      }
+      onClick={() => runTerminalCommand(commandId)}
       className="rounded-full border border-[var(--border)] bg-[var(--surface-raised)] px-3 py-1.5 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-60"
     >
       + {label}
     </button>
-  );
+    );
+  };
 
   return (
     <section
@@ -1517,9 +1617,7 @@ export function TerminalWindow({
           type="button"
           aria-label="Search terminal scrollback"
           aria-pressed={searchOpen}
-          onClick={() =>
-            searchOpen ? closeSearch() : setSearchOpen(true)
-          }
+          onClick={() => runTerminalCommand("terminal.search")}
           className={`h-9 w-9 shrink-0 rounded-full border font-mono text-sm font-bold ${
             searchOpen
               ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
@@ -1548,7 +1646,7 @@ export function TerminalWindow({
           type="button"
           aria-label="Decrease terminal font size"
           disabled={fontSize <= 10}
-          onClick={() => setFontSize((px) => Math.max(10, px - 1))}
+          onClick={() => runTerminalCommand("terminal.fontSmaller")}
           className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-xs font-bold text-[var(--dim)] disabled:opacity-45"
         >
           A−
@@ -1557,7 +1655,7 @@ export function TerminalWindow({
           type="button"
           aria-label="Increase terminal font size"
           disabled={fontSize >= 20}
-          onClick={() => setFontSize((px) => Math.min(20, px + 1))}
+          onClick={() => runTerminalCommand("terminal.fontLarger")}
           className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--dim)] disabled:opacity-45"
         >
           A+
@@ -1570,7 +1668,7 @@ export function TerminalWindow({
           title="Reset controls (selection, scroll, keyboard hint)"
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
-          onClick={resetControls}
+          onClick={() => runTerminalCommand("terminal.reset")}
           className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
         >
           Reset
@@ -1582,7 +1680,7 @@ export function TerminalWindow({
               ? "Put terminal away — sessions keep running"
               : "Put terminal away — tabs stay remembered on the server"
           }
-          onClick={onPutAway}
+          onClick={() => runTerminalCommand("terminal.putAway")}
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-base text-[var(--dim)]"
         >
           <span aria-hidden>⌄</span>
@@ -1850,12 +1948,9 @@ export function TerminalWindow({
                   its own tab beside it.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {presetButton("Shell", {})}
-                  {presetButton("OpenCode", {
-                    title: "OpenCode",
-                    command: "opencode",
-                  })}
-                  {presetButton("Agent", { owner: "agent" })}
+                  {presetButton("Shell")}
+                  {presetButton("OpenCode")}
+                  {presetButton("Agent")}
                 </div>
               </div>
             ) : (
@@ -1866,12 +1961,9 @@ export function TerminalWindow({
                     "Open a session tab to start the registry."}
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  {presetButton("Shell", {})}
-                  {presetButton("OpenCode", {
-                    title: "OpenCode",
-                    command: "opencode",
-                  })}
-                  {presetButton("Agent", { owner: "agent" })}
+                  {presetButton("Shell")}
+                  {presetButton("OpenCode")}
+                  {presetButton("Agent")}
                 </div>
               </div>
             )}
@@ -1975,17 +2067,17 @@ export function TerminalWindow({
               {
                 label: "⌨",
                 aria: "Toggle phone keyboard",
-                act: toggleKeyboard,
+                act: () => runTerminalCommand("terminal.keyboard"),
               },
-              { label: "RESET", aria: "Reset terminal controls", act: resetControls },
-              { label: "ENTER", aria: "Send Enter", act: () => sendKey("\r") },
-              { label: "COPY", aria: "Copy selected terminal text", act: () => void copySelection() },
-              { label: "ESC", aria: "Send Escape", act: () => sendKey("\x1b") },
-              { label: "TAB", aria: "Send Tab", act: () => sendKey("\t") },
+              { label: "RESET", aria: "Reset terminal controls", act: () => runTerminalCommand("terminal.reset") },
+              { label: "ENTER", aria: "Send Enter", act: () => runTerminalCommand("terminal.enter") },
+              { label: "COPY", aria: "Copy selected terminal text", act: () => runTerminalCommand("terminal.copy") },
+              { label: "ESC", aria: "Send Escape", act: () => runTerminalCommand("terminal.esc") },
+              { label: "TAB", aria: "Send Tab", act: () => runTerminalCommand("terminal.tab") },
               {
                 label: "CTRL",
                 aria: "Sticky Control",
-                act: toggleCtrl,
+                act: () => runTerminalCommand("terminal.ctrl"),
                 armed: ctrlArmed,
               },
               {
@@ -1999,13 +2091,13 @@ export function TerminalWindow({
                 },
               },
               { label: "HOME", aria: "Send Home", act: () => sendHomeEnd("H") },
-              { label: "↑", aria: "Send Up arrow", act: () => sendArrow("A") },
+              { label: "↑", aria: "Send Up arrow", act: () => runTerminalCommand("terminal.up") },
               { label: "END", aria: "Send End", act: () => sendHomeEnd("F") },
               { label: "PGUP", aria: "Send Page Up", act: () => sendKey("\x1b[5~") },
-              { label: "↓", aria: "Send Down arrow", act: () => sendArrow("B") },
+              { label: "↓", aria: "Send Down arrow", act: () => runTerminalCommand("terminal.down") },
               { label: "PGDN", aria: "Send Page Down", act: () => sendKey("\x1b[6~") },
-              { label: "←", aria: "Send Left arrow", act: () => sendArrow("D") },
-              { label: "→", aria: "Send Right arrow", act: () => sendArrow("C") },
+              { label: "←", aria: "Send Left arrow", act: () => runTerminalCommand("terminal.left") },
+              { label: "→", aria: "Send Right arrow", act: () => runTerminalCommand("terminal.right") },
               { label: "-", aria: "Send minus", act: () => sendKey("-") },
               { label: "/", aria: "Send slash", act: () => sendKey("/") },
               { label: ":", aria: "Send colon", act: () => sendKey(":") },
@@ -2055,11 +2147,11 @@ export function TerminalWindow({
       >
         {(
           [
-            { label: "⌨", aria: "Toggle phone keyboard", act: toggleKeyboard },
-            { label: "Reset", aria: "Reset terminal controls", act: resetControls },
-            { label: "Enter", aria: "Send Enter key", act: () => sendKey("\r") },
-            { label: "Esc", aria: "Send Escape key", act: () => sendKey("\x1b") },
-            { label: "Tab", aria: "Send Tab key", act: () => sendKey("\t") },
+            { label: "⌨", aria: "Toggle phone keyboard", id: "terminal.keyboard" },
+            { label: "Reset", aria: "Reset terminal controls", id: "terminal.reset" },
+            { label: "Enter", aria: "Send Enter key", id: "terminal.enter" },
+            { label: "Esc", aria: "Send Escape key", id: "terminal.esc" },
+            { label: "Tab", aria: "Send Tab key", id: "terminal.tab" },
           ] as const
         ).map((k) => (
           <button
@@ -2068,7 +2160,7 @@ export function TerminalWindow({
             aria-label={k.aria}
             disabled={!keysLive}
             onPointerDown={(e) => e.preventDefault()}
-            onClick={k.act}
+            onClick={() => runTerminalCommand(k.id)}
             className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}
@@ -2080,7 +2172,7 @@ export function TerminalWindow({
           aria-pressed={ctrlArmed}
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
-          onClick={toggleCtrl}
+          onClick={() => runTerminalCommand("terminal.ctrl")}
           className={`h-9 min-w-11 shrink-0 rounded-lg border px-2 font-mono text-xs font-bold disabled:opacity-45 ${
             ctrlArmed
               ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
@@ -2094,7 +2186,7 @@ export function TerminalWindow({
           aria-label="Copy selected terminal text"
           disabled={!keysLive}
           onPointerDown={(e) => e.preventDefault()}
-          onClick={() => void copySelection()}
+          onClick={() => runTerminalCommand("terminal.copy")}
           className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
         >
           {copied ? "Copied" : "Copy"}
@@ -2104,7 +2196,7 @@ export function TerminalWindow({
           aria-label="Last response clipboard"
           aria-expanded={clipOpen}
           onPointerDown={(e) => e.preventDefault()}
-          onClick={toggleClip}
+          onClick={() => runTerminalCommand("terminal.clip")}
           className={`h-9 min-w-11 shrink-0 rounded-lg border px-2 font-mono text-xs font-bold ${
             clipOpen
               ? "border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--text)]"
@@ -2122,10 +2214,10 @@ export function TerminalWindow({
         <span aria-hidden className="flex-1" />
         {(
           [
-            { label: "←", aria: "Send left arrow key", letter: "D" },
-            { label: "↑", aria: "Send up arrow key", letter: "A" },
-            { label: "↓", aria: "Send down arrow key", letter: "B" },
-            { label: "→", aria: "Send right arrow key", letter: "C" },
+            { label: "←", aria: "Send left arrow key", id: "terminal.left" },
+            { label: "↑", aria: "Send up arrow key", id: "terminal.up" },
+            { label: "↓", aria: "Send down arrow key", id: "terminal.down" },
+            { label: "→", aria: "Send right arrow key", id: "terminal.right" },
           ] as const
         ).map((k) => (
           <button
@@ -2134,7 +2226,7 @@ export function TerminalWindow({
             aria-label={k.aria}
             disabled={!keysLive}
             onPointerDown={(e) => e.preventDefault()}
-            onClick={() => sendArrow(k.letter)}
+            onClick={() => runTerminalCommand(k.id)}
             className="h-9 w-10 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}
