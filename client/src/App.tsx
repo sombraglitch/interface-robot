@@ -186,6 +186,11 @@ useTerminalSessions,
 } from "./terminal-window";
 import { TERMINAL_COMMAND_EVENT } from "./terminal-commands";
 import {
+  CANVAS_COMMAND_EVENT,
+  canvasCommandMeta,
+  type CanvasCommandId,
+} from "./canvas-commands";
+import {
 MenuActionRow,
 MenuNavRow,
 MenuRowShell,
@@ -2887,6 +2892,34 @@ export function App() {
     },
     [activateTab, persistSlots, setDockLink],
   );
+
+  /** Clear the canvas (the menu's Clear overlay row and the canvas.clear
+   *  command share this one path): close the active tab, or empty the
+   *  slots explicitly when no tab is up. */
+  const clearOverlay = useCallback(() => {
+    if (!closeActiveTab()) {
+      explicitEmptySaveRef.current = true;
+      setSlots(EMPTY_SLOTS);
+    }
+  }, [closeActiveTab]);
+
+  // The canvas dispatch seam: show/hide/toggle/clear by command id, the
+  // same CustomEvent shape the terminal and dock seams use. The App owns
+  // the hidden flag, so this listener lives here, always mounted.
+  useEffect(() => {
+    const onCanvasCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!canvasCommandMeta(detail.command)) return;
+      const id = detail.command as CanvasCommandId;
+      if (id === "canvas.show") setCanvasHidden(false);
+      else if (id === "canvas.hide") setCanvasHidden(true);
+      else if (id === "canvas.toggle") setCanvasHidden((v) => !v);
+      else if (id === "canvas.clear") clearOverlay();
+    };
+    window.addEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);
+    return () => window.removeEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);
+  }, [clearOverlay]);
 
   /** Close one tab from its × in the strip. Closing a
    *  background tab just removes it — the canvas never
@@ -7697,12 +7730,7 @@ export function App() {
             buttonLabel="Clear"
             buttonAriaLabel="Clear the overlay — close the window on the canvas"
             danger
-            onAction={() => {
-              if (!closeActiveTab()) {
-                explicitEmptySaveRef.current = true;
-                setSlots(EMPTY_SLOTS);
-              }
-            }}
+            onAction={() => clearOverlay()}
           />
         );
       }

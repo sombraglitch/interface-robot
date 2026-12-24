@@ -298,6 +298,16 @@ export type AvatarTerminalCommand =
 export const AVATAR_DOCK_COMMANDS = ["dock.open", "dock.close"] as const;
 export type AvatarDockCommand = (typeof AVATAR_DOCK_COMMANDS)[number];
 
+/** The view-only canvas commands the avatar may invoke: show, hide, or
+ *  toggle the creation's visibility. Clear is deliberately excluded —
+ *  erasing the user's window is work, not chrome. */
+export const AVATAR_CANVAS_COMMANDS = [
+  "canvas.show",
+  "canvas.hide",
+  "canvas.toggle",
+] as const;
+export type AvatarCanvasCommand = (typeof AVATAR_CANVAS_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -402,6 +412,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Raise or put away the orb dock (the slot machine of saved windows) by command id (dock.open, dock.close). Purely cosmetic stage chrome, like the chip commands. Never open apps or operate them — that is the robot's library channel, not yours.",
     params: { dockCommand: AVATAR_DOCK_COMMANDS },
   },
+  {
+    id: "canvas.command",
+    group: "canvas",
+    description:
+      "Show, hide, or toggle the canvas creation by command id (canvas.show, canvas.hide, canvas.toggle). Purely cosmetic stage chrome, like the chip commands; the window keeps running while hidden. Never clear the overlay — erasing the user's window is not yours to do unasked.",
+    params: { canvasCommand: AVATAR_CANVAS_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -422,6 +439,7 @@ export interface AvatarActionCommand {
     basket?: ChipBasketAction;
     terminalCommand?: AvatarTerminalCommand;
     dockCommand?: AvatarDockCommand;
+    canvasCommand?: AvatarCanvasCommand;
   };
 }
 

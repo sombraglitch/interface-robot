@@ -38,6 +38,8 @@ export interface AvatarEffects {
   runTerminalCommand: (command: string) => void;
   /** Raise or put away the dock by command id (host applies it). */
   runDockCommand: (command: string) => void;
+  /** Show, hide, or toggle the canvas creation by command id (host applies it). */
+  runCanvasCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -98,6 +100,9 @@ export function executeCommand(
       return true;
     case "dock.command":
       effects.runDockCommand(command.params?.dockCommand ?? "dock.open");
+      return true;
+    case "canvas.command":
+      effects.runCanvasCommand(command.params?.canvasCommand ?? "canvas.show");
       return true;
     default:
       return false;

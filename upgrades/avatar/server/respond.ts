@@ -18,6 +18,7 @@
 import {
   ACTION_IDS,
   ACTION_LIBRARY,
+  AVATAR_CANVAS_COMMANDS,
   AVATAR_DOCK_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
   CHIP_BASKET_ACTIONS,
@@ -120,8 +121,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               basket: { type: ["string", "null"], enum: [...CHIP_BASKET_ACTIONS, null] },
               terminalCommand: { type: ["string", "null"], enum: [...AVATAR_TERMINAL_COMMANDS, null] },
               dockCommand: { type: ["string", "null"], enum: [...AVATAR_DOCK_COMMANDS, null] },
+              canvasCommand: { type: ["string", "null"], enum: [...AVATAR_CANVAS_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand", "canvasCommand"],
             additionalProperties: false,
           },
         },
@@ -248,12 +250,20 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
       ) {
         cleanParams.dockCommand = p.dockCommand as NonNullable<AvatarActionCommand["params"]>["dockCommand"];
       }
+      if (
+        typeof p.canvasCommand === "string" &&
+        (AVATAR_CANVAS_COMMANDS as readonly string[]).includes(p.canvasCommand)
+      ) {
+        cleanParams.canvasCommand = p.canvasCommand as NonNullable<AvatarActionCommand["params"]>["canvasCommand"];
+      }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
     if (command === "terminal.command" && !cleanParams.terminalCommand) continue;
     // Same rule for dock.command: only the view-only raise/put-away ids.
     if (command === "dock.command" && !cleanParams.dockCommand) continue;
+    // And canvas.command: show/hide/toggle only - never clear.
+    if (command === "canvas.command" && !cleanParams.canvasCommand) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }

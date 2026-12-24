@@ -275,9 +275,10 @@ Since then, pushed:
   command table (`terminal-commands.ts`) with a dispatch event seam
   (`interface-robot:terminal-command`) the orb/voice/ask bar can
   invoke by id, and the × put-away exit now shows in fullscreen as
-  well as Termux mode. The avatar invokes the view-only subset
-  (show, putAway, search, fonts, clip) through that seam - never
-  keystrokes or session opens, which stay the robot's gated channel.
+  well as Termux mode. The avatar invokes the view-only subsets
+  through those seams (terminal show/putAway/search/fonts/clip, dock
+  open/close, canvas show/hide/toggle) - never keystrokes, session
+  opens, or clearing the canvas, which stay the robot's gated channel.
 - **dock/library:** the apps' ops live in one shared registry
   (`library-commands.ts`) the server catalog validates against, with
   internal foundation ops (proof pins, chain arming) declared apart

@@ -82,6 +82,7 @@ test("the executor routes terminal.command to the host effect by id", () => {
     basketChip: noop,
     runTerminalCommand: (id) => seen.push(id),
     runDockCommand: noop,
+    runCanvasCommand: noop,
   };
   expect(
     executeCommand(
