@@ -318,3 +318,8 @@ park remembered tabs; it does not edit the registry). The supervisor lock
 and the registry lock stay separate, each guarding its own owner's
 writes. Documented in `docs/ui-manager-boundary.md`; nothing is
 implemented.
+
+**Update (2026-12-24):** implemented and synced — see the boundary
+doc's "What landed" (menu/chip/shell-layout documents, the
+`getSupervisorStatus` projection in Settings, park-on-sleep as built,
+split locks named concretely) and the roadmap's UI Manager bullet.

@@ -212,7 +212,7 @@ observation and own the crash-restart loop, not add new rules.
 Stage: after detached pieces exist (Phases 3-4), before/with
 blue-green (Phase 5).
 
-## UI Manager boundary (2026-12-23, documented)
+## UI Manager boundary (2026-12-23, documented; implemented 2026-12-24)
 
 The interface side and the process side get separate owners: the UI
 Manager owns composition and the JSON documents (slot arrangement,
@@ -226,7 +226,9 @@ supervisor's typed report, at the approval-gated action channels
 (shell / MCP), and at park-on-sleep (the supervisor asks the terminal
 service to park remembered tabs; it does not edit the registry). The
 locks stay split: lifecycle lock vs registry lock. See
-`docs/ui-manager-boundary.md`. Nothing is built.
+`docs/ui-manager-boundary.md` (status synced 2026-12-24: implemented —
+menu/chip/shell documents, the supervisor-status projection, the dock
+dispatch seam, and the split locks are all in main).
 
 ## Current position (2026-12-23)
 
@@ -458,7 +460,9 @@ works, the piece is not finished), **planned** (decided, not built).
   per-device localStorage, with those values kept as the
   instant-paint cache and migrated up on first read. The robot
   rearranges it through a `layout` pass order (applied live, then
-  persisted) whose schema deliberately has no `avatar.muted` - the
+  persisted; a `dock.mode` order opens the dock on that list through
+  the dispatch seam, while boot restore only sets the mode) whose
+  schema deliberately has no `avatar.muted` - the
   mute stays the user's switch alone.
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).
