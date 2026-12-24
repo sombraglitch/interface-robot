@@ -89,6 +89,12 @@ export const FIELDS = {
           "maxLength": 60
         }
       }
+    },
+    "baseVersion": {
+      "name": "baseVersion",
+      "type": "number",
+      "step": 1,
+      "min": 0
     }
   },
   "resetMap": {},

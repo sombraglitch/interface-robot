@@ -102,7 +102,10 @@ export function RobotMap(props: {
     onError: (e) => setNotice(`Couldn't load the map: ${e.message}`),
   });
   const save = useMutation({
-    mutationFn: (map: MapDoc) => api.saveMap({ map }),
+    // baseVersion is the loaded document's version: saving over a
+    // newer stored version (another tab/device saved first) is
+    // rejected server-side instead of silently overwriting it.
+    mutationFn: (map: MapDoc) => api.saveMap({ map, baseVersion }),
     onSuccess: (res) => { adopt(res); setNotice("Saved — and live. The robot runs this map now: instruction text and wires included."); },
     onError: (e) => setNotice(`Couldn't save: ${e.message}`),
   });

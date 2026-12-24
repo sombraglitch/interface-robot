@@ -16,6 +16,16 @@ import {
   type AvatarEffects,
 } from "../upgrades/avatar/action-executor";
 import { sanitizeCommands } from "../upgrades/avatar/server/respond";
+import { cappedString } from "../server/src/actions/shared";
+
+test("cappedString marks truncation with an ellipsis at the cap", () => {
+  const schema = cappedString(10, 1);
+  expect(schema.parse("short")).toBe("short");
+  expect(schema.parse("0123456789")).toBe("0123456789");
+  const clipped = schema.parse("0123456789ABCDEF");
+  expect(clipped).toBe("012345678…");
+  expect(clipped.length).toBe(10);
+});
 
 test("chat command ids are unique with labels and arias", () => {
   const ids = CHAT_COMMANDS.map((c) => c.id);

@@ -6,7 +6,7 @@
 // the entry that registers every action.
 
 import { defineAction, z, type Ctx } from "../sdk-shim";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import * as schema from "../schema";
 import { buildSeedMap, SEED_EDGES, SEED_NODES } from "../robotMapSeed";
 import { LIBRARY_CATALOG } from "./dock";
@@ -115,25 +115,57 @@ export async function readRobotMap(ctx: Ctx): Promise<RobotMapResponse> {
   };
 }
 
+/** Persist the map doc, bumping its version. With `baseVersion`
+ *  (the version the caller loaded), the write is a compare-and-swap:
+ *  a stale base throws instead of silently overwriting edits another
+ *  tab/device saved first — whole-document saves are otherwise
+ *  last-writer-wins. Omitted baseVersion keeps the old unconditional
+ *  write (seed/reset paths and any non-guarding caller). */
 export async function writeRobotMap(
   ctx: Ctx,
   map: RobotMapDoc,
+  baseVersion?: number,
 ): Promise<RobotMapResponse> {
   const db = ctx.db<typeof schema>();
   const existing = await db
     .select()
     .from(schema.mapDoc)
     .where(eq(schema.mapDoc.id, 1));
-  const version = (existing[0]?.version ?? 0) + 1;
+  const currentVersion = existing[0]?.version ?? 0;
+  const changedError = () =>
+    new Error(
+      `The wiring map changed since you loaded it (now version ${currentVersion}, you loaded version ${baseVersion}). Reload the map and re-apply your edits — nothing was overwritten.`,
+    );
+  if (baseVersion !== undefined && baseVersion !== currentVersion) {
+    throw changedError();
+  }
+  const version = currentVersion + 1;
   const now = new Date();
   const json = JSON.stringify(map);
   if (existing[0]) {
-    await db
+    const updated = await db
       .update(schema.mapDoc)
       .set({ json, version, updatedAt: now })
-      .where(eq(schema.mapDoc.id, 1));
+      .where(
+        baseVersion !== undefined
+          ? and(eq(schema.mapDoc.id, 1), eq(schema.mapDoc.version, baseVersion))
+          : eq(schema.mapDoc.id, 1),
+      )
+      .returning({ version: schema.mapDoc.version });
+    if (baseVersion !== undefined && updated.length === 0) {
+      // Lost a genuine race between the check above and this update.
+      throw changedError();
+    }
   } else {
-    await db.insert(schema.mapDoc).values({ id: 1, json, version, updatedAt: now });
+    try {
+      await db.insert(schema.mapDoc).values({ id: 1, json, version, updatedAt: now });
+    } catch (err) {
+      // A concurrent seed/save inserted first. For a baseVersion-0
+      // caller (seedMap) that copy is exactly what it wanted to read
+      // back; for anyone else it is the changed-since-loaded race.
+      if (baseVersion === 0) return readRobotMap(ctx);
+      throw changedError();
+    }
   }
   ctx.invalidateQueries();
   return {
@@ -680,17 +712,20 @@ export const mapActions = {
     async handler(ctx): Promise<RobotMapResponse> {
       const current = await readRobotMap(ctx);
       if (current.map) return current;
-      return writeRobotMap(ctx, robotMapSchema.parse(buildSeedMap()));
+      return writeRobotMap(ctx, robotMapSchema.parse(buildSeedMap()), 0);
     },
   }),
 
   saveMap: defineAction({
     description:
-      "Saves an edited wiring-map document from chat mode after validating it: unique node ids, every edge endpoint exists, size caps. Diagram edits and raw JSON edits both land through here — and they are LIVE: instruction pieces carry the robot's actual guide text and their wires decide which brain passes receive them, so saving an edit changes what the robot runs on the next pass.",
-    request: z.object({ map: robotMapSchema }),
+      "Saves an edited wiring-map document from chat mode after validating it: unique node ids, every edge endpoint exists, size caps. Diagram edits and raw JSON edits both land through here — and they are LIVE: instruction pieces carry the robot's actual guide text and their wires decide which brain passes receive them, so saving an edit changes what the robot runs on the next pass. Pass baseVersion (the version getMap returned when the document was loaded) to guard against overwriting edits another tab or device saved first: a stale baseVersion is rejected with nothing written.",
+    request: z.object({
+      map: robotMapSchema,
+      baseVersion: z.number().int().min(0).optional(),
+    }),
     response: robotMapResponse,
     async handler(ctx, args): Promise<RobotMapResponse> {
-      return writeRobotMap(ctx, args.map);
+      return writeRobotMap(ctx, args.map, args.baseVersion);
     },
   }),
 

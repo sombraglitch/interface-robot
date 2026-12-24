@@ -542,11 +542,13 @@ export const trimForHistory = (cap: number) => (text: string) =>
  *  The inference schemas are the lenient side of the boundary —
  *  parsed output is clamped here, and the strict response
  *  schemas downstream still hold. Same pattern as the lenient
- *  targetingStateFromModel twin. */
+ *  targetingStateFromModel twin. Truncation is MARKED with an
+ *  ellipsis (like trimForHistory) so a clipped reply, narration,
+ *  or query never reads as a complete sentence. */
 export const cappedString = (max: number, min = 0) =>
   z
     .string()
-    .transform((t) => t.slice(0, max))
+    .transform((t) => (t.length <= max ? t : `${t.slice(0, max - 1)}…`))
     .pipe(z.string().min(min).max(max));
 
 export const conversationTurn = z.object({
