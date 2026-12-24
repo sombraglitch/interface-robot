@@ -178,7 +178,7 @@ cd interface-robot
 bun install
 cp .env.example .env   # fill in keys for live agent behavior (optional for smoke tests)
 bun run build          # builds the client bundle -> client/dist/
-bun run start          # serves the client + the 45 server actions on :3000
+bun run start          # serves the client + the 52 server actions on :3000
 ```
 
 Then open http://localhost:3000 in a browser, allow the camera, and ask it
@@ -239,7 +239,7 @@ server-side boxes are checked; the live boxes are yours.
 ├── opencode.jsonc       # OpenCode project config (model, permissions, agent)
 ├── client/              # React 19 app (stage, chips, dock, chat, avatar)
 ├── server/              # actions + schema + seam + adapters + HTTP server
-├── scripts/             # field-props generator + smoke test + terminal tests
+├── scripts/             # supervisor + deploy/front-door/slots, smoke test, test suite (scripts/*.test.ts)
 ├── drizzle/             # migrations 0001–0017 + meta/_journal.json
 ├── .env.example         # every key the adapters need (no real values)
 ├── .gitignore
