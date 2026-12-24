@@ -356,8 +356,10 @@ Since then, pushed:
   That registry now also covers the fake camera feed (camera charter
   rule 6: return the camera order, never dress a recreation as live)
   and dead-or-fake controls generally (slot guide: every control
-  rendered must work, no faked results or status); the remaining
-  documented gap there is explicit dock-save/dock-strip wording.
+  rendered must work, no faked results or status), and the fake dock
+  save (dock guide: never draw a dock strip in the slots — dockSave
+  or it did not happen); the remaining documented gap is surfaces
+  with no robot field to fire at all (e.g. opening Saved Captures).
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

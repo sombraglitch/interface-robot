@@ -6,9 +6,9 @@
 // pins each covered surface to its exact prohibition phrase AND its
 // mechanism phrase in the built-in guide constants: wording cannot
 // silently rot away, and a row is added here when a new surface gets
-// covered. Known uncovered spots (explicit dock-save/dock-strip
-// wording; surfaces with no robot field at all, like opening Saved
-// Captures) are deliberately absent until their guide wording lands.
+// covered. Known uncovered spots (surfaces with no robot field at
+// all, like opening Saved Captures — no mechanism exists to fire) are
+// deliberately absent until a mechanism or wording covers them.
 
 import { expect, test } from "bun:test";
 import {
@@ -95,6 +95,13 @@ const ILLUSION_SPOTS: readonly IllusionSpot[] = [
     mechanism: "camera order",
     phrase: "never build a fake camera feed in the slots",
     mechanismPhrase: "return the camera order",
+  },
+  {
+    surface: "fake dock save (dock strip lookalike in the slots)",
+    guide: "DOCK_GUIDE",
+    mechanism: "dockSave",
+    phrase: "Never draw a fake dock in the slots",
+    mechanismPhrase: "return dockSave",
   },
   {
     surface: "dead or fake control in the slots",
