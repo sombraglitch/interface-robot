@@ -582,7 +582,14 @@ export function useDock(deps: UseDockDeps) {
   // chip wrangler use. The orb, voice, or ask bar can raise the dock here.
   const runDockCommandRef = useRef<(id: DockCommandId) => void>(() => {});
   runDockCommandRef.current = (id) => {
-    if (id === "dock.open") openDock();
+    // A command opens the dock SHOWING its list (the chip tap opens it
+    // unselected, one tap away — a spoken "open the dock" must visibly
+    // raise the windows, or it reads as nothing happened).
+    if (id === "dock.open") {
+      openDock();
+      setDockActive(true);
+      setDockIconsHidden(false);
+    }
     else if (id === "dock.close") closeDock();
     else if (id === "dock.library") openLibrary();
     else if (id === "dock.windows") {
