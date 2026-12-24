@@ -5896,6 +5896,25 @@ export function App() {
       return;
     }
 
+    // Avatar mute: the orb's own quiet switch (chip tap / poke / this) —
+    // checked before the generic voice mute below, which is the Robot's
+    // spoken replies, a different mute.
+    if (
+      /\b(mute|unmute|silence|quiet)\b[^.]*\b(avatar|orb)\b|\b(avatar|orb)\b[^.]*\b(mute|unmute|quiet|silence)\b/.test(
+        t,
+      )
+    ) {
+      const unmute = /\bunmute\b/.test(t);
+      setAvatarMuted(!unmute);
+      setNotice({
+        kind: "ok",
+        text: unmute
+          ? "Avatar unmuted — the orb speaks and comments again."
+          : "Avatar muted — the orb stays quiet until you unmute it (its chip or a poke).",
+      });
+      return;
+    }
+
     // Spoken replies on/off — on by default; "voice off" (or mute)
     // is the only way replies stop reading themselves aloud.
     if (
@@ -8302,6 +8321,23 @@ export function App() {
               } catch {}
             }}
           />
+        );
+      case "avatar-mute":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              avatarMuted
+                ? `Orb is quiet — no comments or spoken lines until unmuted · ${saved}`
+                : `Orb speaks and comments · ${saved}`
+            }
+          >
+            <MenuSwitch
+              label={avatarMuted ? "Unmute the avatar" : "Mute the avatar"}
+              on={avatarMuted}
+              onToggle={() => setAvatarMuted((v) => !v)}
+            />
+          </MenuRowShell>
         );
       case "orb-voice":
         return (

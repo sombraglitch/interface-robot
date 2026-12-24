@@ -1,0 +1,103 @@
+// Avatar self-commands (skin/size) as registry: descriptor enums match the
+// sanitizer, invalid values drop, the executor routes them, and mute stays
+// deliberately unregistered (user-owned: chip tap, poke, menu row, voice).
+
+import { expect, test } from "bun:test";
+import {
+  ACTION_LIBRARY,
+  SIZE_LABELS,
+  SKIN_IDS,
+} from "../upgrades/avatar/action-library";
+import {
+  executeCommand,
+  type AvatarEffects,
+} from "../upgrades/avatar/action-executor";
+import { sanitizeCommands } from "../upgrades/avatar/server/respond";
+import { CONTROL_REGISTRY } from "../client/src/registry";
+
+function effects(capture: (kind: string, value: string) => void): AvatarEffects {
+  const noop = () => {};
+  return {
+    setEmotion: noop,
+    look: noop,
+    spin: noop,
+    bounce: noop,
+    squish: noop,
+    glitch: noop,
+    hearts: noop,
+    ripple: noop,
+    glowPulse: noop,
+    setSize: (size) => capture("size", size),
+    moveTo: noop,
+    setSkin: (skin) => capture("skin", skin),
+    moveChip: noop,
+    recolorChip: noop,
+    basketChip: noop,
+    runTerminalCommand: noop,
+    runDockCommand: noop,
+    runCanvasCommand: noop,
+    runCameraCommand: noop,
+    runChatCommand: noop,
+  };
+}
+
+test("skin and size descriptors carry the closed enums", () => {
+  const skin = ACTION_LIBRARY.find((a) => a.id === "skin.set");
+  expect(skin?.params?.skin).toEqual(SKIN_IDS);
+  const size = ACTION_LIBRARY.find((a) => a.id === "body.set_size");
+  expect(size?.params?.size).toEqual(SIZE_LABELS);
+});
+
+test("no mute descriptor exists — mute stays the user's switch", () => {
+  for (const a of ACTION_LIBRARY) {
+    expect(a.id.toLowerCase()).not.toContain("mute");
+  }
+  // The menu registry owns the mute row instead.
+  const row = CONTROL_REGISTRY.find((c) => c.id === "avatar-mute");
+  expect(row?.tab).toBe("settings");
+  expect(row?.kind).toBe("toggle");
+  expect(row?.persisted).toBeUndefined();
+});
+
+test("sanitize drops invalid skin/size values, keeps valid ones", () => {
+  // (Sanitize caps at 3 commands including the guaranteed face line, so
+  // skin and size fixtures go through separately.)
+  const skins = sanitizeCommands([
+    { command: "skin.set", params: { skin: "3d" } },
+    { command: "skin.set", params: { skin: "hologram" } },
+  ]).filter((a) => a.command === "skin.set");
+  expect(skins[0]?.params?.skin).toBe("3d");
+  expect(skins[1]?.params?.skin).toBeUndefined();
+  const sizes = sanitizeCommands([
+    { command: "body.set_size", params: { size: "huge" } },
+    { command: "body.set_size", params: { size: "enormous" } },
+  ]).filter((a) => a.command === "body.set_size");
+  expect(sizes[0]?.params?.size).toBe("huge");
+  expect(sizes[1]?.params?.size).toBeUndefined();
+});
+
+test("the executor routes skin.set and body.set_size to their effects", () => {
+  const seen: Array<[string, string]> = [];
+  const fx = effects((kind, value) => seen.push([kind, value]));
+  expect(
+    executeCommand(
+      { command: "skin.set", params: { skin: "retro" } },
+      fx,
+    ),
+  ).toBe(true);
+  expect(
+    executeCommand(
+      { command: "body.set_size", params: { size: "tiny" } },
+      fx,
+    ),
+  ).toBe(true);
+  // Bare commands fall back to the defaults.
+  expect(executeCommand({ command: "skin.set" }, fx)).toBe(true);
+  expect(executeCommand({ command: "body.set_size" }, fx)).toBe(true);
+  expect(seen).toEqual([
+    ["skin", "retro"],
+    ["size", "tiny"],
+    ["skin", "orb"],
+    ["size", "normal"],
+  ]);
+});

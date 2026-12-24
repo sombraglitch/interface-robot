@@ -305,7 +305,10 @@ Since then, pushed:
   addressed, not any tailnet's page.
 - **avatar awareness:** precise card and terminal observations
   (card title/summary, terminal tab title and what happened,
-  per-session debounce) and the card summary in host context.
+  per-session debounce) and the card summary in host context. Its
+  mute is a Settings registry row + avatar-scoped voice phrases
+  (distinct from the Robot's voice mute), still user-owned only -
+  no avatar command can mute or unmute it.
 - **supervisor:** owned pidfiles, read-only status over the
   connectivity probe, restart of the terminal piece behind a
   health check, a typed report contract with tests, safety-checked

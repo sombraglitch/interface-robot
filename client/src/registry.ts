@@ -451,6 +451,14 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "avatar-mute",
+    label: "Avatar mute",
+    tab: "settings",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: ["Avatar chip (☺)", "Say “mute the avatar” / “unmute the avatar”"],
+  },
+  {
     id: "orb-voice",
     label: "Orb voice",
     tab: "settings",
