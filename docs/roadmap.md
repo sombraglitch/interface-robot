@@ -160,7 +160,12 @@ running for inspection). The terminal service is shared
 (`TERMINAL_SERVICE_URL`) and is never started or stopped by the deploy;
 the target starts with the migration gate closed, so schema migrations
 stay an explicit operator step. Slot ports are conventions: blue
-3010/3012, green 3020/3022, front door 3080 (overridable).
+3010/3012, green 3020/3022, front door 3080 (overridable). The whole
+sequence runs under a cross-process deploy lock (`deploy.lock.db` at the
+slots root, kernel-released if a holder dies): the pointer is read only
+after acquiring it, so a queued deploy acts on the state the previous one
+left, and a deploy that times out (`DEPLOY_LOCK_WAIT_MS`) exits without
+touching anything.
 
 ## Placement summary
 

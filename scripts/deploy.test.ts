@@ -5,7 +5,7 @@
 // cartridges / slot root, and a real front door. Nothing live is touched.
 
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readActiveSlot, writeActiveSlot } from "../server/src/slots";
 
@@ -142,6 +142,48 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     expect(failed.out).toContain("rolling back");
     expect(failed.out).toContain("rolled back to green");
     expect(readActiveSlot(root)).toBe("green");
+
+    // Deploy lock: with a (simulated) deploy already running, this one
+    // refuses within its wait budget and touches nothing.
+    const holderScript = join(dir, "lock-holder.ts");
+    await writeFile(
+      holderScript,
+      `
+      import { withDeployLock } from ${JSON.stringify(join(repoRoot, "scripts/deploy-lock.ts"))};
+      await withDeployLock(async () => {
+        await Bun.write(${JSON.stringify(join(dir, "holding"))}, "holding");
+        await Bun.sleep(60_000);
+      }, { root: ${JSON.stringify(root)}, waitMs: 30_000 });
+      `,
+    );
+    const holder = Bun.spawn({
+      cmd: [process.execPath, holderScript],
+      cwd: repoRoot,
+      env: { ...process.env },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      const deadline = Date.now() + 15_000;
+      let holding = false;
+      while (Date.now() < deadline && !holding) {
+        holding = await readFile(join(dir, "holding"), "utf8")
+          .then(() => true)
+          .catch(() => false);
+        if (!holding) await sleep(100);
+      }
+      expect(holding).toBe(true);
+      const refused = await run(["scripts/deploy.ts"], {
+        ...baseEnv,
+        DEPLOY_LOCK_WAIT_MS: "1000",
+      });
+      expect(refused.code).toBe(1);
+      expect(refused.out).toContain("another deploy is running");
+      expect(readActiveSlot(root)).toBe("green");
+    } finally {
+      holder.kill("SIGKILL");
+      await holder.exited.catch(() => {});
+    }
   } finally {
     for (const slot of ["blue", "green"]) {
       try {

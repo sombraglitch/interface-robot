@@ -18,7 +18,13 @@
 // schema change.
 //
 // The start goes through `supervisor ensure` for the target slot, so its
-// safety checks (pidfile, program, port) apply. One deploy at a time.
+// safety checks (pidfile, program, port) apply. One deploy at a time: the
+// whole sequence runs under the cross-process deploy lock
+// (scripts/deploy-lock.ts), and the active pointer is read only after
+// acquiring it — a queued deploy acts on the state the deploy ahead of it
+// left behind. A deploy that cannot get the lock within
+// DEPLOY_LOCK_WAIT_MS (default: the health timeout plus 60s) exits without
+// touching anything.
 
 import { isPidAlive, readPidfileAt } from "../server/src/pidfile";
 import {
@@ -32,6 +38,7 @@ import {
   type Slot,
 } from "../server/src/slots";
 import { join } from "node:path";
+import { DeployBusyError, withDeployLock } from "./deploy-lock";
 
 const repoRoot = join(import.meta.dir, "..");
 const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
@@ -106,82 +113,103 @@ async function recordedPort(dir: string): Promise<number | null> {
   return record && isPidAlive(record.pid) ? record.port : null;
 }
 
-const root = slotsRoot();
-const previous = readActiveSlot(root);
-const requested = flag("--slot");
-const target: Slot = isSlot(requested)
-  ? requested
-  : previous
-    ? otherSlot(previous)
-    : "blue";
-
-if (previous === target) {
-  console.error(`deploy: ${target} is already the active slot.`);
-  process.exit(1);
-}
-
-const ports = SLOT_PORTS[target];
-const targetDir = slotDir(target, root);
-log(
-  `active ${previous ?? "legacy root"}; deploying ${target} ` +
-    `(app :${ports.app}, sidecar :${ports.sidecar}, shared terminal ${TERMINAL_URL || "none"})`,
+const LOCK_WAIT_MS = Number(
+  process.env.DEPLOY_LOCK_WAIT_MS ?? HEALTH_TIMEOUT_MS + 60_000,
 );
 
-// 1. Start the inactive copy (the supervisor's safety checks apply).
-const started = await supervisor(["ensure", "main"], {
-  SUPERVISOR_DIR: targetDir,
-  PORT: String(ports.app),
-  SIDECAR_PORT: String(ports.sidecar),
-  PUBLIC_PORT: String(FRONT_PORT),
-  TERMINAL_SERVICE_URL: TERMINAL_URL,
-  IR_MIGRATE_ON_START: "0",
+// The pointer is read inside the lock (see the header): previous and
+// target are computed in main(), not here, so a queued deploy sees the
+// state the deploy ahead of it left behind.
+async function main(): Promise<number> {
+  const root = slotsRoot();
+  const previous = readActiveSlot(root);
+  const requested = flag("--slot");
+  const target: Slot = isSlot(requested)
+    ? requested
+    : previous
+      ? otherSlot(previous)
+      : "blue";
+
+  if (previous === target) {
+    console.error(`deploy: ${target} is already the active slot.`);
+    return 1;
+  }
+
+  const ports = SLOT_PORTS[target];
+  const targetDir = slotDir(target, root);
+  log(
+    `active ${previous ?? "legacy root"}; deploying ${target} ` +
+      `(app :${ports.app}, sidecar :${ports.sidecar}, shared terminal ${TERMINAL_URL || "none"})`,
+  );
+
+  // 1. Start the inactive copy (the supervisor's safety checks apply).
+  const started = await supervisor(["ensure", "main"], {
+    SUPERVISOR_DIR: targetDir,
+    PORT: String(ports.app),
+    SIDECAR_PORT: String(ports.sidecar),
+    PUBLIC_PORT: String(FRONT_PORT),
+    TERMINAL_SERVICE_URL: TERMINAL_URL,
+    IR_MIGRATE_ON_START: "0",
+  });
+  if (started.out) console.log(started.out);
+  if (!started.ok) {
+    log(`${target} did not start; nothing changed`);
+    return 1;
+  }
+
+  // 2. Health gate before any traffic moves.
+  if (!(await slotHealthy(ports, HEALTH_TIMEOUT_MS))) {
+    log(`${target} failed the health gate; nothing changed`);
+    return 1;
+  }
+  log(`health gate ok on ${target}`);
+
+  // 3. Flip.
+  await writeActiveSlot(target, root);
+  log(`active pointer -> ${target}`);
+
+  // 4. Verify: the pointer stuck, the target is still healthy, and the front
+  //    door answers (it resolves the slot per request, so it follows at once).
+  const active = readActiveSlot(root);
+  const stillHealthy = await slotHealthy(ports, 5_000);
+  const doorOk = await waitHealthy(`http://127.0.0.1:${FRONT_PORT}/health`, 5_000);
+  if (active === target && stillHealthy && doorOk) {
+    log(`verified: ${target} active and healthy, front door on :${FRONT_PORT} answering`);
+    return 0;
+  }
+
+  // 5. Roll back.
+  const reason =
+    active !== target
+      ? "the pointer did not stick"
+      : !stillHealthy
+        ? `${target} became unhealthy`
+        : `the front door on :${FRONT_PORT} did not answer`;
+  log(`verification failed (${reason}); rolling back`);
+  if (previous) await writeActiveSlot(previous, root);
+  else await clearActiveSlot(root);
+  const previousDir = previous ? slotDir(previous, root) : root;
+  const previousPort = await recordedPort(previousDir);
+  const restored =
+    previousPort !== null &&
+    (await waitHealthy(`http://127.0.0.1:${previousPort}/health`, 10_000));
+  log(
+    restored
+      ? `rolled back to ${previous ?? "the legacy root"}`
+      : `ROLLBACK UNVERIFIED: ${previous ?? "the legacy root"} does not answer`,
+  );
+  log(`the ${target} copy is left running in ${targetDir} for inspection`);
+  return 1;
+}
+
+const code = await withDeployLock(main, {
+  root: slotsRoot(),
+  waitMs: LOCK_WAIT_MS,
+}).catch((err: unknown) => {
+  if (err instanceof DeployBusyError) {
+    console.error(`deploy: ${err.message}`);
+    return 1;
+  }
+  throw err;
 });
-if (started.out) console.log(started.out);
-if (!started.ok) {
-  log(`${target} did not start; nothing changed`);
-  process.exit(1);
-}
-
-// 2. Health gate before any traffic moves.
-if (!(await slotHealthy(ports, HEALTH_TIMEOUT_MS))) {
-  log(`${target} failed the health gate; nothing changed`);
-  process.exit(1);
-}
-log(`health gate ok on ${target}`);
-
-// 3. Flip.
-await writeActiveSlot(target, root);
-log(`active pointer -> ${target}`);
-
-// 4. Verify: the pointer stuck, the target is still healthy, and the front
-//    door answers (it resolves the slot per request, so it follows at once).
-const active = readActiveSlot(root);
-const stillHealthy = await slotHealthy(ports, 5_000);
-const doorOk = await waitHealthy(`http://127.0.0.1:${FRONT_PORT}/health`, 5_000);
-if (active === target && stillHealthy && doorOk) {
-  log(`verified: ${target} active and healthy, front door on :${FRONT_PORT} answering`);
-  process.exit(0);
-}
-
-// 5. Roll back.
-const reason =
-  active !== target
-    ? "the pointer did not stick"
-    : !stillHealthy
-      ? `${target} became unhealthy`
-      : `the front door on :${FRONT_PORT} did not answer`;
-log(`verification failed (${reason}); rolling back`);
-if (previous) await writeActiveSlot(previous, root);
-else await clearActiveSlot(root);
-const previousDir = previous ? slotDir(previous, root) : root;
-const previousPort = await recordedPort(previousDir);
-const restored =
-  previousPort !== null &&
-  (await waitHealthy(`http://127.0.0.1:${previousPort}/health`, 10_000));
-log(
-  restored
-    ? `rolled back to ${previous ?? "the legacy root"}`
-    : `ROLLBACK UNVERIFIED: ${previous ?? "the legacy root"} does not answer`,
-);
-log(`the ${target} copy is left running in ${targetDir} for inspection`);
-process.exit(1);
+process.exit(code);
