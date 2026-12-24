@@ -352,9 +352,12 @@ Since then, pushed:
   anti-illusion prohibitions — the robot must fire the real mechanism
   (menu/layout orders, terminalAction, library and dock channels,
   look-photo hydration) instead of building a slot lookalike — are
-  pinned to their exact phrases in `scripts/illusion-pins.test.ts`;
-  known uncovered spots (fake camera feed, a general dead-control
-  rule) are listed there for a later guide-wording slice.
+  pinned to their exact phrases in `scripts/illusion-pins.test.ts`.
+  That registry now also covers the fake camera feed (camera charter
+  rule 6: return the camera order, never dress a recreation as live)
+  and dead-or-fake controls generally (slot guide: every control
+  rendered must work, no faked results or status); the remaining
+  documented gap there is explicit dock-save/dock-strip wording.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

@@ -6,16 +6,18 @@
 // pins each covered surface to its exact prohibition phrase AND its
 // mechanism phrase in the built-in guide constants: wording cannot
 // silently rot away, and a row is added here when a new surface gets
-// covered. Known uncovered spots (fake camera feed, a general
-// dead-control rule, dock-save/dock-strip wording) are deliberately
-// absent until their guide wording lands in a later slice.
+// covered. Known uncovered spots (explicit dock-save/dock-strip
+// wording; surfaces with no robot field at all, like opening Saved
+// Captures) are deliberately absent until their guide wording lands.
 
 import { expect, test } from "bun:test";
 import {
+  CAMERA_CHARTER,
   DOCK_GUIDE,
   LIBRARY_GUIDE,
   LOOK_GUIDE,
   MENU_GUIDE,
+  SLOT_GUIDE,
   TERMINAL_FULL_GUIDE,
 } from "../server/src/actions/guides";
 
@@ -25,6 +27,8 @@ const GUIDES = {
   LIBRARY_GUIDE,
   TERMINAL_FULL_GUIDE,
   LOOK_GUIDE,
+  CAMERA_CHARTER,
+  SLOT_GUIDE,
 } as const;
 
 type GuideName = keyof typeof GUIDES;
@@ -84,6 +88,20 @@ const ILLUSION_SPOTS: readonly IllusionSpot[] = [
     mechanism: "data-look-photo hydration",
     phrase: "Never invent an image URL",
     mechanismPhrase: "data-look-photo",
+  },
+  {
+    surface: "fake camera feed",
+    guide: "CAMERA_CHARTER",
+    mechanism: "camera order",
+    phrase: "never build a fake camera feed in the slots",
+    mechanismPhrase: "return the camera order",
+  },
+  {
+    surface: "dead or fake control in the slots",
+    guide: "SLOT_GUIDE",
+    mechanism: "js-slot wiring (or app-wired data-touch / data-say)",
+    phrase: "Every control you render must work",
+    mechanismPhrase: "wired in the js slot",
   },
 ];
 
