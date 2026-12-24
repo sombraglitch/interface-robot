@@ -170,26 +170,32 @@ export function isDockStatusSummary(summary: string): boolean {
 
 /** Apply one pass of slot edits to the current slot code. A
  *  patch swaps the first exact occurrence of `find` for the
- *  new code; if the snippet isn't there, the slot is left as
- *  is (the server already downgrades those to "keep"). */
+ *  new code; if the snippet isn't there (the slots moved since
+ *  the pass was sent), the slot is left as is and a note says so
+ *  — landing must never silently pretend the edit landed. */
 export function applySlotEdits(
   cur: OverlaySlots,
   edits: { html: SlotEdit; css: SlotEdit; js: SlotEdit },
-): OverlaySlots {
-  const one = (current: string, e: SlotEdit): string => {
+): { slots: OverlaySlots; notes: string[] } {
+  const notes: string[] = [];
+  const one = (label: string, current: string, e: SlotEdit): string => {
     if (e.mode === "replace") return e.code;
     if (e.mode === "patch" && e.find) {
       const i = current.indexOf(e.find);
       if (i >= 0) {
         return current.slice(0, i) + e.code + current.slice(i + e.find.length);
       }
+      notes.push(`${label} patch didn't match anything on screen — skipped.`);
     }
     return current;
   };
   return {
-    html: one(cur.html, edits.html),
-    css: one(cur.css, edits.css),
-    js: one(cur.js, edits.js),
+    slots: {
+      html: one("HTML", cur.html, edits.html),
+      css: one("CSS", cur.css, edits.css),
+      js: one("JS", cur.js, edits.js),
+    },
+    notes,
   };
 }
 

@@ -392,27 +392,75 @@ export function guardJsEdit(
   return { mode: "keep", code: "", find: "" };
 }
 
+/** Clean a pass's slot edits against the slots the pass was shown,
+ *  collecting plain-words notes for every edit that did not land as
+ *  written — over the cap (DROPPED to keep, never silently truncated
+ *  into a half-written slot), a patch whose snippet is absent or
+ *  matches several places, sanitized HTML, unparseable JS. The
+ *  notes ride the response (`slotNotes`) so the client can surface
+ *  them and the build log carries the truth to the next pass. */
 export function cleanSlotEdits(
   current: z.infer<typeof overlaySlots>,
   edits: z.infer<typeof slotEditsResult>,
-): z.infer<typeof slotEdits> {
+): { edits: z.infer<typeof slotEdits>; notes: string[] } {
+  const notes: string[] = [];
   const one = (
+    label: string,
     cur: string,
     e: z.infer<typeof slotEditResult>,
     cap: number,
   ): z.infer<typeof slotEdit> => {
     if (e.mode === "replace") {
-      return { mode: "replace", code: e.code.slice(0, cap), find: "" };
+      if (e.code.length > cap) {
+        notes.push(
+          `${label} edit dropped — over the ${cap.toLocaleString()}-char cap (was ${e.code.length.toLocaleString()}).`,
+        );
+        return { mode: "keep", code: "", find: "" };
+      }
+      return { mode: "replace", code: e.code, find: "" };
     }
-    if (e.mode === "patch" && e.find && cur.includes(e.find)) {
-      return { mode: "patch", code: e.code.slice(0, cap), find: e.find };
+    if (e.mode === "patch") {
+      if (!e.find || !cur.includes(e.find)) {
+        notes.push(
+          `${label} patch didn't match anything in the slot as sent — skipped.`,
+        );
+        return { mode: "keep", code: "", find: "" };
+      }
+      const projected = cur.length - e.find.length + e.code.length;
+      if (projected > cap) {
+        notes.push(
+          `${label} patch dropped — the result would be ${projected.toLocaleString()} chars, over the ${cap.toLocaleString()}-char cap.`,
+        );
+        return { mode: "keep", code: "", find: "" };
+      }
+      const hits = cur.split(e.find).length - 1;
+      if (hits > 1) {
+        notes.push(
+          `${label} patch matched ${hits} places — applied to the first only.`,
+        );
+      }
+      return { mode: "patch", code: e.code, find: e.find };
     }
     return { mode: "keep", code: "", find: "" };
   };
-  const htmlEdit = one(current.html, edits.html, SLOT_CAPS.html);
+  const htmlRaw = one("HTML", current.html, edits.html, SLOT_CAPS.html);
+  const htmlCode = sanitizeSlotHtml(htmlRaw.code);
+  if (htmlRaw.mode !== "keep" && htmlCode !== htmlRaw.code) {
+    notes.push("HTML edit sanitized — non-video iframes were removed.");
+  }
+  const jsCleaned = one("JS", current.js, edits.js, SLOT_CAPS.js);
+  const jsGuarded = guardJsEdit(current.js, jsCleaned);
+  if (jsGuarded.mode === "keep" && jsCleaned.mode !== "keep") {
+    notes.push(
+      "JS edit dropped — it would not parse, so the working script was kept.",
+    );
+  }
   return {
-    html: { ...htmlEdit, code: sanitizeSlotHtml(htmlEdit.code) },
-    css: one(current.css, edits.css, SLOT_CAPS.css),
-    js: guardJsEdit(current.js, one(current.js, edits.js, SLOT_CAPS.js)),
+    edits: {
+      html: { ...htmlRaw, code: htmlCode },
+      css: one("CSS", current.css, edits.css, SLOT_CAPS.css),
+      js: jsGuarded,
+    },
+    notes,
   };
 }

@@ -99,6 +99,17 @@ function replaceEdits(slots: { html: string; css: string; js: string }) {
   };
 }
 
+/** Clean slot edits for a pass response, carrying the drop/patch
+ *  notes alongside so the client can surface them and the build
+ *  log can tell the next pass what really landed. */
+function slotEditsAndNotes(
+  current: { html: string; css: string; js: string },
+  edits: Parameters<typeof cleanSlotEdits>[1],
+) {
+  const cleaned = cleanSlotEdits(current, edits);
+  return { slots: cleaned.edits, slotNotes: cleaned.notes };
+}
+
 function slotsChanged(slots: {
   html: { mode: string };
   css: { mode: string };
@@ -220,6 +231,12 @@ export const drawResponse = z.object({
   template: templateFill.nullable(),
   annotations: z.array(drawAnnotation).max(12),
   slots: slotEdits,
+  // Plain-words notes for edits that did not land as written
+  // (over-cap drops, unmatched/ambiguous patches, JS syntax drops,
+  // sanitized HTML) — cleaned server-side against the slots the
+  // pass was shown. The client surfaces them and appends them to
+  // the build-log summary so the next pass knows the truth.
+  slotNotes: z.array(z.string().min(1).max(300)).max(6).default([]),
 });
 
 // placeOverlay's response: the shared draw response plus the
@@ -827,7 +844,7 @@ export const canvasActions = {
         // agent left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations: terminalAttempted ? [] : annotations,
-        slots: cleanSlotEdits(
+        ...slotEditsAndNotes(
           args.slots,
           terminalAttempted
             ? importedDelegation
@@ -1384,7 +1401,7 @@ export const canvasActions = {
         // pass left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations: terminalAttempted ? [] : annotations,
-        slots: cleanSlotEdits(
+        ...slotEditsAndNotes(
           args.slots,
           terminalAttempted
             ? importedDelegation

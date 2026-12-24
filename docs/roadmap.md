@@ -296,7 +296,13 @@ Since then, pushed:
   narrates results it has not seen. Dock saves no longer implicitly
   mirror to cartridge folders (explicit pins only), dock auto-sync
   failures retry loudly instead of silently unlinking, and the dock
-  `slotsJson` envelope cap derives from `SLOT_CAPS`. Every app-side
+  `slotsJson` envelope cap derives from `SLOT_CAPS`. Slot edits that
+  do not land as written are now signaled instead of silent: over-cap
+  edits drop to keep (never truncated), unmatched/ambiguous patches
+  and JS drops carry `slotNotes` on the pass response, the client
+  reports patches that no longer match on screen and in-flight slot
+  changes (conflicts), and the notes persist into the build-log
+  summary the next pass carries. Every app-side
   dock opening now routes through the one dispatch seam — layout
   orders, typed/voice commands, and menu rows dispatch
   `dock.open`/`close`/`library`/`windows` (handlers derived from the

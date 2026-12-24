@@ -573,6 +573,40 @@ export function usePasses(deps: UsePassesDeps) {
   // line shows for those).
   const drawVoiceArmedRef = useRef(false);
 
+  // The slots each in-flight pass was SENT (captured in its
+  // request builder). At landing, comparing them with the live
+  // slots detects the conflict the server cannot see: the canvas
+  // changed (user edit, another pass, an external write) while
+  // the pass was in flight, so its edits land on newer code than
+  // the model was shown. Signaled via slot notes, never silent.
+  const sentSlotsRef = useRef<OverlaySlots | null>(null);
+  const sameSlots = (a: OverlaySlots, b: OverlaySlots) =>
+    a.html === b.html && a.css === b.css && a.js === b.js;
+  /** Merge one landing's slot notes (server-cleaned + landing-time)
+   *  and surface them: an error notice now, and a suffix on the
+   *  build-log summary so the next pass's memory tells the truth
+   *  about what landed. Returns the de-duplicated notes. */
+  const slotLandingNotes = (
+    serverNotes: string[] | undefined,
+    landingNotes: string[],
+    conflict: boolean,
+  ): string[] => {
+    const all = [
+      ...(serverNotes ?? []),
+      ...landingNotes,
+      ...(conflict
+        ? [
+            "The canvas changed while this pass was in flight — edits landed on the newer slots.",
+          ]
+        : []),
+    ];
+    return [...new Set(all)].slice(0, 6);
+  };
+  const withSlotNotes = (summary: string, notes: string[]): string =>
+    notes.length > 0
+      ? `${summary} [slot edits: ${notes.join(" ")}]`.slice(0, 400)
+      : summary;
+
   // The chain runner is defined after the placement mutation
   // (it fires that mutation for the follow-up pass); the
   // mutation's onSuccess reaches it through this ref.
@@ -1041,6 +1075,8 @@ export function usePasses(deps: UsePassesDeps) {
       // unprompted) — it waits for the user's next ask.
       const libraryResult =
         instruction != null ? takeLibraryResult?.() : null;
+      const sentSlots = mapSlotsPayload();
+      sentSlotsRef.current = sentSlots;
       return api.drawFrame({
         imageBase64: base64,
         mimeType: "image/jpeg",
@@ -1050,7 +1086,7 @@ export function usePasses(deps: UsePassesDeps) {
         activeTracker: activeTrackerRef.current,
         terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
-        slots: mapSlotsPayload(),
+        slots: sentSlots,
         memory: buildMemoryPayload(),
         cameraState: buildCameraState(),
         stage: buildStagePayload(),
@@ -1090,14 +1126,26 @@ export function usePasses(deps: UsePassesDeps) {
       // with the narration as its build-log entry — what it made
       // this pass, remembered for the next ones.
       const prevSlots = slotsRef.current;
-      const nextSlots = applySlotEdits(prevSlots, data.slots);
+      const appliedDraw = applySlotEdits(prevSlots, data.slots);
+      const nextSlots = appliedDraw.slots;
+      const sentDraw = sentSlotsRef.current;
+      sentSlotsRef.current = null;
+      const drawNotes = slotLandingNotes(
+        data.slotNotes,
+        appliedDraw.notes,
+        !!sentDraw && !sameSlots(sentDraw, prevSlots),
+      );
       setSlots(nextSlots);
       if (
         nextSlots.html !== prevSlots.html ||
         nextSlots.css !== prevSlots.css ||
-        nextSlots.js !== prevSlots.js
+        nextSlots.js !== prevSlots.js ||
+        drawNotes.length > 0
       ) {
-        persistSlots(nextSlots, data.narration);
+        persistSlots(nextSlots, withSlotNotes(data.narration, drawNotes));
+      }
+      if (drawNotes.length > 0) {
+        setNotice({ kind: "err", text: `Slot edits: ${drawNotes.join(" ")}` });
       }
       // A user-instructed pass speaks whatever the agent wrote
       // into the voice slot (its choice of channel); automatic
@@ -1215,6 +1263,8 @@ export function usePasses(deps: UsePassesDeps) {
       }
       placeChatRef.current = vars.entryId != null;
       const libraryResult = takeLibraryResult?.() ?? null;
+      const sentSlots = mapSlotsPayload();
+      sentSlotsRef.current = sentSlots;
       return api.placeOverlay({
         ...(base64
           ? { imageBase64: base64, mimeType: "image/jpeg" }
@@ -1225,7 +1275,7 @@ export function usePasses(deps: UsePassesDeps) {
         activeTracker: activeTrackerRef.current,
         terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
-        slots: mapSlotsPayload(),
+        slots: sentSlots,
         memory: buildMemoryPayload(),
         history: conversationHistory(),
         cameraState: buildCameraState(),
@@ -1392,7 +1442,15 @@ export function usePasses(deps: UsePassesDeps) {
       // completeLanding, when the intro ends.
       const applyBuild = () => {
         const prevSlots = slotsRef.current;
-        const applied = applySlotEdits(prevSlots, data.slots);
+        const appliedRes = applySlotEdits(prevSlots, data.slots);
+        const applied = appliedRes.slots;
+        const sentPlace = sentSlotsRef.current;
+        sentSlotsRef.current = null;
+        const placeNotes = slotLandingNotes(
+          data.slotNotes,
+          appliedRes.notes,
+          !!sentPlace && !sameSlots(sentPlace, prevSlots),
+        );
         // Stamp this look's still into the photo pieces the
         // agent wrote for it, so the slots carry the reference
         // and the window keeps its photograph through docking
@@ -1411,9 +1469,16 @@ export function usePasses(deps: UsePassesDeps) {
           marksChanged ||
           nextSlots.html !== prevSlots.html ||
           nextSlots.css !== prevSlots.css ||
-          nextSlots.js !== prevSlots.js
+          nextSlots.js !== prevSlots.js ||
+          placeNotes.length > 0
         ) {
-          persistSlots(nextSlots, data.narration);
+          persistSlots(nextSlots, withSlotNotes(data.narration, placeNotes));
+        }
+        if (placeNotes.length > 0) {
+          setNotice({
+            kind: "err",
+            text: `Slot edits: ${placeNotes.join(" ")}`,
+          });
         }
       };
       // Will this landing be sealed by a closing? The
@@ -1887,6 +1952,8 @@ export function usePasses(deps: UsePassesDeps) {
       }
       placeChatRef.current = false;
       const libraryResult = takeLibraryResult?.() ?? null;
+      const sentSlots = mapSlotsPayload();
+      sentSlotsRef.current = sentSlots;
       const data = await api.placeOverlay({
         ...(base64
           ? { imageBase64: base64, mimeType: "image/jpeg" }
@@ -1897,7 +1964,7 @@ export function usePasses(deps: UsePassesDeps) {
         activeTracker: activeTrackerRef.current,
         terminalOpen: terminalOpenRef.current,
         annotations: mapDrawingsPayload(),
-        slots: mapSlotsPayload(),
+        slots: sentSlots,
         memory: buildMemoryPayload(),
         history: conversationHistory(),
         cameraState: buildCameraState(),
@@ -1910,7 +1977,15 @@ export function usePasses(deps: UsePassesDeps) {
         instruction: vars.instruction.slice(0, 1000),
       });
       const prevSlots = slotsRef.current;
-      const nextSlots = applySlotEdits(prevSlots, data.slots);
+      const appliedRemove = applySlotEdits(prevSlots, data.slots);
+      const nextSlots = appliedRemove.slots;
+      const sentRemove = sentSlotsRef.current;
+      sentSlotsRef.current = null;
+      const removeNotes = slotLandingNotes(
+        data.slotNotes,
+        appliedRemove.notes,
+        !!sentRemove && !sameSlots(sentRemove, prevSlots),
+      );
       const emptied =
         !nextSlots.html &&
         !nextSlots.css &&
@@ -1922,14 +1997,14 @@ export function usePasses(deps: UsePassesDeps) {
         explicitEmptySaveRef.current = true;
         await api.saveCanvasMemory({
           slots: nextSlots,
-          summary: data.narration,
+          summary: withSlotNotes(data.narration, removeNotes),
         });
         const reread = await api.getCanvasMemory({});
         const saved = reread.slots;
         confirmed = !!saved && !saved.html && !saved.css && !saved.js;
         savedCreations = reread.creations;
       }
-      return { data, nextSlots, emptied, confirmed, savedCreations };
+      return { data, nextSlots, emptied, confirmed, savedCreations, removeNotes };
     },
     onSuccess: (res) => {
       drawFailRef.current = 0;
@@ -1971,11 +2046,22 @@ export function usePasses(deps: UsePassesDeps) {
           marksChanged ||
           res.nextSlots.html !== prevSlots.html ||
           res.nextSlots.css !== prevSlots.css ||
-          res.nextSlots.js !== prevSlots.js
+          res.nextSlots.js !== prevSlots.js ||
+          res.removeNotes.length > 0
         ) {
-          persistSlots(res.nextSlots, res.data.narration);
+          persistSlots(
+            res.nextSlots,
+            withSlotNotes(res.data.narration, res.removeNotes),
+          );
         }
-        setNotice({ kind: "ok", text: res.data.narration });
+        if (res.removeNotes.length > 0) {
+          setNotice({
+            kind: "err",
+            text: `Slot edits: ${res.removeNotes.join(" ")}`,
+          });
+        } else {
+          setNotice({ kind: "ok", text: res.data.narration });
+        }
       }
       if (speakResultRef.current) {
         speakResultRef.current = false;

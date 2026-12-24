@@ -285,7 +285,12 @@ feed-less. A camera-order pass auto-follows-up with the frame attached.
 
 Both `drawFrame` and `placeOverlay` responses also carry the library
 channel — see [Library channel](#library-channel) below: `libraryOpenId`
-(open a built-in app by id) and `libraryAction` (operate it).
+(open a built-in app by id) and `libraryAction` (operate it). Responses
+also carry `slotNotes: string[]` — plain-words notes for slot edits that
+did not land as written (over-cap edits are dropped to keep, never
+truncated; unmatched or ambiguous patches; unparseable JS; sanitized
+HTML). The client surfaces them and appends them to the build-log
+summary so the next pass's memory states what really landed.
 
 ```ts
 request = { imageBase64?: string (100–4_000_000), mimeType: string,

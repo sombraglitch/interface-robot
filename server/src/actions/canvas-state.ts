@@ -308,14 +308,17 @@ export async function importDelegationSlots(
   // brace-guarded/repaired (unrepairable JS drops to keep instead
   // of breaking the canvas), banned #ov-root layout stripped.
   slots.css = stripOvRootBannedCss(slots.css);
-  const cleaned = cleanSlotEdits(previousSlots, {
+  const cleanedAll = cleanSlotEdits(previousSlots, {
     html: { mode: "replace", code: slots.html, find: "" },
     css: { mode: "replace", code: slots.css, find: "" },
     js: { mode: "replace", code: slots.js, find: "" },
   });
-  slots.html = cleaned.html.code;
-  slots.css = cleaned.css.code;
-  slots.js = cleaned.js.code;
+  const cleaned = cleanedAll.edits;
+  // A dropped edit (over cap / unparseable JS) keeps the PREVIOUS
+  // slot — "keep" must never read as "empty the slot" here.
+  slots.html = cleaned.html.mode === "keep" ? previousSlots.html : cleaned.html.code;
+  slots.css = cleaned.css.mode === "keep" ? previousSlots.css : cleaned.css.code;
+  slots.js = cleaned.js.mode === "keep" ? previousSlots.js : cleaned.js.code;
   // Discoverable outcome for the building agent: a per-slot verdict
   // in the delegation folder (accepted / sanitized / dropped),
   // instead of a silent keep when a slot edit is refused.
@@ -340,6 +343,9 @@ export async function importDelegationSlots(
         `| CSS | ${css.length.toLocaleString()} | ${SLOT_CAPS.css.toLocaleString()} | ${verdict(css, slots.css, SLOT_CAPS.css)} |`,
         `| JS | ${js.length.toLocaleString()} | ${SLOT_CAPS.js.toLocaleString()} | ${verdict(js, slots.js, SLOT_CAPS.js)}${syntaxError ? ` (syntax error: ${syntaxError})` : ""} |`,
         ``,
+        ...(cleanedAll.notes.length > 0
+          ? [`Slot notes: ${cleanedAll.notes.join(" ")}`, ``]
+          : []),
       ].join("\n"),
       "utf8",
     );
