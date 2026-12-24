@@ -29,10 +29,21 @@ const TRACKER_WORKER_URL = "/tracker-worker.js";
 export interface TrackerWorkerOptions {
   /** A model's load state changed (idle / loading / ready / error). */
   onStatus: (engine: TrackerEngine, status: MediaPipeStatus) => void;
-  /** The worker itself failed (script missing, runtime crash): no
-   *  further results will arrive. */
+  /** The worker itself failed (script missing, runtime crash). The
+   *  client respawns it when it had been alive and delivering, so
+   *  this is a heads-up, not a death sentence. */
   onError?: (message: string) => void;
+  /** Per-frame reply bound: a wedged inference rejects instead of
+   *  hanging the caller's loop forever. Default 5s (frames tick at
+   *  ~110ms; even a slow CPU delegate answers well inside this). */
+  timeoutMs?: number;
 }
+
+export const TRACKER_REQUEST_TIMEOUT_MS = 5000;
+/** A worker that dies younger than this without ever delivering is
+ *  treated as unloadable (404/broken bundle), not respawned in a
+ *  hot loop; requests then reject fast instead of hanging. */
+const RESPAWN_MIN_LIFE_MS = 2000;
 
 interface Pending {
   resolve: (response: TrackerResponse) => void;
@@ -44,11 +55,23 @@ export class TrackerWorkerClient {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private disposed = false;
+  private unavailable = false;
+  private spawnedAt = 0;
+  private delivered = false;
+  private readonly timeoutMs: number;
 
   constructor(private options: TrackerWorkerOptions) {
-    this.worker = new Worker(TRACKER_WORKER_URL);
-    this.worker.onmessage = (event: MessageEvent<TrackerResponse>) => {
+    this.timeoutMs = options.timeoutMs ?? TRACKER_REQUEST_TIMEOUT_MS;
+    this.worker = this.spawnWorker();
+  }
+
+  private spawnWorker(): Worker {
+    this.spawnedAt = Date.now();
+    this.delivered = false;
+    const worker = new Worker(TRACKER_WORKER_URL);
+    worker.onmessage = (event: MessageEvent<TrackerResponse>) => {
       const msg = event.data;
+      this.delivered = true;
       if (msg.kind === "status") {
         this.options.onStatus(msg.engine, msg.status);
         return;
@@ -58,14 +81,37 @@ export class TrackerWorkerClient {
       this.pending.delete(msg.id);
       pending.resolve(msg);
     };
-    this.worker.onerror = (event) => {
-      this.failAll(
+    worker.onerror = (event) => {
+      this.recoverFromFailure(
         new Error(event.message || "the tracking worker couldn't start"),
       );
     };
-    this.worker.onmessageerror = () => {
-      this.failAll(new Error("the tracking worker sent a message it couldn't read"));
+    worker.onmessageerror = () => {
+      this.recoverFromFailure(
+        new Error("the tracking worker sent a message it couldn't read"),
+      );
     };
+    return worker;
+  }
+
+  /** A dead worker fails its in-flight frames, then either respawns
+   *  (it had been alive and delivering) or stays unavailable
+   *  (instant death = unloadable script; respawning would spin).
+   *  Either way no caller is left awaiting a promise that never
+   *  settles — loops drop the frame and tick again. */
+  private recoverFromFailure(error: Error): void {
+    this.failAll(error);
+    if (this.disposed) return;
+    const livedAndDelivered =
+      this.delivered || Date.now() - this.spawnedAt > RESPAWN_MIN_LIFE_MS;
+    try {
+      this.worker.terminate();
+    } catch {}
+    if (livedAndDelivered) {
+      this.worker = this.spawnWorker();
+    } else {
+      this.unavailable = true;
+    }
   }
 
   /** Detector + edge candidates for one frame, merged exactly as the
@@ -101,7 +147,11 @@ export class TrackerWorkerClient {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    const pending = [...this.pending.values()];
     this.pending.clear();
+    for (const p of pending) {
+      p.reject(new Error("the tracking worker is closed"));
+    }
     this.worker.terminate();
   }
 
@@ -110,15 +160,30 @@ export class TrackerWorkerClient {
       req.bitmap.close();
       return Promise.reject(new Error("the tracking worker is closed"));
     }
+    if (this.unavailable) {
+      req.bitmap.close();
+      return Promise.reject(new Error("the tracking worker is unavailable"));
+    }
     return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(req.id)) return;
+        reject(new Error("the tracking frame timed out"));
+      }, this.timeoutMs);
       this.pending.set(req.id, {
-        resolve: resolve as (response: TrackerResponse) => void,
-        reject,
+        resolve: (response) => {
+          clearTimeout(timer);
+          resolve(response as T);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
       });
       try {
         this.worker.postMessage(req, requestTransfer(req));
       } catch (error) {
         this.pending.delete(req.id);
+        clearTimeout(timer);
         req.bitmap.close();
         reject(error instanceof Error ? error : new Error(String(error)));
       }

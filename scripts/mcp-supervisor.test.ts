@@ -51,6 +51,7 @@ test("supervisor_status reads the pinned instance", async () => {
       PORT: String(freePort()),
       TERMINAL_PORT: String(freePort()),
       SIDECAR_PORT: String(freePort()),
+      FRONT_PORT: String(freePort()),
       TERMINAL_SERVICE_URL: "",
       BRAIN_URL: "",
     },

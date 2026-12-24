@@ -262,7 +262,11 @@ Since then, pushed:
 
 - **tracking:** the tracker compute (edge detector + MediaPipe
   object/hand/body engines) runs in a web worker; outputs are
-  unchanged and the main thread is free.
+  unchanged and the main thread is free. The worker client now
+  bounds every frame with a 5s timeout and respawns a crashed
+  worker that had been delivering (instant-death workers reject
+  fast instead of respawn-looping), so a dead/hung engine can no
+  longer stall the loops silently.
 - **voice:** a cross-document speaking/listening lease; the local
   eSpeak NG voice in a worker as the second voice (the API voice
   stays first); orb session memory; amplitude-synced mouth and
