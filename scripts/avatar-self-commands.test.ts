@@ -143,6 +143,18 @@ test("observer sanitize keeps expression only and strips every mutation", () => 
   ]);
 });
 
+// Pin (menu-registry style): the executor's switch covers exactly the
+// registered library ids — a library entry without a case would sanitize
+// through and then silently do nothing at execution.
+test("every library id has exactly one executor case (and vice versa)", async () => {
+  const src = await Bun.file(
+    new URL("../upgrades/avatar/action-executor.ts", import.meta.url),
+  ).text();
+  const caseIds = [...src.matchAll(/case "([^"]+)":/g)].map((m) => m[1]!);
+  expect(new Set(caseIds).size).toBe(caseIds.length);
+  expect([...caseIds].sort()).toEqual(ACTION_LIBRARY.map((a) => a.id).sort());
+});
+
 test("the executor routes skin.set and body.set_size to their effects", () => {
   const seen: Array<[string, string]> = [];
   const fx = effects((kind, value) => seen.push([kind, value]));

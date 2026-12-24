@@ -53,6 +53,17 @@ test("the server catalog validates exactly the shared ops registry", () => {
   }
 });
 
+// Reverse pin: the client apps and the server catalog carry EXACTLY the
+// registered app ids — no app outside the registry, none missing from it.
+test("client apps and server catalog ids match the registry exactly", () => {
+  expect(LIBRARY_APPS.map((a) => a.id).sort()).toEqual(
+    [...LIBRARY_APP_IDS].sort(),
+  );
+  expect(LIBRARY_CATALOG.map((a) => a.id).sort()).toEqual(
+    [...LIBRARY_APP_IDS].sort(),
+  );
+});
+
 test("every registered op has a client exec branch", () => {
   for (const id of LIBRARY_APP_IDS) {
     const app = LIBRARY_APPS.find((a) => a.id === id);

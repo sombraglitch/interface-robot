@@ -2,11 +2,15 @@
 // through the sanitizer, and executor routing. Toggle stays user/chip-only.
 
 import { expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   CHAT_COMMANDS,
   CHAT_COMMAND_EVENT,
   chatCommandMeta,
 } from "../client/src/chat-commands";
+
+const repoRoot = join(import.meta.dir, "..");
 import {
   ACTION_LIBRARY,
   AVATAR_CHAT_COMMANDS,
@@ -64,6 +68,22 @@ test("sanitize keeps navigation ids and drops toggle and bare commands", () => {
     "chat.show",
     "transcript.hide",
   ]);
+});
+
+// Pin (menu-registry style): every table row is handled in App's chat
+// dispatch chain, and vice versa — a row without a branch would pass the
+// meta gate and then silently do nothing.
+test("every registry id has exactly one App dispatch branch (and vice versa)", async () => {
+  const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const start = src.indexOf("runChatCommandRef.current = (id)");
+  expect(start).toBeGreaterThan(-1);
+  const end = src.indexOf("\n  };", start);
+  expect(end).toBeGreaterThan(start);
+  const branchIds = [
+    ...src.slice(start, end).matchAll(/id === "([^"]+)"/g),
+  ].map((m) => m[1]!);
+  expect(new Set(branchIds).size).toBe(branchIds.length);
+  expect([...branchIds].sort()).toEqual(CHAT_COMMANDS.map((c) => c.id).sort());
 });
 
 test("the executor routes chat.command and drops bare ones", () => {

@@ -2,11 +2,15 @@
 // through the sanitizer, and executor routing. Clear is never avatar-held.
 
 import { expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import {
   CANVAS_COMMANDS,
   CANVAS_COMMAND_EVENT,
   canvasCommandMeta,
 } from "../client/src/canvas-commands";
+
+const repoRoot = join(import.meta.dir, "..");
 import {
   ACTION_LIBRARY,
   AVATAR_CANVAS_COMMANDS,
@@ -48,6 +52,25 @@ test("sanitize keeps show/hide/toggle and drops clear and bare commands", () => 
   ]);
   const canvas = clean.filter((a) => a.command === "canvas.command");
   expect(canvas.map((a) => a.params?.canvasCommand)).toEqual(["canvas.hide"]);
+});
+
+// Pin (menu-registry style): every table row is handled in App's canvas
+// dispatch chain, and vice versa — a row without a branch would pass the
+// meta gate and then silently do nothing.
+test("every registry id has exactly one App dispatch branch (and vice versa)", async () => {
+  const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const start = src.indexOf("const onCanvasCommand");
+  expect(start).toBeGreaterThan(-1);
+  const end = src.indexOf(
+    "window.removeEventListener(CANVAS_COMMAND_EVENT",
+    start,
+  );
+  expect(end).toBeGreaterThan(start);
+  const branchIds = [
+    ...src.slice(start, end).matchAll(/id === "([^"]+)"/g),
+  ].map((m) => m[1]!);
+  expect(new Set(branchIds).size).toBe(branchIds.length);
+  expect([...branchIds].sort()).toEqual(CANVAS_COMMANDS.map((c) => c.id).sort());
 });
 
 test("the executor routes canvas.command to the host effect by id", () => {
