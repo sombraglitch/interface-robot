@@ -301,6 +301,21 @@ export interface UsePassesDeps {
   applyMenuResult: (data: {
     menu?: { version?: 1; tabs?: Record<string, string[]> } | null;
   }) => void;
+  /** A shell layout order: applied to the live shell, then persisted. */
+  applyLayoutResult: (data: {
+    layout?: {
+      chat?: { page?: "canvas" | "chat"; transcriptHidden?: boolean };
+      canvas?: { hidden?: boolean };
+      terminal?: {
+        fullscreen?: boolean;
+        termux?: boolean;
+        fontSize?: number;
+        cwd?: string;
+      };
+      dock?: { mode?: "windows" | "library" };
+      avatar?: { skin?: "orb" | "retro" | "3d"; scale?: number };
+    } | null;
+  }) => void;
 }
 
 export function usePasses(deps: UsePassesDeps) {
@@ -383,6 +398,7 @@ export function usePasses(deps: UsePassesDeps) {
     applyTerminalResult,
     applyWallpaperResult,
     applyMenuResult,
+    applyLayoutResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
    *  means the agent left the system exactly as it stands. An
@@ -1100,6 +1116,7 @@ export function usePasses(deps: UsePassesDeps) {
       applyWallpaperResult(data);
       // And a menu reorder, under the same rule.
       applyMenuResult(data);
+      applyLayoutResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -1534,6 +1551,7 @@ export function usePasses(deps: UsePassesDeps) {
         applyWallpaperResult(data);
         // And a menu reorder, under the same rule.
         applyMenuResult(data);
+        applyLayoutResult(data);
         // The closing beat: the avatar responds once more —
         // the completing pass's closing, performed in place
         // by the perch robot as the build sits on screen, its

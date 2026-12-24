@@ -5,6 +5,8 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  cleanLayoutOrder,
+  layoutOrder,
   normalizeShellLayout,
   SHELL_LAYOUT_DEFAULTS,
 } from "../server/src/actions/shell";
@@ -64,6 +66,35 @@ test("normalization defaults, clamps, and closes the enums", () => {
   expect(bad.dock.mode).toBe("windows");
   expect(bad.avatar.skin).toBe("orb");
   expect(bad.avatar.scale).toBeGreaterThanOrEqual(0.16);
+});
+
+test("a pass layout order can never carry a mute flip", async () => {
+  // The order schema has no muted field: zod strips it.
+  const parsed = layoutOrder.safeParse({
+    avatar: { skin: "retro", muted: true },
+    chat: { page: "chat" },
+  });
+  expect(parsed.success).toBe(true);
+  if (parsed.success) {
+    expect(parsed.data.avatar).toEqual({ skin: "retro" });
+    expect("muted" in (parsed.data.avatar ?? {})).toBe(false);
+  }
+  // The handler cleaner strips it again and drops empty sections.
+  expect(
+    cleanLayoutOrder({ avatar: { skin: "retro" } } as never),
+  ).toEqual({ avatar: { skin: "retro" } });
+  expect(cleanLayoutOrder(null)).toBeNull();
+  expect(cleanLayoutOrder({} as never)).toBeNull();
+
+  // And the pass response schema carries the same muted-free shape.
+  const { drawResponse } = await import("../server/src/actions/canvas");
+  const shape = drawResponse.shape.layout.safeParse({
+    avatar: { skin: "3d", muted: true },
+  });
+  expect(shape.success).toBe(true);
+  if (shape.success) {
+    expect(shape.data).toEqual({ avatar: { skin: "3d" } });
+  }
 });
 
 test("the shell layout round-trips through the running server", async () => {
@@ -127,11 +158,13 @@ test("the shell layout round-trips through the running server", async () => {
     expect(saved.avatar.muted).toBe(true);
     expect(await post("getShellLayout", {})).toEqual(saved);
 
-    // Partial saves merge: touching canvas keeps the rest.
+    // Partial saves merge: touching canvas keeps the rest - including a
+    // mute set through the direct save path, which pass orders omit.
     const merged = await post("saveShellLayout", { canvas: { hidden: true } });
     expect(merged.canvas.hidden).toBe(true);
     expect(merged.chat.page).toBe("chat");
     expect(merged.avatar.skin).toBe("3d");
+    expect(merged.avatar.muted).toBe(true);
   } finally {
     try {
       proc.kill("SIGTERM");

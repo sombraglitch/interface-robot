@@ -417,6 +417,9 @@ works, the piece is not finished), **planned** (decided, not built).
   state (page, transcript/canvas visibility, terminal mode/font/cwd,
   dock mode, avatar skin/scale/mute) that was session-only or
   per-device localStorage, with those values kept as the
-  instant-paint cache and migrated up on first read.
+  instant-paint cache and migrated up on first read. The robot
+  rearranges it through a `layout` pass order (applied live, then
+  persisted) whose schema deliberately has no `avatar.muted` - the
+  mute stays the user's switch alone.
 - Deliberately not started: dock migration and cartridge backends.
 - Mesh Helper slot: connectivity only (the read-only probe is built).

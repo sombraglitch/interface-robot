@@ -67,6 +67,7 @@ import {
 } from "./templates";
 import { loadWallpaper, wallpaperLines, wallpaperOrder } from "./wallpaper";
 import { menuArrangementRequest } from "./menu";
+import { cleanLayoutOrder, layoutOrder } from "./shell";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -201,6 +202,13 @@ export const drawResponse = z.object({
   // saveMenuArrangement. Null on every other pass; protected
   // controls are enforced server-side whatever it says.
   menu: menuArrangementRequest.nullable(),
+  // The shell layout order (see layoutOrder in shell.ts): a partial
+  // rearrangement of the shell's composition, returned ONLY when the
+  // user asked for one on this pass - the client applies it and
+  // persists it through saveShellLayout. Null on every other pass.
+  // The order schema deliberately has no avatar.muted: the mute is
+  // the user's switch alone, never a pass's to flip.
+  layout: layoutOrder.nullable(),
   // The template fill that actually landed (see templates.ts):
   // the agent may select a proven shape from the template
   // library and fill its fields instead of hand-writing slot
@@ -641,6 +649,7 @@ export const canvasActions = {
             terminalAction: terminalAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
             menu: menuArrangementRequest.nullable().optional(),
+            layout: layoutOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             annotations: z
               .array(
@@ -837,6 +846,9 @@ export const canvasActions = {
         // The menu arrangement changes ONLY at the user's ask, same
         // rule as the wallpapers.
         menu: args.instruction ? (result.menu ?? null) : null,
+        // The shell layout order: same rule, cleaned so no mute flip
+        // can ride along.
+        layout: args.instruction ? cleanLayoutOrder(result.layout) : null,
       };
     },
   }),
@@ -1119,6 +1131,7 @@ export const canvasActions = {
             terminalAction: terminalAction.nullable().optional(),
             wallpaper: wallpaperOrder.nullable().optional(),
             menu: menuArrangementRequest.nullable().optional(),
+            layout: layoutOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
@@ -1389,6 +1402,12 @@ export const canvasActions = {
           (result.intro && !args.chainStep) || result.failed
             ? null
             : (result.menu ?? null),
+        // The shell layout order: same gating as the menu, cleaned so
+        // no mute flip can ride along.
+        layout:
+          (result.intro && !args.chainStep) || result.failed
+            ? null
+            : cleanLayoutOrder(result.layout),
         // The general chain: a planning pass hands back the
         // steps still to run and the client works them one at a
         // time. A chain-step pass never re-plans — any steps it

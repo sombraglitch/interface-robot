@@ -2278,6 +2278,77 @@ export function App() {
     avatarMuted,
   ]);
 
+  /** Carry out a pass's layout order: apply it to the live shell state
+   *  first (page, visibility, modes, dock list, skin), then persist the
+   *  order itself through the shell funnel. avatar.muted is deliberately
+   *  ignored even if a stray sender includes it — the mute is the
+   *  user's switch alone. */
+  const applyLayoutResult = useCallback(
+    (data: {
+      layout?: {
+        chat?: { page?: "canvas" | "chat"; transcriptHidden?: boolean };
+        canvas?: { hidden?: boolean };
+        terminal?: {
+          fullscreen?: boolean;
+          termux?: boolean;
+          fontSize?: number;
+          cwd?: string;
+        };
+        dock?: { mode?: "windows" | "library" };
+        avatar?: { skin?: SkinId; scale?: number };
+      } | null;
+    }) => {
+      const order = data.layout;
+      if (!order) return;
+      if (order.chat?.page === "chat") showChatPage();
+      else if (order.chat?.page === "canvas") showCanvasPage();
+      if (order.chat?.transcriptHidden !== undefined) {
+        setTranscriptHidden(order.chat.transcriptHidden);
+      }
+      if (order.canvas?.hidden !== undefined) {
+        setCanvasHidden(order.canvas.hidden);
+      }
+      if (order.terminal?.fullscreen !== undefined) {
+        setTerminalFullscreen(order.terminal.fullscreen);
+      }
+      if (order.terminal?.termux !== undefined) {
+        setTerminalTermux(order.terminal.termux);
+      }
+      if (order.dock?.mode) setDockMode(order.dock.mode);
+      if (order.avatar?.skin && order.avatar.skin !== avatarSkin) {
+        try {
+          window.dispatchEvent(
+            new CustomEvent("interface-robot:set-avatar-skin", {
+              detail: order.avatar.skin,
+            }),
+          );
+        } catch {}
+      }
+      try {
+        if (order.terminal?.fontSize !== undefined) {
+          window.localStorage.setItem(
+            "interface-robot.terminal-font-size",
+            String(order.terminal.fontSize),
+          );
+        }
+        if (order.terminal?.cwd !== undefined) {
+          window.localStorage.setItem(
+            "interface-robot.terminal-cwd",
+            order.terminal.cwd,
+          );
+        }
+        if (order.avatar?.scale !== undefined) {
+          window.localStorage.setItem(
+            "interface-robot-avatar-scale",
+            String(order.avatar.scale),
+          );
+        }
+      } catch {}
+      saveShellLayoutMutateRef.current(order);
+    },
+    [showChatPage, showCanvasPage, setDockMode, avatarSkin],
+  );
+
   // ---- Autonomous tab chains: the delegation registry ----
   // Chains the agent (or the user) delegated and that are
   // still working (see TabChain). State, not just a ref: the
@@ -4941,6 +5012,7 @@ export function App() {
     applyTerminalResult,
     applyWallpaperResult,
     applyMenuResult,
+    applyLayoutResult,
   });
 
 

@@ -76,6 +76,57 @@ export const shellLayoutDoc = z.object({
 
 export type ShellLayoutDoc = z.infer<typeof shellLayoutDoc>;
 
+/** The robot pass's layout order: the same partial shape as a save, MINUS
+ *  avatar.muted — the mute is the user's switch alone (chip, poke, menu
+ *  row, scoped voice phrase), so no pass order can ever flip it. The
+ *  schema omits the field (zod strips it if sent) and cleanLayoutOrder
+ *  strips it again defensively at the handler. */
+export const layoutOrder = z.object({
+  chat: z
+    .object({
+      page: z.enum(["canvas", "chat"]).optional(),
+      transcriptHidden: z.boolean().optional(),
+    })
+    .optional(),
+  canvas: z.object({ hidden: z.boolean().optional() }).optional(),
+  terminal: z
+    .object({
+      fullscreen: z.boolean().optional(),
+      termux: z.boolean().optional(),
+      fontSize: z.number().finite().optional(),
+      cwd: z.string().max(500).optional(),
+    })
+    .optional(),
+  dock: z.object({ mode: z.enum(["windows", "library"]).optional() }).optional(),
+  avatar: z
+    .object({
+      skin: z.enum(SKIN_IDS).optional(),
+      scale: z.number().finite().optional(),
+    })
+    .optional(),
+});
+
+export type LayoutOrder = z.infer<typeof layoutOrder>;
+
+/** Clean a pass's layout order: re-parse against the muted-free schema and
+ *  drop empty sections, so what reaches the client can never carry a mute
+ *  flip (or an empty shell). Null in, null out. */
+export function cleanLayoutOrder(
+  raw: LayoutOrder | null | undefined,
+): LayoutOrder | null {
+  if (!raw) return null;
+  const parsed = layoutOrder.safeParse(raw);
+  if (!parsed.success) return null;
+  const o = parsed.data;
+  const out: LayoutOrder = {};
+  if (o.chat && Object.keys(o.chat).length > 0) out.chat = o.chat;
+  if (o.canvas && Object.keys(o.canvas).length > 0) out.canvas = o.canvas;
+  if (o.terminal && Object.keys(o.terminal).length > 0) out.terminal = o.terminal;
+  if (o.dock && Object.keys(o.dock).length > 0) out.dock = o.dock;
+  if (o.avatar && Object.keys(o.avatar).length > 0) out.avatar = o.avatar;
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
   version: 1,
   chat: { page: "canvas", transcriptHidden: true },
