@@ -14,8 +14,9 @@ set -u
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT" || exit 2
 
-# Pinned environment: never rely on cron's.
-export PATH="${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+# Pinned environment: never rely on cron's. Both bun install spots:
+# ~/.local/bin (manual install) and ~/.bun/bin (oven-sh/setup-bun, CI).
+export PATH="${HOME}/.bun/bin:${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin"
 export SUPERVISOR_DIR="${SUPERVISOR_DIR:-$ROOT/data/run}"
 mkdir -p "$SUPERVISOR_DIR" || exit 2
 
