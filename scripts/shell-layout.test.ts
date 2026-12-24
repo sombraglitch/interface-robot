@@ -68,6 +68,28 @@ test("normalization defaults, clamps, and closes the enums", () => {
   expect(bad.avatar.scale).toBeGreaterThanOrEqual(0.16);
 });
 
+test("terminalPage normalization: closed mode, clamped chip position", () => {
+  expect(SHELL_LAYOUT_DEFAULTS.terminalPage).toEqual({
+    mode: "small",
+    chipPos: null,
+  });
+  expect(normalizeShellLayout(null).terminalPage).toEqual({
+    mode: "small",
+    chipPos: null,
+  });
+  expect(
+    normalizeShellLayout({
+      terminalPage: { mode: "termux", chipPos: { x: -12.4, y: 88.6 } },
+    }).terminalPage,
+  ).toEqual({ mode: "termux", chipPos: { x: 0, y: 89 } });
+  // Bad enum mode falls back to default; null chipPos stays null.
+  expect(
+    normalizeShellLayout({
+      terminalPage: { mode: "full", chipPos: null },
+    }).terminalPage,
+  ).toEqual({ mode: "small", chipPos: null });
+});
+
 test("a pass layout order can never carry a mute flip", async () => {
   // The order schema has no muted field: zod strips it.
   const parsed = layoutOrder.safeParse({
@@ -165,6 +187,26 @@ test("the shell layout round-trips through the running server", async () => {
     expect(merged.chat.page).toBe("chat");
     expect(merged.avatar.skin).toBe("3d");
     expect(merged.avatar.muted).toBe(true);
+
+    // Detached terminal page keys persist independently: a partial save
+    // of terminalPage never touches the main shell sections, and a main
+    // shell save that omits terminalPage never clobbers them.
+    const pageSaved = await post("saveShellLayout", {
+      terminalPage: { mode: "termux", chipPos: { x: 120.4, y: -5 } },
+    });
+    expect(pageSaved.terminalPage).toEqual({
+      mode: "termux",
+      chipPos: { x: 120, y: 0 },
+    });
+    expect(pageSaved.terminal.fontSize).toBe(16);
+    expect(pageSaved.chat.page).toBe("chat");
+
+    const mainSaved = await post("saveShellLayout", {
+      chat: { page: "canvas" },
+      terminal: { fullscreen: true },
+    });
+    expect(mainSaved.terminalPage).toEqual(pageSaved.terminalPage);
+    expect(await post("getShellLayout", {})).toEqual(mainSaved);
   } finally {
     try {
       proc.kill("SIGTERM");

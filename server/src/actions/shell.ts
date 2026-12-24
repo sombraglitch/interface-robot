@@ -41,6 +41,20 @@ export const shellLayoutRequest = z.object({
       cwd: z.string().max(500).optional(),
     }),
   ).optional(),
+  // The detached terminal page (terminal.html) owns these two keys; the
+  // main app's in-window terminal keys above are separate from them.
+  terminalPage: section(
+    z.object({
+      mode: z.enum(["small", "termux"]).optional(),
+      chipPos: z
+        .object({
+          x: z.number().finite(),
+          y: z.number().finite(),
+        })
+        .nullable()
+        .optional(),
+    }),
+  ).optional(),
   dock: section(
     z.object({ mode: z.enum(["windows", "library"]).optional() }),
   ).optional(),
@@ -65,6 +79,10 @@ export const shellLayoutDoc = z.object({
     termux: z.boolean(),
     fontSize: z.number(),
     cwd: z.string(),
+  }),
+  terminalPage: z.object({
+    mode: z.enum(["small", "termux"]),
+    chipPos: z.object({ x: z.number(), y: z.number() }).nullable(),
   }),
   dock: z.object({ mode: z.enum(["windows", "library"]) }),
   avatar: z.object({
@@ -132,6 +150,7 @@ export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
   chat: { page: "canvas", transcriptHidden: true },
   canvas: { hidden: false },
   terminal: { fullscreen: false, termux: false, fontSize: 13, cwd: "" },
+  terminalPage: { mode: "small", chipPos: null },
   dock: { mode: "windows" },
   avatar: { skin: "orb", scale: 1, muted: false },
 };
@@ -164,6 +183,16 @@ export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
           ? clampFontSize(src.terminal.fontSize)
           : d.terminal.fontSize,
       cwd: src.terminal?.cwd ?? d.terminal.cwd,
+    },
+    terminalPage: {
+      mode: src.terminalPage?.mode ?? d.terminalPage.mode,
+      chipPos:
+        src.terminalPage?.chipPos != null
+          ? {
+              x: Math.max(0, Math.round(src.terminalPage.chipPos.x)),
+              y: Math.max(0, Math.round(src.terminalPage.chipPos.y)),
+            }
+          : null,
     },
     dock: { mode: src.dock?.mode ?? d.dock.mode },
     avatar: {
@@ -199,7 +228,7 @@ export async function loadShellLayout(
 export const shellActions = {
   getShellLayout: defineAction({
     description:
-      "Returns the shell layout document: which page the app opens on, transcript and canvas visibility, the terminal window's mode/font/folder, the dock's list mode, and the avatar's skin/scale/mute. Menu order and chip spots live in their own documents (getMenuArrangement, getChipArrangement). `stored` is false while nothing has been saved yet, so the client keeps its local values (and migrates them up).",
+      "Returns the shell layout document: which page the app opens on, transcript and canvas visibility, the terminal window's mode/font/folder, the detached terminal page's mode/return-chip spot (terminalPage), the dock's list mode, and the avatar's skin/scale/mute. Menu order and chip spots live in their own documents (getMenuArrangement, getChipArrangement). `stored` is false while nothing has been saved yet, so the client keeps its local values (and migrates them up).",
     request: z.object({}),
     response: shellLayoutDoc.extend({ stored: z.boolean() }),
     async handler(ctx): Promise<ShellLayoutDoc & { stored: boolean }> {
@@ -209,7 +238,7 @@ export const shellActions = {
 
   saveShellLayout: defineAction({
     description:
-      "Persists the shell layout: a partial document - name only the sections/fields being changed (chat.page chat|canvas, chat.transcriptHidden, canvas.hidden, terminal.fullscreen/termux/fontSize/cwd, dock.mode windows|library, avatar.skin orb|retro|3d, avatar.scale, avatar.muted); unmentioned fields keep their stored values and invalid ones keep the section default. Font size clamps to 10-20 and orb scale to the orb's own limits. Returns the normalized document that was stored.",
+      "Persists the shell layout: a partial document - name only the sections/fields being changed (chat.page chat|canvas, chat.transcriptHidden, canvas.hidden, terminal.fullscreen/termux/fontSize/cwd, terminalPage.mode small|termux, terminalPage.chipPos {x,y}|null, dock.mode windows|library, avatar.skin orb|retro|3d, avatar.scale, avatar.muted); unmentioned fields keep their stored values and invalid ones keep the section default. Font size clamps to 10-20 and orb scale to the orb's own limits. Returns the normalized document that was stored.",
     request: shellLayoutRequest,
     response: shellLayoutDoc.extend({ stored: z.boolean() }),
     async handler(
@@ -225,6 +254,7 @@ export const shellActions = {
         chat: { ...current.chat, ...(src.chat ?? {}) },
         canvas: { ...current.canvas, ...(src.canvas ?? {}) },
         terminal: { ...current.terminal, ...(src.terminal ?? {}) },
+        terminalPage: { ...current.terminalPage, ...(src.terminalPage ?? {}) },
         dock: { ...current.dock, ...(src.dock ?? {}) },
         avatar: { ...current.avatar, ...(src.avatar ?? {}) },
       };

@@ -1,7 +1,7 @@
 /* Detached terminal service worker. Kept separate from the robot app's
  * worker/cache so installing or updating one app shell cannot replace the
  * other. Navigations are network-first; hashed assets are cache-first. */
-const CACHE = "interface-terminal-v15";
+const CACHE = "interface-terminal-v16";
 const BYPASS_PREFIXES = ["/actions", "/events/", "/health", "/blobs/"];
 
 self.addEventListener("install", (event) => {

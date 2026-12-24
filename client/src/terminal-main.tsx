@@ -4,6 +4,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { api } from "./api";
 import { queryClient } from "./queryClient";
 import { TerminalWindow } from "./terminal-window";
 import "./host.css";
@@ -30,10 +31,18 @@ function initialChipPos(): ChipPos | null {
     if (!raw) return null;
     const p = JSON.parse(raw) as Partial<ChipPos>;
     if (typeof p.x !== "number" || typeof p.y !== "number") return null;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
     return clampChipPos(p.x, p.y);
   } catch {
     return null;
   }
+}
+
+function writeLocalChipPos(pos: ChipPos | null): void {
+  try {
+    if (pos) window.localStorage.setItem(CHIP_POS_KEY, JSON.stringify(pos));
+    else window.localStorage.removeItem(CHIP_POS_KEY);
+  } catch {}
 }
 
 /** small = inset window with header/session tabs/controls,
@@ -93,6 +102,13 @@ function TerminalApp() {
     last: ChipPos; moved: boolean;
   } | null>(null);
   const chipDraggedRef = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const chipPosRef = useRef(chipPos);
+  chipPosRef.current = chipPos;
+  // Set when the user toggles mode before the first server read lands,
+  // so a slow response never overwrites a fresh tap.
+  const modeTouchedRef = useRef(false);
   // Read once at mount (state initializer): how this doc was reached
   // does not change while it lives.
   const [navFromRobot] = useState(arrivedFromRobotSameTab);
@@ -103,6 +119,66 @@ function TerminalApp() {
     } catch {}
   }, [mode]);
 
+  // The shell layout document owns this page's mode and return-chip
+  // position (`terminalPage`); localStorage stays the instant-paint cache.
+  // Like chip_arrangement: a device with explicit local choices and NO
+  // stored server document yet migrates them up (partial save, never
+  // touching main-shell sections); once anything is stored, the server
+  // document is the source on every device. Explicit `#termux` on arrival
+  // still wins for that opening.
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getShellLayout({})
+      .then((doc) => {
+        if (cancelled) return;
+        let hasLocalMode = false;
+        try {
+          const saved = window.localStorage.getItem(MODE_KEY);
+          hasLocalMode = saved === "small" || saved === "termux";
+        } catch {}
+        if (
+          !doc.stored &&
+          (hasLocalMode || chipPosRef.current !== null) &&
+          !modeTouchedRef.current
+        ) {
+          void api
+            .saveShellLayout({
+              terminalPage: {
+                mode: modeRef.current,
+                chipPos: chipPosRef.current,
+              },
+            })
+            .catch(() => {});
+          return;
+        }
+        if (!modeTouchedRef.current) {
+          const nextMode: TerminalDisplayMode =
+            window.location.hash === "#termux" ? "termux" : doc.terminalPage.mode;
+          modeRef.current = nextMode;
+          setMode(nextMode);
+        }
+        const nextPos = doc.terminalPage.chipPos
+          ? clampChipPos(doc.terminalPage.chipPos.x, doc.terminalPage.chipPos.y)
+          : null;
+        chipPosRef.current = nextPos;
+        setChipPos(nextPos);
+        writeLocalChipPos(nextPos);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const updateMode = (next: TerminalDisplayMode) => {
+    modeTouchedRef.current = true;
+    setMode(next);
+    void api
+      .saveShellLayout({ terminalPage: { mode: next } })
+      .catch(() => {});
+  };
+
   return (
     <div className="relative h-dvh overflow-hidden bg-black">
       <TerminalWindow
@@ -110,7 +186,7 @@ function TerminalApp() {
         // Standalone header ⌄ (visible only in small mode): expand
         // to clean fullscreen. In Termux mode the header is hidden
         // and the ⌃ button on top carries the way back to small.
-        onPutAway={() => setMode("termux")}
+        onPutAway={() => updateMode("termux")}
         onActivity={() => {}}
         clipboardAllowed
         fullscreen={mode !== "small"}
@@ -124,7 +200,7 @@ function TerminalApp() {
           type="button"
           aria-label="Show terminal controls (small window)"
           title="Show controls (small window)"
-          onClick={() => setMode("small")}
+          onClick={() => updateMode("small")}
           className="fixed right-3 top-3 z-[50] flex h-11 w-11 items-center justify-center rounded-full border border-[var(--accent-dim)] bg-[rgba(0,0,0,0.55)] font-mono text-base font-bold text-[var(--accent)] shadow-lg backdrop-blur-sm"
         >
           <span aria-hidden>⌃</span>
@@ -175,9 +251,10 @@ function TerminalApp() {
             setChipDragging(false);
             if (d?.moved) {
               chipDraggedRef.current = true;
-              try {
-                window.localStorage.setItem(CHIP_POS_KEY, JSON.stringify(d.last));
-              } catch {}
+              writeLocalChipPos(d.last);
+              void api
+                .saveShellLayout({ terminalPage: { chipPos: d.last } })
+                .catch(() => {});
             }
           }}
           onPointerCancel={() => {

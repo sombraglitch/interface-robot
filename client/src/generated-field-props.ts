@@ -2016,6 +2016,23 @@ export const FIELDS = {
         "maxLength": 500
       }
     },
+    "terminalPage": {
+      "mode": {
+        "name": "mode"
+      },
+      "chipPos": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any"
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any"
+        }
+      }
+    },
     "dock": {
       "mode": {
         "name": "mode"
