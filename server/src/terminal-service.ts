@@ -37,6 +37,14 @@ const ALLOWED_ACTIONS = new Set([
 
 await migrateDb();
 
+// Preload xterm now, at boot, when the PTY host will need it: the adapter
+// lazy-loads it on first spawn, and that module evaluation stalls the
+// event loop (health included) mid-spawn. Bun caches the module, so the
+// adapter's later import is free.
+if (process.env.TERMINAL_HOST === "pty") {
+  await import("@xterm/xterm").catch(() => {});
+}
+
 type ActionBody = { action?: unknown; args?: unknown };
 
 async function handleAction(req: Request): Promise<Response> {

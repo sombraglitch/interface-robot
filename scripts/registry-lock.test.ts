@@ -165,3 +165,66 @@ test("two server copies opening tabs at once keep every tab", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("waiting on the lock never blocks the event loop", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const lockDb = `${join(dir, "app.db")}.terminal-registry.lock.db`;
+  const marker = join(dir, "held");
+  const holder = join(dir, "holder.ts");
+  await writeFile(
+    holder,
+    `
+    import { Database } from "bun:sqlite";
+    import { writeFileSync } from "node:fs";
+    const db = new Database(process.env.LOCK_DB!);
+    db.exec("BEGIN IMMEDIATE");
+    writeFileSync(process.env.MARKER!, "held");
+    await Bun.sleep(4000);
+    db.exec("ROLLBACK");
+    db.close();
+    `,
+  );
+  const prevUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = `file:${join(dir, "app.db")}`;
+  const proc = Bun.spawn({
+    cmd: [process.execPath, holder],
+    env: { ...baseEnv(), LOCK_DB: lockDb, MARKER: marker },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  let timer: ReturnType<typeof setInterval> | undefined;
+  try {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      try {
+        if ((await Bun.file(marker).text()) === "held") break;
+      } catch {}
+      await sleep(50);
+    }
+    const { withRegistryLock } = await import("../server/src/registry-lock");
+    let ticks = 0;
+    timer = setInterval(() => {
+      ticks += 1;
+    }, 10);
+    const started = Date.now();
+    await withRegistryLock(async () => "ran");
+    clearInterval(timer);
+    timer = undefined;
+    // The holder keeps the lock ~4s; a synchronous busy-wait would freeze
+    // the interval entirely. Yielding retries let it tick hundreds of times.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3000);
+    expect(ticks).toBeGreaterThan(50);
+  } finally {
+    if (timer) clearInterval(timer);
+    try {
+      proc.kill("SIGTERM");
+    } catch {}
+    await proc.exited.catch(() => {});
+    if (prevUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevUrl;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

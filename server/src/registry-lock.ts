@@ -42,20 +42,44 @@ export function withRegistryLock<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+const LOCK_ATTEMPT_WAIT_MS = 100;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function locked<T>(fn: () => Promise<T>): Promise<T> {
   const path = lockPath();
   if (!path) return fn();
   mkdirSync(dirname(path), { recursive: true });
   const db = new Database(path);
+  let acquired = false;
   try {
-    db.exec(`PRAGMA busy_timeout = ${REGISTRY_LOCK_WAIT_MS}`);
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      return await fn();
-    } finally {
-      db.exec("ROLLBACK");
+    // Short per-attempt busy wait + async retry: bun:sqlite exec is
+    // synchronous, so a long busy_timeout would freeze this process's
+    // event loop for the whole wait (the terminal service wedged exactly
+    // this way during spawn write-backs). Yielding between attempts keeps
+    // health checks, signals, and sockets alive while still bounding the
+    // total wait at REGISTRY_LOCK_WAIT_MS.
+    db.exec(`PRAGMA busy_timeout = ${LOCK_ATTEMPT_WAIT_MS}`);
+    const deadline = Date.now() + REGISTRY_LOCK_WAIT_MS;
+    for (;;) {
+      try {
+        db.exec("BEGIN IMMEDIATE");
+        acquired = true;
+        break;
+      } catch (err) {
+        const busy =
+          (err as { code?: string }).code === "SQLITE_BUSY" ||
+          /locked|busy/i.test(String(err));
+        if (!busy || Date.now() >= deadline) throw err;
+        await sleep(25);
+      }
     }
+    return await fn();
   } finally {
+    if (acquired) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {}
+    }
     db.close();
   }
 }
