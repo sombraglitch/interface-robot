@@ -8,6 +8,10 @@
 // `set` records identity only: it starts, stops, and health-checks nothing.
 // Sequence a swap yourself (start the target slot, verify it, then point) -
 // the supervisor's own commands stay the gated way to touch the pieces.
+// The write runs under the cross-process deploy lock (deploy-lock.ts),
+// the same lock a running deploy holds: a manual flip queues behind it
+// (DEPLOY_LOCK_WAIT_MS, default 120s) or refuses without touching the
+// pointer, instead of racing the deploy's flip/rollback.
 
 import { isPidAlive, readPidfileAt, SUPERVISED_PIECES } from "../server/src/pidfile";
 import {
@@ -19,6 +23,7 @@ import {
   slotsRoot,
   writeActiveSlot,
 } from "../server/src/slots";
+import { DeployBusyError, withDeployLock } from "./deploy-lock";
 
 /** The pieces recorded in one dir, and how many name a live process.
  *  The front door's pidfile lives at the root only (slot-agnostic),
@@ -48,7 +53,21 @@ if (command === "set") {
     console.error("usage: slots.ts set blue|green");
     process.exit(2);
   }
-  await writeActiveSlot(arg, root);
+  const waitMs = Number(process.env.DEPLOY_LOCK_WAIT_MS ?? 120_000);
+  try {
+    await withDeployLock(
+      async () => {
+        await writeActiveSlot(arg, root);
+      },
+      { root, waitMs },
+    );
+  } catch (err) {
+    if (err instanceof DeployBusyError) {
+      console.error(`slots: ${err.message} Pointer unchanged.`);
+      process.exit(1);
+    }
+    throw err;
+  }
   const target = slotDir(arg, root);
   console.log(`active slot: ${arg} (${target})`);
   const pieces = await piecesIn(target);

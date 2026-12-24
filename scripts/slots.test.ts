@@ -158,3 +158,98 @@ test("the supervisor reads the active slot's pidfiles", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// The pointer write runs under the deploy lock: while a deploy (or any
+// holder) holds it, `set` waits within its budget and then applies, or
+// refuses past the budget without touching the pointer.
+test("set queues behind the deploy lock and refuses past its wait budget", async () => {
+  const dir = await tempDir();
+  const holdingFile = join(dir, "holding");
+  const holderScript = join(dir, "holder.ts");
+  await writeFile(
+    holderScript,
+    `
+    import { withDeployLock } from ${JSON.stringify(join(repoRoot, "scripts/deploy-lock.ts"))};
+    await withDeployLock(async () => {
+      await Bun.write(process.env.HOLDING!, "holding");
+      await Bun.sleep(Number(process.env.HOLD_MS));
+    }, { root: process.env.DEPLOY_ROOT!, waitMs: 30_000 });
+    `,
+  );
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const spawnHolder = (holdMs: number) => {
+    const proc = Bun.spawn({
+      cmd: [process.execPath, holderScript],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        DEPLOY_ROOT: dir,
+        HOLDING: holdingFile,
+        HOLD_MS: String(holdMs),
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return proc;
+  };
+  const waitHolding = async () => {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      try {
+        await readFile(holdingFile, "utf8");
+        return true;
+      } catch {
+        await sleep(50);
+      }
+    }
+    return false;
+  };
+  const runSet = (waitMs: string) => {
+    const proc = Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "slots.ts"), "set", "green"],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        SUPERVISOR_DIR: dir,
+        DEPLOY_LOCK_WAIT_MS: waitMs,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]).then(([a, b]) => a + b);
+    return { code: proc.exited, out };
+  };
+  const holder = spawnHolder(60_000);
+  let queuedHolder: ReturnType<typeof spawnHolder> | undefined;
+  try {
+    expect(await waitHolding()).toBe(true);
+
+    // Past its budget, set refuses and the pointer is untouched.
+    const refused = runSet("600");
+    expect(await refused.code).toBe(1);
+    expect(await refused.out).toContain("another deploy is running");
+    expect(readActiveSlot(dir)).toBeNull();
+
+    // Within its budget, set queues behind the holder and then applies.
+    holder.kill("SIGKILL");
+    await holder.exited;
+    await rm(holdingFile, { force: true });
+    queuedHolder = spawnHolder(1500);
+    expect(await waitHolding()).toBe(true);
+    const started = Date.now();
+    const queued = runSet("10000");
+    expect(await queued.code).toBe(0);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
+    expect(readActiveSlot(dir)).toBe("green");
+    await queuedHolder.exited;
+  } finally {
+    try {
+      holder.kill("SIGKILL");
+      queuedHolder?.kill("SIGKILL");
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
