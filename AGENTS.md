@@ -266,7 +266,7 @@ never reject over-long history; either can lock a conversation out.
 
 ## Don't break
 
-- The 45 action names and their zod request/response schemas.
+- The 52 action names and their zod request/response schemas.
 - The ledger contract: instruction text lives in the map document,
   wires decide delivery, `*_GUIDE` constants are only defaults, and
   the seed map stays one-to-one with the code's composition.

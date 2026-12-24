@@ -120,7 +120,7 @@ db: Drizzle instance over the 13 tables in server/src/schema.ts
 ```
 
 - **What it is:** the same Drizzle schema, pointed at a self-hosted
-  database. Migrations `drizzle/0001–0016` replay as-is
+  database. Migrations `drizzle/0001–0017` replay as-is
   (`bun run migrate`, or automatically on server start).
 - **Standalone:** a local SQLite file via Drizzle + libsql
   (`server/src/db.ts`). Postgres also works — same tables, same
@@ -532,7 +532,7 @@ same care as prompt changes, because that is what they are.
 
 ## What a harness must NOT change
 
-- The 45 action names or their zod request/response schemas.
+- The 52 action names or their zod request/response schemas.
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 36,000 / CSS 24,000 / JS 48,000 chars —
