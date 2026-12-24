@@ -36,6 +36,8 @@ export interface AvatarEffects {
   basketChip: (chip: string, action: string) => void;
   /** Run one view-only terminal-window command by id (host applies it). */
   runTerminalCommand: (command: string) => void;
+  /** Raise or put away the dock by command id (host applies it). */
+  runDockCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -93,6 +95,9 @@ export function executeCommand(
       effects.runTerminalCommand(
         command.params?.terminalCommand ?? "terminal.putAway",
       );
+      return true;
+    case "dock.command":
+      effects.runDockCommand(command.params?.dockCommand ?? "dock.open");
       return true;
     default:
       return false;

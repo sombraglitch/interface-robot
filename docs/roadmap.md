@@ -278,6 +278,13 @@ Since then, pushed:
   well as Termux mode. The avatar invokes the view-only subset
   (show, putAway, search, fonts, clip) through that seam - never
   keystrokes or session opens, which stay the robot's gated channel.
+- **dock/library:** the apps' ops live in one shared registry
+  (`library-commands.ts`) the server catalog validates against, with
+  internal foundation ops (proof pins, chain arming) declared apart
+  from agent-invocable ones; the dock itself gained a dispatch seam
+  (`interface-robot:dock-command`: open/close/library/windows), and
+  the avatar may raise/put it away (`dock.open`/`dock.close`) through
+  the same view-only path as terminal show.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

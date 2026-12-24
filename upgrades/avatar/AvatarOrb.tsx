@@ -48,6 +48,7 @@ import {
 } from "./action-library";
 import { executeCommands, type AvatarEffects } from "./action-executor";
 import { TERMINAL_COMMAND_EVENT } from "../../client/src/terminal-commands";
+import { DOCK_COMMAND_EVENT } from "../../client/src/dock-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -850,6 +851,16 @@ export function AvatarOrb({
       try {
         window.dispatchEvent(
           new CustomEvent(TERMINAL_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Dock raise/put-away leaves the same way: the host page owns the dock.
+    runDockCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(DOCK_COMMAND_EVENT, {
             detail: { command },
           }),
         );

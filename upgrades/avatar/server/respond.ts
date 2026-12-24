@@ -18,6 +18,7 @@
 import {
   ACTION_IDS,
   ACTION_LIBRARY,
+  AVATAR_DOCK_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
   CHIP_BASKET_ACTIONS,
   CHIP_COLORS,
@@ -118,8 +119,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               color: { type: ["string", "null"], enum: [...CHIP_COLORS, null] },
               basket: { type: ["string", "null"], enum: [...CHIP_BASKET_ACTIONS, null] },
               terminalCommand: { type: ["string", "null"], enum: [...AVATAR_TERMINAL_COMMANDS, null] },
+              dockCommand: { type: ["string", "null"], enum: [...AVATAR_DOCK_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand"],
             additionalProperties: false,
           },
         },
@@ -240,10 +242,18 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
       ) {
         cleanParams.terminalCommand = p.terminalCommand as NonNullable<AvatarActionCommand["params"]>["terminalCommand"];
       }
+      if (
+        typeof p.dockCommand === "string" &&
+        (AVATAR_DOCK_COMMANDS as readonly string[]).includes(p.dockCommand)
+      ) {
+        cleanParams.dockCommand = p.dockCommand as NonNullable<AvatarActionCommand["params"]>["dockCommand"];
+      }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
     if (command === "terminal.command" && !cleanParams.terminalCommand) continue;
+    // Same rule for dock.command: only the view-only raise/put-away ids.
+    if (command === "dock.command" && !cleanParams.dockCommand) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }

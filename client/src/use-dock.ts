@@ -35,6 +35,11 @@ import {
 } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import {
+  DOCK_COMMAND_EVENT,
+  dockCommandMeta,
+  type DockCommandId,
+} from "./dock-commands";
+import {
   EMPTY_SLOTS,
   type Notice,
   type OverlaySlots,
@@ -570,6 +575,30 @@ export function useDock(deps: UseDockDeps) {
     setDockMode("windows");
     setDockActive(true);
     setDockIconsHidden(false);
+  }, []);
+
+  // The dock dispatch seam: view-only commands by id (dock.open/close/
+  // library/windows), the same CustomEvent shape the terminal window and
+  // chip wrangler use. The orb, voice, or ask bar can raise the dock here.
+  const runDockCommandRef = useRef<(id: DockCommandId) => void>(() => {});
+  runDockCommandRef.current = (id) => {
+    if (id === "dock.open") openDock();
+    else if (id === "dock.close") closeDock();
+    else if (id === "dock.library") openLibrary();
+    else if (id === "dock.windows") {
+      openDock();
+      backToDockWindows();
+    }
+  };
+  useEffect(() => {
+    const onDockCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!dockCommandMeta(detail.command)) return;
+      runDockCommandRef.current(detail.command as DockCommandId);
+    };
+    window.addEventListener(DOCK_COMMAND_EVENT, onDockCommand);
+    return () => window.removeEventListener(DOCK_COMMAND_EVENT, onDockCommand);
   }, []);
 
   // ---- Swipe up on the orb: flip its form, nothing more ----

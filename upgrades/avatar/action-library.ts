@@ -292,6 +292,12 @@ export const AVATAR_TERMINAL_COMMANDS = [
 export type AvatarTerminalCommand =
   (typeof AVATAR_TERMINAL_COMMANDS)[number];
 
+/** The view-only dock commands the avatar may invoke (raising/putting away
+ *  the slot machine). Switching lists (dock.library/dock.windows) stays
+ *  with the user/robot surfaces. */
+export const AVATAR_DOCK_COMMANDS = ["dock.open", "dock.close"] as const;
+export type AvatarDockCommand = (typeof AVATAR_DOCK_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -389,6 +395,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Run one view-only terminal-window command by id (show, putAway, search, fontSmaller, fontLarger, clip — the last-response clipboard). Purely cosmetic window chrome, like the chip commands. Never send keystrokes or open sessions — that is the robot's gated terminal channel, not yours.",
     params: { terminalCommand: AVATAR_TERMINAL_COMMANDS },
   },
+  {
+    id: "dock.command",
+    group: "dock",
+    description:
+      "Raise or put away the orb dock (the slot machine of saved windows) by command id (dock.open, dock.close). Purely cosmetic stage chrome, like the chip commands. Never open apps or operate them — that is the robot's library channel, not yours.",
+    params: { dockCommand: AVATAR_DOCK_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -408,6 +421,7 @@ export interface AvatarActionCommand {
     color?: ChipColor;
     basket?: ChipBasketAction;
     terminalCommand?: AvatarTerminalCommand;
+    dockCommand?: AvatarDockCommand;
   };
 }
 
