@@ -276,6 +276,22 @@ export type ChipColor = (typeof CHIP_COLORS)[number];
 export const CHIP_BASKET_ACTIONS = ["put", "take"] as const;
 export type ChipBasketAction = (typeof CHIP_BASKET_ACTIONS)[number];
 
+/** The view-only subset of the terminal window's command table
+ *  (client/src/terminal-commands.ts) the avatar may invoke: it can tidy
+ *  the window's chrome, never work in it. Keystroke-sending commands
+ *  (enter/esc/tab/arrows/ctrl) and session openers stay with the robot's
+ *  gated terminal channel. */
+export const AVATAR_TERMINAL_COMMANDS = [
+  "terminal.show",
+  "terminal.putAway",
+  "terminal.search",
+  "terminal.fontSmaller",
+  "terminal.fontLarger",
+  "terminal.clip",
+] as const;
+export type AvatarTerminalCommand =
+  (typeof AVATAR_TERMINAL_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -366,6 +382,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Put a stage chip into the basket (it leaves the stage but stays listed in the basket tray) or take it back out. Harmless and reversible: take restores it exactly where it was. Use when asked to clear the stage, hide a chip, or bring one back.",
     params: { chip: CHIP_TARGETS, basket: CHIP_BASKET_ACTIONS },
   },
+  {
+    id: "terminal.command",
+    group: "terminal",
+    description:
+      "Run one view-only terminal-window command by id (show, putAway, search, fontSmaller, fontLarger, clip — the last-response clipboard). Purely cosmetic window chrome, like the chip commands. Never send keystrokes or open sessions — that is the robot's gated terminal channel, not yours.",
+    params: { terminalCommand: AVATAR_TERMINAL_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -384,6 +407,7 @@ export interface AvatarActionCommand {
     spot?: ChipSpotLabel;
     color?: ChipColor;
     basket?: ChipBasketAction;
+    terminalCommand?: AvatarTerminalCommand;
   };
 }
 

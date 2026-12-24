@@ -275,7 +275,9 @@ Since then, pushed:
   command table (`terminal-commands.ts`) with a dispatch event seam
   (`interface-robot:terminal-command`) the orb/voice/ask bar can
   invoke by id, and the × put-away exit now shows in fullscreen as
-  well as Termux mode.
+  well as Termux mode. The avatar invokes the view-only subset
+  (show, putAway, search, fonts, clip) through that seam - never
+  keystrokes or session opens, which stay the robot's gated channel.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

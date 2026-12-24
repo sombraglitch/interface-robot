@@ -9,6 +9,7 @@ export const TERMINAL_COMMANDS = [
   { id: "terminal.fontSmaller", label: "A−", aria: "Decrease terminal font size" },
   { id: "terminal.fontLarger", label: "A+", aria: "Increase terminal font size" },
   { id: "terminal.reset", label: "Reset", aria: "Reset terminal controls" },
+  { id: "terminal.show", label: "Show", aria: "Show the terminal window" },
   { id: "terminal.putAway", label: "⌄", aria: "Put terminal away" },
   { id: "terminal.keyboard", label: "⌨", aria: "Toggle phone keyboard" },
   { id: "terminal.enter", label: "Enter", aria: "Send Enter key" },

@@ -47,6 +47,7 @@ import {
   type SkinId,
 } from "./action-library";
 import { executeCommands, type AvatarEffects } from "./action-executor";
+import { TERMINAL_COMMAND_EVENT } from "../../client/src/terminal-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -843,6 +844,17 @@ export function AvatarOrb({
     moveChip: (chip, spot) => wrangleChip("move", chip, spot),
     recolorChip: (chip, color) => wrangleChip("recolor", chip, color),
     basketChip: (chip, action) => wrangleChip("basket", chip, action),
+    // View-only terminal commands leave the orb the same way chip
+    // commands do: the host page owns the window and applies them.
+    runTerminalCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(TERMINAL_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
   };
   const effectsRef = useRef(effects);
   effectsRef.current = effects;

@@ -20,6 +20,7 @@ test("every terminal command has a unique id, label, and aria", () => {
 
 test("the dispatch seam's core commands exist and unknown ids miss", () => {
   for (const id of [
+    "terminal.show",
     "terminal.putAway",
     "terminal.search",
     "terminal.clip",

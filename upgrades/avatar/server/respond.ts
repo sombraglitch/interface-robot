@@ -18,6 +18,7 @@
 import {
   ACTION_IDS,
   ACTION_LIBRARY,
+  AVATAR_TERMINAL_COMMANDS,
   CHIP_BASKET_ACTIONS,
   CHIP_COLORS,
   CHIP_SPOT_LABELS,
@@ -116,8 +117,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               spot: { type: ["string", "null"], enum: [...CHIP_SPOT_LABELS, null] },
               color: { type: ["string", "null"], enum: [...CHIP_COLORS, null] },
               basket: { type: ["string", "null"], enum: [...CHIP_BASKET_ACTIONS, null] },
+              terminalCommand: { type: ["string", "null"], enum: [...AVATAR_TERMINAL_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand"],
             additionalProperties: false,
           },
         },
@@ -232,7 +234,16 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
       ) {
         cleanParams.basket = p.basket as NonNullable<AvatarActionCommand["params"]>["basket"];
       }
+      if (
+        typeof p.terminalCommand === "string" &&
+        (AVATAR_TERMINAL_COMMANDS as readonly string[]).includes(p.terminalCommand)
+      ) {
+        cleanParams.terminalCommand = p.terminalCommand as NonNullable<AvatarActionCommand["params"]>["terminalCommand"];
+      }
     }
+    // A terminal.command without a valid view-only id never reaches the
+    // client: keystroke and session commands are the robot's channel.
+    if (command === "terminal.command" && !cleanParams.terminalCommand) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }

@@ -34,6 +34,8 @@ export interface AvatarEffects {
   recolorChip: (chip: string, color: string) => void;
   /** Put a stage chip into the basket, or take it back out. */
   basketChip: (chip: string, action: string) => void;
+  /** Run one view-only terminal-window command by id (host applies it). */
+  runTerminalCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -86,6 +88,11 @@ export function executeCommand(
       return true;
     case "chips.basket":
       effects.basketChip(command.params?.chip ?? "dock", command.params?.basket ?? "put");
+      return true;
+    case "terminal.command":
+      effects.runTerminalCommand(
+        command.params?.terminalCommand ?? "terminal.putAway",
+      );
       return true;
     default:
       return false;

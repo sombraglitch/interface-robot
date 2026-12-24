@@ -184,6 +184,7 @@ TerminalChip,
 TerminalWindow,
 useTerminalSessions,
 } from "./terminal-window";
+import { TERMINAL_COMMAND_EVENT } from "./terminal-commands";
 import {
 MenuActionRow,
 MenuNavRow,
@@ -1298,6 +1299,20 @@ export function App() {
     setTerminalFullscreen(false);
     setTerminalTermux(false);
   }
+  // The toggle seam for terminal.show: the avatar (or any surface) asks by
+  // command id; the App owns opening, so this works even before the window
+  // has ever been mounted. Once mounted, the window's own listener runs
+  // the same id through its onShow prop — both end at openTerminalSurface.
+  useEffect(() => {
+    const onTerminalCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (detail?.command === "terminal.show") openTerminalSurface();
+    };
+    window.addEventListener(TERMINAL_COMMAND_EVENT, onTerminalCommand);
+    return () =>
+      window.removeEventListener(TERMINAL_COMMAND_EVENT, onTerminalCommand);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Stage long-press enters the window straight in Termux mode.
   const enterTerminalMode = () => openTerminalSurface({ termux: true });
   /** Mirror for the passes: the embedded window is retired, so this
@@ -8792,6 +8807,7 @@ export function App() {
           <TerminalWindow
             open={terminalOpen}
             onPutAway={putTerminalAway}
+            onShow={() => openTerminalSurface()}
             onActivity={(_id, title, what) => {
               setTerminalActivity(true);
               emitObservation(
@@ -8859,6 +8875,7 @@ export function App() {
               })(),
               terminal: {
                 note: "tabs are sessions; an exited tab is remembered, not running",
+                windowOpen: terminalOpen,
                 hostAvailable: terminalSessionsQuery.data?.host.available ?? false,
                 tabs: terminalSessionCount,
                 live: terminalLiveCount,

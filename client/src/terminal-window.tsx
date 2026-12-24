@@ -921,6 +921,7 @@ function TerminalSessionView({
 export function TerminalWindow({
   open,
   onPutAway,
+  onShow,
   onActivity,
   overlaySlots,
   focusRequest,
@@ -930,6 +931,9 @@ export function TerminalWindow({
 }: {
   open: boolean;
   onPutAway: () => void;
+  /** Show the window again (the terminal.show command): the host's
+   *  open seam. Optional — the detached page is always open. */
+  onShow?: () => void;
   /** Output/exited landed while the window was away: one call per
    *  session per burst (never per output chunk), with the tab's title
    *  and what happened. The chip also wears an activity dot. */
@@ -1476,6 +1480,9 @@ export function TerminalWindow({
         return;
       case "terminal.reset":
         resetControls();
+        return;
+      case "terminal.show":
+        onShow?.();
         return;
       case "terminal.putAway":
         onPutAway();
