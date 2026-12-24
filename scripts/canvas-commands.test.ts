@@ -72,6 +72,7 @@ test("the executor routes canvas.command to the host effect by id", () => {
     runTerminalCommand: noop,
     runDockCommand: noop,
     runCanvasCommand: (id) => seen.push(id),
+    runCameraCommand: noop,
   };
   expect(
     executeCommand(

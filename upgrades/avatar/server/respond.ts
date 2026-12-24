@@ -18,6 +18,7 @@
 import {
   ACTION_IDS,
   ACTION_LIBRARY,
+  AVATAR_CAMERA_COMMANDS,
   AVATAR_CANVAS_COMMANDS,
   AVATAR_DOCK_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
@@ -122,8 +123,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               terminalCommand: { type: ["string", "null"], enum: [...AVATAR_TERMINAL_COMMANDS, null] },
               dockCommand: { type: ["string", "null"], enum: [...AVATAR_DOCK_COMMANDS, null] },
               canvasCommand: { type: ["string", "null"], enum: [...AVATAR_CANVAS_COMMANDS, null] },
+              cameraCommand: { type: ["string", "null"], enum: [...AVATAR_CAMERA_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand", "canvasCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand"],
             additionalProperties: false,
           },
         },
@@ -157,6 +159,19 @@ function neutralSelfState(mood: Emotion): AvatarSelfState {
   };
 }
 
+/** The action library as compact prompt lines — one line per command (id,
+ *  what it does, allowed param values), generated from the registry so every
+ *  skill stays discoverable every turn without dumping the whole JSON
+ *  schema into the context. */
+export function actionLibraryLines(): string {
+  return ACTION_LIBRARY.map((a) => {
+    const params = Object.entries(a.params ?? {})
+      .map(([key, values]) => `${key}: ${(values as readonly string[]).join("|")}`)
+      .join(", ");
+    return `- ${a.id} — ${a.description}${params ? ` (params: ${params})` : ""}`;
+  }).join("\n");
+}
+
 /** The exact prompt the prototype sends: transcript + self-awareness + library. */
 export function buildRespondPrompt(
   request: AvatarRespondRequest,
@@ -165,14 +180,14 @@ export function buildRespondPrompt(
   const mood = memory.mood ?? "curious";
   const self = request.selfState ?? neutralSelfState(mood);
   const hostNote = request.hostContext
-    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip. For terminal, tabs is every remembered tab, live is what is actually running, and remembered is exited tabs that stay listed until closed: never describe a remembered tab as a running terminal. For card, present/title/summary describe what is on the canvas now, while lastChange (op, title, summary) says what most recently happened; when present is false but lastChange.op is removed, that card is what just left.`
+    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip. For terminal, tabs is every remembered tab, live is what is actually running, and remembered is exited tabs that stay listed until closed: never describe a remembered tab as a running terminal; windowOpen tells whether the terminal window is currently showing. For card, present/title/summary describe what is on the canvas now, while lastChange (op, title, summary) says what most recently happened; when present is false but lastChange.op is removed, that card is what just left.`
     : "";
   const historyNote = request.history?.length
     ? `Earlier in this conversation (oldest first; "User" is what they said, "You" is what you replied):\n${request.history
         .map((turn) => `${turn.role === "user" ? "User" : "You"}: ${turn.text}`)
         .join("\n")}\nUse it to resolve follow-ups ("what about that", "make it bigger", "who was that") against what was already said. Anything the user asked you to remember is a standing fact for the rest of this conversation: recall it when it matters, even if they don't repeat it. Do not recite the history.\n\n`
     : "";
-  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this JSON action library:\n${JSON.stringify(ACTION_LIBRARY, null, 2)}\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (one line each — id, what it does, and its allowed param values):\n${actionLibraryLines()}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
 /**
@@ -180,7 +195,10 @@ export function buildRespondPrompt(
  * cap at 3, guarantee face.set_emotion first. Unknown commands are
  * never executed.
  */
-export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
+export function sanitizeCommands(
+  raw: unknown,
+  opts?: { explicitAsk?: boolean },
+): AvatarActionCommand[] {
   const list = Array.isArray(raw) ? raw : [];
   const clean: AvatarActionCommand[] = [];
   for (const item of list) {
@@ -256,6 +274,12 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
       ) {
         cleanParams.canvasCommand = p.canvasCommand as NonNullable<AvatarActionCommand["params"]>["canvasCommand"];
       }
+      if (
+        typeof p.cameraCommand === "string" &&
+        (AVATAR_CAMERA_COMMANDS as readonly string[]).includes(p.cameraCommand)
+      ) {
+        cleanParams.cameraCommand = p.cameraCommand as NonNullable<AvatarActionCommand["params"]>["cameraCommand"];
+      }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
@@ -264,6 +288,10 @@ export function sanitizeCommands(raw: unknown): AvatarActionCommand[] {
     if (command === "dock.command" && !cleanParams.dockCommand) continue;
     // And canvas.command: show/hide/toggle only - never clear.
     if (command === "canvas.command" && !cleanParams.canvasCommand) continue;
+    // Camera is explicit-ask only: direct talk (the user pressed the orb
+    // and spoke) passes explicitAsk; observer comments never do, so an
+    // unasked camera flip is stripped here whatever the model picks.
+    if (command === "camera.command" && (!cleanParams.cameraCommand || !opts?.explicitAsk)) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }
@@ -388,7 +416,9 @@ export async function handleAvatarRespond(
     if (!parsed || typeof parsed.reply !== "string" || !parsed.reply.trim()) {
       throw new Error("Model returned no reply.");
     }
-    const actions = sanitizeCommands(parsed.actions);
+    // Direct talk is an explicit ask (the user pressed the orb and spoke),
+    // so camera on/off may pass here — observer comments never do.
+    const actions = sanitizeCommands(parsed.actions, { explicitAsk: true });
     const face = actions.find((a) => a.command === "face.set_emotion");
     response = {
       reply: parsed.reply.trim().slice(0, 280),

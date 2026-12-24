@@ -285,15 +285,19 @@ Since then, pushed:
   from agent-invocable ones; the dock itself gained a dispatch seam
   (`interface-robot:dock-command`: open/close/library/windows), and
   the avatar may raise/put it away (`dock.open`/`dock.close`) through
-  the same view-only path as terminal show.
+  the same view-only path as terminal show. A command `dock.open`
+  activates the feed (the chip tap still opens unselected).
 - **camera/tracking:** the camera ops got the same treatment - one
   command table (`camera-commands.ts`: power, lens, flash, feed
   visibility, look, tracker modes, tracking gate) with an App-level
   dispatch seam the chip power button and voice branches now route
-  through. The avatar is deliberately excluded (no camera subset):
-  activation and feed-hiding stay with the user and the charter-gated
-  agent orders. A command `dock.open`
-  activates the feed (the chip tap still opens unselected).
+  through. The avatar's subset is on/off only, behind an
+  explicit-ask gate in the sanitizer (observer comments can never
+  flip the camera); lens, flash, feed-hiding, look, and tracker ops
+  stay with the user and the charter-gated agent orders. Its
+  instructions list every command as a compact one-liner generated
+  from the registry instead of a JSON dump, so skills stay
+  discoverable without cluttering the context.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it

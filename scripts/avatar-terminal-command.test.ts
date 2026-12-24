@@ -10,7 +10,11 @@ import {
   executeCommand,
   type AvatarEffects,
 } from "../upgrades/avatar/action-executor";
-import { sanitizeCommands } from "../upgrades/avatar/server/respond";
+import {
+  sanitizeCommands,
+  buildRespondPrompt,
+  actionLibraryLines,
+} from "../upgrades/avatar/server/respond";
 import { TERMINAL_COMMANDS } from "../client/src/terminal-commands";
 
 test("the descriptor exists and its subset is view-only", () => {
@@ -61,6 +65,21 @@ test("sanitize keeps a valid terminal.command and drops keystroke ones", () => {
   ]);
 });
 
+test("the direct-talk prompt lists skills compactly and states the camera rule", () => {
+  const prompt = buildRespondPrompt({ transcript: "open the camera please" });
+  // Discoverable: every library id appears, camera ones included.
+  for (const a of ACTION_LIBRARY) expect(prompt).toContain(a.id);
+  expect(prompt).toContain("camera.on");
+  expect(prompt).toContain("camera.off");
+  // The explicit-ask caution is in the instructions.
+  expect(prompt).toContain("only when they explicitly asked");
+  // Not cluttered: compact lines, not the pretty-printed JSON dump.
+  expect(prompt).not.toContain('"group":');
+  expect(actionLibraryLines().length).toBeLessThan(
+    JSON.stringify(ACTION_LIBRARY, null, 2).length,
+  );
+});
+
 test("the executor routes terminal.command to the host effect by id", () => {
   const seen: string[] = [];
   const noop = () => {};
@@ -83,6 +102,7 @@ test("the executor routes terminal.command to the host effect by id", () => {
     runTerminalCommand: (id) => seen.push(id),
     runDockCommand: noop,
     runCanvasCommand: noop,
+    runCameraCommand: noop,
   };
   expect(
     executeCommand(

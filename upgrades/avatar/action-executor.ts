@@ -40,6 +40,8 @@ export interface AvatarEffects {
   runDockCommand: (command: string) => void;
   /** Show, hide, or toggle the canvas creation by command id (host applies it). */
   runCanvasCommand: (command: string) => void;
+  /** Turn the camera on/off by command id — explicit asks only (host applies it). */
+  runCameraCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -103,6 +105,11 @@ export function executeCommand(
       return true;
     case "canvas.command":
       effects.runCanvasCommand(command.params?.canvasCommand ?? "canvas.show");
+      return true;
+    case "camera.command":
+      // Bare/invalid never arrives past the sanitizer; if it somehow does,
+      // the safe default is off, never on.
+      effects.runCameraCommand(command.params?.cameraCommand ?? "camera.off");
       return true;
     default:
       return false;

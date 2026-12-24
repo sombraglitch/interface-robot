@@ -50,6 +50,7 @@ import { executeCommands, type AvatarEffects } from "./action-executor";
 import { TERMINAL_COMMAND_EVENT } from "../../client/src/terminal-commands";
 import { DOCK_COMMAND_EVENT } from "../../client/src/dock-commands";
 import { CANVAS_COMMAND_EVENT } from "../../client/src/canvas-commands";
+import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -872,6 +873,17 @@ export function AvatarOrb({
       try {
         window.dispatchEvent(
           new CustomEvent(CANVAS_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Camera on/off (explicit asks only, enforced server-side): the host
+    // page owns the camera.
+    runCameraCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(CAMERA_COMMAND_EVENT, {
             detail: { command },
           }),
         );

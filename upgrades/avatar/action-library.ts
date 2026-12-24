@@ -308,6 +308,13 @@ export const AVATAR_CANVAS_COMMANDS = [
 ] as const;
 export type AvatarCanvasCommand = (typeof AVATAR_CANVAS_COMMANDS)[number];
 
+/** The only camera commands the avatar may ever run, and only on an
+ *  explicit ask (direct talk — see sanitizeCommands' explicitAsk gate):
+ *  open and close. Lens, flash, feed visibility, look, and tracker ops
+ *  stay with the user and the charter-gated agent orders. */
+export const AVATAR_CAMERA_COMMANDS = ["camera.on", "camera.off"] as const;
+export type AvatarCameraCommand = (typeof AVATAR_CAMERA_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -419,6 +426,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Show, hide, or toggle the canvas creation by command id (canvas.show, canvas.hide, canvas.toggle). Purely cosmetic stage chrome, like the chip commands; the window keeps running while hidden. Never clear the overlay — erasing the user's window is not yours to do unasked.",
     params: { canvasCommand: AVATAR_CANVAS_COMMANDS },
   },
+  {
+    id: "camera.command",
+    group: "camera",
+    description:
+      "Turn the camera on or off by command id (camera.on, camera.off) — ONLY when the user explicitly asks you to open or close the camera, in the words they just spoke to you. Never on your own initiative, and never in observer comments. No other camera control (lens, flash, feed, look, tracker) is yours.",
+    params: { cameraCommand: AVATAR_CAMERA_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -440,6 +454,7 @@ export interface AvatarActionCommand {
     terminalCommand?: AvatarTerminalCommand;
     dockCommand?: AvatarDockCommand;
     canvasCommand?: AvatarCanvasCommand;
+    cameraCommand?: AvatarCameraCommand;
   };
 }
 

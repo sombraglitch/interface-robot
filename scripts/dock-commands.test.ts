@@ -90,6 +90,7 @@ test("the executor routes dock.command to the host effect by id", () => {
     runTerminalCommand: noop,
     runDockCommand: (id) => seen.push(id),
     runCanvasCommand: noop,
+    runCameraCommand: noop,
   };
   expect(
     executeCommand(
