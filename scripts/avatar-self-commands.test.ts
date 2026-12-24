@@ -12,7 +12,10 @@ import {
   executeCommand,
   type AvatarEffects,
 } from "../upgrades/avatar/action-executor";
-import { sanitizeCommands } from "../upgrades/avatar/server/respond";
+import {
+  AVATAR_OBSERVER_COMMANDS,
+  sanitizeCommands,
+} from "../upgrades/avatar/server/respond";
 import { CONTROL_REGISTRY } from "../client/src/registry";
 
 function effects(capture: (kind: string, value: string) => void): AvatarEffects {
@@ -76,6 +79,52 @@ test("sanitize drops invalid skin/size values, keeps valid ones", () => {
   expect(sizes[1]?.params?.size).toBeUndefined();
 });
 
+test("observer sanitize keeps expression only and strips every mutation", () => {
+  const out = sanitizeCommands(
+    [
+      { command: "chips.basket", params: { chip: "dock", basket: "put" } },
+      { command: "dock.command", params: { dockCommand: "dock.open" } },
+      { command: "canvas.command", params: { canvasCommand: "canvas.hide" } },
+      { command: "chat.command", params: { chatCommand: "chat.show" } },
+      { command: "camera.command", params: { cameraCommand: "camera.on" } },
+      { command: "skin.set", params: { skin: "retro" } },
+      { command: "body.set_size", params: { size: "huge" } },
+      { command: "body.move_to", params: { position: "left" } },
+      { command: "body.bounce" },
+      { command: "fx.hearts" },
+    ],
+    { observer: true },
+  );
+  expect(out.map((a) => a.command)).toEqual([
+    "face.set_emotion",
+    "body.bounce",
+    "fx.hearts",
+  ]);
+  // The fence list itself is exactly the self-expression set.
+  expect(AVATAR_OBSERVER_COMMANDS).toEqual([
+    "face.set_emotion",
+    "eyes.look",
+    "body.spin",
+    "body.bounce",
+    "body.squish",
+    "body.glitch",
+    "fx.hearts",
+    "fx.ripple",
+    "glow.pulse",
+  ]);
+  // Direct talk is unaffected: the same mutations sanitize through
+  // without the observer flag (camera still needs explicitAsk).
+  const direct = sanitizeCommands([
+    { command: "skin.set", params: { skin: "retro" } },
+    { command: "chips.basket", params: { chip: "dock", basket: "put" } },
+  ]);
+  expect(direct.map((a) => a.command)).toEqual([
+    "face.set_emotion",
+    "skin.set",
+    "chips.basket",
+  ]);
+});
+
 test("the executor routes skin.set and body.set_size to their effects", () => {
   const seen: Array<[string, string]> = [];
   const fx = effects((kind, value) => seen.push([kind, value]));
@@ -91,13 +140,11 @@ test("the executor routes skin.set and body.set_size to their effects", () => {
       fx,
     ),
   ).toBe(true);
-  // Bare commands fall back to the defaults.
-  expect(executeCommand({ command: "skin.set" }, fx)).toBe(true);
-  expect(executeCommand({ command: "body.set_size" }, fx)).toBe(true);
+  // Bare commands drop at the executor — no invented defaults.
+  expect(executeCommand({ command: "skin.set" }, fx)).toBe(false);
+  expect(executeCommand({ command: "body.set_size" }, fx)).toBe(false);
   expect(seen).toEqual([
     ["skin", "retro"],
     ["size", "tiny"],
-    ["skin", "orb"],
-    ["size", "normal"],
   ]);
 });

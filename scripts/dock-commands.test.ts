@@ -204,6 +204,6 @@ test("the executor routes dock.command to the host effect by id", () => {
       effects,
     ),
   ).toBe(true);
-  expect(executeCommand({ command: "dock.command" }, effects)).toBe(true);
-  expect(seen).toEqual(["dock.close", "dock.open"]);
+  expect(executeCommand({ command: "dock.command" }, effects)).toBe(false);
+  expect(seen).toEqual(["dock.close"]);
 });

@@ -104,7 +104,7 @@ test("the avatar camera subset is on/off only, behind the explicit-ask gate", as
   ).toEqual(["camera.on", "camera.off"]);
 });
 
-test("the executor routes camera.command and defaults bare ones to off", () => {
+test("the executor routes camera.command and drops bare ones", () => {
   const seen: string[] = [];
   const noop = () => {};
   const effects: AvatarEffects = {
@@ -135,6 +135,6 @@ test("the executor routes camera.command and defaults bare ones to off", () => {
       effects,
     ),
   ).toBe(true);
-  expect(executeCommand({ command: "camera.command" }, effects)).toBe(true);
-  expect(seen).toEqual(["camera.on", "camera.off"]);
+  expect(executeCommand({ command: "camera.command" }, effects)).toBe(false);
+  expect(seen).toEqual(["camera.on"]);
 });

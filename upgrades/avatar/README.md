@@ -144,7 +144,12 @@ Robot does the work.
 
 An observer comment is one short line plus 1–3 JSON commands from the
 same action library — a small, fast model call (or even templated lines
-for routine events), fired in parallel while the Robot works. Nothing
+for routine events), fired in parallel while the Robot works. The
+sanitizer fences observer replies to self-expression commands only
+(face/eyes/body-feel/fx/glow — `AVATAR_OBSERVER_COMMANDS`): chips,
+dock, canvas, chat, camera, skin, size, and position commands are
+stripped whatever the model picks, so a bystander can react but never
+tidy the stage. Nothing
 the avatar says is on the critical path of anything. If an observer
 call fails or runs long, drop the comment; silence from the bystander
 is fine, a late comment about a card that already closed is not.

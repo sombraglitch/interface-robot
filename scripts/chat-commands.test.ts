@@ -56,7 +56,7 @@ test("sanitize keeps navigation ids and drops toggle and bare commands", () => {
   ]);
 });
 
-test("the executor routes chat.command and defaults bare ones to chat.hide", () => {
+test("the executor routes chat.command and drops bare ones", () => {
   const seen: string[] = [];
   const noop = () => {};
   const effects: AvatarEffects = {
@@ -87,6 +87,6 @@ test("the executor routes chat.command and defaults bare ones to chat.hide", () 
       effects,
     ),
   ).toBe(true);
-  expect(executeCommand({ command: "chat.command" }, effects)).toBe(true);
-  expect(seen).toEqual(["chat.show", "chat.hide"]);
+  expect(executeCommand({ command: "chat.command" }, effects)).toBe(false);
+  expect(seen).toEqual(["chat.show"]);
 });

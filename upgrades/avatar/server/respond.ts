@@ -192,14 +192,32 @@ export function buildRespondPrompt(
   return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (one line each — id, what it does, and its allowed param values):\n${actionLibraryLines()}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
+/** The self-expression commands an OBSERVER comment may fire:
+ *  face/eyes/body-feel/fx/glow only. Everything that mutates the
+ *  stage or the shell — chips, dock, canvas, chat, camera, skin,
+ *  size, position — is stripped from observer replies no matter
+ *  what the model picks: a bystander reacts, it never tidies. */
+export const AVATAR_OBSERVER_COMMANDS: readonly string[] = [
+  "face.set_emotion",
+  "eyes.look",
+  "body.spin",
+  "body.bounce",
+  "body.squish",
+  "body.glitch",
+  "fx.hearts",
+  "fx.ripple",
+  "glow.pulse",
+];
+
 /**
  * Registry check + cleanup: drop unknown commands and null params,
  * cap at 3, guarantee face.set_emotion first. Unknown commands are
- * never executed.
+ * never executed. With `observer`, only AVATAR_OBSERVER_COMMANDS
+ * survive (ambient comments never mutate the stage or shell).
  */
 export function sanitizeCommands(
   raw: unknown,
-  opts?: { explicitAsk?: boolean },
+  opts?: { explicitAsk?: boolean; observer?: boolean },
 ): AvatarActionCommand[] {
   const list = Array.isArray(raw) ? raw : [];
   const clean: AvatarActionCommand[] = [];
@@ -207,6 +225,7 @@ export function sanitizeCommands(
     if (!item || typeof item !== "object") continue;
     const { command, params } = item as { command?: unknown; params?: unknown };
     if (typeof command !== "string" || !isRegisteredAction(command)) continue;
+    if (opts?.observer && !AVATAR_OBSERVER_COMMANDS.includes(command)) continue;
     const cleanParams: NonNullable<AvatarActionCommand["params"]> = {};
     if (params && typeof params === "object") {
       const p = params as Record<string, unknown>;

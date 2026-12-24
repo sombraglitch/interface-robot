@@ -81,6 +81,6 @@ test("the executor routes canvas.command to the host effect by id", () => {
       effects,
     ),
   ).toBe(true);
-  expect(executeCommand({ command: "canvas.command" }, effects)).toBe(true);
-  expect(seen).toEqual(["canvas.toggle", "canvas.show"]);
+  expect(executeCommand({ command: "canvas.command" }, effects)).toBe(false);
+  expect(seen).toEqual(["canvas.toggle"]);
 });

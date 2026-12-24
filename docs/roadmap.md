@@ -245,7 +245,11 @@ tray governs the stage chips.
 Done this evening, pushed: the **observer feed** (the avatar
 observes input-bar sends, cards, delegation, and terminal events
 and comments briefly — throttled, merged in bursts, dropped while
-muted; it never does the work) and the **chip wrangler** (the orb
+muted; it never does the work — since hardened: observer replies are
+fenced in the sanitizer to self-expression commands only (face/eyes/
+body-feel/fx/glow; chips, dock, canvas, chat, camera, skin, size, and
+position strip out), and the executor drops param-less commands
+instead of inventing defaults) and the **chip wrangler** (the orb
 moves, recolors, and baskets stage chips through its command
 registry: one, several, or all per ask, laid out as a
 non-overlapping grid, fully reversible). Voice seams closed: one

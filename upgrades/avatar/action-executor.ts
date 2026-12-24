@@ -46,18 +46,29 @@ export interface AvatarEffects {
   runChatCommand: (command: string) => void;
 }
 
-/** Run one command. Returns false for anything not in the library. */
+/** Run one command. Returns false for anything not in the library —
+ *  and for a registered command missing the param it cannot run
+ *  without: no invented defaults at this seam (a bare dock.command
+ *  must not raise the dock, a bare camera.command must not flip
+ *  the camera either way). The server sanitizer drops those first;
+ *  this is the same rule enforced where effects actually fire. */
 export function executeCommand(
   command: AvatarActionCommand,
   effects: AvatarEffects,
 ): boolean {
   switch (command.command) {
-    case "face.set_emotion":
-      if (command.params?.emotion) effects.setEmotion(command.params.emotion);
+    case "face.set_emotion": {
+      const emotion = command.params?.emotion;
+      if (!emotion) return false;
+      effects.setEmotion(emotion);
       return true;
-    case "eyes.look":
-      effects.look(command.params?.direction ?? "center");
+    }
+    case "eyes.look": {
+      const direction = command.params?.direction;
+      if (!direction) return false;
+      effects.look(direction);
       return true;
+    }
     case "body.spin":
       effects.spin();
       return true;
@@ -79,43 +90,72 @@ export function executeCommand(
     case "glow.pulse":
       effects.glowPulse();
       return true;
-    case "body.set_size":
-      effects.setSize(command.params?.size ?? "normal");
+    case "body.set_size": {
+      const size = command.params?.size;
+      if (!size) return false;
+      effects.setSize(size);
       return true;
-    case "body.move_to":
-      effects.moveTo(command.params?.position ?? "center");
+    }
+    case "body.move_to": {
+      const position = command.params?.position;
+      if (!position) return false;
+      effects.moveTo(position);
       return true;
-    case "skin.set":
-      effects.setSkin(command.params?.skin ?? "orb");
+    }
+    case "skin.set": {
+      const skin = command.params?.skin;
+      if (!skin) return false;
+      effects.setSkin(skin);
       return true;
-    case "chips.move":
-      effects.moveChip(command.params?.chip ?? "dock", command.params?.spot ?? "home");
+    }
+    case "chips.move": {
+      const { chip, spot } = command.params ?? {};
+      if (!chip || !spot) return false;
+      effects.moveChip(chip, spot);
       return true;
-    case "chips.recolor":
-      effects.recolorChip(command.params?.chip ?? "dock", command.params?.color ?? "default");
+    }
+    case "chips.recolor": {
+      const { chip, color } = command.params ?? {};
+      if (!chip || !color) return false;
+      effects.recolorChip(chip, color);
       return true;
-    case "chips.basket":
-      effects.basketChip(command.params?.chip ?? "dock", command.params?.basket ?? "put");
+    }
+    case "chips.basket": {
+      const { chip, basket } = command.params ?? {};
+      if (!chip || !basket) return false;
+      effects.basketChip(chip, basket);
       return true;
-    case "terminal.command":
-      effects.runTerminalCommand(
-        command.params?.terminalCommand ?? "terminal.putAway",
-      );
+    }
+    case "terminal.command": {
+      const id = command.params?.terminalCommand;
+      if (!id) return false;
+      effects.runTerminalCommand(id);
       return true;
-    case "dock.command":
-      effects.runDockCommand(command.params?.dockCommand ?? "dock.open");
+    }
+    case "dock.command": {
+      const id = command.params?.dockCommand;
+      if (!id) return false;
+      effects.runDockCommand(id);
       return true;
-    case "canvas.command":
-      effects.runCanvasCommand(command.params?.canvasCommand ?? "canvas.show");
+    }
+    case "canvas.command": {
+      const id = command.params?.canvasCommand;
+      if (!id) return false;
+      effects.runCanvasCommand(id);
       return true;
-    case "camera.command":
-      // Bare/invalid never arrives past the sanitizer; if it somehow does,
-      // the safe default is off, never on.
-      effects.runCameraCommand(command.params?.cameraCommand ?? "camera.off");
+    }
+    case "camera.command": {
+      const id = command.params?.cameraCommand;
+      if (!id) return false;
+      effects.runCameraCommand(id);
       return true;
-    case "chat.command":
-      effects.runChatCommand(command.params?.chatCommand ?? "chat.hide");
+    }
+    case "chat.command": {
+      const id = command.params?.chatCommand;
+      if (!id) return false;
+      effects.runChatCommand(id);
       return true;
+    }
     default:
       return false;
   }

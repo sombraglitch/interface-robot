@@ -43,11 +43,11 @@ import { SLOT_CAPS } from "./actions/shared";
 import { terminalHost } from "./actions/terminal-host";
 import { createCtx } from "./ctx";
 import {
+  AVATAR_OBSERVER_COMMANDS,
   handleAvatarRespond,
   parseRespondRequest,
   sanitizeCommands,
 } from "../../upgrades/avatar/server/respond";
-import { ACTION_LIBRARY } from "../../upgrades/avatar/action-library";
 import { z } from "zod";
 
 /** The avatar reply shape the harness model must return; the upgrade's
@@ -614,16 +614,14 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
             const out = await createCtx().inference.complete(
               `Just observed on the user's screen:\n${events
                 .map((e) => `- ${e.type}: ${e.summary}`)
-                .join("\n")}\n\nReact in one short line as the orb. You did not do this work and must not answer the underlying request. Along with your line, send 1-2 control commands from this action library: ${ACTION_LIBRARY.map(
-                (a) => a.id,
-              ).join(", ")}.`,
+                .join("\n")}\n\nReact in one short line as the orb. You did not do this work and must not answer the underlying request. Along with your line, send 1-2 EXPRESSION commands only (face, eyes, body feel, fx, glow — never chips, dock, canvas, chat, camera, skin, size, or position; those are stripped): ${AVATAR_OBSERVER_COMMANDS.join(", ")}.`,
               {
                 schema: avatarReplySchema,
                 system: OBSERVER_SYSTEM_PROMPT,
                 timeout_secs: 20,
               },
             );
-            const actions = sanitizeCommands(out.actions);
+            const actions = sanitizeCommands(out.actions, { observer: true });
             const face = actions.find((a) => a.command === "face.set_emotion");
             return json(
               {

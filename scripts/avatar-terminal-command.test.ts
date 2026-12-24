@@ -114,8 +114,7 @@ test("the executor routes terminal.command to the host effect by id", () => {
       effects,
     ),
   ).toBe(true);
-  expect(
-    executeCommand({ command: "terminal.command" }, effects),
-  ).toBe(true);
-  expect(seen).toEqual(["terminal.clip", "terminal.putAway"]);
+  // Bare commands drop at the executor too — no invented default id.
+  expect(executeCommand({ command: "terminal.command" }, effects)).toBe(false);
+  expect(seen).toEqual(["terminal.clip"]);
 });
