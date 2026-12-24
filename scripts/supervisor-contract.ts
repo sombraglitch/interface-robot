@@ -168,24 +168,35 @@ function parsed(value: string | null): number {
   return value === null ? Number.NaN : Date.parse(value);
 }
 
-/** Decide whether to restart a crashed piece now. Only `stale` (a dead
- *  recorded PID with a silent port) is ever restarted: `asleep` is
- *  intentional, `down` is absent, `orphan` has an unknown owner, and
- *  `unhealthy`/`pid-mismatch` need a human. */
-export function decideCrashRestart(
-  state: PieceState,
+/** The streak's effective attempt count: an old streak is retired (it
+ *  neither delays nor trips the breaker). */
+function streakAttempts(
   history: CrashHistory,
   nowMs: number,
-  policy: CrashPolicy = CRASH_POLICY,
-): CrashRestartDecision {
-  if (state !== "stale") return { action: "hold", reason: state };
+  policy: CrashPolicy,
+): { attempts: number; last: number } {
   const last = parsed(history.lastAttemptAt);
-  // An old streak is retired: it neither delays nor trips the breaker.
   const inactive =
     !Number.isFinite(last) ||
     !Number.isFinite(nowMs) ||
     nowMs - last > policy.windowMs;
-  const attempts = inactive ? 0 : Math.max(0, history.attempts);
+  return { attempts: inactive ? 0 : Math.max(0, history.attempts), last };
+}
+
+type StreakDecision =
+  | { action: "restart"; attempt: number }
+  | { action: "wait"; attempt: number; waitMs: number }
+  | { action: "hold"; reason: "breaker" };
+
+/** Breaker + exponential backoff over a crash streak. Shared by the crash
+ *  restart and the alive-but-unanswering restart, so one breaker governs
+ *  every auto-restart a piece can loop on. */
+function decideStreak(
+  history: CrashHistory,
+  nowMs: number,
+  policy: CrashPolicy,
+): StreakDecision {
+  const { attempts, last } = streakAttempts(history, nowMs, policy);
   if (attempts >= policy.limit) return { action: "hold", reason: "breaker" };
   const backoff =
     attempts === 0
@@ -194,10 +205,26 @@ export function decideCrashRestart(
   const waitMs = Number.isFinite(last)
     ? Math.max(0, backoff - (nowMs - last))
     : 0;
-  if (waitMs > 0) {
-    return { action: "wait", attempt: attempts + 1, waitMs, reason: "backoff" };
-  }
-  return { action: "restart", attempt: attempts + 1, reason: "crashed" };
+  if (waitMs > 0) return { action: "wait", attempt: attempts + 1, waitMs };
+  return { action: "restart", attempt: attempts + 1 };
+}
+
+/** Decide whether to restart a crashed piece now. Only `stale` (a dead
+ *  recorded PID with a silent port) is ever restarted here: `asleep` is
+ *  intentional, `down` is absent, `orphan` has an unknown owner, and
+ *  `pid-mismatch` needs a human. `unhealthy` is decided separately by
+ *  `decideUnhealthyRestart` (the same streak, gated on a grace window). */
+export function decideCrashRestart(
+  state: PieceState,
+  history: CrashHistory,
+  nowMs: number,
+  policy: CrashPolicy = CRASH_POLICY,
+): CrashRestartDecision {
+  if (state !== "stale") return { action: "hold", reason: state };
+  const d = decideStreak(history, nowMs, policy);
+  if (d.action === "restart") return { ...d, reason: "crashed" };
+  if (d.action === "wait") return { ...d, reason: "backoff" };
+  return d;
 }
 
 /** Record one attempted restart in the streak. */
@@ -225,6 +252,98 @@ export function recordCrashAttempt(
 /** A start succeeded: the streak is over. */
 export function clearCrashHistory(): CrashHistory {
   return { ...EMPTY_CRASH_HISTORY };
+}
+
+// ---------------------------------------------------------------------------
+// Alive-but-unanswering restart (pure): a piece whose recorded PID is live
+// and still its own program (`unhealthy`: answering nothing, or answering
+// without HTTP 200) is restarted only after it has been continuously
+// unhealthy for the whole grace window, under the same crash streak
+// (backoff + breaker) as a dead PID. A single bad probe, a slow start, or
+// a transient blip between ticks never restarts a live piece.
+
+export interface UnhealthyPolicy {
+  /** Continuous unhealthy time required before an auto restart. */
+  graceMs: number;
+}
+
+/** Conservative default: ten continuously-unhealthy minutes. The cron tick
+ *  runs every five minutes, so this is observed at least twice first. */
+export const DEFAULT_UNHEALTHY_POLICY: UnhealthyPolicy = {
+  graceMs: 10 * 60_000,
+};
+
+export type UnhealthyRestartDecision =
+  | { action: "restart"; attempt: number; reason: "unhealthy" }
+  | {
+      action: "wait";
+      attempt: number;
+      waitMs: number;
+      reason: "grace" | "backoff";
+    }
+  | { action: "hold"; reason: "breaker" | "grace" | PieceState };
+
+/** Update the persisted "unhealthy since" clock. It starts on the first
+ *  unhealthy observation, holds while that stays true, and clears the
+ *  moment the piece is anything else. A corrupt or future timestamp
+ *  restarts the clock instead of trusting it. */
+export function updateUnhealthySince(
+  previous: string | null,
+  state: PieceState,
+  nowMs: number,
+): string | null {
+  if (state !== "unhealthy") return null;
+  const prev = previous === null ? Number.NaN : Date.parse(previous);
+  if (!Number.isFinite(prev) || prev > nowMs) {
+    return Number.isFinite(nowMs) ? new Date(nowMs).toISOString() : null;
+  }
+  return previous;
+}
+
+/** Decide whether to restart an alive-but-unanswering piece now. Only
+ *  `unhealthy` (which `classifyPiece` gives only when the PID is live,
+ *  its command line still names the piece, and health is not ok) is ever
+ *  restarted, and only once the persisted clock proves the whole grace
+ *  window elapsed. An unusable policy or clock holds, never restarts. */
+export function decideUnhealthyRestart(
+  state: PieceState,
+  unhealthySince: string | null,
+  history: CrashHistory,
+  nowMs: number,
+  policy: UnhealthyPolicy = DEFAULT_UNHEALTHY_POLICY,
+  crashPolicy: CrashPolicy = CRASH_POLICY,
+): UnhealthyRestartDecision {
+  if (state !== "unhealthy") return { action: "hold", reason: state };
+  if (
+    !Number.isFinite(policy.graceMs) ||
+    policy.graceMs < 0 ||
+    !Number.isFinite(nowMs)
+  ) {
+    return { action: "hold", reason: "grace" };
+  }
+  const since = unhealthySince === null ? Number.NaN : Date.parse(unhealthySince);
+  const { attempts } = streakAttempts(history, nowMs, crashPolicy);
+  if (!Number.isFinite(since) || since > nowMs) {
+    return {
+      action: "wait",
+      attempt: attempts + 1,
+      waitMs: policy.graceMs,
+      reason: "grace",
+    };
+  }
+  const unhealthyFor = nowMs - since;
+  if (unhealthyFor < policy.graceMs) {
+    return {
+      action: "wait",
+      attempt: attempts + 1,
+      waitMs: policy.graceMs - unhealthyFor,
+      reason: "grace",
+    };
+  }
+  const d = decideStreak(history, nowMs, crashPolicy);
+  if (d.action === "restart") return { ...d, reason: "unhealthy" };
+  if (d.action === "wait") return { ...d, reason: "backoff" };
+  return d;
 }
 
 // ---------------------------------------------------------------------------

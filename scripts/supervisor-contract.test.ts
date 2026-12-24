@@ -19,7 +19,10 @@ import {
   clearCrashHistory,
   CRASH_POLICY,
   decideCrashRestart,
+  decideUnhealthyRestart,
+  DEFAULT_UNHEALTHY_POLICY,
   EMPTY_CRASH_HISTORY,
+  updateUnhealthySince,
   decidePieceSleep,
   decidePieceSleepWithHysteresis,
   healthFromReach,
@@ -1276,6 +1279,88 @@ test("tick: restarts a stale piece once, persists the attempt, then holds", asyn
   }
 });
 
+test("tick: restarts an alive-but-unanswering piece past grace, not before", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = await throwawayEnv(dir);
+  // A hung look-alike: its command line names the terminal program (so the
+  // PID is trusted) but it never answers health.
+  const script = join(dir, "terminal-service.ts");
+  await writeFile(script, "setInterval(() => {}, 1000);\n");
+  const hung = Bun.spawn({
+    cmd: [process.execPath, script],
+    cwd: dir,
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const stillHung = () => {
+    try {
+      process.kill(hung.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    await writePid(dir, "terminal", hung.pid, ports.terminal);
+    const env = {
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      SUPERVISOR_UNHEALTHY_GRACE_MS: "60000",
+      ...extraEnv,
+    };
+    // First unhealthy observation: the clock starts, nothing restarts.
+    const early = await runSupervisor(["tick"], dir, ports, env);
+    expect(early.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(early.stdout).toContain("unhealthy since");
+    expect(stillHung()).toBe(true);
+    expect((await readPidRecord(dir)).pid).toBe(hung.pid);
+    const clock = JSON.parse(
+      await readFile(join(dir, "unhealthy-state.json"), "utf8"),
+    ) as { pieces: { terminal?: { unhealthySince: string | null } } };
+    expect(clock.pieces.terminal?.unhealthySince).not.toBeNull();
+
+    // Past the grace: the tick restarts it through the guarded path and
+    // counts the attempt on the shared crash streak.
+    await writeFile(
+      join(dir, "unhealthy-state.json"),
+      JSON.stringify({
+        version: 1,
+        pieces: {
+          terminal: {
+            unhealthySince: new Date(Date.now() - 120_000).toISOString(),
+          },
+        },
+      }),
+    );
+    const restarted = await runSupervisor(["tick"], dir, ports, env);
+    expect(restarted.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(restarted.stdout).toContain("alive but unanswering");
+    expect(restarted.stdout).toContain("restarting (attempt 1)");
+    expect(stillHung()).toBe(false);
+    expect(
+      (await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status,
+    ).toBe(200);
+    const started = await readPidRecord(dir);
+    expect(started.pid).not.toBe(hung.pid);
+    const crash = JSON.parse(
+      await readFile(join(dir, "crash-state.json"), "utf8"),
+    ) as { pieces: { terminal?: { attempts: number } } };
+    expect(crash.pieces.terminal?.attempts).toBe(1);
+    const cleared = JSON.parse(
+      await readFile(join(dir, "unhealthy-state.json"), "utf8"),
+    ) as { pieces: { terminal?: { unhealthySince: string | null } } };
+    expect(cleared.pieces.terminal?.unhealthySince).toBeNull();
+  } finally {
+    try {
+      process.kill(hung.pid, "SIGTERM");
+    } catch {}
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("tick: never restarts an asleep piece, and the breaker holds a loop", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
@@ -1830,4 +1915,97 @@ test("crash restart: attempts grow the streak; a start clears it", () => {
   expect(history.attempts).toBe(1);
   expect(history.streakStartedAt).toBe(new Date(later).toISOString());
   expect(clearCrashHistory()).toEqual(EMPTY_CRASH_HISTORY);
+});
+
+// ---------------------------------------------------------------------------
+// Alive-but-unanswering restart (pure)
+
+test("unhealthy restart: only unhealthy, only past the whole grace", () => {
+  const grace = DEFAULT_UNHEALTHY_POLICY.graceMs;
+  const since = (ago: number) => new Date(NOW - ago).toISOString();
+  // No other state ever restarts here, however long it has lasted.
+  for (const state of [
+    "ok",
+    "down",
+    "asleep",
+    "orphan",
+    "stale",
+    "stale+orphan",
+    "pid-mismatch",
+  ] as const) {
+    expect(
+      decideUnhealthyRestart(state, since(grace * 10), EMPTY_CRASH_HISTORY, NOW),
+    ).toEqual({ action: "hold", reason: state });
+  }
+  // No clock yet, a future clock, or a clock inside the grace: wait.
+  expect(
+    decideUnhealthyRestart("unhealthy", null, EMPTY_CRASH_HISTORY, NOW),
+  ).toEqual({ action: "wait", attempt: 1, waitMs: grace, reason: "grace" });
+  expect(
+    decideUnhealthyRestart("unhealthy", since(-1_000), EMPTY_CRASH_HISTORY, NOW),
+  ).toMatchObject({ action: "wait", waitMs: grace, reason: "grace" });
+  expect(
+    decideUnhealthyRestart("unhealthy", since(1_000), EMPTY_CRASH_HISTORY, NOW),
+  ).toEqual({
+    action: "wait",
+    attempt: 1,
+    waitMs: grace - 1_000,
+    reason: "grace",
+  });
+  // The whole grace elapsed: restart.
+  expect(
+    decideUnhealthyRestart("unhealthy", since(grace), EMPTY_CRASH_HISTORY, NOW),
+  ).toEqual({ action: "restart", attempt: 1, reason: "unhealthy" });
+  // An unusable policy holds, never restarts.
+  expect(
+    decideUnhealthyRestart("unhealthy", since(grace * 2), EMPTY_CRASH_HISTORY, NOW, {
+      graceMs: Number.NaN,
+    }),
+  ).toEqual({ action: "hold", reason: "grace" });
+});
+
+test("unhealthy restart: shares the crash backoff and breaker", () => {
+  const grace = DEFAULT_UNHEALTHY_POLICY.graceMs;
+  const since = new Date(NOW - grace * 2).toISOString();
+  const at = (attempts: number, elapsed: number) => ({
+    attempts,
+    lastAttemptAt: new Date(NOW - elapsed).toISOString(),
+    streakStartedAt: new Date(NOW - elapsed - 1_000).toISOString(),
+  });
+  expect(decideUnhealthyRestart("unhealthy", since, at(1, 0), NOW)).toEqual({
+    action: "wait",
+    attempt: 2,
+    waitMs: CRASH_POLICY.backoffBaseMs,
+    reason: "backoff",
+  });
+  expect(
+    decideUnhealthyRestart(
+      "unhealthy",
+      since,
+      at(1, CRASH_POLICY.backoffBaseMs),
+      NOW,
+    ),
+  ).toEqual({ action: "restart", attempt: 2, reason: "unhealthy" });
+  expect(
+    decideUnhealthyRestart("unhealthy", since, at(CRASH_POLICY.limit, 0), NOW),
+  ).toEqual({ action: "hold", reason: "breaker" });
+});
+
+test("unhealthy clock: starts, holds, and clears on any other state", () => {
+  const started = updateUnhealthySince(null, "unhealthy", NOW);
+  expect(started).toBe(new Date(NOW).toISOString());
+  // It holds while unhealthy continues...
+  expect(updateUnhealthySince(started, "unhealthy", NOW + 5_000)).toBe(started);
+  // ...and clears the moment the piece is anything else (recovered, dead,
+  // asleep) so a later illness starts a fresh grace.
+  for (const state of ["ok", "stale", "asleep", "down"] as const) {
+    expect(updateUnhealthySince(started, state, NOW + 5_000)).toBeNull();
+  }
+  // A corrupt or future timestamp restarts the clock, never trusts it.
+  expect(updateUnhealthySince("junk", "unhealthy", NOW)).toBe(
+    new Date(NOW).toISOString(),
+  );
+  expect(
+    updateUnhealthySince(new Date(NOW + 1_000).toISOString(), "unhealthy", NOW),
+  ).toBe(new Date(NOW).toISOString());
 });

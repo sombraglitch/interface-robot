@@ -42,6 +42,8 @@ import {
   classifyPiece,
   decideCrashRestart,
   decidePieceSleepWithHysteresis,
+  decideUnhealthyRestart,
+  DEFAULT_UNHEALTHY_POLICY,
   defaultPortFor,
   healthFromReach,
   isSleepablePiece,
@@ -52,13 +54,16 @@ import {
   SUPERVISOR_EXIT,
   TERMINAL_SLEEP_POLICY,
   updateIdleSince,
+  updateUnhealthySince,
   withSupervisorLock,
   type Health,
   type SleepFacts,
   type SleepPolicy,
+  type UnhealthyPolicy,
 } from "./supervisor-contract";
 import { crashHistoryFor, setCrashHistory } from "./crash-state";
 import { readIdleState, setIdleSince } from "./idle-state";
+import { readUnhealthyState, setUnhealthySince } from "./unhealthy-state";
 import { logSupervisorEvent } from "./supervisor-log";
 
 const STOP_TIMEOUT_MS = 8000;
@@ -204,6 +209,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     const ok = await spawnAndWait(cfg, port, null);
     if (ok) await removeAsleepMarker(name);
     if (ok) await setIdleSince(name, null);
+    if (ok) await setUnhealthySince(name, null);
     if (ok) await cancelDrainQuietly(name, port);
     if (ok) {
       logSupervisorEvent({
@@ -318,6 +324,11 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       console.log(
         `${name}: ok pid ${record?.pid} on :${port} (${health.label})`,
       );
+      // A healthy observation retires a stale unhealthy clock even when
+      // no tick ran in between.
+      if ((await readUnhealthyState()).pieces[name]?.unhealthySince) {
+        await setUnhealthySince(name, null);
+      }
       return true;
     case "pid-mismatch":
       console.error(
@@ -367,6 +378,8 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       // clock are both done.
       if (ok) await removeAsleepMarker(name);
       if (ok) await setIdleSince(name, null);
+      if (ok) await setUnhealthySince(name, null);
+    if (ok) await setUnhealthySince(name, null);
       if (ok) await cancelDrainQuietly(name, port);
       if (ok) {
         logSupervisorEvent({
@@ -393,6 +406,16 @@ function sleepPolicy(): SleepPolicy {
     if (Number.isFinite(n) && n >= 0) return { graceMs: n };
   }
   return TERMINAL_SLEEP_POLICY;
+}
+
+/** The unhealthy grace, with an env override for tests and tuning. */
+function unhealthyPolicy(): UnhealthyPolicy {
+  const raw = process.env.SUPERVISOR_UNHEALTHY_GRACE_MS;
+  if (raw !== undefined) {
+    const n = Number(raw);
+    if (Number.isFinite(n) && n >= 0) return { graceMs: n };
+  }
+  return DEFAULT_UNHEALTHY_POLICY;
 }
 
 /** The service's read-only idle facts, or null when it cannot answer. */
@@ -649,11 +672,11 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
 }
 
 // ---------------------------------------------------------------------------
-// One cron tick: restart crashed pieces, then apply the idle rule. The
-// caller holds the supervisor lock for the whole tick, so a restart and a
-// sleep never decide at once.
+// One cron tick: restart crashed or hung pieces, then apply the idle rule.
+// The caller holds the supervisor lock for the whole tick, so a restart
+// and a sleep never decide at once.
 
-/** Crash-restart one piece when the pure decision allows it. */
+/** Restart one piece (crash or hung) when the pure decision allows it. */
 async function tickPiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
   const record = await readPidfile(name);
@@ -672,6 +695,65 @@ async function tickPiece(cfg: PieceConfig): Promise<boolean> {
   });
   const history = await crashHistoryFor(name);
   const now = Date.now();
+  // Alive-but-unanswering: the persisted clock proves continuous
+  // unhealthiness across ticks. Any other state clears it; `unhealthy`
+  // alone (live PID, its own program, health not ok) can ever restart,
+  // and then only past the grace and under the crash streak's breaker.
+  const prevUnhealthy =
+    (await readUnhealthyState()).pieces[name]?.unhealthySince ?? null;
+  const unhealthySince = updateUnhealthySince(prevUnhealthy, state, now);
+  if (unhealthySince !== prevUnhealthy) {
+    await setUnhealthySince(name, unhealthySince);
+  }
+  if (state === "unhealthy") {
+    const hung = decideUnhealthyRestart(
+      state,
+      unhealthySince,
+      history,
+      now,
+      unhealthyPolicy(),
+    );
+    if (hung.action === "wait") {
+      console.log(
+        `${name}: unhealthy since ${unhealthySince} (${health.label}); ` +
+          `restart in ` +
+          `${Math.ceil(hung.waitMs / 1000)}s (attempt ${hung.attempt})`,
+      );
+      logSupervisorEvent({
+        event: "keep",
+        piece: name,
+        reason:
+          hung.reason === "grace" ? "unhealthy-grace" : "unhealthy-backoff",
+        port,
+        detail: `unhealthy since ${unhealthySince}; attempt ${hung.attempt} in ${hung.waitMs}ms`,
+      });
+      return true;
+    }
+    if (hung.action === "hold") {
+      console.log(
+        `${name}: unhealthy restart held (${hung.reason}; unhealthy since ${unhealthySince}, ${health.label})`,
+      );
+      logSupervisorEvent({
+        event: "keep",
+        piece: name,
+        reason: `unhealthy-${hung.reason}`,
+        port,
+        detail: `unhealthy since ${unhealthySince}`,
+      });
+      return true;
+    }
+    console.log(
+      `${name}: alive but unanswering since ${unhealthySince} (${health.label}); ` +
+        `restarting (attempt ${hung.attempt})`,
+    );
+    // The guarded manual path: re-verifies the PID is still the piece's
+    // program, stops it, waits for its ports to release, starts fresh,
+    // and logs the restart (or its specific refusal) itself.
+    const ok = await restartPiece(cfg);
+    await setCrashHistory(name, recordCrashAttempt(history, now));
+    if (ok) await setUnhealthySince(name, null);
+    return ok;
+  }
   const decision = decideCrashRestart(state, history, now);
   if (decision.action === "hold") {
     if (state === "stale") {

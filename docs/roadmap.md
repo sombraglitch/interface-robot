@@ -356,7 +356,11 @@ Detached status, per piece:
   the crash-restart decision (stale pidfile only, exponential
   backoff, breaker) runs from `supervisor tick` with persisted
   history, alongside the sleep rule under one lock, and cron calls
-  it; the MCP adapter is a stdio server exposing supervisor
+  it; an alive-but-unanswering piece (live PID, its own program,
+  health not ok) restarts from the same tick only after ten
+  continuously-unhealthy minutes (`SUPERVISOR_UNHEALTHY_GRACE_MS`
+  overrides), on the same persisted streak, through the guarded
+  manual restart path; the MCP adapter is a stdio server exposing supervisor
   status/ensure/restart/sleep (official SDK; restart and sleep ask
   twice: explicit per-tool ask rules plus elicitation), and a
   supervisor daemon remains)
@@ -380,6 +384,8 @@ works, the piece is not finished), **planned** (decided, not built).
   - implemented: status / ensure / restart / sleep and the cron `tick`;
     the cross-process lifecycle lock; idle hysteresis, the drain gate,
     and the event log; crash restart with backoff and a breaker; the
+    tick's alive-but-unanswering restart past a persisted grace clock
+    (shared breaker, guarded restart path); the
     gated stdio MCP adapter.
   - **cron vs daemon:** the five-minute cron tick is the timer today
     and stays the fallback; a **daemon is planned, not built** - it

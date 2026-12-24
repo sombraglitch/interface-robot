@@ -260,6 +260,18 @@ The audit above is the record; this section is the current state.
   per piece with persisted history (`crash-state.json`): only a stale
   pidfile, exponential backoff, and a breaker; never asleep, down, orphan,
   unhealthy, or a mismatched PID.
+- **Alive-but-unanswering tick restart**: an `unhealthy` piece (recorded PID
+  live, command line still its own program, health not HTTP 200) was
+  previously held for a human. The tick now persists a per-piece
+  `unhealthySince` clock (`unhealthy-state.json`, cleared by any other
+  observed state and by a healthy `ensure` or manual restart) and
+  restarts the piece only once it has been continuously unhealthy for
+  the whole grace window (default ten minutes;
+  `SUPERVISOR_UNHEALTHY_GRACE_MS` overrides) — through the guarded
+  `restartPiece` path, counted on the same crash streak (one breaker
+  for every auto-restart loop). Pure decisions live in
+  `decideUnhealthyRestart()` / `updateUnhealthySince()` beside the crash
+  rules; `ensure` still refuses an unhealthy piece.
 - **Event log** (`scripts/supervisor-log.ts`): JSON lines with a closed
   vocabulary (keep/sleep/wake/restart/refusal), allowlisted fields only
   (never the environment), size-capped by whole lines.
