@@ -8,7 +8,11 @@ import {
   CAMERA_PASS_ORDER,
   cameraCommandMeta,
 } from "../client/src/camera-commands";
-import { cameraAction, trackerId } from "../server/src/actions/shared";
+import {
+  cameraAction,
+  gatedCameraOrder,
+  trackerId,
+} from "../server/src/actions/shared";
 import {
   ACTION_LIBRARY,
   AVATAR_CANVAS_COMMANDS,
@@ -20,6 +24,18 @@ import {
   executeCommand,
   type AvatarEffects,
 } from "../upgrades/avatar/action-executor";
+
+test("automatic passes cannot flip the camera (server gate)", () => {
+  for (const order of cameraAction.options) {
+    // Uninstructed: every order — on/off/lens/flash/feed/look — drops.
+    expect(gatedCameraOrder(order, false)).toBe("none");
+    // Instructed: the order stands as written.
+    expect(gatedCameraOrder(order, true)).toBe(order);
+  }
+  expect(gatedCameraOrder(undefined, true)).toBe("none");
+  expect(gatedCameraOrder(null, true)).toBe("none");
+  expect(gatedCameraOrder(undefined, false)).toBe("none");
+});
 
 test("camera command ids are unique with labels and arias", () => {
   const ids = CAMERA_COMMANDS.map((c) => c.id);

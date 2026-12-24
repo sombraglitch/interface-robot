@@ -42,6 +42,7 @@ import {
   drawShape,
   facingLines,
   gridBox,
+  gatedCameraOrder,
   gridHand,
   gridPose,
   lookContext,
@@ -825,7 +826,10 @@ export const canvasActions = {
       return {
         narration: result.narration,
         voice: result.voice ?? "",
-        camera: result.camera ?? "none",
+        // Automatic passes (no user instruction) cannot flip the
+        // camera — the order drops to "none" server-side, whatever
+        // the model returned. The charter is guidance; this is the lock.
+        camera: gatedCameraOrder(result.camera ?? "none", !!args.instruction),
         // An instructed pass does the work — it never answers a
         // request (including an accepted offer) with another offer.
         offer: args.instruction ? null : (result.offer ?? null),
@@ -1363,10 +1367,16 @@ export const canvasActions = {
         voice: result.voice ?? "",
         // A look pass never orders another look — one look per
         // ask, so the chain cannot loop on its own curiosity.
+        // An intro-only pass (the job rides its chain steps) and a
+        // failed step likewise cannot flip the camera: only a pass
+        // actually working the user's ask may order it.
         camera:
           args.look && result.camera === "look"
             ? "none"
-            : (result.camera ?? "none"),
+            : gatedCameraOrder(
+                result.camera ?? "none",
+                !((result.intro && !args.chainStep) || result.failed),
+              ),
         // A placement is the user acting (often accepting an
         // offer) — it never returns an offer of its own.
         offer: null,

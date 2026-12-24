@@ -59,6 +59,21 @@ export const cameraAction = z.enum([
   "look",
 ]);
 
+export type CameraAction = z.infer<typeof cameraAction>;
+
+/** The camera-order gate: only an instructed pass (a user's ask
+ *  being worked) may flip the camera. Automatic passes — a draw
+ *  pass with no instruction, an intro-only setup pass, a failed
+ *  step — have their orders dropped to "none" here, server-side,
+ *  whatever the model returned. The charter in the prompt is the
+ *  guidance; this is the lock. */
+export function gatedCameraOrder(
+  order: CameraAction | null | undefined,
+  instructed: boolean,
+): CameraAction {
+  return instructed ? (order ?? "none") : "none";
+}
+
 // The tracking gate: in camera mode TRACKING IS OFF BY DEFAULT —
 // the tracker does not run on its own when the camera starts,
 // and the agent is not watching. A pass returns this order to

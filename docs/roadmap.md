@@ -262,7 +262,11 @@ Since then, pushed:
 
 - **tracking:** the tracker compute (edge detector + MediaPipe
   object/hand/body engines) runs in a web worker; outputs are
-  unchanged and the main thread is free. The worker client now
+  unchanged and the main thread is free. Camera orders are gated
+  server-side (`gatedCameraOrder`): automatic passes (uninstructed
+  draws, intro-only and failed place landings) cannot flip the
+  camera — orders drop to `none` whatever the model returns, the
+  charter being guidance rather than the lock. The worker client now
   bounds every frame with a 5s timeout and respawns a crashed
   worker that had been delivering (instant-death workers reject
   fast instead of respawn-looping), so a dead/hung engine can no
