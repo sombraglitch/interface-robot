@@ -101,7 +101,7 @@ function toPlainText(bytes: Uint8Array): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 
-function scrubbedEnv(): Record<string, string> {
+export function scrubbedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
