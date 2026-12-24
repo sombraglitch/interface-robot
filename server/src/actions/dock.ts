@@ -11,6 +11,15 @@ import type { GuideSet } from "./map";
 import { SLOT_CAPS, okResponse } from "./shared";
 import { LIBRARY_AGENT_OPS } from "../../../client/src/library-commands";
 
+/** Serialized JSON envelope cap for a saved dock window: twice the sum of
+ *  SLOT_CAPS so JSON string escaping (quotes, backslashes, newlines) never
+ *  rejects a window whose slots all fit SLOT_CAPS. The old flat 80,000-char
+ *  envelope rejected legal windows above 80k chars even though their slots
+ *  were inside SLOT_CAPS (which sum to 108,000). The real content limits
+ *  stay per-slot SLOT_CAPS in assertDockWindowSlots. */
+export const DOCK_SLOTS_JSON_MAX =
+  (SLOT_CAPS.html + SLOT_CAPS.css + SLOT_CAPS.js) * 2;
+
 // A saved dock window's thumbnail, as the agent may set it when
 // the user asks for a thumbnail change: the window's id, one
 // glyph (an emoji or a letter), one hex color, one animation
@@ -593,7 +602,7 @@ export const dockActions = {
       // The window's slots, serialized by the client. Must parse
       // as a JSON object whose html/css/js are strings within the
       // slot size caps — the same caps the canvas itself enforces.
-      slotsJson: z.string().min(2).max(80_000),
+      slotsJson: z.string().min(2).max(DOCK_SLOTS_JSON_MAX),
       thumbGlyph: z.string().trim().min(1).max(8),
       thumbColor: z
         .string()
@@ -752,7 +761,7 @@ export const dockActions = {
       name: z.string().trim().min(1).max(80),
       // The window's slots, serialized by the client — validated
       // exactly as saveDockWindow validates them.
-      slotsJson: z.string().min(2).max(80_000),
+      slotsJson: z.string().min(2).max(DOCK_SLOTS_JSON_MAX),
       thumbGlyph: z.string().trim().min(1).max(8),
       thumbColor: z
         .string()

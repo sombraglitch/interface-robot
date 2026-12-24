@@ -1861,7 +1861,7 @@ export const FIELDS = {
       "name": "slotsJson",
       "minLength": 2,
       "required": true,
-      "maxLength": 80000
+      "maxLength": 216000
     },
     "thumbGlyph": {
       "name": "thumbGlyph",
@@ -1936,7 +1936,7 @@ export const FIELDS = {
       "name": "slotsJson",
       "minLength": 2,
       "required": true,
-      "maxLength": 80000
+      "maxLength": 216000
     },
     "thumbGlyph": {
       "name": "thumbGlyph",

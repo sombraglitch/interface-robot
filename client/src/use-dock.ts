@@ -1150,19 +1150,45 @@ export function useDock(deps: UseDockDeps) {
   updateThumbRef.current = updateThumbMutation.mutate;
 
   /** The automatic dock sync: write a linked window's current
-   *  slots back to its dock row — silently, in the background.
-   *  No notice on success (the edit itself already announced
-   *  itself; the dock card just quietly wears the window as it
-   *  now stands). On failure the link is dropped: the likeliest
-   *  cause is the row being erased from the dock while its
-   *  window was open on the canvas, and a dead link must not
-   *  keep failing — the window simply becomes an unsaved one
-   *  again, and putting it away then files it as new. */
+   *  slots back to its dock row — silently, in the background, when
+   *  it lands. No notice on a clean success. Failures are NEVER
+   *  silent and NEVER drop a live link on a transient error:
+   *  - A transient/network failure (server restarting, offline
+   *    blip, payload rejection) keeps the link, rolls back the
+   *    known-synced snapshot so dirty edits stay marked dirty,
+   *    says so in an error notice, and retries twice (after 3s
+   *    and 10s); further edits also retry. After those retries
+   *    give up, the notice says plainly that the dock copy is
+   *    behind until the user edits again or puts it away.
+   *  - Only when the server says the row itself is gone ("isn't
+   *    in the dock anymore") does the link unlink — with an
+   *    explicit notice telling the user the window is now
+   *    unsaved and how to re-save it. */
+  const dockSyncRetryTimerRef = useRef<number | null>(null);
+  const dockSyncFailCountRef = useRef(0);
+  const dockSyncWarnedRef = useRef(false);
+  const [dockSyncRetryTick, setDockSyncRetryTick] = useState(0);
+  const clearDockSyncRetryTimer = useCallback(() => {
+    if (dockSyncRetryTimerRef.current !== null) {
+      window.clearTimeout(dockSyncRetryTimerRef.current);
+      dockSyncRetryTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => () => clearDockSyncRetryTimer(), [clearDockSyncRetryTimer]);
+  const linkedRowId = linkedDock?.id ?? null;
+  useEffect(() => {
+    clearDockSyncRetryTimer();
+    dockSyncFailCountRef.current = 0;
+    dockSyncWarnedRef.current = false;
+  }, [linkedRowId, clearDockSyncRetryTimer]);
+
   const syncDockMutation = useMutation({
     mutationFn: async (vars: {
       id: number;
       name: string;
       slots: OverlaySlots;
+      /** The last known-synced slots before this attempt, for rollback. */
+      prevSlots: OverlaySlots | null;
       thumb: DockThumb;
     }) =>
       api.updateDockWindow({
@@ -1173,12 +1199,62 @@ export function useDock(deps: UseDockDeps) {
         thumbColor: vars.thumb.color,
         thumbAnim: vars.thumb.anim,
       }),
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
+      if (linkedDockRef.current?.id !== vars.id) return;
+      clearDockSyncRetryTimer();
+      dockSyncFailCountRef.current = 0;
+      if (dockSyncWarnedRef.current) {
+        dockSyncWarnedRef.current = false;
+        setNotice((cur) =>
+          cur?.kind === "err" && cur.text.startsWith("Dock auto-save:")
+            ? {
+                kind: "ok",
+                text: `Dock auto-save caught up — “${cleanWindowName(vars.name)}” is saved in the dock.`,
+              }
+            : cur,
+        );
+      }
     },
-    onError: () => {
-      setDockLink(null);
-      dockSyncedRef.current = null;
+    onError: (err, vars) => {
+      if (linkedDockRef.current?.id !== vars.id) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      clearDockSyncRetryTimer();
+      if (/isn't in the dock anymore/.test(msg)) {
+        dockSyncFailCountRef.current = 0;
+        dockSyncWarnedRef.current = false;
+        setDockLink(null);
+        dockSyncedRef.current = null;
+        setNotice({
+          kind: "err",
+          text: `Dock auto-save: “${cleanWindowName(vars.name)}” is no longer in the dock — the window on your screen is now unsaved. Put it away to save it again.`,
+        });
+        return;
+      }
+      // Don't clobber a newer in-flight snapshot with an older rollback.
+      if (dockSyncedRef.current === vars.slots) {
+        dockSyncedRef.current = vars.prevSlots;
+      }
+      const fails = ++dockSyncFailCountRef.current;
+      if (fails <= 2) {
+        dockSyncRetryTimerRef.current = window.setTimeout(
+          () => {
+            dockSyncRetryTimerRef.current = null;
+            setDockSyncRetryTick((n) => n + 1);
+          },
+          fails === 1 ? 3000 : 10000,
+        );
+      }
+      if (!dockSyncWarnedRef.current || fails === 3) {
+        dockSyncWarnedRef.current = true;
+        setNotice({
+          kind: "err",
+          text:
+            fails <= 2
+              ? `Dock auto-save: couldn't save edits to “${cleanWindowName(vars.name)}” right now — retrying. Your window on screen is unchanged.`
+              : `Dock auto-save: still failing for “${cleanWindowName(vars.name)}” — edits are on screen but not saved in the dock. Edit again or put the window away to retry.`,
+        });
+      }
     },
   });
   const syncDockMutateRef = useRef(syncDockMutation.mutate);
@@ -1195,9 +1271,10 @@ export function useDock(deps: UseDockDeps) {
   // own title (the link's name) — an edit never renames the
   // window — while its thumbnail is the current pre-generated
   // one, so the card always shows the window as it stands. The
-  // link ends when the canvas empties: the window was put away,
-  // erased, or cleared, and whatever is built next is a new
-  // window.
+  // link ends when the canvas empties (or on a confirmed row
+  // deletion above): the window was put away, erased, or
+  // cleared, and whatever is built next is a new window.
+  // dockSyncRetryTick re-enters the effect on a scheduled retry.
   useEffect(() => {
     const link = linkedDockRef.current;
     if (!link) return;
@@ -1234,11 +1311,12 @@ export function useDock(deps: UseDockDeps) {
         id: curLink.id,
         name: curLink.name,
         slots: cur,
+        prevSlots: last,
         thumb: windowThumbRef.current ?? deriveDockThumb(cur),
       });
     }, 1200);
     return () => window.clearTimeout(t);
-  }, [slots, setDockLink]);
+  }, [slots, setDockLink, dockSyncRetryTick]);
 
   /** Carry out a pass's dock answers: a thumbnail change for a
    *  saved window the user asked for, opening a saved window

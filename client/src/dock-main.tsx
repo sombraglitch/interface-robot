@@ -11,6 +11,8 @@ import { EMPTY_SLOTS, type Notice, type OverlaySlots } from "./app-shared";
 import { DockApp } from "./dock-app";
 import { queryClient } from "./queryClient";
 import { useDock, type DockTabsApi, type UseDockDeps } from "./use-dock";
+import "./host.css";
+import "./theme.css";
 
 function DockPage() {
   const [slots, setSlots] = useState<OverlaySlots>(EMPTY_SLOTS);
@@ -88,12 +90,29 @@ function DockPage() {
         dock={dock}
         setNotice={setNotice}
         stageRef={stageRef}
-        // The standalone page's simple equivalents of the app's helpers:
-        // an erase clears the canvas (server-side), and opening a library
-        // app just puts its slots on the canvas.
-        eraseIconWindow={() => persistSlots(EMPTY_SLOTS)}
+        // The standalone page's equivalents of the app's helpers. Both
+        // drop the previous window's dock link BEFORE persisting slots:
+        // linkedDockIdRef rides inside persistSlots, so leaving it set
+        // would store a fresh library app (or empty canvas) under the
+        // old row's dockWindowId and let a later auto-sync overwrite
+        // that saved row.
+        eraseIconWindow={() => {
+          dock.setDockLink(null);
+          dock.dockSyncedRef.current = null;
+          dock.restoredNameRef.current = null;
+          persistSlots(EMPTY_SLOTS, "Erased from its icon.");
+          dock.closeDock();
+          setNotice({
+            kind: "ok",
+            text: "Erased — gone from the canvas; it was not saved to the dock.",
+          });
+        }}
         openLibraryApp={(app) => {
+          dock.setDockLink(null);
+          dock.dockSyncedRef.current = null;
+          dock.restoredNameRef.current = { name: app.name, slots: app.slots };
           persistSlots(app.slots, `Opened “${app.name}” from the tool library.`);
+          dock.closeDock();
           return true;
         }}
       />
