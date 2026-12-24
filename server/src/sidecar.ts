@@ -175,7 +175,8 @@ function isAllowedTerminalPeer(ip: string | undefined): boolean {
 
 /** The environment for anything the sidecar ever spawns on a
  *  cartridge's behalf: the server's own env minus every key-shaped
- *  variable (API_KEY / SECRET / TOKEN / PASSWORD) — the same scrub the
+ *  variable (API_KEY / SECRET / TOKEN / PASSWORD / CREDENTIAL / any
+ *  bare KEY token) — the same scrub the
  *  terminal PTY host applies. No spawn exists yet (cartridges are
  *  static + state); this is the standing contract for optional
  *  backends. */
@@ -183,7 +184,7 @@ export function scrubbedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    if (/(API_KEY|SECRET|TOKEN|PASSWORD)/i.test(key)) continue;
+    if (/(API_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|(^|_)KEY(_|$))/i.test(key)) continue;
     env[key] = value;
   }
   return env;

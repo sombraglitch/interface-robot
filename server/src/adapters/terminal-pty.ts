@@ -105,7 +105,7 @@ export function scrubbedEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined) continue;
-    if (/(API_KEY|SECRET|TOKEN|PASSWORD)/i.test(key)) continue;
+    if (/(API_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|(^|_)KEY(_|$))/i.test(key)) continue;
     env[key] = value;
   }
   env.TERM = "xterm-256color";

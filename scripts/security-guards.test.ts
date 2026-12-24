@@ -47,11 +47,13 @@ const SCRUB_VARS = {
   GUARD_TEST_SECRET: "2",
   GUARD_TEST_TOKEN: "3",
   GUARD_TEST_PASSWORD: "4",
-  // Known blind spot: bare *_KEY names are not matched by the scrub
-  // regex today. Pinned as current behavior so a future widening of
-  // the regex updates this test consciously.
   GUARD_TEST_PRIVATE_KEY: "5",
   GUARD_TEST_HARMLESS: "6",
+  // Retention guards: KEY as a mere substring (not a token) must NOT
+  // strip, and neither must SSH_AUTH_SOCK (shells need their agent).
+  GUARD_TEST_KEYSTONE: "7",
+  GUARD_TEST_MONKEY: "8",
+  SSH_AUTH_SOCK: "9",
 } as const;
 
 function withScrubVars<T>(fn: () => T): T {
@@ -79,8 +81,12 @@ test("env scrubbers strip key-shaped vars and keep the rest (both copies)", () =
       expect(env.GUARD_TEST_TOKEN).toBeUndefined();
       expect(env.GUARD_TEST_PASSWORD).toBeUndefined();
       expect(env.GUARD_TEST_HARMLESS).toBe("6");
-      // Blind spot documented above: bare *_KEY currently passes.
-      expect(env.GUARD_TEST_PRIVATE_KEY).toBe("5");
+      // Bare *_KEY tokens (PRIVATE_KEY & friends) are stripped too.
+      expect(env.GUARD_TEST_PRIVATE_KEY).toBeUndefined();
+      // ...but KEY as a substring inside a longer word is not a token.
+      expect(env.GUARD_TEST_KEYSTONE).toBe("7");
+      expect(env.GUARD_TEST_MONKEY).toBe("8");
+      expect(env.SSH_AUTH_SOCK).toBe("9");
     }
     // The terminal copy additionally pins TERM/PATH for spawned shells.
     expect(terminalScrubbedEnv().TERM).toBe("xterm-256color");
