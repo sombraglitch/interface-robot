@@ -212,6 +212,59 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
       holder.kill("SIGKILL");
       await holder.exited.catch(() => {});
     }
+
+    // Queued deploy recomputes after acquiring the lock: two deploys race
+    // for the same explicit target. The winner flips and verifies; the
+    // loser reads the pointer only after acquiring, finds its target
+    // already active, and exits 1 without touching anything. (With a
+    // stale pre-lock read the loser would redeploy blue and exit 0.)
+    const door2 = Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+      cwd: repoRoot,
+      env: { ...process.env, ...baseEnv },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      expect(await waitHealthy(`http://127.0.0.1:${front}/health`, 10_000)).toBe(true);
+      // Blue was stopped above; bring it back so both deploys have a
+      // healthy copy to flip to.
+      const blueAgain = await run(["scripts/supervisor.ts", "ensure", "main"], {
+        ...baseEnv,
+        SUPERVISOR_DIR: join(root, "blue"),
+        PORT: String(blue.app),
+        SIDECAR_PORT: String(blue.sidecar),
+        PUBLIC_PORT: String(front),
+      });
+      expect(blueAgain.code).toBe(0);
+      expect(await waitHealthy(`http://127.0.0.1:${blue.app}/health`, 10_000)).toBe(true);
+
+      const spawnDeploy = () => {
+        const proc = Bun.spawn({
+          cmd: [process.execPath, "scripts/deploy.ts", "--slot", "blue"],
+          cwd: repoRoot,
+          env: { ...process.env, ...baseEnv, ...greenEnv },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const out = Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+        ]).then(([a, b]) => a + b);
+        return { code: proc.exited, out };
+      };
+      const d1 = spawnDeploy();
+      const d2 = spawnDeploy();
+      const codes = (await Promise.all([d1.code, d2.code])).sort();
+      expect(codes).toEqual([0, 1]);
+      const outs = await Promise.all([d1.out, d2.out]);
+      expect(outs.some((o) => o.includes("verified"))).toBe(true);
+      expect(outs.some((o) => o.includes("already the active slot"))).toBe(true);
+      expect(readActiveSlot(root)).toBe("blue");
+    } finally {
+      door2.kill("SIGTERM");
+      await door2.exited.catch(() => {});
+    }
   } finally {
     for (const slot of ["blue", "green"]) {
       try {
