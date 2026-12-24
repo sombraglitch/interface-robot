@@ -20,6 +20,7 @@ import {
   ACTION_LIBRARY,
   AVATAR_CAMERA_COMMANDS,
   AVATAR_CANVAS_COMMANDS,
+  AVATAR_CHAT_COMMANDS,
   AVATAR_DOCK_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
   CHIP_BASKET_ACTIONS,
@@ -124,8 +125,9 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               dockCommand: { type: ["string", "null"], enum: [...AVATAR_DOCK_COMMANDS, null] },
               canvasCommand: { type: ["string", "null"], enum: [...AVATAR_CANVAS_COMMANDS, null] },
               cameraCommand: { type: ["string", "null"], enum: [...AVATAR_CAMERA_COMMANDS, null] },
+              chatCommand: { type: ["string", "null"], enum: [...AVATAR_CHAT_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand", "chatCommand"],
             additionalProperties: false,
           },
         },
@@ -280,6 +282,12 @@ export function sanitizeCommands(
       ) {
         cleanParams.cameraCommand = p.cameraCommand as NonNullable<AvatarActionCommand["params"]>["cameraCommand"];
       }
+      if (
+        typeof p.chatCommand === "string" &&
+        (AVATAR_CHAT_COMMANDS as readonly string[]).includes(p.chatCommand)
+      ) {
+        cleanParams.chatCommand = p.chatCommand as NonNullable<AvatarActionCommand["params"]>["chatCommand"];
+      }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
@@ -292,6 +300,8 @@ export function sanitizeCommands(
     // and spoke) passes explicitAsk; observer comments never do, so an
     // unasked camera flip is stripped here whatever the model picks.
     if (command === "camera.command" && (!cleanParams.cameraCommand || !opts?.explicitAsk)) continue;
+    // Same rule for chat.command: only the view-only navigation ids.
+    if (command === "chat.command" && !cleanParams.chatCommand) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }

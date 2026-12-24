@@ -277,8 +277,9 @@ Since then, pushed:
   invoke by id, and the × put-away exit now shows in fullscreen as
   well as Termux mode. The avatar invokes the view-only subsets
   through those seams (terminal show/putAway/search/fonts/clip, dock
-  open/close, canvas show/hide/toggle) - never keystrokes, session
-  opens, or clearing the canvas, which stay the robot's gated channel.
+  open/close, canvas show/hide/toggle, chat show/hide + transcript
+  show/hide) - never keystrokes, session opens, or clearing the
+  canvas, which stay the robot's gated channel.
 - **dock/library:** the apps' ops live in one shared registry
   (`library-commands.ts`) the server catalog validates against, with
   internal foundation ops (proof pins, chain arming) declared apart

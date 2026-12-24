@@ -315,6 +315,18 @@ export type AvatarCanvasCommand = (typeof AVATAR_CANVAS_COMMANDS)[number];
 export const AVATAR_CAMERA_COMMANDS = ["camera.on", "camera.off"] as const;
 export type AvatarCameraCommand = (typeof AVATAR_CAMERA_COMMANDS)[number];
 
+/** The view-only chat commands the avatar may invoke: switch to the chat
+ *  page or back to the canvas, and show/hide the transcript. Toggle is
+ *  excluded (directionless from the orb), as is everything on the chat
+ *  page beyond navigation chrome. */
+export const AVATAR_CHAT_COMMANDS = [
+  "chat.show",
+  "chat.hide",
+  "transcript.show",
+  "transcript.hide",
+] as const;
+export type AvatarChatCommand = (typeof AVATAR_CHAT_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -433,6 +445,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Turn the camera on or off by command id (camera.on, camera.off) — ONLY when the user explicitly asks you to open or close the camera, in the words they just spoke to you. Never on your own initiative, and never in observer comments. No other camera control (lens, flash, feed, look, tracker) is yours.",
     params: { cameraCommand: AVATAR_CAMERA_COMMANDS },
   },
+  {
+    id: "chat.command",
+    group: "chat",
+    description:
+      "Switch pages or show/hide the transcript by command id (chat.show = open the chat page, chat.hide = back to the canvas, transcript.show/transcript.hide). Purely cosmetic navigation chrome, like the chip and dock commands. Never send messages or open the wiring map unasked.",
+    params: { chatCommand: AVATAR_CHAT_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -455,6 +474,7 @@ export interface AvatarActionCommand {
     dockCommand?: AvatarDockCommand;
     canvasCommand?: AvatarCanvasCommand;
     cameraCommand?: AvatarCameraCommand;
+    chatCommand?: AvatarChatCommand;
   };
 }
 

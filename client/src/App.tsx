@@ -197,6 +197,11 @@ import {
   type CameraCommandId,
 } from "./camera-commands";
 import {
+  CHAT_COMMAND_EVENT,
+  chatCommandMeta,
+  type ChatCommandId,
+} from "./chat-commands";
+import {
 MenuActionRow,
 MenuNavRow,
 MenuRowShell,
@@ -586,7 +591,29 @@ export function App() {
     chatReplyMutation,
     sendPageChat,
     togglePage,
+    showChatPage,
+    showCanvasPage,
   } = useChat();
+
+  // ---- The chat command dispatch (one path for chip, voice, and seam) ----
+  const runChatCommandRef = useRef<(id: ChatCommandId) => void>(() => {});
+  runChatCommandRef.current = (id) => {
+    if (id === "chat.show") showChatPage();
+    else if (id === "chat.hide") showCanvasPage();
+    else if (id === "chat.toggle") togglePage();
+    else if (id === "transcript.show") setTranscriptHidden(false);
+    else if (id === "transcript.hide") setTranscriptHidden(true);
+  };
+  useEffect(() => {
+    const onChatCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!chatCommandMeta(detail.command)) return;
+      runChatCommandRef.current(detail.command as ChatCommandId);
+    };
+    window.addEventListener(CHAT_COMMAND_EVENT, onChatCommand);
+    return () => window.removeEventListener(CHAT_COMMAND_EVENT, onChatCommand);
+  }, []);
 
   // ---- Movable chips: drag the dock / camera / chat chips anywhere ----
   // All three stage chips (the dock chip on the left, the camera
@@ -948,7 +975,7 @@ export function App() {
       onPointerCancel={(e) => chipPointerEnd(e, true)}
       onClick={() => {
         if (chipClickWasDrag("chat")) return;
-        togglePage();
+        runChatCommandRef.current("chat.toggle");
       }}
       className={`absolute z-[18] flex h-10 w-10 touch-none select-none items-center justify-center rounded-full border bg-[var(--surface)]/90 shadow-lg backdrop-blur-sm ${
         chipSpots.chat
@@ -5977,6 +6004,18 @@ export function App() {
       return;
     }
 
+    // Chat page switches: "open chat" / "back to canvas" — checked before
+    // the transcript phrases below, whose bare "chat" would otherwise
+    // claim "open chat" for the transcript bar.
+    if (/\b(open|switch to|go to|bring up)\b[^.]*\bchat\b/.test(t)) {
+      runChatCommandRef.current("chat.show");
+      return;
+    }
+    if (/\b(back to|switch to|go to|return to)\b[^.]*\bcanvas\b/.test(t)) {
+      runChatCommandRef.current("chat.hide");
+      return;
+    }
+
     // Chat transcript: minimize the answers away for a full feed,
     // or bring them back — mirrors the panel deck commands.
     if (
@@ -5984,7 +6023,7 @@ export function App() {
         t,
       )
     ) {
-      setTranscriptHidden(true);
+      runChatCommandRef.current("transcript.hide");
       setNotice({
         kind: "ok",
         text: "Transcript hidden — Menu → Controls brings it back, or say “show transcript”.",
@@ -5996,7 +6035,7 @@ export function App() {
         t,
       )
     ) {
-      setTranscriptHidden(false);
+      runChatCommandRef.current("transcript.show");
       setNotice({ kind: "ok", text: "Transcript back." });
       return;
     }

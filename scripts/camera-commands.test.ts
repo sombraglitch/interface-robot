@@ -12,6 +12,7 @@ import { cameraAction, trackerId } from "../server/src/actions/shared";
 import {
   ACTION_LIBRARY,
   AVATAR_CANVAS_COMMANDS,
+  AVATAR_CHAT_COMMANDS,
   AVATAR_DOCK_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
 } from "../upgrades/avatar/action-library";
@@ -62,6 +63,7 @@ test("the avatar camera subset is on/off only, behind the explicit-ask gate", as
     AVATAR_TERMINAL_COMMANDS,
     AVATAR_DOCK_COMMANDS,
     AVATAR_CANVAS_COMMANDS,
+    AVATAR_CHAT_COMMANDS,
   ]) {
     for (const id of list) expect(cameraIds.has(id)).toBe(false);
   }
@@ -125,6 +127,7 @@ test("the executor routes camera.command and defaults bare ones to off", () => {
     runDockCommand: noop,
     runCanvasCommand: noop,
     runCameraCommand: (id) => seen.push(id),
+    runChatCommand: noop,
   };
   expect(
     executeCommand(

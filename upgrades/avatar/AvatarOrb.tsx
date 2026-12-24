@@ -51,6 +51,7 @@ import { TERMINAL_COMMAND_EVENT } from "../../client/src/terminal-commands";
 import { DOCK_COMMAND_EVENT } from "../../client/src/dock-commands";
 import { CANVAS_COMMAND_EVENT } from "../../client/src/canvas-commands";
 import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
+import { CHAT_COMMAND_EVENT } from "../../client/src/chat-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -884,6 +885,16 @@ export function AvatarOrb({
       try {
         window.dispatchEvent(
           new CustomEvent(CAMERA_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Chat page/transcript navigation likewise: the host page owns the pages.
+    runChatCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(CHAT_COMMAND_EVENT, {
             detail: { command },
           }),
         );

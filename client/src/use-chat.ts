@@ -227,6 +227,17 @@ export function useChat() {
     setPage((p) => (p === "chat" ? "canvas" : "chat"));
   }, []);
 
+  /** Directed page switches (the chat command seam): same voice-stop
+   *  rule as the chip tap, but to a named page. */
+  const showChatPage = useCallback(() => {
+    stopVoice();
+    setPage("chat");
+  }, []);
+  const showCanvasPage = useCallback(() => {
+    stopVoice();
+    setPage("canvas");
+  }, []);
+
   return {
     page,
     pageRootRef,
@@ -248,5 +259,7 @@ export function useChat() {
     chatReplyMutation,
     sendPageChat,
     togglePage,
+    showChatPage,
+    showCanvasPage,
   };
 }

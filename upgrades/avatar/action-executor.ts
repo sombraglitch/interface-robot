@@ -42,6 +42,8 @@ export interface AvatarEffects {
   runCanvasCommand: (command: string) => void;
   /** Turn the camera on/off by command id — explicit asks only (host applies it). */
   runCameraCommand: (command: string) => void;
+  /** Switch chat page / transcript visibility by command id (host applies it). */
+  runChatCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library. */
@@ -110,6 +112,9 @@ export function executeCommand(
       // Bare/invalid never arrives past the sanitizer; if it somehow does,
       // the safe default is off, never on.
       effects.runCameraCommand(command.params?.cameraCommand ?? "camera.off");
+      return true;
+    case "chat.command":
+      effects.runChatCommand(command.params?.chatCommand ?? "chat.hide");
       return true;
     default:
       return false;
