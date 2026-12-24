@@ -156,6 +156,7 @@ interface Ports {
   app: number;
   terminal: number;
   sidecar: number;
+  frontdoor: number;
 }
 
 async function runSupervisor(
@@ -175,6 +176,7 @@ async function runSupervisor(
       PORT: String(ports.app),
       TERMINAL_PORT: String(ports.terminal),
       SIDECAR_PORT: String(ports.sidecar),
+      FRONT_PORT: String(ports.frontdoor),
       // A throwaway terminal must never delegate to the live one.
       TERMINAL_SERVICE_URL: "",
       // Keep the probe offline and fast: the brain is optional here.
@@ -247,6 +249,7 @@ async function runSleepTick(
       PORT: String(ports.app),
       TERMINAL_PORT: String(ports.terminal),
       SIDECAR_PORT: String(ports.sidecar),
+      FRONT_PORT: String(ports.frontdoor),
       TERMINAL_SERVICE_URL: "",
       BRAIN_URL: "",
       SUPERVISOR_LOG_DIR: join(dir, "logs"),
@@ -263,7 +266,12 @@ async function runSleepTick(
 }
 
 function scratchPorts(): Ports {
-  return { app: freePort(), terminal: freePort(), sidecar: freePort() };
+  return {
+    app: freePort(),
+    terminal: freePort(),
+    sidecar: freePort(),
+    frontdoor: freePort(),
+  };
 }
 
 async function writePid(
@@ -288,7 +296,7 @@ const health = (ok: boolean, reachable = ok): Health => ({
 // One piece list
 
 test("the piece list is the single source for the type and the guard", () => {
-  expect([...SUPERVISED_PIECES]).toEqual(["main", "terminal"]);
+  expect([...SUPERVISED_PIECES]).toEqual(["main", "terminal", "frontdoor"]);
   for (const piece of SUPERVISED_PIECES) {
     expect(isSupervisedPiece(piece)).toBe(true);
   }
@@ -435,7 +443,7 @@ test("status: no pidfiles -> every piece down, exit 1", async () => {
     expect(code).toBe(SUPERVISOR_EXIT.unhealthy);
     const doc = supervisorReportSchema.parse(json);
     expect(doc.version).toBe(SUPERVISOR_REPORT_VERSION);
-    expect(doc.pieces.map((p) => p.state)).toEqual(["down", "down"]);
+    expect(doc.pieces.map((p) => p.state)).toEqual(["down", "down", "down"]);
     expect(doc.ok).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -1405,6 +1413,73 @@ test("tick: never restarts an asleep piece, and the breaker holds a loop", async
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("frontdoor: root pidfile under a slot pointer, ensure no-ops, tick restarts it", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_LOG_DIR: join(dir, "logs"),
+  };
+  let doorPid: number | null = null;
+  try {
+    // An active slot pointer: the door is slot-agnostic, so its
+    // pidfile must land at the slots ROOT, never inside blue/.
+    await writeFile(join(dir, "active"), "blue\n");
+    const first = await runEnsure(dir, "frontdoor", ports, extraEnv);
+    expect(first.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(first.stdout).toContain("starting on");
+    const record = JSON.parse(
+      await readFile(join(dir, "frontdoor.json"), "utf8"),
+    ) as { pid: number; port: number; piece: string };
+    doorPid = record.pid;
+    expect(record.piece).toBe("frontdoor");
+    expect(record.port).toBe(ports.frontdoor);
+    await expect(
+      readFile(join(dir, "blue", "frontdoor.json"), "utf8"),
+    ).rejects.toThrow();
+
+    // Native healthz answers with no backend running at all.
+    const hz = await fetch(`http://127.0.0.1:${ports.frontdoor}/healthz`);
+    expect(hz.status).toBe(200);
+    await expect(hz.json()).resolves.toMatchObject({ ok: true, target: null });
+
+    // Second ensure is a healthy no-op on the same pid.
+    const second = await runEnsure(dir, "frontdoor", ports, extraEnv);
+    expect(second.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(
+      JSON.parse(await readFile(join(dir, "frontdoor.json"), "utf8")).pid,
+    ).toBe(doorPid);
+
+    // The typed report sees it ok (its own healthz, not a backend).
+    const status = await runStatus(dir, ports);
+    const piece = (status.json?.pieces ?? []).find(
+      (p: { piece: string }) => p.piece === "frontdoor",
+    );
+    expect(piece?.state).toBe("ok");
+
+    // Crash it (SIGKILL: no clean-shutdown pidfile removal, so the
+    // stale pidfile is what the tick's crash restart keys on).
+    process.kill(doorPid, "SIGKILL");
+    await Bun.sleep(600);
+    const ticked = await runSupervisor(["tick"], dir, ports, extraEnv);
+    expect(ticked.code).toBe(SUPERVISOR_EXIT.ok);
+    const revived = JSON.parse(
+      await readFile(join(dir, "frontdoor.json"), "utf8"),
+    ) as { pid: number };
+    expect(revived.pid).not.toBe(doorPid);
+    doorPid = revived.pid;
+    const hz2 = await fetch(`http://127.0.0.1:${ports.frontdoor}/healthz`);
+    expect(hz2.status).toBe(200);
+  } finally {
+    if (doorPid !== null) {
+      try {
+        process.kill(doorPid, "SIGTERM");
+      } catch {}
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("concurrent ensures start a piece exactly once", async () => {
   const dir = await tempDir();

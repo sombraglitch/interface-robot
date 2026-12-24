@@ -18,6 +18,8 @@
 import {
   isPidAlive,
   readPidfile,
+  removePidfile,
+  writePidfile,
 } from "../server/src/pidfile";
 import {
   browserRequestAllowed,
@@ -113,6 +115,16 @@ const server = Bun.serve<DoorData>({
     },
   },
   async fetch(req, srv) {
+    // Native liveness (the supervisor's frontdoor health probe):
+    // answered by the door itself, never proxied, so a dead backend
+    // still reads as a live door with no target.
+    if (new URL(req.url).pathname === "/healthz") {
+      let target: number | null = null;
+      try {
+        target = await activeTarget();
+      } catch {}
+      return Response.json({ ok: true, target });
+    }
     if (!browserRequestAllowed(req, FRONT_PORT)) {
       return new Response("Forbidden.", { status: 403 });
     }
@@ -160,6 +172,32 @@ const server = Bun.serve<DoorData>({
     }
   },
 });
+
+// Supervised identity: the pidfile lives at the slots root (this
+// process is slot-agnostic), written before serving starts so the
+// supervisor's status/ensure/tick can see and own it. A failed
+// write logs but never blocks serving.
+try {
+  await writePidfile("frontdoor", server.port ?? FRONT_PORT);
+} catch (err) {
+  console.error(
+    "front door: pidfile write failed (status will not see this door):",
+    err instanceof Error ? err.message : err,
+  );
+}
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    void (async () => {
+      try {
+        await removePidfile("frontdoor");
+      } catch {}
+      try {
+        server.stop(true);
+      } catch {}
+      process.exit(0);
+    })();
+  });
+}
 
 console.log(
   `front door listening on http://127.0.0.1:${server.port} ` +

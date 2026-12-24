@@ -82,7 +82,7 @@ test("supervisor_status reads the pinned instance", async () => {
     // The pinned throwaway dir, not the live data/run.
     expect(report.pidfiles).toBe(dir);
     expect(report.ok).toBe(false);
-    expect(report.pieces.map((p) => p.state)).toEqual(["down", "down"]);
+    expect(report.pieces.map((p) => p.state)).toEqual(["down", "down", "down"]);
   } finally {
     await client.close();
     await rm(dir, { recursive: true, force: true });

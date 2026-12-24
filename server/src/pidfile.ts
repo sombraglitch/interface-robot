@@ -12,11 +12,14 @@
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { activeStateDir } from "./slots";
+import { activeStateDir, slotsRoot } from "./slots";
 
 /** The pieces the supervisor knows. This is the single runtime list; the
- *  type derives from it, so adding a piece is one edit here. */
-export const SUPERVISED_PIECES = ["main", "terminal"] as const;
+ *  type derives from it, so adding a piece is one edit here. The front
+ *  door is slot-agnostic (it forwards to whichever slot is active), so
+ *  its pidfile lives at the slots ROOT, never inside a slot dir —
+ *  a flip must not strand its identity in the inactive slot. */
+export const SUPERVISED_PIECES = ["main", "terminal", "frontdoor"] as const;
 
 export type SupervisedPiece = (typeof SUPERVISED_PIECES)[number];
 
@@ -38,7 +41,10 @@ export function supervisorDir(): string {
 }
 
 function fileFor(piece: SupervisedPiece): string {
-  return join(supervisorDir(), `${piece}.json`);
+  return join(
+    piece === "frontdoor" ? slotsRoot() : supervisorDir(),
+    `${piece}.json`,
+  );
 }
 
 /** Record this process as the owner of `piece` on `port` (atomic write). */
@@ -94,11 +100,12 @@ export async function readPidfileAt(
   }
 }
 
-/** The recorded owner in the active state dir, or null when absent. */
+/** The recorded owner for a piece (its pidfile dir: the active slot's,
+ *  or the slots root for the front door), or null when absent. */
 export async function readPidfile(
   piece: SupervisedPiece,
 ): Promise<PidRecord | null> {
-  return readPidfileAt(supervisorDir(), piece);
+  return readPidfileAt(dirname(fileFor(piece)), piece);
 }
 
 /** A piece stopped on purpose, so status can say `asleep` instead of

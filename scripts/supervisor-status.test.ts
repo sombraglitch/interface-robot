@@ -86,7 +86,11 @@ test("getSupervisorStatus returns the typed report and writes nothing", async ()
     const report = supervisorReportSchema.parse(await res.json());
     expect(report.version).toBe(1);
     expect(report.pidfiles).toBe(join(dir, "run"));
-    expect(report.pieces.map((p) => p.piece)).toEqual(["main", "terminal"]);
+    expect(report.pieces.map((p) => p.piece)).toEqual([
+      "main",
+      "terminal",
+      "frontdoor",
+    ]);
     expect(report.pieces.find((p) => p.piece === "main")?.state).toBe("ok");
     expect(report.pieces.find((p) => p.piece === "terminal")?.state).toBe("down");
     expect(report.sidecar.status).toBe(200);

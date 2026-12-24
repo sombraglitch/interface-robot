@@ -52,13 +52,16 @@ export type PieceState = (typeof PIECE_STATES)[number];
 export const PIECE_PROGRAMS: Record<SupervisedPiece, string> = {
   main: "server.ts",
   terminal: "terminal-service.ts",
+  frontdoor: "front-door.ts",
 };
 
 /** The port a piece binds when no pidfile says otherwise. */
 export function defaultPortFor(piece: SupervisedPiece): number {
   return piece === "main"
     ? Number(process.env.PORT ?? 3000)
-    : Number(process.env.TERMINAL_PORT ?? 3001);
+    : piece === "terminal"
+      ? Number(process.env.TERMINAL_PORT ?? 3001)
+      : Number(process.env.FRONT_PORT ?? 3080);
 }
 
 /** The sidecar shares the main process but binds its own port. */

@@ -1,8 +1,8 @@
 // The supervisor CLI: read-only status, restartable pieces, and ensure.
 //
 //   bun ./scripts/supervisor.ts status [--json]
-//   bun ./scripts/supervisor.ts ensure main|terminal
-//   bun ./scripts/supervisor.ts restart main|terminal
+//   bun ./scripts/supervisor.ts ensure main|terminal|frontdoor
+//   bun ./scripts/supervisor.ts restart main|terminal|frontdoor
 //
 // `status` is docs/supervisor-detachment-audit.md Slice A (pidfiles +
 // connectivity probe). `restart <piece>` is Slice B: it stops the recorded
@@ -12,6 +12,10 @@
 //     relaunch when a terminal view reconnects.
 //   - main: the app server and its in-process sidecar. In-flight passes are
 //     interrupted; the terminal service (a separate process) is untouched.
+//   - frontdoor: the stable blue/green door on FRONT_PORT. In-flight
+//     proxied connections drop; the slot servers behind it are untouched.
+//     Its pidfile lives at the slots root and its health is its own
+//     /healthz, never the proxied backend's /health.
 // `ensure <piece>` starts a piece only when it is genuinely absent. It is a
 // no-op when the piece is healthy, and it refuses an orphan port, a mismatched
 // PID, or an unhealthy process rather than adopting or killing something it
@@ -37,6 +41,7 @@ import {
   writeAsleepMarker,
   type SupervisedPiece,
 } from "../server/src/pidfile";
+import { slotsRoot } from "../server/src/slots";
 import { reach } from "./connectivity";
 import {
   classifyPiece,
@@ -88,6 +93,14 @@ async function terminalHealth(port: number): Promise<Health> {
   return { ...h, label: `health ${h.label}` };
 }
 
+/** The door's own liveness, never proxied: /healthz answers in the
+ *  door process itself, so a dead backend reads healthy here (the
+ *  door is up; its target is another piece's problem). */
+async function frontDoorHealth(port: number): Promise<Health> {
+  const h = await httpHealth(`http://127.0.0.1:${port}/healthz`);
+  return { ...h, label: `door ${h.label}` };
+}
+
 async function mainHealth(port: number): Promise<Health> {
   const [app, sidecar] = await Promise.all([
     httpHealth(`http://127.0.0.1:${port}/health`),
@@ -116,6 +129,14 @@ const PIECES: Record<SupervisedPiece, PieceConfig> = {
     warning:
       "main: restarting restarts the app server and its sidecar and interrupts in-flight passes; the terminal service is a separate process and stays up.",
     health: mainHealth,
+  },
+  frontdoor: {
+    piece: "frontdoor",
+    command: ["./scripts/front-door.ts"],
+    logFile: "front-door.log",
+    warning:
+      "frontdoor: restarting drops in-flight proxied connections through the stable port; the slot servers behind it are untouched and traffic resumes as soon as the door is back.",
+    health: frontDoorHealth,
   },
 };
 
@@ -160,10 +181,14 @@ async function spawnAndWait(
     stdio: ["ignore", logFd, logFd],
     env: {
       ...process.env,
-      SUPERVISOR_DIR: supervisorDir(),
+      // The front door's pidfile lives at the slots root (it is
+      // slot-agnostic); every other piece resolves its slot dir.
+      SUPERVISOR_DIR: name === "frontdoor" ? slotsRoot() : supervisorDir(),
       ...(name === "terminal"
         ? { TERMINAL_PORT: String(port) }
-        : { PORT: String(port) }),
+        : name === "frontdoor"
+          ? { FRONT_PORT: String(port) }
+          : { PORT: String(port) }),
     },
   });
   child.unref();

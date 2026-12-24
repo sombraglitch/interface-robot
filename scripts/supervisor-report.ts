@@ -16,7 +16,11 @@ import {
   supervisorDir,
   type SupervisedPiece,
 } from "../server/src/pidfile";
-import { probeConnectivity, type ConnectivityReport } from "./connectivity";
+import {
+  probeConnectivity,
+  reach,
+  type ConnectivityReport,
+} from "./connectivity";
 import {
   classifyPiece,
   defaultPortFor,
@@ -52,10 +56,16 @@ export async function buildSupervisorReport(): Promise<SupervisorReport> {
   const pieces = [];
   for (const { piece, record, asleep } of records) {
     const alive = record ? isPidAlive(record.pid) : false;
+    // The door's health is its own /healthz, never the proxied
+    // backend's /health (a dead backend must not read as a dead door).
     const health =
       piece === "main"
         ? report.reachability.app
-        : report.reachability.terminal;
+        : piece === "frontdoor"
+          ? await reach(
+              `http://127.0.0.1:${portFor(piece)}/healthz`,
+            )
+          : report.reachability.terminal;
     const line = record && alive ? await processCmdline(record.pid) : "";
     const state = classifyPiece({
       hasRecord: !!record,

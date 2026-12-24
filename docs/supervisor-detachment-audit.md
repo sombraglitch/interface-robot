@@ -260,6 +260,11 @@ The audit above is the record; this section is the current state.
   per piece with persisted history (`crash-state.json`): only a stale
   pidfile, exponential backoff, and a breaker; never asleep, down, orphan,
   unhealthy, or a mismatched PID.
+- **Front door supervised**: `frontdoor` joined `SUPERVISED_PIECES`
+  (pidfile at the slots root — slot-agnostic — native `/healthz`
+  liveness never proxied, its own `FRONT_PORT` spawn env), so
+  status/ensure/restart/tick and the gated MCP tools all cover it;
+  deploy still requires it running and does not start it.
 - **Alive-but-unanswering tick restart**: an `unhealthy` piece (recorded PID
   live, command line still its own program, health not HTTP 200) was
   previously held for a human. The tick now persists a per-piece

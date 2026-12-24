@@ -20,11 +20,14 @@ import {
   writeActiveSlot,
 } from "../server/src/slots";
 
-/** The pieces recorded in one dir, and how many name a live process. */
+/** The pieces recorded in one dir, and how many name a live process.
+ *  The front door's pidfile lives at the root only (slot-agnostic),
+ *  so slot dirs list just main/terminal. */
 async function piecesIn(dir: string): Promise<{ text: string; live: number }> {
   const parts: string[] = [];
   let live = 0;
   for (const piece of SUPERVISED_PIECES) {
+    if (piece === "frontdoor" && dir !== root) continue;
     const record = await readPidfileAt(dir, piece);
     if (!record) {
       parts.push(`${piece} -`);

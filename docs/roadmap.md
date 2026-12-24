@@ -392,7 +392,9 @@ Detached status, per piece:
   health not ok) restarts from the same tick only after ten
   continuously-unhealthy minutes (`SUPERVISOR_UNHEALTHY_GRACE_MS`
   overrides), on the same persisted streak, through the guarded
-  manual restart path; the MCP adapter is a stdio server exposing supervisor
+  manual restart path; the front door is supervised too (root
+  pidfile, native `/healthz` health independent of the backend,
+  tick crash-restart); the MCP adapter is a stdio server exposing supervisor
   status/ensure/restart/sleep (official SDK; restart and sleep ask
   twice: explicit per-tool ask rules plus elicitation), and a
   supervisor daemon remains)
