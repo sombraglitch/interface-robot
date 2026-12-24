@@ -152,6 +152,15 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     expect(await healthy(`http://127.0.0.1:${green.sidecar}/api/health`)).toBe(true);
     // The old copy keeps running (rollback stays possible).
     expect(await healthy(`http://127.0.0.1:${blue.app}/health`)).toBe(true);
+    // The door really proxies to the new slot — a POST /actions the door
+    // itself could never answer. This is the user-visible flip.
+    const postActionsViaDoor = () =>
+      fetch(`http://127.0.0.1:${front}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "listDockWindows", args: { limit: 1 } }),
+      });
+    expect((await postActionsViaDoor()).status).toBe(200);
 
     // The door now serves green: stopping blue must not disturb it.
     const blueRecord = JSON.parse(
@@ -160,6 +169,8 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     process.kill(blueRecord.pid, "SIGTERM");
     expect(await waitDown(blue.app, 10_000)).toBe(true);
     expect(await waitHealthy(`http://127.0.0.1:${front}/health`, 10_000)).toBe(true);
+    // ...and the door still proxies to green with blue gone.
+    expect((await postActionsViaDoor()).status).toBe(200);
 
     // Rollback path: with no door, the flip happens but verify fails and the
     // pointer goes back to the previous slot.

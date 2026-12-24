@@ -29,7 +29,7 @@ async function deadPid(): Promise<number> {
 }
 
 /** A fake app copy: HTTP echoes name:host:origin, WS sends the handshake
- *  identity then echoes name:message. */
+ *  identity then echoes name:message, /sse streams name-sse events. */
 const BACKEND_CODE = `
 const port = Number(process.env.PORT);
 const name = process.env.NAME ?? "?";
@@ -40,6 +40,20 @@ Bun.serve({
     const host = req.headers.get("host");
     const origin = req.headers.get("origin");
     if (srv.upgrade(req, { data: { host, origin } })) return;
+    if (new URL(req.url).pathname === "/sse") {
+      const enc = new TextEncoder();
+      let timer;
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(enc.encode("data: " + name + "-sse-0\\n\\n"));
+          timer = setInterval(() => {
+            try { controller.enqueue(enc.encode("data: " + name + "-sse-tick\\n\\n")); } catch {}
+          }, 120);
+        },
+        cancel() { clearInterval(timer); },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
     return new Response(name + ":" + host + ":" + (origin ?? "-"));
   },
   websocket: {
@@ -69,6 +83,31 @@ async function startBackend(
     await sleep(50);
   }
   return { proc, port };
+}
+
+/** An SSE reader yielding one `data:` event at a time from a stream body. */
+function eventReader(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  return {
+    cancel: () => reader.cancel().catch(() => {}),
+    next: async (): Promise<string> => {
+      const deadline = Date.now() + 10_000;
+      for (;;) {
+        const at = buf.indexOf("\n\n");
+        if (at >= 0) {
+          const ev = buf.slice(0, at);
+          buf = buf.slice(at + 2);
+          return ev;
+        }
+        if (Date.now() > deadline) throw new Error("sse timeout, buffered: " + buf);
+        const { done, value } = await reader.read();
+        if (done) throw new Error("sse stream ended");
+        buf += decoder.decode(value, { stream: true });
+      }
+    },
+  };
 }
 
 /** A WS client with an inbox so messages can be awaited in order. */
@@ -187,6 +226,83 @@ test("the stable port flips between slots and keeps sockets on their backend", a
     expect(missing.status).toBe(503);
     expect(await missing.text()).toContain("not running");
   } finally {
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited;
+    for (const backend of [a, b]) {
+      try {
+        backend.proc.kill("SIGTERM");
+      } catch {}
+      await backend.proc.exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// SSE: a stream forwards through the door event-by-event (not buffered
+// to completion), an already-open stream stays on its backend across a
+// flip, and a stream opened after the flip reads from the new backend.
+test("SSE streams forward through the door and stay on their backend across a flip", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const script = join(dir, "server.ts");
+  await writeFile(script, BACKEND_CODE);
+  const front = freePort();
+  const a = await startBackend(script, "A");
+  const b = await startBackend(script, "B");
+  const record = (pid: number, port: number) =>
+    JSON.stringify({ piece: "main", pid, port, startedAt: new Date(0).toISOString() });
+  await writeFile(join(dir, "main.json"), record(a.proc.pid, a.port));
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: { ...process.env, FRONT_PORT: String(front), SUPERVISOR_DIR: dir },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const origin = `http://127.0.0.1:${front}`;
+  const openStream = async () => {
+    const res = await fetch(`http://127.0.0.1:${front}/sse`, {
+      headers: { host: `127.0.0.1:${front}`, origin },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/event-stream");
+    return eventReader(res.body!);
+  };
+  let first: ReturnType<typeof eventReader> | undefined;
+  let second: ReturnType<typeof eventReader> | undefined;
+  try {
+    // Wait for the door via a proxied request.
+    const deadline = Date.now() + 15_000;
+    let up = false;
+    while (Date.now() < deadline && !up) {
+      try {
+        up = (await fetch(`http://127.0.0.1:${front}/x`, {
+          headers: { host: `127.0.0.1:${front}`, origin },
+        })).status === 200;
+      } catch {}
+      if (!up) await sleep(50);
+    }
+    expect(up).toBe(true);
+
+    first = await openStream();
+    expect(await first.next()).toContain("A-sse-0");
+
+    // Flip while the stream is open.
+    await mkdir(join(dir, "green"), { recursive: true });
+    await writeFile(join(dir, "green", "main.json"), record(b.proc.pid, b.port));
+    await writeActiveSlot("green", dir);
+
+    // The open stream keeps reading from A; a fresh stream reads from B.
+    expect(await first.next()).toContain("A-sse-tick");
+    second = await openStream();
+    expect(await second.next()).toContain("B-sse-0");
+  } finally {
+    await first?.cancel();
+    await second?.cancel();
     try {
       door.kill("SIGTERM");
     } catch {}
