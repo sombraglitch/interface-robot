@@ -168,6 +168,19 @@ test("scratch ids stay off the shelf", async () => {
   expect((await readCartridge("_scratch"))?.slots.html).toBe("scratch");
 });
 
+test("writeCartridgeState never rejects: bad state or gone folder is false", async () => {
+  const { writeCartridgeState } = await import("../server/src/cartridge-store");
+  // Unknown id and circular state resolve false instead of throwing —
+  // socket handlers fire this in the shared main+sidecar process.
+  expect(await writeCartridgeState("no-such-cartridge", { a: 1 })).toBe(false);
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  expect(await writeCartridgeState("game-a", circular)).toBe(false);
+  // Folder deleted under a live socket: still false, not a rejection.
+  await deleteCartridge("game-a").catch(() => {});
+  expect(await writeCartridgeState("game-a", { a: 1 })).toBe(false);
+});
+
 test("delete removes folder and shelf entry", async () => {
   expect(await deleteCartridge("game-b")).toBe(true);
   expect(await readCartridge("game-b")).toBeNull();

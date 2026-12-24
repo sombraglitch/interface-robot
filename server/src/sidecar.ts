@@ -662,16 +662,24 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
             NonNullable<typeof terminalHost.attach>
           >[1];
           void (async () => {
-            let attached = terminalHost.attach?.(sessionId, socket);
-            if (!attached && terminalHost.relaunch && !TERMINAL_SERVICE_OWNS_PTYS) {
-              const relaunched = await terminalHost
-                .relaunch(sessionId)
-                .catch(() => false);
-              if (relaunched) {
-                attached = terminalHost.attach?.(sessionId, socket);
+            try {
+              let attached = terminalHost.attach?.(sessionId, socket);
+              if (!attached && terminalHost.relaunch && !TERMINAL_SERVICE_OWNS_PTYS) {
+                const relaunched = await terminalHost
+                  .relaunch(sessionId)
+                  .catch(() => false);
+                if (relaunched) {
+                  attached = terminalHost.attach?.(sessionId, socket);
+                }
               }
+              if (!attached) ws.close(4404, "unknown terminal session");
+            } catch {
+              // Containment: a throwing attach/relaunch loses this
+              // socket only, never the sidecar (or the main app).
+              try {
+                ws.close(4404, "unknown terminal session");
+              } catch {}
             }
-            if (!attached) ws.close(4404, "unknown terminal session");
           })();
           return;
         }
@@ -704,13 +712,18 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
       },
       message(ws, message) {
         if (ws.data.sessionId) {
-          terminalHost.handleMessage?.(
-            ws.data.sessionId,
-            ws as unknown as Parameters<
-              NonNullable<typeof terminalHost.handleMessage>
-            >[1],
-            message,
-          );
+          try {
+            terminalHost.handleMessage?.(
+              ws.data.sessionId,
+              ws as unknown as Parameters<
+                NonNullable<typeof terminalHost.handleMessage>
+              >[1],
+              message,
+            );
+          } catch {
+            // Containment: one bad terminal frame never takes the
+            // sidecar (or the main app sharing this process) down.
+          }
           return;
         }
         if (ws.data.bridge) {
@@ -741,9 +754,14 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
           };
           if (msg.type === "state") {
             const state = msg.state ?? null;
-            void writeCartridgeState(cartridge, state).then((ok) => {
-              if (ok) broadcast(cartridge, { type: "state", state }, ws);
-            });
+            // Containment: a failed state write (folder gone, fs
+            // error) drops silently — an unhandled rejection here
+            // would terminate the shared main+sidecar process.
+            void writeCartridgeState(cartridge, state)
+              .then((ok) => {
+                if (ok) broadcast(cartridge, { type: "state", state }, ws);
+              })
+              .catch(() => {});
           }
         } catch {
           // malformed message: ignored, never fatal

@@ -251,17 +251,24 @@ const server = Bun.serve<WsData>({
       const socket = ws as unknown as Parameters<
         NonNullable<typeof terminalHost.attach>
       >[1];
-      let attached = terminalHost.attach?.(sessionId, socket);
-      if (!attached && terminalHost.relaunch) {
-        // Remembered tab, dead process (server restarted since):
-        // relaunch it from the registry, then attach. Unknown or
-        // exited ids still fall through to 4404 below.
-        const relaunched = await terminalHost
-          .relaunch(sessionId)
-          .catch(() => false);
-        if (relaunched) attached = terminalHost.attach?.(sessionId, socket);
+      try {
+        let attached = terminalHost.attach?.(sessionId, socket);
+        if (!attached && terminalHost.relaunch) {
+          // Remembered tab, dead process (server restarted since):
+          // relaunch it from the registry, then attach. Unknown or
+          // exited ids still fall through to 4404 below.
+          const relaunched = await terminalHost
+            .relaunch(sessionId)
+            .catch(() => false);
+          if (relaunched) attached = terminalHost.attach?.(sessionId, socket);
+        }
+        if (!attached) ws.close(4404, "unknown terminal session");
+      } catch {
+        // Containment: a throwing attach loses this socket only.
+        try {
+          ws.close(4404, "unknown terminal session");
+        } catch {}
       }
-      if (!attached) ws.close(4404, "unknown terminal session");
     },
     message(ws, message) {
       if (ws.data.kind === "proxy") {
@@ -277,13 +284,18 @@ const server = Bun.serve<WsData>({
         return;
       }
       const { sessionId } = ws.data;
-      terminalHost.handleMessage?.(
-        sessionId,
-        ws as unknown as Parameters<
-          NonNullable<typeof terminalHost.handleMessage>
-        >[1],
-        message,
-      );
+      try {
+        terminalHost.handleMessage?.(
+          sessionId,
+          ws as unknown as Parameters<
+            NonNullable<typeof terminalHost.handleMessage>
+          >[1],
+          message,
+        );
+      } catch {
+        // Containment: one bad terminal frame never takes the
+        // main app (and its in-process sidecar) down.
+      }
     },
     close(ws) {
       if (ws.data.kind === "proxy") {

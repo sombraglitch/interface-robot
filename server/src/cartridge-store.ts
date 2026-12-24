@@ -587,13 +587,16 @@ export async function writeCartridgeState(
   id: string,
   state: unknown,
 ): Promise<boolean> {
-  const dir = await cartridgeDir(id);
-  if (!dir) return false;
-  const manifest = await readManifest(dir, id);
-  if (!manifest) return false;
-  const file = await safeCartridgeFile(dir, manifest.state, "write");
-  if (!file) return false;
+  // Every failure is a quiet false — including the folder/manifest
+  // lookups before the write: callers fire this from socket handlers
+  // in the shared main+sidecar process, where a rejection is fatal.
   try {
+    const dir = await cartridgeDir(id);
+    if (!dir) return false;
+    const manifest = await readManifest(dir, id);
+    if (!manifest) return false;
+    const file = await safeCartridgeFile(dir, manifest.state, "write");
+    if (!file) return false;
     const text = JSON.stringify(state ?? null);
     if (text.length > MAX_CARTRIDGE_FILE_BYTES) return false;
     await atomicWrite(file, text);
