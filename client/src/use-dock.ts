@@ -282,17 +282,17 @@ export function useDock(deps: UseDockDeps) {
   dockWindowsRef.current = allDockEntries;
   const dockHasWindow = !!(slots.html || slots.css || slots.js);
 
-  // ---- Cartridges in the dock (proving slice, roadmap Phase 2) ----
+  // ---- Cartridges in the dock (roadmap Phase 2 proof) ----
   // The sidecar is the console; pinned cartridge folders are the
   // games on its shelf, and the dock feed shows them beside the
   // saved windows. Tapping one mounts it (the cartridge view's
   // sandboxed iframe, via MOUNT_CARTRIDGE_EVENT); its × unpins it
-  // from the dock (the folder stays on disk). Dragging a window
-  // icon into the orb still saves the SQL dock row exactly as
-  // before — and, for a NEW save, also writes the window as a
-  // pinned cartridge folder, so the drag-to-dock gesture proves
-  // both stores side by side. Linked-window updates stay
-  // dock-row-only for now (the folder keeps the first-saved copy).
+  // from the dock (the folder stays on disk). Dock saves write
+  // dock_windows SQL only — no implicit cartridge folder is ever
+  // created from a dock save. Pinned folders arrive only from
+  // explicit cartridge actions (cartridge view save, its pin
+  // button, delegated-build import), so a dock save never shows
+  // an unexplained second card for the same window.
   const [pinnedCartridges, setPinnedCartridges] = useState<DockCartridge[]>(
     [],
   );
@@ -838,48 +838,21 @@ export function useDock(deps: UseDockDeps) {
         thumbColor: vars.thumb.color,
         thumbAnim: vars.thumb.anim,
       };
-      const saved =
-        vars.id != null
-          ? await api.updateDockWindow({
-              id: vars.id,
-              list: vars.list,
-              ...payload,
-            })
-          : await api.saveDockWindow({ list: vars.list, ...payload });
-      // Proving slice: a NEW dock save also lands as a pinned
-      // cartridge folder on the sidecar, so drag-to-dock writes
-      // both stores. Best-effort — the dock row already saved;
-      // a sidecar failure is reported, never fatal. Linked
-      // updates skip this (see the cartridge block above).
-      let cartridgeId: string | null = null;
-      let cartridgeFailed = false;
-      if (vars.id == null) {
-        try {
-          const res = await fetch(`${SIDECAR}/api/cartridges`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              title: vars.name,
-              kind: vars.list === "library" ? "tool" : "window",
-              slots: vars.slots,
-              pinned: true,
-            }),
-          });
-          const body = (await res.json().catch(() => ({}))) as {
-            id?: string;
-          };
-          if (!res.ok || !body.id) throw new Error("sidecar refused");
-          cartridgeId = body.id;
-        } catch {
-          cartridgeFailed = true;
-        }
-      }
-      return { saved, cartridgeId, cartridgeFailed };
+      // A dock save writes dock_windows SQL only. No cartridge
+      // folder is created here — pinned folders are a separate,
+      // explicit shelf written by the cartridge view and by
+      // delegated-build import.
+      return vars.id != null
+        ? await api.updateDockWindow({
+            id: vars.id,
+            list: vars.list,
+            ...payload,
+          })
+        : await api.saveDockWindow({ list: vars.list, ...payload });
     },
-    onSuccess: (data, vars) => {
+    onSuccess: (_data, vars) => {
       dockSaveBusyRef.current = false;
       void queryClient.invalidateQueries({ queryKey: ["dockWindows"] });
-      if (data.cartridgeId) void refreshPinnedCartridges();
       // The window now lives in the dock row alone — the canvas
       // copy is gone, so the link goes with it.
       setDockLink(null);
@@ -907,22 +880,16 @@ export function useDock(deps: UseDockDeps) {
       }
       setMiniDrag(null);
       miniDragRef.current = null;
-      const cartridgeNote = data.cartridgeId
-        ? ` Also saved as cartridge “${data.cartridgeId}” on the sidecar — tap its card in the dock to mount it.`
-        : data.cartridgeFailed
-          ? " (The cartridge copy didn't save — is the sidecar running on port 3002?)"
-          : "";
       setNotice({
         kind: "ok",
         text:
-          (vars.list === "library"
+          vars.list === "library"
             ? vars.id != null
               ? `Updated “${vars.name}” in the tool library — same window, no new copy. Swipe up on the orb for the tool and find it in the library any time.`
               : `Saved “${vars.name}” in the tool library. Swipe up on the orb for the tool and find it in the library any time.`
             : vars.id != null
               ? `Updated “${vars.name}” in the orb dock — same window, no new copy. Tap the orb to scroll your saved windows and bring it back any time.`
-              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`) +
-          cartridgeNote,
+              : `Saved “${vars.name}” in the orb dock. Tap the orb to scroll your saved windows and bring it back any time.`,
       });
       if (voiceOnRef.current) {
         speakVoice(
