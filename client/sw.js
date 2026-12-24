@@ -8,7 +8,7 @@
  *   - API traffic (/actions, /events/*, /health, /blobs/*, /sidecar/*)
  *     and any non-GET: never intercepted.
  */
-const CACHE = "interface-robot-v35";
+const CACHE = "interface-robot-v36";
 const BYPASS_PREFIXES = [
   "/actions",
   "/events/",

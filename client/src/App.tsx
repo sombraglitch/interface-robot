@@ -1876,6 +1876,12 @@ export function App() {
     },
   });
 
+  // Loud save failures, throttled per streak: the first failure of
+  // each kind says so in a notice (the live canvas keeps working,
+  // but a restart would lose the change); repeats stay quiet until
+  // a save lands again. Every failure is console.error'd.
+  const canvasSaveWarnedRef = useRef(false);
+  const tabsSaveWarnedRef = useRef(false);
   const saveMemoryMutation = useMutation({
     mutationFn: async (vars: {
       slots: OverlaySlots;
@@ -1890,11 +1896,18 @@ export function App() {
           : {}),
       }),
     onSuccess: (data) => {
+      canvasSaveWarnedRef.current = false;
       setCreations(data.creations);
     },
-    onError: () => {
-      // Persistence is best-effort: the live canvas keeps working
-      // even if a save fails; the next change saves again.
+    onError: (e) => {
+      console.error("Canvas memory save failed", e);
+      if (!canvasSaveWarnedRef.current) {
+        canvasSaveWarnedRef.current = true;
+        setNotice({
+          kind: "err",
+          text: "Couldn't save the canvas memory — your window is still here, but it may not come back exactly as left after a restart. It retries on the next change.",
+        });
+      }
     },
   });
   const saveMemoryRef = useRef(saveMemoryMutation.mutate);
@@ -2983,10 +2996,18 @@ export function App() {
         })),
         activeTabId: vars.activeTabId,
       }),
-    onError: () => {
-      // Tab persistence is best-effort: the live strip keeps
-      // working either way — the open tabs just may not all
-      // come back on the next open.
+    onSuccess: () => {
+      tabsSaveWarnedRef.current = false;
+    },
+    onError: (e) => {
+      console.error("Canvas tabs save failed", e);
+      if (!tabsSaveWarnedRef.current) {
+        tabsSaveWarnedRef.current = true;
+        setNotice({
+          kind: "err",
+          text: "Couldn't save the open tabs — the strip keeps working here, but tabs may not all come back after a restart. It retries on the next tab change.",
+        });
+      }
     },
   });
   const saveTabsMutateRef = useRef(saveTabsMutation.mutate);

@@ -296,7 +296,11 @@ Since then, pushed:
   narrates results it has not seen. Dock saves no longer implicitly
   mirror to cartridge folders (explicit pins only), dock auto-sync
   failures retry loudly instead of silently unlinking, and the dock
-  `slotsJson` envelope cap derives from `SLOT_CAPS`. Slot edits that
+  `slotsJson` envelope cap derives from `SLOT_CAPS`. Canvas memory
+  and tab-strip save failures are loud now (one error notice per
+  failure streak, retrying on the next change) instead of silent, and
+  a menu-registry pin test ties every non-stage control id to exactly
+  one `renderMenuControl` case. Slot edits that
   do not land as written are now signaled instead of silent: over-cap
   edits drop to keep (never truncated), unmatched/ambiguous patches
   and JS drops carry `slotNotes` on the pass response, the client
