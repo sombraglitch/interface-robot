@@ -523,6 +523,12 @@ export const canvasActions = {
       // The stage's real size in CSS pixels — the agent sizes
       // everything it builds to fit inside it.
       stage: stageSize.optional(),
+      // The last library operation's reported line, sent once by
+      // the client on the next instructed pass (see App's library
+      // result loop): the app's own words for what it did or
+      // currently says, so narration can rest on a real outcome
+      // instead of the previous pass's expectation.
+      libraryResult: z.string().max(2000).optional(),
     }),
     response: drawResponse,
     async handler(ctx, args): Promise<z.infer<typeof drawResponse>> {
@@ -570,6 +576,11 @@ export const canvasActions = {
           slotsHtml: args.slots.html,
           ...(args.instruction ? { instruction: args.instruction } : {}),
         }),
+        ...(args.libraryResult
+          ? [
+              `THE LIBRARY JUST RAN — ground truth from the app itself: "${args.libraryResult}" Treat that line as what really happened and what the app currently says. If it reports a failure, say so plainly and retry correctly; do not re-issue the same operation unless the user asks again, and never contradict it with a result you merely expected.`,
+            ]
+          : []),
         ...templateLines(guides, "pass-draw"),
         ...terminal,
         ...cameraStateLines(args.cameraState, guides, "pass-draw"),
@@ -967,6 +978,9 @@ export const canvasActions = {
       // looked and the saved still's captures id, so the pass
       // can embed the photograph in its window by reference.
       look: lookContext.optional(),
+      // The last library operation's reported line (see drawFrame):
+      // consumed once on this instructed pass.
+      libraryResult: z.string().max(2000).optional(),
     }),
     response: placeResponse,
     async handler(ctx, args): Promise<z.infer<typeof placeResponse>> {
@@ -1044,6 +1058,11 @@ export const canvasActions = {
           slotsHtml: args.slots.html,
           instruction: args.instruction,
         }),
+        ...(args.libraryResult
+          ? [
+              `THE LIBRARY JUST RAN — ground truth from the app itself: "${args.libraryResult}" Treat that line as what really happened and what the app currently says. If it reports a failure, say so plainly and retry correctly; do not re-issue the same operation unless the user asks again, and never contradict it with a result you merely expected.`,
+            ]
+          : []),
         ...templateLines(guides, "pass-place"),
         ...terminal,
         ...conversationLines(args.history),

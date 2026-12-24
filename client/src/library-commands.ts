@@ -22,6 +22,23 @@ export const LIBRARY_AGENT_OPS: Record<LibraryAppId, readonly string[]> = {
   media: ["load", "open", "stop", "analyze", "ask", "read"],
 };
 
+/** Fields an agent op cannot run without (enforced server-side in
+ *  cleanLibraryResult before dispatch; the client execs keep honest
+ *  fallthrough lines as defense in depth). Ops not listed need no
+ *  fields. `seconds` means a finite number rounding to >= 1.
+ *  `notes.replace` text may be "" (present-as-string): the exec
+ *  treats that as clearing the pad, which stays reachable. */
+export const LIBRARY_REQUIRED_PARAMS: Record<
+  LibraryAppId,
+  Partial<Record<string, readonly ("expression" | "text" | "seconds" | "url")[]>>
+> = {
+  calculator: { calculate: ["expression"] },
+  notes: { append: ["text"], note: ["text"], replace: ["text"] },
+  timer: { start: ["seconds"], set: ["seconds"] },
+  weather: {},
+  media: { load: ["url"], ask: ["text"] },
+};
+
 /** Ops only the client foundation calls (autonomous chains, proof pins).
  *  Deliberately NOT in the server catalog: the agent can never invoke
  *  them through a pass. */

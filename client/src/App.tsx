@@ -2561,6 +2561,18 @@ export function App() {
    *  old script in between). If no matching app surface shows
    *  up, the failure is said plainly instead of pretending
    *  the action landed. */
+  // The library result loop: the last operated app's reported line,
+  // held until the next instructed pass carries it to the brain
+  // (consumed once by usePasses' takeLibraryResult). Without this
+  // the exec line died in the notice banner and the model narrated
+  // results it never saw.
+  const lastLibraryResultRef = useRef<string | null>(null);
+  const takeLibraryResult = useCallback((): string | null => {
+    const v = lastLibraryResultRef.current;
+    lastLibraryResultRef.current = null;
+    return v;
+  }, []);
+
   const execLibraryAction = useCallback(
     (
       action: LibraryAction,
@@ -2789,6 +2801,30 @@ export function App() {
         }
         execLibraryAction(execAction, {
           ...(chainPairOp ? { expectV: app.id === "timer" ? 4 : 3 } : {}),
+          onDone: (line) => {
+            lastLibraryResultRef.current =
+              `${execAction.appId}.${execAction.op} -> ${line ?? ""}`.slice(
+                0,
+                2000,
+              );
+            // Responses the user asked for (a calculation, a read)
+            // are spoken from the app's own line, same turn — the
+            // pass's narration only ever promised the app was on it.
+            if (
+              voiceOnRef.current &&
+              line &&
+              (execAction.op === "calculate" || execAction.op === "read")
+            ) {
+              speakVoice(line);
+            }
+          },
+          onFail: () => {
+            lastLibraryResultRef.current =
+              `${execAction.appId}.${execAction.op} -> failed: the app didn't come up, so nothing ran.`.slice(
+                0,
+                2000,
+              );
+          },
         });
         return;
       }
@@ -5009,6 +5045,7 @@ export function App() {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    takeLibraryResult,
     applyTerminalResult,
     applyWallpaperResult,
     applyMenuResult,

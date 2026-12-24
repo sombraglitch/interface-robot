@@ -1052,6 +1052,10 @@ export const FIELDS = {
         "min": 0,
         "max": 10000
       }
+    },
+    "libraryResult": {
+      "name": "libraryResult",
+      "maxLength": 2000
     }
   },
   "placeOverlay": {
@@ -1643,6 +1647,10 @@ export const FIELDS = {
         "step": 1,
         "min": 1
       }
+    },
+    "libraryResult": {
+      "name": "libraryResult",
+      "maxLength": 2000
     }
   },
   "listHistory": {

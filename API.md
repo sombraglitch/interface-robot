@@ -260,7 +260,12 @@ request = { imageBase64: string (100–4_000_000), mimeType: string,
             facing?: "user" | "environment",
             memory: string[] (≤12, default []),
             cameraState?: cameraState, targeting?: targetingState,
-            trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize }
+            trackingOn?: boolean, activeTracker?: trackerId, stage?: stageSize,
+            libraryResult?: string (≤2000) }   // last library op's
+                                              // reported line, sent
+                                              // once on an instructed
+                                              // pass (see Library
+                                              // channel below)
 ```
 
 ### `placeOverlay` → `placeResponse` · ephemeral (canvas saves are separate)
@@ -299,6 +304,10 @@ request = { imageBase64?: string (100–4_000_000), mimeType: string,
             chainStep?: int (2–8), chainTotal?: int (2–8),
             chainOriginal?: string (1–300), chainIntro?: boolean,
             detailHint?: boolean,   // detailed-question hint (tier two)
+            libraryResult?: string (≤2000),   // last library op's
+                                              // reported line, consumed
+                                              // once (see Library
+                                              // channel below)
             look?: lookContext }    // this pass IS a look: the image
                                     // is the still it snapped, feed
                                     // never shown; a feed-less pass
@@ -336,7 +345,17 @@ libraryAction: { appId: string, op: string,
 
 The old `video` id still opens Media (mapped server-side, for saved
 windows and habits from before the rename); the `demo` op is gone with
-the demo clip. `open` pops the device file picker for the user — the
+the demo clip. An action missing a field its op cannot run without
+(`calculate` without `expression`, `append`/`note` without `text`,
+`start`/`set` without `seconds` ≥ 1 after rounding, `load` without
+`url`, `ask` without `text` — `LIBRARY_REQUIRED_PARAMS` in
+`library-commands.ts`) is dropped server-side before it reaches the
+client, so nothing runs on a stale default. The app's own reported
+line (its calculation, timer state, the notes' contents, a failure)
+rides back on the **next instructed pass** as the request's optional
+`libraryResult` (consumed once, then cleared): the pass prompt carries
+it as ground truth, so narration never has to guess a result the same
+pass has not seen yet. `open` pops the device file picker for the user — the
 agent cannot pick a file itself. Validated server-side by
 `cleanLibraryResult` against the catalog in
 `server/src/actions/dock.ts` (`LIBRARY_CATALOG`): unknown app/op dropped,

@@ -243,6 +243,7 @@ root.__lib = {
       return a.expression + ' = ' + r;
     }
     if (a.op === 'clear') { cur = '0'; prev = null; op = null; fresh = true; show(); return 'Calculator cleared.'; }
+    if (a.op === 'calculate') return 'The calculator needs an expression to work out — nothing was calculated.';
     return 'The calculator is open.';
   }
 };
@@ -479,8 +480,10 @@ root.__lib = {
     }
     if (a.op === 'read') {
       var pinLine = proofs.length ? ' 📸 ' + proofs.length + ' proof photo' + (proofs.length === 1 ? '' : 's') + ' pinned above the pad.' : '';
-      return ta.value.trim() ? 'Your notes say: ' + ta.value.trim().slice(0, 300) + pinLine : 'Your notes are empty.' + pinLine;
+      return ta.value.trim() ? 'Your notes say: ' + ta.value.trim().slice(0, 1200) + pinLine : 'Your notes are empty.' + pinLine;
     }
+    if (a.op === 'append' || a.op === 'note') return 'The note needs text — nothing was added to your notes.';
+    if (a.op === 'replace') return 'Replacing the notes needs the new text — your notes are unchanged.';
     return 'Notes is open.';
   }
 };
@@ -787,7 +790,7 @@ root.__lib = {
       stateEl.textContent = 'Set for ' + fmt(total) + '.';
       return 'Timer set for ' + fmt(total) + '.';
     }
-    if (a.op === 'start') { start(); return 'Timer started.'; }
+    if (a.op === 'start' || a.op === 'set') return 'The timer needs a length in seconds — it was not started.';
     if (a.op === 'stopwatch') {
       widgetManualOff = false;
       mode = 'up'; elapsed = 0;
@@ -885,7 +888,7 @@ root.__lib = {
   id: 'weather',
   exec: function (a) {
     if (a.op === 'refresh' || a.op === 'check') { load(); return 'Refreshing the live weather for your location.'; }
-    if (a.op === 'read') { return tempEl.textContent !== '…' ? 'your location right now: ' + tempEl.textContent + ', ' + condEl.textContent + ', feels like ' + feelsEl.textContent + '.' : 'The weather is still loading.'; }
+    if (a.op === 'read') { return tempEl.textContent !== '…' ? 'your location right now: ' + tempEl.textContent + ', ' + condEl.textContent + ', feels like ' + feelsEl.textContent + ', humidity ' + humEl.textContent + '.' : 'The weather is still loading.'; }
     return 'The weather for your location is open.';
   }
 };
@@ -1273,6 +1276,7 @@ root.__lib = {
       if (lastAnalysis) return lastAnalysis.label + ' — ' + lastAnalysis.answer;
       return 'No analysis yet for this file — tap Analyze in Media, or ask me to analyze it, and I will tell you what is in it.';
     }
+    if (a.op === 'load') return 'Media needs a link to load — nothing was loaded.';
     return 'Media is open — tap Open file to show a photo or video, or play an audio file. Once a file is open, tap Analyze and I will tell you what is in it.';
   }
 };

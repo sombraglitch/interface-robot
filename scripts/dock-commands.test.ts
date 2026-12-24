@@ -12,9 +12,14 @@ import {
   LIBRARY_AGENT_OPS,
   LIBRARY_APP_IDS,
   LIBRARY_INTERNAL_OPS,
+  LIBRARY_REQUIRED_PARAMS,
 } from "../client/src/library-commands";
 import { LIBRARY_APPS } from "../client/src/library";
-import { LIBRARY_CATALOG } from "../server/src/actions/dock";
+import {
+  LIBRARY_CATALOG,
+  cleanChainScript,
+  cleanLibraryResult,
+} from "../server/src/actions/dock";
 import { AVATAR_DOCK_COMMANDS } from "../upgrades/avatar/action-library";
 import {
   executeCommand,
@@ -54,6 +59,103 @@ test("every registered op has a client exec branch", () => {
       expect(js, `${id}:${op}`).toMatch(new RegExp(`a\\.op === '${op}'`));
     }
   }
+});
+
+test("required params are a subset of agent ops, pinned per app", () => {
+  for (const id of LIBRARY_APP_IDS) {
+    for (const [op, fields] of Object.entries(LIBRARY_REQUIRED_PARAMS[id])) {
+      expect(LIBRARY_AGENT_OPS[id]).toContain(op);
+      for (const f of fields ?? []) {
+        expect(["expression", "text", "seconds", "url"]).toContain(f);
+      }
+    }
+  }
+  expect(LIBRARY_REQUIRED_PARAMS.calculator).toEqual({
+    calculate: ["expression"],
+  });
+  expect(LIBRARY_REQUIRED_PARAMS.timer).toEqual({
+    start: ["seconds"],
+    set: ["seconds"],
+  });
+  expect(LIBRARY_REQUIRED_PARAMS.weather).toEqual({});
+});
+
+test("cleanLibraryResult drops actions missing required fields", () => {
+  const act = (a: Record<string, unknown>) =>
+    cleanLibraryResult(null, a as never).libraryAction;
+  // calculate needs an expression
+  expect(act({ appId: "calculator", op: "calculate" })).toBeNull();
+  expect(act({ appId: "calculator", op: "calculate", expression: "  " })).toBeNull();
+  expect(
+    act({ appId: "calculator", op: "calculate", expression: "12*8" })?.expression,
+  ).toBe("12*8");
+  // notes append/note need non-empty text; replace needs the field
+  // present ("" stays, as a deliberate clear-the-pad).
+  expect(act({ appId: "notes", op: "append" })).toBeNull();
+  expect(act({ appId: "notes", op: "note", text: "hi" })?.text).toBe("hi");
+  expect(act({ appId: "notes", op: "replace" })).toBeNull();
+  expect(act({ appId: "notes", op: "replace", text: "" })?.text).toBe("");
+  expect(act({ appId: "notes", op: "read" })).not.toBeNull();
+  // timer seconds: missing/zero/sub-second rounding to 0 all drop;
+  // 0.6 rounds to a real 1s.
+  expect(act({ appId: "timer", op: "start" })).toBeNull();
+  expect(act({ appId: "timer", op: "start", seconds: 0 })).toBeNull();
+  expect(act({ appId: "timer", op: "set", seconds: 0.4 })).toBeNull();
+  expect(act({ appId: "timer", op: "set", seconds: 0.6 })?.seconds).toBe(1);
+  expect(act({ appId: "timer", op: "start", seconds: 300 })?.seconds).toBe(300);
+  expect(act({ appId: "timer", op: "read" })).not.toBeNull();
+  // media load needs a url field; ask needs text.
+  expect(act({ appId: "media", op: "load" })).toBeNull();
+  expect(
+    act({ appId: "media", op: "load", url: "https://youtu.be/x" })?.url,
+  ).toBe("https://youtu.be/x");
+  expect(act({ appId: "media", op: "ask" })).toBeNull();
+  expect(act({ appId: "media", op: "ask", text: "what?" })?.text).toBe("what?");
+  expect(act({ appId: "media", op: "open" })).not.toBeNull();
+  // weather needs nothing.
+  expect(act({ appId: "weather", op: "check" })).not.toBeNull();
+  // Unknown op / internal op still drop before the params check.
+  expect(act({ appId: "notes", op: "appendProof", text: "x" })).toBeNull();
+});
+
+test("cleanChainScript rejects a sub-second rounding to zero", () => {
+  const base = {
+    appId: "timer",
+    op: "start",
+    seconds: 0.4,
+    chain: {
+      version: 1 as const,
+      steps: [
+        { app: "timer" as const, op: "start", seconds: 0.4 },
+        { app: "notes" as const, op: "append", text: "done" },
+      ],
+    },
+  };
+  expect(cleanChainScript(base as never)).toBeNull();
+  expect(
+    cleanChainScript({
+      ...base,
+      seconds: 300,
+      chain: {
+        version: 1 as const,
+        steps: [
+          { app: "timer" as const, op: "start", seconds: 300 },
+          { app: "notes" as const, op: "append", text: "done" },
+        ],
+      },
+    } as never)?.steps[0]?.seconds,
+  ).toBe(300);
+});
+
+test("exec fallthroughs name the missing field instead of a generic open", () => {
+  const jsOf = (id: string) =>
+    LIBRARY_APPS.find((a) => a.id === id)!.slots.js;
+  expect(jsOf("calculator")).toContain("needs an expression");
+  expect(jsOf("notes")).toContain("needs text");
+  expect(jsOf("timer")).toContain("needs a length in seconds");
+  expect(jsOf("timer")).not.toContain("return 'Timer started.'");
+  expect(jsOf("media")).toContain("needs a link to load");
+  expect(jsOf("weather")).toContain("humidity");
 });
 
 test("sanitize keeps view-only dock commands and drops list switches", () => {

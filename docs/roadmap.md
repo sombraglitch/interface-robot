@@ -287,7 +287,16 @@ Since then, pushed:
   (`interface-robot:dock-command`: open/close/library/windows), and
   the avatar may raise/put it away (`dock.open`/`dock.close`) through
   the same view-only path as terminal show. A command `dock.open`
-  activates the feed (the chip tap still opens unselected).
+  activates the feed (the chip tap still opens unselected). Since then:
+  library actions validate required params server-side (missing
+  expression/text/url/seconds drops the action; a timer can no longer
+  start on a stale duration), and each app's reported outcome line
+  loops back to the brain on the next instructed pass as the optional
+  `libraryResult` request field (consumed once) — the pass no longer
+  narrates results it has not seen. Dock saves no longer implicitly
+  mirror to cartridge folders (explicit pins only), dock auto-sync
+  failures retry loudly instead of silently unlinking, and the dock
+  `slotsJson` envelope cap derives from `SLOT_CAPS`.
 - **camera/tracking:** the camera ops got the same treatment - one
   command table (`camera-commands.ts`: power, lens, flash, feed
   visibility, look, tracker modes, tracking gate) with an App-level

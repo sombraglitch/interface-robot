@@ -284,6 +284,12 @@ export interface UsePassesDeps {
     libraryOpenId?: string | null;
     libraryAction?: LibraryAction | null;
   }) => void;
+  /** Take (and clear) the last library operation's reported line,
+   *  for the next instructed pass — the result loop: the app's own
+   *  outcome reaches the brain exactly once, on the pass after it
+   *  happened. Optional so other mounts (standalone pages) pass
+   *  nothing. */
+  takeLibraryResult?: () => string | null;
   applyTerminalResult: (data: {
     terminalAction?: {
       op: string;
@@ -395,6 +401,7 @@ export function usePasses(deps: UsePassesDeps) {
     settleLookFailure,
     applyDockResult,
     applyLibraryResult,
+    takeLibraryResult,
     applyTerminalResult,
     applyWallpaperResult,
     applyMenuResult,
@@ -1029,6 +1036,11 @@ export function usePasses(deps: UsePassesDeps) {
       const instruction = pendingInstructionRef.current ?? undefined;
       pendingInstructionRef.current = null;
       drawVoiceArmedRef.current = instruction != null;
+      // Consume the library result only on an instructed pass:
+      // automatic live passes must not spend it (or narrate it
+      // unprompted) — it waits for the user's next ask.
+      const libraryResult =
+        instruction != null ? takeLibraryResult?.() : null;
       return api.drawFrame({
         imageBase64: base64,
         mimeType: "image/jpeg",
@@ -1045,6 +1057,7 @@ export function usePasses(deps: UsePassesDeps) {
         focusTrackId: zoomIdRef.current ?? selectedIdRef.current ?? null,
         bodyParts: buildBodyPayload(),
         facing: facingRef.current,
+        ...(libraryResult ? { libraryResult } : {}),
         ...(instruction ? { instruction } : {}),
       });
     },
@@ -1201,6 +1214,7 @@ export function usePasses(deps: UsePassesDeps) {
         throw new Error("Couldn't capture a frame from the feed.");
       }
       placeChatRef.current = vars.entryId != null;
+      const libraryResult = takeLibraryResult?.() ?? null;
       return api.placeOverlay({
         ...(base64
           ? { imageBase64: base64, mimeType: "image/jpeg" }
@@ -1220,6 +1234,7 @@ export function usePasses(deps: UsePassesDeps) {
         bodyParts: buildBodyPayload(),
         facing:
           sourceRef.current === "camera" ? facingRef.current : undefined,
+        ...(libraryResult ? { libraryResult } : {}),
         instruction: vars.instruction.slice(0, 1000),
         ...(vars.look
           ? {
@@ -1871,6 +1886,7 @@ export function usePasses(deps: UsePassesDeps) {
         throw new Error("Couldn't capture a frame from the feed.");
       }
       placeChatRef.current = false;
+      const libraryResult = takeLibraryResult?.() ?? null;
       const data = await api.placeOverlay({
         ...(base64
           ? { imageBase64: base64, mimeType: "image/jpeg" }
@@ -1890,6 +1906,7 @@ export function usePasses(deps: UsePassesDeps) {
         bodyParts: buildBodyPayload(),
         facing:
           sourceRef.current === "camera" ? facingRef.current : undefined,
+        ...(libraryResult ? { libraryResult } : {}),
         instruction: vars.instruction.slice(0, 1000),
       });
       const prevSlots = slotsRef.current;

@@ -9,7 +9,10 @@ import { desc, eq } from "drizzle-orm";
 import * as schema from "../schema";
 import type { GuideSet } from "./map";
 import { SLOT_CAPS, okResponse } from "./shared";
-import { LIBRARY_AGENT_OPS } from "../../../client/src/library-commands";
+import {
+  LIBRARY_AGENT_OPS,
+  LIBRARY_REQUIRED_PARAMS,
+} from "../../../client/src/library-commands";
 
 /** Serialized JSON envelope cap for a saved dock window: twice the sum of
  *  SLOT_CAPS so JSON string escaping (quotes, backslashes, newlines) never
@@ -439,10 +442,13 @@ export function libraryLines(opts: {
 export function cleanChainScript(
   action: z.infer<typeof libraryAction>,
 ): z.infer<typeof chainScript> | null {
-  const capSeconds = (n: number | undefined): number | null =>
-    typeof n === "number" && isFinite(n) && n > 0
-      ? Math.min(Math.round(n), 359_999)
-      : null;
+  const capSeconds = (n: number | undefined): number | null => {
+    if (typeof n !== "number" || !isFinite(n) || n <= 0) return null;
+    const rounded = Math.round(n);
+    // 0.4 rounds to 0 — a scripted zero-length timer would start the
+    // card's stale duration instead, so it is not a valid script.
+    return rounded >= 1 ? Math.min(rounded, 359_999) : null;
+  };
   if (action.chain) {
     const steps = action.chain.steps;
     const timer = steps.find((s) => s.app === "timer");
@@ -515,11 +521,46 @@ export function cleanChainScript(
   return null;
 }
 
+/** An agent action missing a field its op cannot run without
+ *  (LIBRARY_REQUIRED_PARAMS) is dropped whole — dispatching it
+ *  would execute the wrong thing (a timer start on the card's
+ *  stale duration) or silently no-op behind a success narration. */
+function hasRequiredParams(
+  appId: string,
+  action: z.infer<typeof libraryAction>,
+): boolean {
+  const fields =
+    LIBRARY_REQUIRED_PARAMS[appId as keyof typeof LIBRARY_REQUIRED_PARAMS]?.[
+      action.op
+    ] ?? [];
+  for (const field of fields) {
+    if (field === "seconds") {
+      if (
+        typeof action.seconds !== "number" ||
+        !isFinite(action.seconds) ||
+        Math.round(action.seconds) < 1
+      ) {
+        return false;
+      }
+    } else if (field === "text" && appId === "notes" && action.op === "replace") {
+      // Present-as-string suffices: "" clears the pad in the exec.
+      if (typeof action.text !== "string") return false;
+    } else if (
+      typeof action[field] !== "string" ||
+      (action[field] as string).trim().length === 0
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Validate a pass's library answers against the catalog: an
  *  open or action naming an app that doesn't exist is dropped,
- *  an unknown op is dropped, and an action's fields are capped
- *  to sane sizes (a video URL must at least look like a link —
- *  the player itself enforces YouTube/Vimeo). */
+ *  an unknown op is dropped, an action missing a required field
+ *  is dropped, and an action's fields are capped to sane sizes
+ *  (a video URL must at least look like a link — the player
+ *  itself enforces YouTube/Vimeo). */
 export function cleanLibraryResult(
   openId: string | null | undefined,
   action: z.infer<typeof libraryAction> | null | undefined,
@@ -539,7 +580,7 @@ export function cleanLibraryResult(
     const app = LIBRARY_CATALOG.find(
       (a) => a.id === (action.appId === "video" ? "media" : action.appId),
     );
-    if (app && app.ops.includes(action.op)) {
+    if (app && app.ops.includes(action.op) && hasRequiredParams(app.id, action)) {
       // The chain script, validated before anything runs (see
       // cleanChainScript): only a timer start can carry one,
       // and only a script the foundation can execute survives
@@ -559,7 +600,16 @@ export function cleanLibraryResult(
         ...(action.expression
           ? { expression: action.expression.slice(0, 120) }
           : {}),
-        ...(action.text ? { text: action.text.slice(0, 2000) } : {}),
+        ...(action.text
+          ? { text: action.text.slice(0, 2000) }
+          : // notes replace with "" is a deliberate clear-the-pad;
+            // keep the field present so cleaning doesn't turn it
+            // into a missing-text no-op.
+            app.id === "notes" &&
+              action.op === "replace" &&
+              typeof action.text === "string"
+            ? { text: "" }
+            : {}),
         // The script's timer step is authoritative for the
         // length: what was scripted is what counts down.
         ...(scriptSeconds != null
