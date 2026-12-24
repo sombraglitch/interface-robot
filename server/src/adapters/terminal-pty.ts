@@ -153,6 +153,50 @@ function loadXterm() {
   return (xtermModule ??= import("@xterm/xterm"));
 }
 
+/** Drop the oldest scrollback chunks in batches (half at a time) until
+ *  the buffer fits — evicting one chunk per call with shift() is O(n) per
+ *  eviction inside the per-chunk data callback. Keeps at least one chunk. */
+export function evictScrollback<T extends { byteLength: number }>(
+  chunks: T[],
+  buffered: number,
+  max = MAX_SCROLLBACK,
+): number {
+  while (buffered > max && chunks.length > 1) {
+    const drop = Math.min(
+      chunks.length - 1,
+      Math.max(1, Math.ceil(chunks.length / 2)),
+    );
+    const dropped = chunks.splice(0, drop);
+    for (const c of dropped) buffered -= c.byteLength;
+  }
+  return buffered;
+}
+
+/** Coalesce resize registry write-backs per session: a drag sends a stream
+ *  of resize frames, and writing the registry document on every one (a
+ *  cross-process lock acquisition each) starves the loop. The latest size
+ *  per session wins after a short quiet window. */
+export function createResizeWriteCoalescer(
+  delayMs: number,
+  write: (id: string, cols: number, rows: number) => void,
+): (id: string, cols: number, rows: number) => void {
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const latest = new Map<string, { cols: number; rows: number }>();
+  return (id, cols, rows) => {
+    latest.set(id, { cols, rows });
+    const old = timers.get(id);
+    if (old) clearTimeout(old);
+    const timer = setTimeout(() => {
+      timers.delete(id);
+      const v = latest.get(id);
+      latest.delete(id);
+      if (v) write(id, v.cols, v.rows);
+    }, delayMs);
+    (timer as unknown as { unref?: () => void }).unref?.();
+    timers.set(id, timer);
+  };
+}
+
 export function createPtyTerminalHost(): TerminalHost {
   const sessions = new Map<string, Runtime>();
   const relaunching = new Map<string, Promise<boolean>>();
@@ -169,6 +213,14 @@ export function createPtyTerminalHost(): TerminalHost {
 
   /** One resize path: no-op when unchanged, otherwise resize PTY + screen
    *  and report the size for the registry write-back. */
+  // Registry size write-backs are coalesced (see the helper above): the
+  // PTY/screen resize itself stays immediate, only the document write waits.
+  const writeResizeCoalesced = createResizeWriteCoalescer(120, (id, cols, rows) => {
+    try {
+      ptyHooks.onResize?.(id, cols, rows);
+    } catch {}
+  });
+
   const applyResize = (rt: Runtime, cols: number, rows: number) => {
     if (cols === rt.meta.cols && rows === rt.meta.rows) return;
     rt.meta = { ...rt.meta, cols, rows };
@@ -178,9 +230,7 @@ export function createPtyTerminalHost(): TerminalHost {
     try {
       rt.screen?.resize(cols, rows);
     } catch {}
-    try {
-      ptyHooks.onResize?.(rt.meta.id, cols, rows);
-    } catch {}
+    writeResizeCoalesced(rt.meta.id, cols, rows);
   };
 
   const setState = (rt: Runtime, state: TerminalSessionMeta["state"]) => {
@@ -213,9 +263,7 @@ export function createPtyTerminalHost(): TerminalHost {
     }
     rt.chunks.push(chunk);
     rt.buffered += chunk.byteLength;
-    while (rt.buffered > MAX_SCROLLBACK && rt.chunks.length > 1) {
-      rt.buffered -= rt.chunks.shift()!.byteLength;
-    }
+    rt.buffered = evictScrollback(rt.chunks, rt.buffered);
     for (const socket of rt.sockets) {
       try {
         socket.send(chunk);

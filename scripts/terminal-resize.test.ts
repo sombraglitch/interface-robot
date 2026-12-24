@@ -35,7 +35,9 @@ test("early resize is kept for the launching session and applied once", async ()
       rows: 24,
     });
     expect(state).toBe("running");
-    // The early size won over the spawn size, exactly once.
+    // The early size won over the spawn size, exactly once (the registry
+    // write-back is coalesced over a short window, so it lands just after).
+    await Bun.sleep(250);
     expect(sizes).toEqual([[100, 30]]);
 
     // Duplicate: no SIGWINCH, no registry write.
@@ -52,6 +54,7 @@ test("early resize is kept for the launching session and applied once", async ()
       socket,
       JSON.stringify({ type: "resize", cols: 90, rows: 20 }),
     );
+    await Bun.sleep(250);
     expect(sizes).toEqual([
       [100, 30],
       [90, 20],
