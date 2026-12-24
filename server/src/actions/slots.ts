@@ -361,6 +361,21 @@ export function repairJsSlot(js: string): string | null {
   return jsSlotSyntaxError(cur) ? null : cur;
 }
 
+/** The slot CSS must never position or size #ov-root itself (a
+ *  bare #ov-root rule outranks the app's own classes and can
+ *  collapse the overlay). Checked on the RESULTING css so both
+ *  freeform edits and rendered templates are held to it. */
+export function cssBreaksRootRule(css: string): boolean {
+  const bareRoot = /#ov-root\s*\{([^}]*)\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = bareRoot.exec(css)) !== null) {
+    if (/(^|;)\s*(position|inset|top|right|bottom|left|width|height)\s*:/.test(m[1]!)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Apply a slot edit exactly the way the client does (a patch
  *  swaps the first exact occurrence of `find` for `code`). */
 export function applySlotEditText(cur: string, mode: string, code: string, find: string): string {
@@ -455,10 +470,25 @@ export function cleanSlotEdits(
       "JS edit dropped — it would not parse, so the working script was kept.",
     );
   }
+  let cssEdit = one("CSS", current.css, edits.css, SLOT_CAPS.css);
+  if (cssEdit.mode !== "keep") {
+    const projectedCss = applySlotEditText(
+      current.css,
+      cssEdit.mode,
+      cssEdit.code,
+      cssEdit.find,
+    );
+    if (cssBreaksRootRule(projectedCss)) {
+      notes.push(
+        "CSS edit dropped — it would position or size #ov-root itself, which the app positions; style the pieces inside it instead.",
+      );
+      cssEdit = { mode: "keep", code: "", find: "" };
+    }
+  }
   return {
     edits: {
       html: { ...htmlRaw, code: htmlCode },
-      css: one("CSS", current.css, edits.css, SLOT_CAPS.css),
+      css: cssEdit,
       js: jsGuarded,
     },
     notes,

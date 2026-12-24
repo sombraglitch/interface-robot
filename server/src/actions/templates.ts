@@ -37,7 +37,7 @@
 import { z } from "../sdk-shim";
 import type { GuideSet } from "./map";
 import { SLOT_CAPS } from "./shared";
-import { jsSlotSyntaxError, sanitizeSlotHtml } from "./slots";
+import { cssBreaksRootRule, jsSlotSyntaxError, sanitizeSlotHtml } from "./slots";
 
 import manifestRaw from "../../../client/src/templates/manifest.json" with { type: "text" };
 import answerCardHtmlRaw from "../../../client/src/templates/answer-card/template.html" with { type: "text" };
@@ -444,21 +444,6 @@ function inject(
     return htmlValue(spec, value);
   });
   return bad ? null : out;
-}
-
-/** The slot CSS must never position or size #ov-root itself (a
- *  bare #ov-root rule outranks the app's own classes and can
- *  collapse the overlay). Checked on the rendered CSS so a
- *  hand-edited template can't ship that failure either. */
-function cssBreaksRootRule(css: string): boolean {
-  const bareRoot = /#ov-root\s*\{([^}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = bareRoot.exec(css)) !== null) {
-    if (/(^|;)\s*(position|inset|top|right|bottom|left|width|height)\s*:/.test(m[1]!)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export interface RenderedTemplate {

@@ -15,6 +15,9 @@ import {
   LIBRARY_REQUIRED_PARAMS,
 } from "../client/src/library-commands";
 import { LIBRARY_APPS } from "../client/src/library";
+// normalizeChainScript (client/src/tab-chains.ts) is covered by the
+// browser throwaway checks instead: importing it here pulls
+// app-shared.tsx into the server tsconfig (no JSX).
 import {
   LIBRARY_CATALOG,
   cleanChainScript,

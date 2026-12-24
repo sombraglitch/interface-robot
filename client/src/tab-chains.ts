@@ -156,9 +156,15 @@ export function normalizeChainScript(
       (s.app === "notify" && s.op === "show"),
   );
   const secondsRaw = timer?.seconds ?? fallbackSeconds;
-  const seconds =
+  const roundedSeconds =
     typeof secondsRaw === "number" && isFinite(secondsRaw) && secondsRaw > 0
-      ? Math.min(Math.round(secondsRaw), 359_999)
+      ? Math.round(secondsRaw)
+      : null;
+  // 0.4 rounds to 0 — same guard as the server twin (capSeconds):
+  // a zero-length script must not register and start stale.
+  const seconds =
+    roundedSeconds !== null && roundedSeconds >= 1
+      ? Math.min(roundedSeconds, 359_999)
       : null;
   if (!known || !timer || !notes || seconds == null) return null;
   const purpose = raw.purpose?.trim().slice(0, 200);

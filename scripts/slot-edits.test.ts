@@ -82,6 +82,52 @@ test("unparseable JS replace drops to keep with a note", () => {
   expect(notes.join(" ")).toContain("JS edit dropped");
 });
 
+test("CSS positioning #ov-root drops to keep with a note (freeform path)", () => {
+  const banned = "#ov-root { position: relative; }";
+  const replaced = cleanSlotEdits(cur, {
+    html: keep,
+    css: { mode: "replace", code: banned, find: "" },
+    js: keep,
+  });
+  expect(replaced.edits.css.mode).toBe("keep");
+  expect(replaced.notes.join(" ")).toContain("position or size #ov-root");
+
+  // A patch introducing the banned rule drops too (checked on the
+  // resulting CSS, exactly as the client would land it).
+  const patched = cleanSlotEdits(
+    { ...cur, css: "#ov-root { color: red; }" },
+    {
+      html: keep,
+      css: { mode: "patch", code: "position: relative;", find: "color: red;" },
+      js: keep,
+    },
+  );
+  expect(patched.edits.css.mode).toBe("keep");
+  expect(patched.notes.join(" ")).toContain("#ov-root");
+
+  // Cosmetic #ov-root styles (the allowed kind) pass untouched.
+  const cosmetic = cleanSlotEdits(cur, {
+    html: keep,
+    css: { mode: "replace", code: "#ov-root { font-family: serif; overflow: hidden; }", find: "" },
+    js: keep,
+  });
+  expect(cosmetic.edits.css.mode).toBe("replace");
+  expect(cosmetic.notes).toEqual([]);
+
+  // A clean patch on a slot already carrying a banned rule drops:
+  // the resulting CSS still breaks the rule, and a full clean
+  // replace is the way back in.
+  const legacy = cleanSlotEdits(
+    { ...cur, css: "#ov-root { position: relative; } .x{color:blue}" },
+    {
+      html: keep,
+      css: { mode: "patch", code: "color:green", find: "color:blue" },
+      js: keep,
+    },
+  );
+  expect(legacy.edits.css.mode).toBe("keep");
+});
+
 test("non-video iframe HTML is sanitized with a note", () => {
   const { edits, notes } = cleanSlotEdits(cur, {
     html: {
