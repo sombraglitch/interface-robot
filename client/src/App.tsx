@@ -164,7 +164,7 @@ type WallpaperSpec,
 } from "./wallpaper";
 import { RobotIntro } from "./intro";
 import { IntroIdleBot } from "./intro-idle";
-import { AvatarOrb, createFetchResponder, type SkinId } from "../../upgrades/avatar";
+import { AvatarOrb, createFetchResponder, isSkinId, type SkinId } from "../../upgrades/avatar";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
 import { DOCK_COMMAND_EVENT, type DockCommandId } from "./dock-commands";
@@ -1254,7 +1254,7 @@ export function App() {
   const [avatarSkin, setAvatarSkin] = useState<SkinId>(() => {
     try {
       const saved = window.localStorage.getItem("interface-robot-avatar-skin");
-      return saved === "retro" || saved === "3d" || saved === "orb" ? saved : "orb";
+      return isSkinId(saved) ? saved : "orb";
     } catch {
       return "orb";
     }
@@ -1262,7 +1262,7 @@ export function App() {
   useEffect(() => {
     const onChange = (event: Event) => {
       const next = (event as CustomEvent<unknown>).detail;
-      if (next === "orb" || next === "retro" || next === "3d") setAvatarSkin(next);
+      if (isSkinId(next)) setAvatarSkin(next);
     };
     window.addEventListener("interface-robot:avatar-skin-changed", onChange);
     return () =>
@@ -2272,6 +2272,15 @@ export function App() {
         String(doc.avatar.scale),
       );
     } catch {}
+    // Live-apply the doc scale too (the orb otherwise only reads
+    // localStorage at mount): plain number detail = adopt silently.
+    try {
+      window.dispatchEvent(
+        new CustomEvent("interface-robot:set-avatar-scale", {
+          detail: doc.avatar.scale,
+        }),
+      );
+    } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shellLayoutQuery.data]);
   useEffect(() => {
@@ -2369,6 +2378,16 @@ export function App() {
             "interface-robot-avatar-scale",
             String(order.avatar.scale),
           );
+          // Live-apply on the mounted orb (bubble announcement: an
+          // agent order resizing itself is worth a word), not just
+          // persist for the next mount.
+          try {
+            window.dispatchEvent(
+              new CustomEvent("interface-robot:set-avatar-scale", {
+                detail: { scale: order.avatar.scale, announce: "bubble" },
+              }),
+            );
+          } catch {}
         }
       } catch {}
       saveShellLayoutMutateRef.current(order);

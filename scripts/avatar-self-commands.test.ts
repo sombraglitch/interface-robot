@@ -51,6 +51,24 @@ test("skin and size descriptors carry the closed enums", () => {
   expect(size?.params?.size).toEqual(SIZE_LABELS);
 });
 
+test("App validates skins through the registry check, and scale events pair up", async () => {
+  const app = await Bun.file(
+    new URL("../client/src/App.tsx", import.meta.url),
+  ).text();
+  const orb = await Bun.file(
+    new URL("../upgrades/avatar/AvatarOrb.tsx", import.meta.url),
+  ).text();
+  // No hand-rolled skin-id lists left in App hydration/listener.
+  expect(app).not.toContain('saved === "retro"');
+  expect(app).not.toContain('next === "orb"');
+  expect(app).toContain("isSkinId(saved)");
+  expect(app).toContain("isSkinId(next)");
+  // The live-scale seam exists on both sides with the same event name.
+  expect(app).toContain("interface-robot:set-avatar-scale");
+  expect(orb).toContain("interface-robot:set-avatar-scale");
+  expect(orb).toContain("interface-robot:set-avatar-skin");
+});
+
 test("no mute descriptor exists — mute stays the user's switch", () => {
   for (const a of ACTION_LIBRARY) {
     expect(a.id.toLowerCase()).not.toContain("mute");

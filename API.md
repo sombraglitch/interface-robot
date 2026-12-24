@@ -740,7 +740,10 @@ Saves are partial and merge; enums are closed and numbers clamp (font size
 (`interface-robot:dock-command`): the dock opens showing that list —
 `library` raises the tool library, `windows` the saved windows. Restoring
 a stored document at boot only sets the mode (the dock stays put away
-until its chip, a command, or an order raises it).
+until its chip, a command, or an order raises it). The avatar's
+`skin` and `scale` apply live to the mounted orb (events
+`interface-robot:set-avatar-skin` / `:set-avatar-scale`); `muted`
+stays the user's switch alone and can never come from a pass order.
 
 ### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, canvasPage, dock, avatar, stored }`
 

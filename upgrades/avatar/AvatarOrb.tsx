@@ -571,8 +571,12 @@ export function AvatarOrb({
 
   // announce "voice" speaks the size line at the new pitch (pinch, preset
   // buttons — the user just did it, so hearing the squeak/rumble is the
-  // payoff); "bubble" is for the AI resizing itself mid-reply.
-  function applySize(scale: number, announce: "bubble" | "voice" = "bubble") {
+  // payoff); "bubble" is for the AI resizing itself mid-reply; "silent"
+  // adopts a host-supplied size (shell layout doc) without a line.
+  function applySize(
+    scale: number,
+    announce: "bubble" | "voice" | "silent" = "bubble",
+  ) {
     const prevScale = orbScaleRef.current;
     const prevLabel = describeSize(prevScale);
     const prevSquish = visualScale(orbScaleRef.current).squish;
@@ -600,7 +604,7 @@ export function AvatarOrb({
       : comment
         ? { text: comment, emotion: "curious" as Emotion }
         : null;
-    if (line) {
+    if (line && announce !== "silent") {
       if (announce === "voice" && modeRef.current === "idle") {
         speakWithEmotion(line.text, line.emotion);
       } else {
@@ -696,6 +700,32 @@ export function AvatarOrb({
     window.addEventListener("interface-robot:set-avatar-skin", onRequest);
     return () =>
       window.removeEventListener("interface-robot:set-avatar-skin", onRequest);
+  }, []);
+
+  // The host applies a shell-layout scale live, like skin: a plain
+  // number detail adopts silently (stored doc at boot); an
+  // {scale, announce} detail (a layout order) may announce in the
+  // bubble. applySize clamps, persists, and reports self-state.
+  const applySizeRef = useRef(applySize);
+  applySizeRef.current = applySize;
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const scale =
+        detail && typeof detail === "object"
+          ? Number((detail as { scale?: unknown }).scale)
+          : Number(detail);
+      if (!Number.isFinite(scale)) return;
+      const announce =
+        detail && typeof detail === "object" &&
+        (detail as { announce?: unknown }).announce === "bubble"
+          ? "bubble"
+          : "silent";
+      applySizeRef.current(scale, announce);
+    };
+    window.addEventListener("interface-robot:set-avatar-scale", onRequest);
+    return () =>
+      window.removeEventListener("interface-robot:set-avatar-scale", onRequest);
   }, []);
 
   // On wake, tell the server how big I am and where I sit, and keep the

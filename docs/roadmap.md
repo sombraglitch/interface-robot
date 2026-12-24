@@ -453,7 +453,8 @@ works, the piece is not finished), **planned** (decided, not built).
   state (page, transcript/canvas visibility, terminal mode/font/cwd,
   the detached terminal page's `terminalPage` mode/return-chip spot
   and the detached canvas page's `canvasPage` mode/chip spot,
-  dock mode, avatar skin/scale/mute) that was session-only or
+  dock mode, avatar skin/scale/mute — skin and scale now apply live
+  to the mounted orb via events, not just at next mount) that was session-only or
   per-device localStorage, with those values kept as the
   instant-paint cache and migrated up on first read. The robot
   rearranges it through a `layout` pass order (applied live, then
