@@ -742,13 +742,17 @@ Saves are partial and merge; enums are closed and numbers clamp (font size
 a stored document at boot only sets the mode (the dock stays put away
 until its chip, a command, or an order raises it).
 
-### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, dock, avatar, stored }`
+### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, canvasPage, dock, avatar, stored }`
 
 `terminalPage` belongs to the detached terminal page (`terminal.html`): its
 `mode` (`small` window with controls vs `termux` clean fullscreen) and return
 chip's `chipPos` (`{ x, y }` or `null` for the default spot). `localStorage`
 there stays the instant-paint cache and migrates up when nothing is stored
 yet (`stored` false) and the device has explicit local choices.
+`canvasPage` is the same arrangement for the detached canvas page
+(`/canvas`): `mode` (`solid` main screen vs `overlay` pass-through) and
+its chip's `chipPos`, owned by that page and migrated up the same way;
+the main stage's `canvas.hidden` above is a separate key.
 
 ```ts
 request = {}
@@ -758,6 +762,7 @@ response = {
   canvas: { hidden: boolean },
   terminal: { fullscreen: boolean, termux: boolean, fontSize: number, cwd: string },
   terminalPage: { mode: "small" | "termux", chipPos: { x: number, y: number } | null },
+  canvasPage: { mode: "solid" | "overlay", chipPos: { x: number, y: number } | null },
   dock: { mode: "windows" | "library" },
   avatar: { skin: "orb" | "retro" | "3d", scale: number, muted: boolean },
   stored: boolean,

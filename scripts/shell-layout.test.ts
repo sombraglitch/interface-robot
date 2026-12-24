@@ -90,6 +90,31 @@ test("terminalPage normalization: closed mode, clamped chip position", () => {
   ).toEqual({ mode: "small", chipPos: null });
 });
 
+test("canvasPage normalization: closed mode, clamped chip position", () => {
+  expect(SHELL_LAYOUT_DEFAULTS.canvasPage).toEqual({
+    mode: "solid",
+    chipPos: null,
+  });
+  expect(normalizeShellLayout(null).canvasPage).toEqual({
+    mode: "solid",
+    chipPos: null,
+  });
+  expect(
+    normalizeShellLayout({
+      canvasPage: { mode: "overlay", chipPos: { x: -3.6, y: 44.4 } },
+    }).canvasPage,
+  ).toEqual({ mode: "overlay", chipPos: { x: 0, y: 44 } });
+  expect(
+    normalizeShellLayout({
+      canvasPage: { mode: "floaty", chipPos: null },
+    }).canvasPage,
+  ).toEqual({ mode: "solid", chipPos: null });
+  // The pass layout order carries no canvasPage: detached pages own it.
+  expect(
+    "canvasPage" in layoutOrder.parse({ canvasPage: { mode: "overlay" } }),
+  ).toBe(false);
+});
+
 test("a pass layout order can never carry a mute flip", async () => {
   // The order schema has no muted field: zod strips it.
   const parsed = layoutOrder.safeParse({
@@ -207,6 +232,25 @@ test("the shell layout round-trips through the running server", async () => {
     });
     expect(mainSaved.terminalPage).toEqual(pageSaved.terminalPage);
     expect(await post("getShellLayout", {})).toEqual(mainSaved);
+
+    // Detached canvas page keys persist independently the same way:
+    // a canvasPage save never touches the main shell sections, and a
+    // main shell save that omits canvasPage never clobbers them.
+    const canvasSaved = await post("saveShellLayout", {
+      canvasPage: { mode: "overlay", chipPos: { x: 300.6, y: -2 } },
+    });
+    expect(canvasSaved.canvasPage).toEqual({
+      mode: "overlay",
+      chipPos: { x: 301, y: 0 },
+    });
+    expect(canvasSaved.terminal.fontSize).toBe(16);
+    expect(canvasSaved.terminalPage).toEqual(pageSaved.terminalPage);
+
+    const mainSaved2 = await post("saveShellLayout", {
+      canvas: { hidden: true },
+    });
+    expect(mainSaved2.canvasPage).toEqual(canvasSaved.canvasPage);
+    expect(await post("getShellLayout", {})).toEqual(mainSaved2);
   } finally {
     try {
       proc.kill("SIGTERM");

@@ -3,7 +3,7 @@
  * cannot replace the others. Navigations are network-first; hashed assets
  * are cache-first. The canvas data plane (actions, the SSE canvas stream)
  * always bypasses the cache. */
-const CACHE = "interface-canvas-v1";
+const CACHE = "interface-canvas-v2";
 const BYPASS_PREFIXES = ["/actions", "/events/", "/health", "/blobs/"];
 
 self.addEventListener("install", (event) => {

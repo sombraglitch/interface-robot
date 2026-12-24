@@ -46,10 +46,20 @@ function loadChip(): { x: number; y: number } | null {
     if (!raw) return null;
     const p = JSON.parse(raw) as { x?: unknown; y?: unknown };
     if (typeof p.x !== "number" || typeof p.y !== "number") return null;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
     return { x: p.x, y: p.y };
   } catch {
     return null;
   }
+}
+
+/** Clamp a chip spot from the server document into this viewport
+ *  (same bounds the drag handler uses). */
+function clampChip(x: number, y: number): { x: number; y: number } {
+  return {
+    x: Math.max(4, Math.min(window.innerWidth - 48, x)),
+    y: Math.max(4, Math.min(window.innerHeight - 48, y)),
+  };
 }
 
 /** The window's slots, running exactly as the main app runs one tab's
@@ -179,6 +189,13 @@ export function CanvasApp({
     dx: number;
     dy: number;
   } | null>(null);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const chipRef = useRef(chip);
+  chipRef.current = chip;
+  // Set when the user toggles mode before the first server read
+  // lands, so a slow response never overwrites a fresh tap.
+  const modeTouchedRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -211,6 +228,68 @@ export function CanvasApp({
       mode === "solid" ? "#050807" : "transparent";
   }, [mode, embedded]);
 
+  // The shell layout document owns this page's mode and chip spot
+  // (`canvasPage`), like terminalPage on the terminal page:
+  // localStorage stays the instant-paint cache. A device with
+  // explicit local choices and NO stored server document yet
+  // migrates them up (partial save, never touching other shell
+  // sections); once anything is stored, the server document is
+  // the source on every device. Standalone document only — the
+  // embedded variant never writes the layout doc.
+  useEffect(() => {
+    if (embedded) return;
+    let cancelled = false;
+    void api
+      .getShellLayout({})
+      .then((doc) => {
+        if (cancelled) return;
+        let hasLocal = false;
+        try {
+          const saved = window.localStorage.getItem(MODE_KEY);
+          hasLocal =
+            saved === "solid" ||
+            saved === "overlay" ||
+            window.localStorage.getItem(CHIP_KEY) != null;
+        } catch {}
+        if (!doc.stored && hasLocal && !modeTouchedRef.current) {
+          void api
+            .saveShellLayout({
+              canvasPage: {
+                mode: modeRef.current,
+                chipPos: chipRef.current,
+              },
+            })
+            .catch(() => {});
+          return;
+        }
+        if (!modeTouchedRef.current) {
+          modeRef.current = doc.canvasPage.mode;
+          setMode(doc.canvasPage.mode);
+        }
+        const nextChip = doc.canvasPage.chipPos
+          ? clampChip(doc.canvasPage.chipPos.x, doc.canvasPage.chipPos.y)
+          : null;
+        chipRef.current = nextChip;
+        setChip(nextChip);
+        try {
+          if (nextChip) window.localStorage.setItem(CHIP_KEY, JSON.stringify(nextChip));
+          else window.localStorage.removeItem(CHIP_KEY);
+        } catch {}
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [embedded]);
+
+  const updateMode = (next: Mode) => {
+    modeTouchedRef.current = true;
+    setMode(next);
+    if (!embedded) {
+      void api.saveShellLayout({ canvasPage: { mode: next } }).catch(() => {});
+    }
+  };
+
   const onChipDown = (e: React.PointerEvent<HTMLDivElement>) => {
     // Buttons in the chip keep their own clicks: capturing the
     // pointer here would retarget the release (and its click) to
@@ -239,6 +318,9 @@ export function CanvasApp({
         try {
           window.localStorage.setItem(CHIP_KEY, JSON.stringify(c));
         } catch {}
+        if (!embedded) {
+          void api.saveShellLayout({ canvasPage: { chipPos: c } }).catch(() => {});
+        }
       }
       return c;
     });
@@ -327,7 +409,7 @@ export function CanvasApp({
         </span>
         <button
           type="button"
-          onClick={() => setMode((m) => (m === "solid" ? "overlay" : "solid"))}
+          onClick={() => updateMode(mode === "solid" ? "overlay" : "solid")}
           style={{ background: "none", border: 0, color: "inherit", font: "inherit", cursor: "pointer", padding: 4 }}
           title="Switch between the solid main screen and the transparent pass-through overlay"
         >
