@@ -71,19 +71,20 @@ test("sanitize keeps navigation ids and drops toggle and bare commands", () => {
 });
 
 // Pin (menu-registry style): every table row is handled in App's chat
-// dispatch chain, and vice versa — a row without a branch would pass the
-// meta gate and then silently do nothing.
-test("every registry id has exactly one App dispatch branch (and vice versa)", async () => {
+// handler record, and vice versa. The Record<ChatCommandId, …> already
+// makes a missing handler a compile error; this pin also catches a
+// handler key with no registry row behind it.
+test("every registry id has exactly one App handler (and vice versa)", async () => {
   const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
-  const start = src.indexOf("runChatCommandRef.current = (id)");
+  const start = src.indexOf("const chatCommandHandlers");
   expect(start).toBeGreaterThan(-1);
   const end = src.indexOf("\n  };", start);
   expect(end).toBeGreaterThan(start);
-  const branchIds = [
-    ...src.slice(start, end).matchAll(/id === "([^"]+)"/g),
+  const handlerIds = [
+    ...src.slice(start, end).matchAll(/"((?:chat|transcript)\.[a-z]+)":/g),
   ].map((m) => m[1]!);
-  expect(new Set(branchIds).size).toBe(branchIds.length);
-  expect([...branchIds].sort()).toEqual(CHAT_COMMANDS.map((c) => c.id).sort());
+  expect(new Set(handlerIds).size).toBe(handlerIds.length);
+  expect([...handlerIds].sort()).toEqual(CHAT_COMMANDS.map((c) => c.id).sort());
 });
 
 test("the executor routes chat.command and drops bare ones", () => {

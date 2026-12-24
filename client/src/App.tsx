@@ -598,13 +598,17 @@ export function App() {
 
   // ---- The chat command dispatch (one path for chip, voice, and seam) ----
   const runChatCommandRef = useRef<(id: ChatCommandId) => void>(() => {});
-  runChatCommandRef.current = (id) => {
-    if (id === "chat.show") showChatPage();
-    else if (id === "chat.hide") showCanvasPage();
-    else if (id === "chat.toggle") togglePage();
-    else if (id === "transcript.show") setTranscriptHidden(false);
-    else if (id === "transcript.hide") setTranscriptHidden(true);
+  // One handler per registry id: ChatCommandId derives from
+  // CHAT_COMMANDS, so adding a registry row without a handler here is a
+  // compile error, not a silent no-op behind the meta gate (the dock shape).
+  const chatCommandHandlers: Record<ChatCommandId, () => void> = {
+    "chat.show": () => showChatPage(),
+    "chat.hide": () => showCanvasPage(),
+    "chat.toggle": () => togglePage(),
+    "transcript.show": () => setTranscriptHidden(false),
+    "transcript.hide": () => setTranscriptHidden(true),
   };
+  runChatCommandRef.current = (id) => chatCommandHandlers[id]();
   useEffect(() => {
     const onChatCommand = (event: Event) => {
       const detail = (event as CustomEvent<{ command?: unknown }>).detail;
@@ -3236,10 +3240,16 @@ export function App() {
       if (typeof detail?.command !== "string") return;
       if (!canvasCommandMeta(detail.command)) return;
       const id = detail.command as CanvasCommandId;
-      if (id === "canvas.show") setCanvasHidden(false);
-      else if (id === "canvas.hide") setCanvasHidden(true);
-      else if (id === "canvas.toggle") setCanvasHidden((v) => !v);
-      else if (id === "canvas.clear") clearOverlay();
+      // One handler per registry id (CanvasCommandId derives from
+      // CANVAS_COMMANDS): a registry row without a handler here is a
+      // compile error, not a silent no-op behind the meta gate.
+      const canvasCommandHandlers: Record<CanvasCommandId, () => void> = {
+        "canvas.show": () => setCanvasHidden(false),
+        "canvas.hide": () => setCanvasHidden(true),
+        "canvas.toggle": () => setCanvasHidden((v) => !v),
+        "canvas.clear": () => clearOverlay(),
+      };
+      canvasCommandHandlers[id]();
     };
     window.addEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);
     return () => window.removeEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);

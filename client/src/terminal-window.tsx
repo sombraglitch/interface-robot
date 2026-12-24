@@ -1466,82 +1466,53 @@ export function TerminalWindow({
   // stable id from terminal-commands.ts. The window also listens for
   // interface-robot:terminal-command events ({command: id}) so the orb,
   // voice, or the ask bar can invoke a window command by id.
+  // One handler per registry id: TerminalCommandId derives from
+  // TERMINAL_COMMANDS, so adding a registry row without a handler here is
+  // a compile error, not a silent no-op behind the meta gate (the dock shape).
+  const terminalCommandHandlers: Record<TerminalCommandId, () => void> = {
+    "terminal.search": () => {
+      if (searchOpen) closeSearch();
+      else setSearchOpen(true);
+    },
+    "terminal.fontSmaller": () =>
+      setFontSize((px) => Math.max(10, px - 1)),
+    "terminal.fontLarger": () =>
+      setFontSize((px) => Math.min(20, px + 1)),
+    "terminal.reset": () => resetControls(),
+    "terminal.show": () => onShow?.(),
+    "terminal.putAway": () => onPutAway(),
+    "terminal.keyboard": () => toggleKeyboard(),
+    "terminal.enter": () => sendKey("\r"),
+    "terminal.esc": () => sendKey("\x1b"),
+    "terminal.tab": () => sendKey("\t"),
+    "terminal.ctrl": () => toggleCtrl(),
+    "terminal.copy": () => void copySelection(),
+    "terminal.clip": () => toggleClip(),
+    "terminal.left": () => sendArrow("D"),
+    "terminal.up": () => sendArrow("A"),
+    "terminal.down": () => sendArrow("B"),
+    "terminal.right": () => sendArrow("C"),
+    "terminal.openShell": () =>
+      openMutation.mutate({
+        cwd: newSessionCwd || undefined,
+        ...fittedSize(),
+      }),
+    "terminal.openOpenCode": () =>
+      openMutation.mutate({
+        title: "OpenCode",
+        command: "opencode",
+        cwd: newSessionCwd || undefined,
+        ...fittedSize(),
+      }),
+    "terminal.openAgent": () =>
+      openMutation.mutate({
+        owner: "agent",
+        cwd: newSessionCwd || undefined,
+        ...fittedSize(),
+      }),
+  };
   const runTerminalCommand = (id: TerminalCommandId) => {
-    switch (id) {
-      case "terminal.search":
-        if (searchOpen) closeSearch();
-        else setSearchOpen(true);
-        return;
-      case "terminal.fontSmaller":
-        setFontSize((px) => Math.max(10, px - 1));
-        return;
-      case "terminal.fontLarger":
-        setFontSize((px) => Math.min(20, px + 1));
-        return;
-      case "terminal.reset":
-        resetControls();
-        return;
-      case "terminal.show":
-        onShow?.();
-        return;
-      case "terminal.putAway":
-        onPutAway();
-        return;
-      case "terminal.keyboard":
-        toggleKeyboard();
-        return;
-      case "terminal.enter":
-        sendKey("\r");
-        return;
-      case "terminal.esc":
-        sendKey("\x1b");
-        return;
-      case "terminal.tab":
-        sendKey("\t");
-        return;
-      case "terminal.ctrl":
-        toggleCtrl();
-        return;
-      case "terminal.copy":
-        void copySelection();
-        return;
-      case "terminal.clip":
-        toggleClip();
-        return;
-      case "terminal.left":
-        sendArrow("D");
-        return;
-      case "terminal.up":
-        sendArrow("A");
-        return;
-      case "terminal.down":
-        sendArrow("B");
-        return;
-      case "terminal.right":
-        sendArrow("C");
-        return;
-      case "terminal.openShell":
-        openMutation.mutate({
-          cwd: newSessionCwd || undefined,
-          ...fittedSize(),
-        });
-        return;
-      case "terminal.openOpenCode":
-        openMutation.mutate({
-          title: "OpenCode",
-          command: "opencode",
-          cwd: newSessionCwd || undefined,
-          ...fittedSize(),
-        });
-        return;
-      case "terminal.openAgent":
-        openMutation.mutate({
-          owner: "agent",
-          cwd: newSessionCwd || undefined,
-          ...fittedSize(),
-        });
-        return;
-    }
+    terminalCommandHandlers[id]();
   };
   const runTerminalCommandRef = useRef(runTerminalCommand);
   runTerminalCommandRef.current = runTerminalCommand;

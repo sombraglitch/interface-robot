@@ -39,20 +39,21 @@ test("the dispatch seam's core commands exist and unknown ids miss", () => {
   expect(TERMINAL_COMMAND_EVENT).toBe("interface-robot:terminal-command");
 });
 
-// Pin (menu-registry style): every table row has exactly one case in the
-// window's dispatch switch, and vice versa — a row without a case would
-// pass the meta gate and then silently do nothing.
-test("every registry id has exactly one dispatch case (and vice versa)", async () => {
+// Pin (menu-registry style): every table row has exactly one handler in
+// the window's handler record, and vice versa. The
+// Record<TerminalCommandId, …> already makes a missing handler a compile
+// error; this pin also catches a handler key with no registry row.
+test("every registry id has exactly one handler (and vice versa)", async () => {
   const src = await readFile(join(repoRoot, "client/src/terminal-window.tsx"), "utf8");
-  const switchAt = src.indexOf("switch (id)");
-  expect(switchAt).toBeGreaterThan(-1);
-  const end = src.indexOf("\n  };\n", switchAt);
-  expect(end).toBeGreaterThan(switchAt);
-  const caseIds = [...src.slice(switchAt, end).matchAll(/case "([^"]+)":/g)].map(
-    (m) => m[1]!,
-  );
-  expect(new Set(caseIds).size).toBe(caseIds.length);
-  expect([...caseIds].sort()).toEqual(
+  const recordAt = src.indexOf("const terminalCommandHandlers");
+  expect(recordAt).toBeGreaterThan(-1);
+  const end = src.indexOf("\n  };\n", recordAt);
+  expect(end).toBeGreaterThan(recordAt);
+  const handlerIds = [
+    ...src.slice(recordAt, end).matchAll(/"(terminal\.[a-zA-Z]+)":/g),
+  ].map((m) => m[1]!);
+  expect(new Set(handlerIds).size).toBe(handlerIds.length);
+  expect([...handlerIds].sort()).toEqual(
     TERMINAL_COMMANDS.map((c) => c.id).sort(),
   );
 });

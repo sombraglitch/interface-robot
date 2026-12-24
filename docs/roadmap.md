@@ -343,7 +343,12 @@ Since then, pushed:
   stay with the user and the charter-gated agent orders. Its
   instructions list every command as a compact one-liner generated
   from the registry instead of a JSON dump, so skills stay
-  discoverable without cluttering the context.
+  discoverable without cluttering the context. The chat, canvas, and
+  terminal dispatch handlers are handler records keyed by their
+  registry id types (the dock shape), so a registry row without a
+  handler is a compile error; the pin tests were re-pointed at the
+  record keys (the camera dispatch stays derived via its pass-order
+  map and tracker prefixing, pinned by its own test).
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it
