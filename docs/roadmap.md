@@ -348,7 +348,13 @@ Since then, pushed:
   registry id types (the dock shape), so a registry row without a
   handler is a compile error; the pin tests were re-pointed at the
   record keys (the camera dispatch stays derived via its pass-order
-  map and tracker prefixing, pinned by its own test).
+  map and tracker prefixing, pinned by its own test). The guides'
+  anti-illusion prohibitions — the robot must fire the real mechanism
+  (menu/layout orders, terminalAction, library and dock channels,
+  look-photo hydration) instead of building a slot lookalike — are
+  pinned to their exact phrases in `scripts/illusion-pins.test.ts`;
+  known uncovered spots (fake camera feed, a general dead-control
+  rule) are listed there for a later guide-wording slice.
 - **guards:** the browser guard covers `GET /blobs/*` (a rebinding
   page could otherwise read private camera captures), and the
   sidecar accepts a `*.ts.net` Origin only when it names the Host it
