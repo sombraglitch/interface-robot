@@ -581,22 +581,26 @@ export function useDock(deps: UseDockDeps) {
   // library/windows), the same CustomEvent shape the terminal window and
   // chip wrangler use. The orb, voice, or ask bar can raise the dock here.
   const runDockCommandRef = useRef<(id: DockCommandId) => void>(() => {});
-  runDockCommandRef.current = (id) => {
-    // A command opens the dock SHOWING its list (the chip tap opens it
-    // unselected, one tap away — a spoken "open the dock" must visibly
-    // raise the windows, or it reads as nothing happened).
-    if (id === "dock.open") {
+  // One handler per registry id: DockCommandId derives from
+  // DOCK_COMMANDS, so adding a registry row without a handler here
+  // is a compile error, not a silent no-op behind the meta gate.
+  // A command opens the dock SHOWING its list (the chip tap opens it
+  // unselected, one tap away — a spoken "open the dock" must visibly
+  // raise the windows, or it reads as nothing happened).
+  const dockCommandHandlers: Record<DockCommandId, () => void> = {
+    "dock.open": () => {
       openDock();
       setDockActive(true);
       setDockIconsHidden(false);
-    }
-    else if (id === "dock.close") closeDock();
-    else if (id === "dock.library") openLibrary();
-    else if (id === "dock.windows") {
+    },
+    "dock.close": () => closeDock(),
+    "dock.library": () => openLibrary(),
+    "dock.windows": () => {
       openDock();
       backToDockWindows();
-    }
+    },
   };
+  runDockCommandRef.current = (id) => dockCommandHandlers[id]?.();
   useEffect(() => {
     const onDockCommand = (event: Event) => {
       const detail = (event as CustomEvent<{ command?: unknown }>).detail;

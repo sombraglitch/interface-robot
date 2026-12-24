@@ -167,6 +167,7 @@ import { IntroIdleBot } from "./intro-idle";
 import { AvatarOrb, createFetchResponder, type SkinId } from "../../upgrades/avatar";
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
+import { DOCK_COMMAND_EVENT, type DockCommandId } from "./dock-commands";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -2137,11 +2138,8 @@ export function App() {
     windowIsIcon,
     setWindowIsIcon,
     setWindowDraggingRef,
-    openDock,
     closeDock,
     toggleDockChip,
-    openLibrary,
-    backToDockWindows,
     dockWindowName,
     saveWindowToDock,
     restoreDockWindow,
@@ -2278,6 +2276,21 @@ export function App() {
     avatarMuted,
   ]);
 
+  /** The one way app-side code raises, switches, or puts away the
+   *  dock: the dispatch seam (dock-commands) useDock listens on.
+   *  Layout orders, typed/voice commands, and menu rows all land
+   *  here, so "put the dock on the library list" visibly opens it
+   *  there — merely storing the mode read as nothing happening.
+   *  (Chip taps, boot restore, and the settings mode picker keep
+   *  their direct setters: they change the mode without opening.) */
+  const dispatchDockCommand = (command: DockCommandId) => {
+    try {
+      window.dispatchEvent(
+        new CustomEvent(DOCK_COMMAND_EVENT, { detail: { command } }),
+      );
+    } catch {}
+  };
+
   /** Carry out a pass's layout order: apply it to the live shell state
    *  first (page, visibility, modes, dock list, skin), then persist the
    *  order itself through the shell funnel. avatar.muted is deliberately
@@ -2314,7 +2327,8 @@ export function App() {
       if (order.terminal?.termux !== undefined) {
         setTerminalTermux(order.terminal.termux);
       }
-      if (order.dock?.mode) setDockMode(order.dock.mode);
+      if (order.dock?.mode === "library") dispatchDockCommand("dock.library");
+      else if (order.dock?.mode === "windows") dispatchDockCommand("dock.windows");
       if (order.avatar?.skin && order.avatar.skin !== avatarSkin) {
         try {
           window.dispatchEvent(
@@ -2346,7 +2360,7 @@ export function App() {
       } catch {}
       saveShellLayoutMutateRef.current(order);
     },
-    [showChatPage, showCanvasPage, setDockMode, avatarSkin],
+    [showChatPage, showCanvasPage, avatarSkin],
   );
 
   // ---- Autonomous tab chains: the delegation registry ----
@@ -6462,7 +6476,7 @@ export function App() {
       /\b(back|return|close|hide|leave|exit)\b/.test(t) &&
       /\b(library|windows?|tool)\b/.test(t)
     ) {
-      backToDockWindows();
+      dispatchDockCommand("dock.windows");
       setNotice({
         kind: "ok",
         text: "Back to your saved windows — tap one to bring it back.",
@@ -6475,7 +6489,7 @@ export function App() {
         /\btoolbox\b/.test(t) ||
         /\bgeneral[ -]purpose\b/.test(t))
     ) {
-      openLibrary();
+      dispatchDockCommand("dock.library");
       setNotice({
         kind: "ok",
         text: "The general-purpose library is up — the orb is a tool now: Calculator, Notes, Timer, Weather, and Media. Tap one to bring it out, or tap the tool to put the library away.",
@@ -6526,22 +6540,22 @@ export function App() {
       (/\b(open|show|bring up)\b[^.]*\b(dock|slot machine)\b/.test(t) ||
         /\b(orb dock|slot machine)\b/.test(t))
     ) {
-      openDock();
+      dispatchDockCommand("dock.open");
       setNotice({
         kind: "ok",
         text:
           dockMode === "library"
             ? dockHasWindow
-              ? "The dock is up as the tool — drag the window's icon into the tool to save it to the library, or tap the tool to open the library."
-              : "The dock is up as the tool — tap the tool to open the library, right where you left it."
+              ? "The dock is up as the tool, library open — tap an app to bring it out, drag the window's icon into the tool to save it there, or tap the tool to put the library away."
+              : "The dock is up as the tool, library open — tap an app to bring it out, or tap the tool to put the library away."
             : dockHasWindow
-              ? "The orb dock is up — drag the window's icon into the orb to save it, or tap the orb to scroll your saved windows."
-              : "The orb dock is up — tap the orb to scroll your saved windows.",
+              ? "The orb dock is up — scroll your saved windows, drag the window's icon into the orb to save it, or tap the orb to hide the icons."
+              : "The orb dock is up — scroll your saved windows and tap one to bring it back, or tap the orb to hide the icons.",
       });
       return;
     }
     if (/\b(close|hide|dismiss)\b[^.]*\b(dock|slot machine)\b/.test(t)) {
-      closeDock();
+      dispatchDockCommand("dock.close");
       setNotice({ kind: "ok", text: "Dock away — the screen is clean again." });
       return;
     }
@@ -7962,7 +7976,7 @@ export function App() {
             count={dockWindows.length}
             onOpen={() => {
               setMenuOpen(false);
-              openDock();
+              dispatchDockCommand("dock.open");
             }}
           />
         );
@@ -7974,7 +7988,7 @@ export function App() {
             count={libraryWindows.length}
             onOpen={() => {
               setMenuOpen(false);
-              openLibrary();
+              dispatchDockCommand("dock.library");
             }}
           />
         );
@@ -11170,7 +11184,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Open the orb dock"
-                    onClick={openDock}
+                    onClick={() => dispatchDockCommand("dock.open")}
                     className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
                   >
                     Window dock
@@ -11181,7 +11195,7 @@ export function App() {
                   <button
                     type="button"
                     aria-label="Open the general-purpose library in the dock"
-                    onClick={openLibrary}
+                    onClick={() => dispatchDockCommand("dock.library")}
                     className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs"
                   >
                     Tool library

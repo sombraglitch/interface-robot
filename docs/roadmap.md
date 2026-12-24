@@ -296,7 +296,12 @@ Since then, pushed:
   narrates results it has not seen. Dock saves no longer implicitly
   mirror to cartridge folders (explicit pins only), dock auto-sync
   failures retry loudly instead of silently unlinking, and the dock
-  `slotsJson` envelope cap derives from `SLOT_CAPS`.
+  `slotsJson` envelope cap derives from `SLOT_CAPS`. Every app-side
+  dock opening now routes through the one dispatch seam — layout
+  orders, typed/voice commands, and menu rows dispatch
+  `dock.open`/`close`/`library`/`windows` (handlers derived from the
+  registry type), so a layout `dock.mode` order opens the dock on
+  that list instead of only storing the mode.
 - **camera/tracking:** the camera ops got the same treatment - one
   command table (`camera-commands.ts`: power, lens, flash, feed
   visibility, look, tracker modes, tracking gate) with an App-level

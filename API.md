@@ -730,7 +730,12 @@ the dock's list mode, and the avatar's skin/scale/mute. Menu order and chip
 spots keep their own documents. `stored` is false while nothing has been
 saved yet, so the client keeps its local values (and migrates them up).
 Saves are partial and merge; enums are closed and numbers clamp (font size
-10–20, orb scale to the orb's own limits).
+10–20, orb scale to the orb's own limits). A pass `layout` order naming
+`dock.mode` applies it through the dock dispatch seam
+(`interface-robot:dock-command`): the dock opens showing that list —
+`library` raises the tool library, `windows` the saved windows. Restoring
+a stored document at boot only sets the mode (the dock stays put away
+until its chip, a command, or an order raises it).
 
 ### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, dock, avatar, stored }`
 
