@@ -13,12 +13,29 @@ const repoRoot = join(import.meta.dir, "..");
 const TEST_PREFIX = "/tmp/opencode/deploy-test-";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function freePort(): number {
+async function freePort(): Promise<number> {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
   const port = server.port;
   server.stop(true);
   if (port === undefined) throw new Error("Bun.serve did not assign a port.");
-  return port;
+  // stop() releases the listening socket asynchronously in effect: under
+  // CI load the just-released port can still answer for a moment, and the
+  // supervisor then (correctly) refuses it as an orphan. Hand the port
+  // over only once nothing answers on it any more.
+  const deadline = Date.now() + 5_000;
+  for (;;) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/`, {
+        signal: AbortSignal.timeout(200),
+      });
+    } catch {
+      return port;
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(`port ${port} never stopped answering`);
+    }
+    await sleep(25);
+  }
 }
 
 async function healthy(url: string): Promise<boolean> {
@@ -75,9 +92,12 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
   for (const sub of ["db", "blobs", "cartridges"]) {
     await mkdir(join(dir, sub), { recursive: true });
   }
-  const blue = { app: freePort(), sidecar: freePort() };
-  const green = { app: freePort(), sidecar: freePort() };
-  const front = freePort();
+  // Ports are allocated just before their first use (blue/front now,
+  // green right before the deploy below): an allocated-but-unused
+  // ephemeral port is a window for something else to answer on it, which
+  // the supervisor rightly refuses as an orphan.
+  const blue = { app: await freePort(), sidecar: await freePort() };
+  const front = await freePort();
   const baseEnv: Record<string, string> = {
     SUPERVISOR_DIR: root,
     DATABASE_URL: `file:${join(dir, "db", "app.db")}`,
@@ -88,8 +108,6 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     FRONT_PORT: String(front),
     BLUE_APP_PORT: String(blue.app),
     BLUE_SIDECAR_PORT: String(blue.sidecar),
-    GREEN_APP_PORT: String(green.app),
-    GREEN_SIDECAR_PORT: String(green.sidecar),
     DEPLOY_HEALTH_TIMEOUT_MS: "30000",
   };
   const door = Bun.spawn({
@@ -114,8 +132,17 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     expect(await waitHealthy(`http://127.0.0.1:${blue.sidecar}/api/health`, 30_000)).toBe(true);
     expect(await waitHealthy(`http://127.0.0.1:${front}/health`, 10_000)).toBe(true);
 
-    // Happy path: deploy the inactive slot.
-    const deployed = await run(["scripts/deploy.ts"], baseEnv);
+    // Happy path: deploy the inactive slot (green's ports allocated now,
+    // at their first use — see the allocation note above).
+    const green = { app: await freePort(), sidecar: await freePort() };
+    const greenEnv = {
+      GREEN_APP_PORT: String(green.app),
+      GREEN_SIDECAR_PORT: String(green.sidecar),
+    };
+    const deployed = await run(["scripts/deploy.ts"], {
+      ...baseEnv,
+      ...greenEnv,
+    });
     expect(deployed.out).toContain("health gate ok");
     expect(deployed.out).toContain("verified");
     expect(deployed.code).toBe(0);
@@ -137,7 +164,7 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
     // pointer goes back to the previous slot.
     door.kill("SIGTERM");
     await door.exited;
-    const failed = await run(["scripts/deploy.ts"], baseEnv);
+    const failed = await run(["scripts/deploy.ts"], { ...baseEnv, ...greenEnv });
     expect(failed.code).toBe(1);
     expect(failed.out).toContain("rolling back");
     expect(failed.out).toContain("rolled back to green");
@@ -175,6 +202,7 @@ test("deploy flips to the healthy slot and rolls back a failed verify", async ()
       expect(holding).toBe(true);
       const refused = await run(["scripts/deploy.ts"], {
         ...baseEnv,
+        ...greenEnv,
         DEPLOY_LOCK_WAIT_MS: "1000",
       });
       expect(refused.code).toBe(1);
