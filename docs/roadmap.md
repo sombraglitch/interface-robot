@@ -165,7 +165,11 @@ sequence runs under a cross-process deploy lock (`deploy.lock.db` at the
 slots root, kernel-released if a holder dies): the pointer is read only
 after acquiring it, so a queued deploy acts on the state the previous one
 left, and a deploy that times out (`DEPLOY_LOCK_WAIT_MS`) exits without
-touching anything. `scripts/slots.ts set` writes the pointer under the
+touching anything. Inside the deploy lock it also holds the active
+slot's supervisor lock, so an operator restart cannot kill the old
+backend mid-verify or mid-rollback (lock order deploy -> supervisor;
+the ensure child locks the target slot dir, a different file).
+`scripts/slots.ts set` writes the pointer under the
 same lock, so a manual flip queues behind a running deploy or refuses
 past its wait budget instead of racing the deploy's flip/rollback.
 

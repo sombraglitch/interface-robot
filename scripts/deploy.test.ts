@@ -310,7 +310,9 @@ test("deploy refuses the already-active slot without starting anything", async (
     expect(refused.code).toBe(1);
     expect(refused.out).toContain("already the active slot");
     expect(readActiveSlot(root)).toBe("blue");
-    expect(existsSync(join(root, "blue"))).toBe(false);
+    // Nothing was started: no pidfile in the slot dir (the supervisor
+    // lock's mkdir of the dir itself is fine).
+    expect(existsSync(join(root, "blue", "main.json"))).toBe(false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -415,3 +417,58 @@ test("deploy from the legacy root rolls back to no pointer when verify fails", a
     await rm(dir, { recursive: true, force: true });
   }
 }, 180_000);
+
+// Branch: while the active slot's supervisor lock is held (an operator
+// restart/ensure in flight), deploy waits within its budget and then
+// refuses without touching the pointer — the two locks serialize
+// deploys against supervisor lifecycle commands on the active slot.
+test("deploy refuses while the active slot's supervisor lock is held", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  const holdingFile = join(dir, "holding");
+  const holderScript = join(dir, "supervisor-holder.ts");
+  await writeFile(
+    holderScript,
+    `
+    import { withSupervisorLock } from ${JSON.stringify(join(repoRoot, "scripts/supervisor-contract.ts"))};
+    await withSupervisorLock(async () => {
+      await Bun.write(${JSON.stringify(holdingFile)}, "holding");
+      await Bun.sleep(60_000);
+    }, { dir: ${JSON.stringify(join(root, "blue"))}, waitMs: 30_000 });
+    `,
+  );
+  const holder = Bun.spawn({
+    cmd: [process.execPath, holderScript],
+    cwd: repoRoot,
+    env: { ...process.env },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await writeActiveSlot("blue", root);
+    const deadline = Date.now() + 15_000;
+    let holding = false;
+    while (Date.now() < deadline && !holding) {
+      holding = await readFile(holdingFile, "utf8")
+        .then(() => true)
+        .catch(() => false);
+      if (!holding) await sleep(100);
+    }
+    expect(holding).toBe(true);
+
+    const refused = await run(["scripts/deploy.ts"], {
+      SUPERVISOR_DIR: root,
+      DEPLOY_LOCK_WAIT_MS: "1500",
+    });
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain("supervisor is busy");
+    expect(readActiveSlot(root)).toBe("blue");
+  } finally {
+    holder.kill("SIGKILL");
+    await holder.exited.catch(() => {});
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);

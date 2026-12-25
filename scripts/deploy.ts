@@ -24,10 +24,17 @@
 // acquiring it — a queued deploy acts on the state the deploy ahead of it
 // left behind. A deploy that cannot get the lock within
 // DEPLOY_LOCK_WAIT_MS (default: the health timeout plus 60s) exits without
-// touching anything.
+// touching anything. Inside the deploy lock it also holds the ACTIVE
+// slot's supervisor lock (the lock restart/ensure/sleep/tick take), so
+// an operator restart cannot kill the old backend mid-verify or
+// mid-rollback; lock order is always deploy → supervisor, and the
+// supervisor's own commands never take the deploy lock, so no cycle.
+// The ensure child takes the TARGET slot's supervisor lock, a
+// different file, so holding the active one cannot deadlock it.
 
 import { isPidAlive, readPidfileAt } from "../server/src/pidfile";
 import {
+  activeStateDir,
   clearActiveSlot,
   isSlot,
   otherSlot,
@@ -39,6 +46,7 @@ import {
 } from "../server/src/slots";
 import { join } from "node:path";
 import { DeployBusyError, withDeployLock } from "./deploy-lock";
+import { withSupervisorLock } from "./supervisor-contract";
 
 const repoRoot = join(import.meta.dir, "..");
 const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
@@ -117,10 +125,10 @@ const LOCK_WAIT_MS = Number(
   process.env.DEPLOY_LOCK_WAIT_MS ?? HEALTH_TIMEOUT_MS + 60_000,
 );
 
-// The pointer is read inside the lock (see the header): previous and
-// target are computed in main(), not here, so a queued deploy sees the
-// state the deploy ahead of it left behind.
-async function main(): Promise<number> {
+// The pointer is read inside the locks (see the header): previous and
+// target are computed in deployMain(), not here, so a queued deploy sees
+// the state the deploy ahead of it left behind.
+async function deployMain(): Promise<number> {
   const root = slotsRoot();
   const previous = readActiveSlot(root);
   const requested = flag("--slot");
@@ -202,12 +210,26 @@ async function main(): Promise<number> {
   return 1;
 }
 
+// Under the deploy lock, also hold the active slot's supervisor lock
+// for the whole sequence (see the header). The busy error from either
+// lock is an honest exit-1 with the pointer untouched.
+async function main(): Promise<number> {
+  const root = slotsRoot();
+  return withSupervisorLock(() => deployMain(), {
+    dir: activeStateDir(root),
+    waitMs: LOCK_WAIT_MS,
+  });
+}
+
 const code = await withDeployLock(main, {
   root: slotsRoot(),
   waitMs: LOCK_WAIT_MS,
 }).catch((err: unknown) => {
-  if (err instanceof DeployBusyError) {
-    console.error(`deploy: ${err.message}`);
+  if (
+    err instanceof DeployBusyError ||
+    (err instanceof Error && err.message.includes("supervisor is busy"))
+  ) {
+    console.error(`deploy: ${(err as Error).message}`);
     return 1;
   }
   throw err;
