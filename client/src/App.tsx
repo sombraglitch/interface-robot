@@ -8774,6 +8774,11 @@ export function App() {
         );
       case "supervisor-status": {
         const report = supervisorStatusQuery.data;
+        const pieceNames: Record<string, string> = {
+          main: "App",
+          terminal: "Terminal",
+          frontdoor: "Front door",
+        };
         const stateLabel = (state: string): string =>
           (
             {
@@ -8849,7 +8854,7 @@ export function App() {
                 {report.pieces.map((piece) =>
                   statusLine(
                     piece.piece,
-                    piece.piece === "main" ? "App" : "Terminal",
+                    pieceNames[piece.piece] ?? piece.piece,
                     [
                       piece.pid == null
                         ? "no pidfile"

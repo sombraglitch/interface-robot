@@ -107,3 +107,19 @@ test("getSupervisorStatus returns the typed report and writes nothing", async ()
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+// Regression: the Settings status list labeled EVERY non-main piece
+// "Terminal", so the front door rendered as a duplicate Terminal row
+// beside the real one (and, pre-root-pidfile, a "no pidfile" Terminal
+// beside it). Each piece now has its own name.
+test("status UI names each piece distinctly (no duplicate Terminal)", async () => {
+  const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const start = src.indexOf('case "supervisor-status"');
+  expect(start).toBeGreaterThan(-1);
+  const end = src.indexOf('case "', start + 10);
+  const region = src.slice(start, end);
+  expect(region).toContain('main: "App"');
+  expect(region).toContain('terminal: "Terminal"');
+  expect(region).toContain('frontdoor: "Front door"');
+  expect(region).not.toContain('? "App" : "Terminal"');
+});
