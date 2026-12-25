@@ -795,6 +795,28 @@ test("sleep: strict rule refuses a live session, sleeps an idle piece, ensure wa
 
     // With no sessions and no sockets, the strict rule allows the stop.
     await post("closeTerminalSession", { id: opened.session.id });
+    // Wait until the facts the sleep rule reads have caught up: zero
+    // live AND some activity recorded. Under CI load the shell's first
+    // output can lag behind the close, and with lastActivityAt still
+    // unknown the rule correctly refuses as unknown-activity — that
+    // lag, not the policy, was the flake.
+    const factsDeadline = Date.now() + 10_000;
+    let factsReady = false;
+    while (Date.now() < factsDeadline && !factsReady) {
+      const res = await fetch(`${base}/internal/terminal/facts`).catch(
+        () => null,
+      );
+      if (res?.ok) {
+        const body = (await res.json()) as {
+          facts?: { liveSessions: number; lastActivityAt: string | null };
+        };
+        factsReady =
+          body.facts?.liveSessions === 0 &&
+          body.facts?.lastActivityAt !== null;
+      }
+      if (!factsReady) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(factsReady).toBe(true);
     const slept = await runSleep(dir, "terminal", ports, extraEnv);
     expect(slept.code).toBe(SUPERVISOR_EXIT.ok);
     expect(slept.stdout).toContain("asleep on");
