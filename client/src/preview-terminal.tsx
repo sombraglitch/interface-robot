@@ -9,6 +9,10 @@
 import { useEffect, useRef, useState } from "react";
 import { SIDECAR } from "./cartridge-mount";
 import { TerminalScreen } from "./preview-text";
+import {
+  dragPreviewPosition,
+  type PreviewPosition,
+} from "./preview-drag";
 
 type PreviewStatus = "connecting" | "live" | "exited" | "gone" | "refused";
 
@@ -33,6 +37,58 @@ export function TerminalPreviewCard({
   const [status, setStatus] = useState<PreviewStatus>("connecting");
   const decoderRef = useRef(new TextDecoder());
   const screenRef = useRef(new TerminalScreen(cols ?? 80, rows ?? 24));
+  // Drag state (session-only): null = the default anchor beside the
+  // orb; once grabbed, left/top pixels take over.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<PreviewPosition | null>(null);
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPos: PreviewPosition;
+    cardW: number;
+    cardH: number;
+  } | null>(null);
+
+  const onHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const card = cardRef.current;
+    if (!card) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = card.getBoundingClientRect();
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPos: pos ?? { left: rect.left, top: rect.top },
+      cardW: rect.width,
+      cardH: rect.height,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+  const onHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setPos(
+      dragPreviewPosition(
+        drag.startPos,
+        e.clientX - drag.startX,
+        e.clientY - drag.startY,
+        window.innerWidth,
+        window.innerHeight,
+        drag.cardW,
+        drag.cardH,
+      ),
+    );
+  };
+  const endDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
 
   useEffect(() => {
     if (!sessionId) {
@@ -138,7 +194,9 @@ export function TerminalPreviewCard({
 
   return (
     <div
+      ref={cardRef}
       data-preview-card="terminal"
+      style={pos ? { left: pos.left, top: pos.top, bottom: "auto" } : undefined}
       className="fixed bottom-14 left-[7.5rem] z-[36] w-[min(320px,72vw)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] shadow-lg"
     >
       <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
@@ -176,6 +234,19 @@ export function TerminalPreviewCard({
             ? text || "…"
             : "No terminal session yet — tap to open the terminal."}
         </pre>
+      </button>
+      {/* Corner grab point: the ONLY drag surface — header buttons and
+          the body tap-to-expand are untouched by dragging. */}
+      <button
+        type="button"
+        aria-label="Move preview"
+        onPointerDown={onHandlePointerDown}
+        onPointerMove={onHandlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        className="absolute right-1 bottom-1 z-10 flex h-6 w-6 cursor-grab touch-none items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] font-mono text-xs text-[var(--dim)] active:cursor-grabbing"
+      >
+        ⠿
       </button>
     </div>
   );

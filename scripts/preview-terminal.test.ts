@@ -184,3 +184,50 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
   expect(executeCommand({ command: "preview.command" } as never, effects as never)).toBe(false);
   expect(seen).toEqual(["preview.terminal.fullscreen"]);
 });
+
+// Drag handle: pure position math (clamped to the viewport) and the
+// corner grab point wired in the card — the header buttons and the
+// body tap-to-expand are untouched by dragging.
+test("dragPreviewPosition moves freely inside the viewport", async () => {
+  const { dragPreviewPosition, clampPreviewPosition } = await import(
+    "../client/src/preview-drag"
+  );
+  expect(
+    dragPreviewPosition({ left: 100, top: 100 }, 40, -25, 800, 600, 320, 200),
+  ).toEqual({ left: 140, top: 75 });
+  expect(clampPreviewPosition({ left: 50, top: 60 }, 800, 600, 320, 200)).toEqual({
+    left: 50,
+    top: 60,
+  });
+});
+
+test("dragPreviewPosition clamps at every viewport edge", async () => {
+  const { dragPreviewPosition } = await import(
+    "../client/src/preview-drag"
+  );
+  // Overflow right/bottom: pins to viewport - card - margin(8).
+  expect(
+    dragPreviewPosition({ left: 100, top: 100 }, 10_000, 10_000, 800, 600, 320, 200),
+  ).toEqual({ left: 472, top: 392 });
+  // Overflow left/top: pins to the margin.
+  expect(
+    dragPreviewPosition({ left: 100, top: 100 }, -10_000, -10_000, 800, 600, 320, 200),
+  ).toEqual({ left: 8, top: 8 });
+  // Card larger than the viewport: pins to the margin.
+  expect(
+    dragPreviewPosition({ left: 100, top: 100 }, 50, 50, 200, 150, 320, 200),
+  ).toEqual({ left: 8, top: 8 });
+});
+
+test("the card has a corner drag handle; buttons and body stay tap/click", async () => {
+  const src = await readFile(
+    join(repoRoot, "client/src/preview-terminal.tsx"),
+    "utf8",
+  );
+  expect(src).toContain('aria-label="Move preview"');
+  expect(src).toContain("onPointerDown={onHandlePointerDown}");
+  expect(src).toContain("dragPreviewPosition");
+  // Body tap-to-expand and header actions unchanged.
+  expect(src).toContain("Expand the terminal preview to the full window");
+  expect(src).toContain('aria-label="Close the terminal preview"');
+});
