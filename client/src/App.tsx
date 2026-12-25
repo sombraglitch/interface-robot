@@ -168,6 +168,12 @@ import { AvatarOrb, createFetchResponder, isSkinId, type SkinId } from "../../up
 import { TabOverlay } from "./tab-overlay";
 import { type DockTabsApi, useDock } from "./use-dock";
 import { DOCK_COMMAND_EVENT, type DockCommandId } from "./dock-commands";
+import {
+  PREVIEW_COMMAND_EVENT,
+  previewCommandMeta,
+  type PreviewCommandId,
+} from "./preview-commands";
+import { TerminalPreviewCard } from "./preview-terminal";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -1367,6 +1373,43 @@ export function App() {
   const [terminalActivity, setTerminalActivity] = useState(false);
   const terminalSessionsQuery = useTerminalSessions();
   const terminalSessions = terminalSessionsQuery.data?.sessions ?? [];
+  // ---- Terminal preview card (beside the orb; see preview-commands) ----
+  // A live VIEW into a session (second socket attach), never a second
+  // owner: expanding hands off to the real terminal window. Session
+  // state is UI-session only, like the other toggles.
+  const [terminalPreviewOpen, setTerminalPreviewOpen] = useState(false);
+  const previewSession =
+    terminalSessions.find((s) => s.state === "running") ??
+    terminalSessions[0] ??
+    null;
+  const expandTerminalPreview = useCallback(() => {
+    setTerminalPreviewOpen(false);
+    window.dispatchEvent(
+      new CustomEvent(TERMINAL_COMMAND_EVENT, {
+        detail: { command: "terminal.show" },
+      }),
+    );
+  }, []);
+  // One handler per registry id (the dock shape): a preview command
+  // row without a handler here is a compile error.
+  const previewCommandHandlers: Record<PreviewCommandId, () => void> = {
+    "preview.terminal.open": () => setTerminalPreviewOpen(true),
+    "preview.terminal.close": () => setTerminalPreviewOpen(false),
+    "preview.terminal.fullscreen": expandTerminalPreview,
+  };
+  const runPreviewCommandRef = useRef<(id: PreviewCommandId) => void>(() => {});
+  runPreviewCommandRef.current = (id) => previewCommandHandlers[id]();
+  useEffect(() => {
+    const onPreviewCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!previewCommandMeta(detail.command)) return;
+      runPreviewCommandRef.current(detail.command as PreviewCommandId);
+    };
+    window.addEventListener(PREVIEW_COMMAND_EVENT, onPreviewCommand);
+    return () =>
+      window.removeEventListener(PREVIEW_COMMAND_EVENT, onPreviewCommand);
+  }, []);
   const terminalSessionCount = terminalSessions.length;
   // Tabs are sessions, and an exited session stays a remembered tab until it
   // is closed. Keep the two numbers apart wherever a count is shown: "four
@@ -10550,6 +10593,26 @@ export function App() {
             onDismissReaction={() => setReaction(null)}
           />
         )}
+        {/* Terminal preview card: a live view beside the perch orb
+            (second socket attach to the session; tap expands into the
+            real terminal window). Hidden while a takeover owns the
+            robot, like the perch itself. */}
+        {terminalPreviewOpen &&
+          introDone &&
+          !(
+            avatarShow != null &&
+            !(
+              avatarShow.intro === true &&
+              (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+            )
+          ) && (
+            <TerminalPreviewCard
+              sessionId={previewSession?.id ?? null}
+              title={previewSession?.title ?? "Terminal"}
+              onClose={() => setTerminalPreviewOpen(false)}
+              onExpand={expandTerminalPreview}
+            />
+          )}
         {/* Takeovers render only in the separated avatar widget
             (always mounted above): it shows the same takeover from
             the bridge directive and reports completion back
