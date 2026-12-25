@@ -228,17 +228,32 @@ test("dragPreviewPosition clamps at every viewport edge", async () => {
   ).toEqual({ left: 8, top: 8 });
 });
 
-test("the card has a corner drag handle; buttons and body stay tap/click", async () => {
-  const src = await readFile(
+test("both cards share the shell's corner drag handle", async () => {
+  const shell = await readFile(
+    join(repoRoot, "client/src/preview-shell.tsx"),
+    "utf8",
+  );
+  expect(shell).toContain("onPointerDown={onHandlePointerDown}");
+  expect(shell).toContain("aria-label={moveAria}");
+  expect(shell).toContain("dragPreviewPosition");
+  // Each card renders the shell with its own move label; neither card
+  // carries drag wiring of its own any more.
+  const term = await readFile(
     join(repoRoot, "client/src/preview-terminal.tsx"),
     "utf8",
   );
-  expect(src).toContain('aria-label="Move preview"');
-  expect(src).toContain("onPointerDown={onHandlePointerDown}");
-  expect(src).toContain("dragPreviewPosition");
-  // Body tap-to-expand and header actions unchanged.
-  expect(src).toContain("Expand the terminal preview to the full window");
-  expect(src).toContain('aria-label="Close the terminal preview"');
+  expect(term).toContain("<PreviewShell");
+  expect(term).toContain('moveAria="Move terminal preview"');
+  expect(term).not.toContain("onHandlePointerDown");
+  expect(term).toContain("Expand the terminal preview to the full window");
+  const chat = await readFile(
+    join(repoRoot, "client/src/preview-chat.tsx"),
+    "utf8",
+  );
+  expect(chat).toContain("<PreviewShell");
+  expect(chat).toContain('moveAria="Move chat preview"');
+  expect(chat).not.toContain("onHandlePointerDown");
+  expect(chat).toContain("Expand the chat preview to the chat page");
 });
 
 // Persisted spot conversions: pixel positions round-trip through
