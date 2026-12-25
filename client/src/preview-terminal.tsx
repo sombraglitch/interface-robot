@@ -8,24 +8,31 @@
 // detaches this socket; the session keeps running.
 import { useEffect, useRef, useState } from "react";
 import { SIDECAR } from "./cartridge-mount";
-import { appendTerminalText } from "./preview-text";
+import { TerminalScreen } from "./preview-text";
 
 type PreviewStatus = "connecting" | "live" | "exited" | "gone" | "refused";
 
 export function TerminalPreviewCard({
   sessionId,
   title,
+  cols,
+  rows,
   onClose,
   onExpand,
 }: {
   sessionId: string | null;
   title: string;
+  /** The session's own PTY size — the preview renders at it without
+   *  sending resize frames (which would resize the shared PTY). */
+  cols?: number;
+  rows?: number;
   onClose: () => void;
   onExpand: () => void;
 }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState<PreviewStatus>("connecting");
   const decoderRef = useRef(new TextDecoder());
+  const screenRef = useRef(new TerminalScreen(cols ?? 80, rows ?? 24));
 
   useEffect(() => {
     if (!sessionId) {
@@ -38,6 +45,8 @@ export function TerminalPreviewCard({
     let retryTimer: number | null = null;
     let attempt = 0;
     decoderRef.current = new TextDecoder();
+    screenRef.current = new TerminalScreen(cols ?? 80, rows ?? 24);
+    setText("");
 
     const schedule = () => {
       if (disposed) return;
@@ -68,6 +77,7 @@ export function TerminalPreviewCard({
             return;
           }
           if (msg.type === "replay-start") {
+            screenRef.current.reset();
             setText("");
           } else if (msg.type === "replay-end") {
             setStatus("live");
@@ -81,7 +91,10 @@ export function TerminalPreviewCard({
             new Uint8Array(ev.data),
             { stream: true },
           );
-          if (decoded) setText((prev) => appendTerminalText(prev, decoded));
+          if (decoded) {
+            screenRef.current.feed(decoded);
+            setText(screenRef.current.renderTail(14));
+          }
         }
       };
       ws.onclose = (ev: CloseEvent) => {
@@ -110,7 +123,7 @@ export function TerminalPreviewCard({
         ws?.close();
       } catch {}
     };
-  }, [sessionId]);
+  }, [sessionId, cols, rows]);
 
   const statusText =
     status === "live"

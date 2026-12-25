@@ -10642,6 +10642,8 @@ export function App() {
             <TerminalPreviewCard
               sessionId={previewSession?.id ?? null}
               title={previewSession?.title ?? "Terminal"}
+              cols={previewSession?.cols}
+              rows={previewSession?.rows}
               onClose={() => setTerminalPreviewOpen(false)}
               onExpand={expandTerminalPreview}
             />

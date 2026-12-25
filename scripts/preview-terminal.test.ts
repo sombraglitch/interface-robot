@@ -11,11 +11,7 @@ import {
   PREVIEW_COMMAND_EVENT,
   previewCommandMeta,
 } from "../client/src/preview-commands";
-import {
-  appendTerminalText,
-  stripTerminalAnsi,
-  tailText,
-} from "../client/src/preview-text";
+import { TerminalScreen } from "../client/src/preview-text";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -51,23 +47,64 @@ test("every registry id has exactly one App handler (and vice versa)", async () 
   expect(src).toContain("previewCommandMeta(detail.command)");
 });
 
-test("stripTerminalAnsi removes escapes and normalizes line endings", () => {
-  const esc = String.fromCharCode(27);
-  expect(
-    stripTerminalAnsi(`${esc}[31mred${esc}[0m plain\r\nnext\rmid\tend`),
-  ).toBe("red plain\nnext\nmid\tend");
-  expect(stripTerminalAnsi(`a${esc}]0;title${String.fromCharCode(7)}b`)).toBe(
-    "ab",
-  );
+const ESC = String.fromCharCode(27);
+
+test("screen renders plain lines and ignores styling escapes", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed(`${ESC}[31mred${ESC}[0m plain\r\nnext line`);
+  expect(s.renderTail(14)).toBe("red plain\nnext line");
 });
 
-test("appendTerminalText bounds the buffer to the tail", () => {
-  expect(appendTerminalText("hello ", "world")).toBe("hello world");
-  const big = "x".repeat(5000);
-  const out = appendTerminalText(big, "y".repeat(10));
-  expect(out.length).toBe(4000);
-  expect(out.endsWith("y".repeat(10))).toBe(true);
-  expect(tailText("short")).toBe("short");
+test("carriage return overwrites in place instead of appending", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("hello\rbye");
+  expect(s.renderTail(14)).toBe("byelo");
+});
+
+test("cursor-up redraw composes (the TUI repaint pattern)", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("aaaa\r\nbbbb\r\n");
+  s.feed(`${ESC}[1AXX${ESC}[K`);
+  expect(s.renderTail(14)).toBe("aaaa\nXX");
+});
+
+test("absolute cursor positioning overwrites the addressed cells", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("one\r\ntwo\r\n");
+  s.feed(`${ESC}[1;1HONE`);
+  expect(s.renderTail(14)).toBe("ONE\ntwo");
+});
+
+test("erase-display clears, then new output renders clean", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("one\r\ntwo\r\n");
+  s.feed(`${ESC}[2J${ESC}[1;1Hnew`);
+  expect(s.renderTail(14)).toBe("new");
+});
+
+test("alt-screen content never leaks into the normal buffer", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("normal\n");
+  s.feed(`${ESC}[?1049hALT${ESC}[?1049l`);
+  s.feed("\nback");
+  const out = s.renderTail(14);
+  expect(out).toContain("normal");
+  expect(out).toContain("back");
+  expect(out).not.toContain("ALT");
+});
+
+test("escape sequences split across chunks still compose", () => {
+  const s = new TerminalScreen(80, 24);
+  s.feed("ab\r\ncd\r\n");
+  s.feed(`${ESC}[1`);
+  s.feed(`AXX${ESC}[K`);
+  expect(s.renderTail(14)).toBe("ab\nXX");
+});
+
+test("renderTail bounds output to the last rows", () => {
+  const s = new TerminalScreen(80, 24);
+  for (let i = 0; i < 30; i++) s.feed(`line-${i}\r\n`);
+  expect(s.renderTail(3)).toBe("line-27\nline-28\nline-29");
 });
 
 // Open affordances: the voice phrases dispatch through the same seam,
