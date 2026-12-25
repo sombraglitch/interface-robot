@@ -30,6 +30,7 @@ import {
   isSleepablePiece,
   piecesOk,
   recordCrashAttempt,
+  defaultPortFor,
   sidecarPort,
   SLEEPABLE_PIECES,
   supervisorReportSchema,
@@ -2356,6 +2357,51 @@ test("sidecarPort follows the active slot convention unless SIDECAR_PORT is set"
     expect(sidecarPort()).toBe(3012);
     process.env.BLUE_SIDECAR_PORT = "4012";
     expect(sidecarPort()).toBe(4012);
+  } finally {
+    for (const k of keys) {
+      const v = saved.get(k);
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// defaultPortFor("main"): with no pidfile record (e.g. after a machine
+// reboot), a plain ensure must spawn the ACTIVE slot's main on its
+// convention port — env PORT wins, then blue 3010 / green 3020 by
+// state-dir basename (root env resolves through the pointer; slot-dir
+// env names it directly), legacy 3000 otherwise.
+test("defaultPortFor main follows the active slot convention", async () => {
+  const dir = await tempDir();
+  const keys = [
+    "SUPERVISOR_DIR",
+    "PORT",
+    "BLUE_APP_PORT",
+    "GREEN_APP_PORT",
+  ] as const;
+  const saved = new Map(keys.map((k) => [k, process.env[k]]));
+  try {
+    process.env.SUPERVISOR_DIR = dir;
+    delete process.env.PORT;
+    delete process.env.BLUE_APP_PORT;
+    delete process.env.GREEN_APP_PORT;
+    expect(defaultPortFor("main")).toBe(3000);
+    await writeActiveSlot("blue", dir);
+    expect(defaultPortFor("main")).toBe(3010);
+    process.env.BLUE_APP_PORT = "4010";
+    expect(defaultPortFor("main")).toBe(4010);
+    delete process.env.BLUE_APP_PORT;
+    await writeActiveSlot("green", dir);
+    expect(defaultPortFor("main")).toBe(3020);
+    // Slot-dir env (the post-reboot ensure shape).
+    process.env.SUPERVISOR_DIR = join(dir, "green");
+    expect(defaultPortFor("main")).toBe(3020);
+    process.env.PORT = "3456";
+    expect(defaultPortFor("main")).toBe(3456);
+    // Terminal/frontdoor defaults are convention-free and unchanged.
+    expect(defaultPortFor("terminal")).toBe(3001);
+    expect(defaultPortFor("frontdoor")).toBe(3080);
   } finally {
     for (const k of keys) {
       const v = saved.get(k);

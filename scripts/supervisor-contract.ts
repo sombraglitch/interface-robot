@@ -73,13 +73,23 @@ export function sidecarPortForSlotEnv(): number {
   return 3002;
 }
 
-/** The port a piece binds when no pidfile says otherwise. */
+/** The port a piece binds when no pidfile says otherwise. Main
+ *  follows the slot convention like the sidecar (explicit PORT env
+ *  wins — deploy sets it per slot; otherwise blue 3010 / green 3020
+ *  by state-dir basename, legacy 3000): a plain post-reboot
+ *  `ensure main` with no surviving pidfile record otherwise spawns
+ *  the active slot's main on the legacy port. */
 export function defaultPortFor(piece: SupervisedPiece): number {
-  return piece === "main"
-    ? Number(process.env.PORT ?? 3000)
-    : piece === "terminal"
-      ? Number(process.env.TERMINAL_PORT ?? 3001)
-      : Number(process.env.FRONT_PORT ?? 3080);
+  if (piece === "main") {
+    if (process.env.PORT) return Number(process.env.PORT);
+    const base = basename(resolve(supervisorDir()));
+    if (base === "blue") return Number(process.env.BLUE_APP_PORT ?? 3010);
+    if (base === "green") return Number(process.env.GREEN_APP_PORT ?? 3020);
+    return 3000;
+  }
+  return piece === "terminal"
+    ? Number(process.env.TERMINAL_PORT ?? 3001)
+    : Number(process.env.FRONT_PORT ?? 3080);
 }
 
 /** The sidecar shares the main process but binds its own port. */
