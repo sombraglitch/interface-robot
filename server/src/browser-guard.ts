@@ -57,30 +57,83 @@ export function isAllowedTerminalPeer(ip: string | undefined): boolean {
   return false;
 }
 
-export function browserRequestAllowed(req: Request, publicPort: number): boolean {
+export interface BrowserGuardOptions {
+  /** This device's own IPs are acceptable Host headers (default true).
+   *  The sidecar refuses them (loopback/tailnet hosts only) while still
+   *  accepting own-IP origins. */
+  ownHosts?: boolean;
+  /** Own-IP http origins are acceptable (default true). The terminal
+   *  service refuses them: loopback origins only. */
+  ownOrigins?: boolean;
+  /** *.ts.net hosts, with origins pinned to the addressed host
+   *  (default true). The terminal service refuses tailnet outright. */
+  tailnet?: boolean;
+  /** Also accept a ts.net origin carrying an explicit port (the
+   *  sidecar's Serve port 8443) as long as it names the addressed
+   *  host. The app/door guard stays portless-only. */
+  tailnetOriginPort?: boolean;
+}
+
+function guardOrigins(publicPort: number, ownOrigins: boolean): Set<string> {
+  return new Set(
+    [
+      "localhost",
+      "127.0.0.1",
+      "[::1]",
+      ...(ownOrigins ? [...ownIpv4Addresses()] : []),
+    ].map((h) => `http://${h}:${publicPort}`),
+  );
+}
+
+function tailnetName(value: string): string {
+  return value
+    .replace(/^https?:\/\//, "")
+    .replace(/:\d+$/, "")
+    .toLowerCase();
+}
+
+/** Is this Origin one of ours? Used for CORS reflection (no addressed
+ *  host: any ts.net origin that cleared the fetch guard keeps its
+ *  headers) and by the sidecar guard (host passed: a ts.net origin
+ *  must name it, port included or not). */
+export function isAppOrigin(
+  origin: string | null,
+  addressedHost: string | null,
+  publicPort: number,
+): origin is string {
+  if (!origin) return false;
+  if (guardOrigins(publicPort, true).has(origin)) return true;
+  if (!/^https:\/\/([a-z0-9-]+\.)+ts\.net(:\d+)?$/i.test(origin)) return false;
+  if (addressedHost === null) return true;
+  return tailnetName(origin) === tailnetName(addressedHost);
+}
+
+export function browserRequestAllowed(
+  req: Request,
+  publicPort: number,
+  opts: BrowserGuardOptions = {},
+): boolean {
+  const ownHosts = opts.ownHosts ?? true;
+  const ownOrigins = opts.ownOrigins ?? true;
+  const tailnet = opts.tailnet ?? true;
   const host = req.headers.get("host") ?? "";
   const hostname = host
     .replace(/:\d+$/, "")
     .replace(/^\[|\]$/g, "")
     .toLowerCase();
-  const tailnetHost = hostname.endsWith(".ts.net");
+  const tailnetHost = tailnet && hostname.endsWith(".ts.net");
   const hostOk =
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
     hostname === "::1" ||
-    ownIpv4Addresses().has(hostname) ||
+    (ownHosts && ownIpv4Addresses().has(hostname)) ||
     tailnetHost;
   if (!hostOk) return false;
   const origin = req.headers.get("origin");
   if (!origin) return true;
-  const allowedOrigins = new Set(
-    [
-      "localhost",
-      "127.0.0.1",
-      "[::1]",
-      ...ownIpv4Addresses(),
-    ].map((h) => `http://${h}:${publicPort}`),
-  );
-  if (allowedOrigins.has(origin)) return true;
-  return tailnetHost && origin === `https://${hostname}`;
+  if (guardOrigins(publicPort, ownOrigins).has(origin)) return true;
+  if (!tailnetHost) return false;
+  if (origin === `https://${hostname}`) return true;
+  if (!opts.tailnetOriginPort) return false;
+  return /^https:\/\//.test(origin) && tailnetName(origin) === hostname;
 }

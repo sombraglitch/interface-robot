@@ -9,8 +9,11 @@
 // package script), DATABASE_URL as in db.ts. The robot server proxies its
 // delegation calls here when TERMINAL_SERVICE_URL is set on that process;
 // these internal endpoints call this process's PTY host directly.
-import { networkInterfaces } from "node:os";
 import { Actions } from "./actions";
+import {
+  browserRequestAllowed,
+  isAllowedTerminalPeer,
+} from "./browser-guard";
 import {
   loadTerminalRegistry,
   setTerminalSessionState,
@@ -227,37 +230,10 @@ async function handleInternal(
   }
 }
 
-function ownIpv4Addresses(): Set<string> {
-  const out = new Set<string>();
-  for (const addrs of Object.values(networkInterfaces())) {
-    for (const addr of addrs ?? []) {
-      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
-    }
-  }
-  return out;
-}
-
-function isAllowedTerminalPeer(ip: string | undefined): boolean {
-  if (!ip) return false;
-  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  return (
-    bare === "127.0.0.1" ||
-    bare === "::1" ||
-    ownIpv4Addresses().has(bare)
-  );
-}
-
-function browserRequestAllowed(req: Request): boolean {
-  const host = req.headers.get("host") ?? "";
-  if (!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
-  const origin = req.headers.get("origin");
-  if (!origin) return true;
-  return (
-    origin === `http://127.0.0.1:${PORT}` ||
-    origin === `http://localhost:${PORT}` ||
-    origin === `http://[::1]:${PORT}`
-  );
-}
+// The fetch guard here is the shared browser guard at its strictest:
+// loopback hosts and loopback origins only, no own-IP hosts, no
+// tailnet door (this service is only ever reached server-to-server
+// from loopback or by its own loopback page).
 
 // Drain gate: the supervisor's sleep asks the service to hold new work, and
 // demand cancels the request. In-memory (it is gone with the process),
@@ -353,7 +329,11 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
       (url.pathname === "/actions" ||
         url.pathname.startsWith("/internal/terminal/") ||
         /^\/terminal\/[^/]+$/.test(url.pathname)) &&
-      !browserRequestAllowed(req)
+      !browserRequestAllowed(req, PORT, {
+        ownHosts: false,
+        ownOrigins: false,
+        tailnet: false,
+      })
     ) {
       return new Response("Forbidden.", { status: 403 });
     }

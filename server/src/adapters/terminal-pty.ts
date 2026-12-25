@@ -18,7 +18,7 @@
 //    shell. (Gates now default OFF; see loadApprovalGates.)
 //    The owner's own sessions are never gated.
 
-import { homedir } from "node:os";
+import { scrubbedEnv as sharedScrubbedEnv } from "../scrub-env";
 import { TerminalInputModes } from "./terminal-modes";
 import type { Terminal as XtermTerminal } from "@xterm/xterm";
 import { loadApprovalGates } from "../actions/settings";
@@ -101,25 +101,9 @@ function toPlainText(bytes: Uint8Array): string {
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 
+// The shared scrub (scrub-env.ts); shells additionally pin TERM/PATH.
 export function scrubbedEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (/(API_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|(^|_)KEY(_|$))/i.test(key)) continue;
-    env[key] = value;
-  }
-  env.TERM = "xterm-256color";
-  // Dev tools stay reachable in tabs however the server itself
-  // was launched (a supervisor restart may not carry the PATH
-  // prefix this shell exports): guarantee bun/opencode bins.
-  const currentPath = env.PATH ?? "";
-  const extraBins = [`${homedir()}/.bun/bin`, `${homedir()}/.opencode/bin`].filter(
-    (p) => !currentPath.split(":").includes(p),
-  );
-  if (extraBins.length > 0) {
-    env.PATH = [...extraBins, ...(currentPath ? [currentPath] : [])].join(":");
-  }
-  return env;
+  return sharedScrubbedEnv({ forShell: true });
 }
 
 function hostShell(): string {

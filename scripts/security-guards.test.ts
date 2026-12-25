@@ -5,6 +5,7 @@
 
 import { expect, test } from "bun:test";
 import {
+  browserRequestAllowed,
   isAllowedTerminalPeer,
   ownIpv4Addresses,
 } from "../server/src/browser-guard";
@@ -91,4 +92,38 @@ test("env scrubbers strip key-shaped vars and keep the rest (both copies)", () =
     // The terminal copy additionally pins TERM/PATH for spawned shells.
     expect(terminalScrubbedEnv().TERM).toBe("xterm-256color");
   });
+});
+
+// The consolidated fetch guard, per-surface policies: the terminal
+// service runs it strictest (loopback only), the sidecar refuses
+// own-IP hosts but allows own-IP origins and ported ts.net origins,
+// the app/door defaults stay as before.
+test("browser guard policies: strict terminal-service vs sidecar vs default", () => {
+  const req = (host: string, origin?: string) =>
+    new Request("http://127.0.0.1:3001/x", {
+      headers: { host, ...(origin ? { origin } : {}) },
+    });
+  const strict = { ownHosts: false, ownOrigins: false, tailnet: false } as const;
+  const sidecar = { ownHosts: false, tailnetOriginPort: true } as const;
+  const own = [...ownIpv4Addresses()][0];
+
+  // Strict (terminal service): loopback in, tailnet/own-IP out.
+  expect(browserRequestAllowed(req("localhost:3001", "http://localhost:3001"), 3001, strict)).toBe(true);
+  expect(browserRequestAllowed(req("foo.ts.net:3001", "https://foo.ts.net"), 3001, strict)).toBe(false);
+  expect(browserRequestAllowed(req("127.0.0.1:3001", "http://evil.example"), 3001, strict)).toBe(false);
+  if (own) {
+    expect(browserRequestAllowed(req(`${own}:3001`, `http://${own}:3001`), 3001, strict)).toBe(false);
+    // Default policy allows the own-IP host+origin pair...
+    expect(browserRequestAllowed(req(`${own}:3001`, `http://${own}:3001`), 3001)).toBe(true);
+    // ...sidecar policy refuses the own-IP host but allows the origin.
+    expect(browserRequestAllowed(req(`${own}:3002`, `http://${own}:3000`), 3000, sidecar)).toBe(false);
+    expect(browserRequestAllowed(req("127.0.0.1:3002", `http://${own}:3000`), 3000, sidecar)).toBe(true);
+  }
+
+  // Sidecar policy: a ported ts.net origin naming the host passes;
+  // the default (portless-only) policy refuses it.
+  expect(browserRequestAllowed(req("foo.ts.net:3002", "https://foo.ts.net:8443"), 3000, sidecar)).toBe(true);
+  expect(browserRequestAllowed(req("foo.ts.net:3002", "https://foo.ts.net:8443"), 3000)).toBe(false);
+  expect(browserRequestAllowed(req("foo.ts.net:3002", "https://other.ts.net:8443"), 3000, sidecar)).toBe(false);
+  expect(browserRequestAllowed(req("foo.ts.net:3002", "https://foo.ts.net"), 3000, sidecar)).toBe(true);
 });

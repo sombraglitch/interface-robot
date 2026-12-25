@@ -25,8 +25,12 @@
 // data/cartridges).
 
 import { readFile, stat } from "node:fs/promises";
-import { networkInterfaces } from "node:os";
 import type { ServerWebSocket } from "bun";
+import {
+  browserRequestAllowed,
+  isAllowedTerminalPeer,
+  isAppOrigin,
+} from "./browser-guard";
 import {
   cartridgeDir,
   deleteCartridge,
@@ -117,78 +121,15 @@ const TERMINAL_SERVICE_OWNS_PTYS = !!(
 // different PORT. PUBLIC_PORT is the port the browser addresses when a
 // front door proxies the app.
 const APP_PORT = Number(process.env.PUBLIC_PORT ?? process.env.PORT ?? 3000);
-// Same origin set as the main server's browser guard: loopback plus
-// this device's own IPv4 addresses (the app served on a LAN / tailnet
-// address from the device itself). A foreign website's Origin never
-// matches either way.
-const APP_ORIGINS = new Set([
-  `http://127.0.0.1:${APP_PORT}`,
-  `http://localhost:${APP_PORT}`,
-  ...[...ownIpv4Addresses()].map((ip) => `http://${ip}:${APP_PORT}`),
-]);
+// Guards and origins are the shared ones (browser-guard.ts): this
+// sidecar runs them at APP_PORT with own-IP *hosts* refused but
+// own-IP origins allowed, and ts.net origins pinned to the addressed
+// host port included (the Serve door's 8443). The env scrub for
+// anything spawned on a cartridge's behalf is the shared one too
+// (scrub-env.ts; no spawn exists yet — cartridges are static + state —
+// this is the standing contract for optional backends).
+export { scrubbedEnv } from "./scrub-env";
 const TAILNET_HOST = /^([a-z0-9-]+\.)+ts\.net(:\d+)?$/i;
-const TAILNET_ORIGIN = /^https:\/\/([a-z0-9-]+\.)+ts\.net(:\d+)?$/i;
-
-/** App origins include the Tailscale Serve door (see server.ts):
- *  the phone browser, on this machine's *.ts.net HTTPS name, reaches
- *  the sidecar only through the tailnet-only Serve proxies (app on
- *  443, sidecar on 8443). A foreign website's Origin never matches.
- *  When the addressed Host is known (the request guard), a ts.net
- *  origin must name that same host: another tailnet's page is not
- *  this app. The CORS reflection passes no host, so an origin that
- *  already cleared the guard keeps its headers. */
-function isAppOrigin(
-  origin: string | null,
-  addressedHost: string | null = null,
-): origin is string {
-  if (!origin) return false;
-  if (APP_ORIGINS.has(origin)) return true;
-  if (!TAILNET_ORIGIN.test(origin)) return false;
-  if (addressedHost === null) return true;
-  const name = (value: string) => value.replace(/:\d+$/, "").toLowerCase();
-  return name(origin.replace(/^https:\/\//, "")) === name(addressedHost);
-}
-
-/** Terminal-socket peer check (same rule as server.ts): loopback or
- *  this device's own addresses only — a terminal socket is remote
- *  code execution by design. Via Tailscale Serve the proxy connects
- *  from loopback, so the phone's terminal arrives as 127.0.0.1. */
-function ownIpv4Addresses(): Set<string> {
-  const out = new Set<string>();
-  for (const addrs of Object.values(networkInterfaces())) {
-    for (const addr of addrs ?? []) {
-      if (addr.family === "IPv4" && !addr.internal) out.add(addr.address);
-    }
-  }
-  return out;
-}
-
-function isAllowedTerminalPeer(ip: string | undefined): boolean {
-  if (!ip) return false;
-  const bare = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
-  return (
-    bare === "127.0.0.1" ||
-    bare === "::1" ||
-    ownIpv4Addresses().has(bare)
-  );
-}
-
-/** The environment for anything the sidecar ever spawns on a
- *  cartridge's behalf: the server's own env minus every key-shaped
- *  variable (API_KEY / SECRET / TOKEN / PASSWORD / CREDENTIAL / any
- *  bare KEY token) — the same scrub the
- *  terminal PTY host applies. No spawn exists yet (cartridges are
- *  static + state); this is the standing contract for optional
- *  backends. */
-export function scrubbedEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    if (/(API_KEY|SECRET|TOKEN|PASSWORD|CREDENTIAL|(^|_)KEY(_|$))/i.test(key)) continue;
-    env[key] = value;
-  }
-  return env;
-}
 
 type WsData = {
   cartridge?: string;
@@ -242,7 +183,7 @@ function cors(origin: string | null): Record<string, string> {
     "cache-control": "no-store",
     vary: "origin",
   };
-  if (isAppOrigin(origin)) {
+  if (isAppOrigin(origin, null, APP_PORT)) {
     headers["access-control-allow-origin"] = origin;
     headers["access-control-allow-methods"] = "GET, PUT, POST, DELETE, OPTIONS";
     headers["access-control-allow-headers"] = "content-type";
@@ -340,17 +281,19 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
       const url = new URL(req.url);
       const path = url.pathname;
       try {
-        // Same browser guard as the main server: a page from any other
-        // origin must not reach the sidecar, and a non-local Host is
-        // refused (DNS rebinding).
+        // Same browser guard as the main server, at the app's public
+        // port: a page from any other origin must not reach the
+        // sidecar, and a non-local Host is refused (DNS rebinding).
+        // Own-IP hosts stay refused here (own-IP origins are allowed);
+        // a ts.net origin must name the addressed host, port included
+        // (the Serve door's 8443).
         const host = req.headers.get("host") ?? "";
         if (
-          !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
-          !TAILNET_HOST.test(host)
+          !browserRequestAllowed(req, APP_PORT, {
+            ownHosts: false,
+            tailnetOriginPort: true,
+          })
         ) {
-          return new Response("Forbidden.", { status: 403 });
-        }
-        if (origin && !isAppOrigin(origin, host)) {
           return new Response("Forbidden.", { status: 403 });
         }
         if (req.method === "OPTIONS") {
