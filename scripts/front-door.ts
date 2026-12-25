@@ -30,6 +30,16 @@ import { PIECE_PROGRAMS, processCmdline } from "./supervisor-contract";
 
 const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
 
+// Drain grace: when the resolved target changes (a flip, or the backend
+// becoming unresolvable), connections pinned to the old backend are
+// closed this long after the change — long enough for in-flight work
+// to finish, short enough that clients visibly reconnect to the new
+// backend (their own reconnect paths own the rest).
+const DRAIN_GRACE_MS =
+  Number(process.env.FRONT_DOOR_DRAIN_GRACE_MS ?? 5000) > 0
+    ? Number(process.env.FRONT_DOOR_DRAIN_GRACE_MS ?? 5000)
+    : 5000;
+
 /** Terminal sockets get the peer rule (they are remote code execution by
  *  design): the app's path or the sidecar proxy's path. */
 const TERMINAL_PATH = /^\/(?:sidecar\/)?terminal\//;
@@ -42,6 +52,63 @@ interface DoorData {
   origin: string | null;
   backend?: WebSocket;
   queue?: (string | Uint8Array)[];
+}
+
+/** Live proxied connections by backend port: upgraded websockets and
+ *  SSE response streams. Finite HTTP requests are not tracked (they
+ *  complete on whichever backend they started, which is correct). */
+const liveSockets = new Map<
+  number,
+  Set<{ close(code?: number, reason?: string): void }>
+>();
+const liveStreams = new Map<number, Set<AbortController>>();
+
+function trackSocket(port: number, ws: { close(code?: number, reason?: string): void }): void {
+  let set = liveSockets.get(port);
+  if (!set) {
+    set = new Set();
+    liveSockets.set(port, set);
+  }
+  set.add(ws);
+}
+
+function untrackSocket(port: number, ws: { close(code?: number, reason?: string): void }): void {
+  const set = liveSockets.get(port);
+  if (!set) return;
+  set.delete(ws);
+  if (set.size === 0) liveSockets.delete(port);
+}
+
+function drainPort(port: number): void {
+  const sockets = liveSockets.get(port);
+  if (sockets) {
+    for (const ws of sockets) {
+      try {
+        ws.close(1012, "slot draining");
+      } catch {}
+    }
+    liveSockets.delete(port);
+  }
+  const streams = liveStreams.get(port);
+  if (streams) {
+    for (const c of streams) c.abort();
+    liveStreams.delete(port);
+  }
+}
+
+/** The target resolved changes are detected here, on the next proxied
+ *  request after a flip (or after the backend dies): the old port's
+ *  pinned connections drain after the grace, unless the flap reverses
+ *  and it becomes the target again in the meantime. */
+let lastTarget: number | null = null;
+function noteTarget(target: number | null): void {
+  if (target === lastTarget) return;
+  const previous = lastTarget;
+  lastTarget = target;
+  if (previous === null) return;
+  setTimeout(() => {
+    if (previous !== lastTarget) drainPort(previous);
+  }, DRAIN_GRACE_MS);
 }
 
 /** The active slot's main-server port, or null when it is not running.
@@ -75,6 +142,7 @@ const server = Bun.serve<DoorData>({
       );
       backend.binaryType = "arraybuffer";
       data.backend = backend;
+      trackSocket(data.port, ws);
       backend.onopen = () => {
         for (const msg of data.queue ?? []) backend.send(msg);
         data.queue = [];
@@ -109,6 +177,7 @@ const server = Bun.serve<DoorData>({
       }
     },
     close(ws) {
+      untrackSocket(ws.data.port, ws);
       try {
         ws.data.backend?.close();
       } catch {}
@@ -136,6 +205,7 @@ const server = Bun.serve<DoorData>({
       return new Response("Forbidden.", { status: 403 });
     }
     const target = await activeTarget();
+    noteTarget(target);
     if (target === null) {
       return new Response("The active slot is not running.", { status: 503 });
     }
@@ -153,16 +223,26 @@ const server = Bun.serve<DoorData>({
         ? undefined
         : new Response("WebSocket upgrade failed.", { status: 400 });
     }
+    const streamController = new AbortController();
     const init: RequestInit = {
       method: req.method,
       headers: hopFreeHeaders(req.headers),
       redirect: "manual",
+      signal: streamController.signal,
     };
     if (req.method !== "GET" && req.method !== "HEAD") {
       init.body = await req.arrayBuffer();
     }
     try {
       const res = await fetch(`http://127.0.0.1:${target}${path}`, init);
+      if (res.headers.get("content-type")?.includes("text/event-stream")) {
+        let set = liveStreams.get(target);
+        if (!set) {
+          set = new Set();
+          liveStreams.set(target, set);
+        }
+        set.add(streamController);
+      }
       return new Response(res.body, {
         status: res.status,
         headers: hopFreeHeaders(res.headers),

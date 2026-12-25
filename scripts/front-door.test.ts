@@ -117,6 +117,13 @@ function wsClient(url: string, origin: string) {
   const ws = new WebSocket(url, {
     headers: { origin },
   } as unknown as string[]);
+  const closed = new Promise<{ code: number; reason: string }>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("ws did not close")), 5_000);
+    ws.onclose = (event) => {
+      clearTimeout(timer);
+      resolve({ code: event.code, reason: event.reason });
+    };
+  });
   ws.onmessage = (event) => {
     const msg = typeof event.data === "string" ? event.data : "";
     const waiter = waiters.shift();
@@ -137,7 +144,7 @@ function wsClient(url: string, origin: string) {
         resolve(msg);
       });
     });
-  return { ws, open, next };
+  return { ws, open, next, closed };
 }
 
 test("the browser guard honors the public (front door) port", () => {
@@ -152,7 +159,7 @@ test("the browser guard honors the public (front door) port", () => {
   expect(browserRequestAllowed(req("http://evil.example"), 3080)).toBe(false);
 });
 
-test("the stable port flips between slots and keeps sockets on their backend", async () => {
+test("the stable port flips between slots and drains pinned sockets after the grace", async () => {
   const dir = await mkdtemp(TEST_PREFIX);
   if (!dir.startsWith(TEST_PREFIX)) {
     throw new Error(`Refusing to use "${dir}" as a test dir.`);
@@ -169,7 +176,12 @@ test("the stable port flips between slots and keeps sockets on their backend", a
   const door = Bun.spawn({
     cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
     cwd: repoRoot,
-    env: { ...process.env, FRONT_PORT: String(front), SUPERVISOR_DIR: dir },
+    env: {
+      ...process.env,
+      FRONT_PORT: String(front),
+      SUPERVISOR_DIR: dir,
+      FRONT_DOOR_DRAIN_GRACE_MS: "800",
+    },
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -212,6 +224,10 @@ test("the stable port flips between slots and keeps sockets on their backend", a
     expect(await old.next()).toBe("A:hello");
     fresh.ws.send("hello");
     expect(await fresh.next()).toBe("B:hello");
+    // Drain: after the grace, the door closes the old backend's pinned
+    // socket with 1012 (clients reconnect onto the new backend).
+    const drained = await old.closed;
+    expect(drained.code).toBe(1012);
     old.ws.close();
     fresh.ws.close();
 
@@ -241,9 +257,10 @@ test("the stable port flips between slots and keeps sockets on their backend", a
 }, 60_000);
 
 // SSE: a stream forwards through the door event-by-event (not buffered
-// to completion), an already-open stream stays on its backend across a
-// flip, and a stream opened after the flip reads from the new backend.
-test("SSE streams forward through the door and stay on their backend across a flip", async () => {
+// to completion), an already-open stream keeps reading from its backend
+// inside the drain grace and is terminated after it, and a stream
+// opened after the flip reads from the new backend.
+test("SSE streams forward through the door and drain after a flip grace", async () => {
   const dir = await mkdtemp(TEST_PREFIX);
   if (!dir.startsWith(TEST_PREFIX)) {
     throw new Error(`Refusing to use "${dir}" as a test dir.`);
@@ -259,7 +276,12 @@ test("SSE streams forward through the door and stay on their backend across a fl
   const door = Bun.spawn({
     cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
     cwd: repoRoot,
-    env: { ...process.env, FRONT_PORT: String(front), SUPERVISOR_DIR: dir },
+    env: {
+      ...process.env,
+      FRONT_PORT: String(front),
+      SUPERVISOR_DIR: dir,
+      FRONT_DOOR_DRAIN_GRACE_MS: "800",
+    },
     stdout: "ignore",
     stderr: "ignore",
   });
@@ -300,6 +322,18 @@ test("SSE streams forward through the door and stay on their backend across a fl
     expect(await first.next()).toContain("A-sse-tick");
     second = await openStream();
     expect(await second.next()).toContain("B-sse-0");
+    // Drain: after the grace the old backend's stream is terminated by
+    // the door (its reader ends/errors); a reconnect would land on B.
+    let terminated = false;
+    const termDeadline = Date.now() + 5000;
+    while (Date.now() < termDeadline && !terminated) {
+      try {
+        await first.next();
+      } catch {
+        terminated = true;
+      }
+    }
+    expect(terminated).toBe(true);
   } finally {
     await first?.cancel();
     await second?.cancel();

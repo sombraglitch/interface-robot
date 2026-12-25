@@ -150,7 +150,12 @@ and the door runs the browser guard and the terminal peer rule itself
 (the backend only ever sees loopback). The backend learns the
 browser-facing port (`PUBLIC_PORT`) so its origin guard accepts the
 door's origin; the `/sidecar` proxy forwards Host verbatim for the same
-reason. The sidecar's stable port, drain on flip, and rollback remain.
+reason. Drain on flip is built: when the resolved target changes (or
+becomes unresolvable), the door closes the old backend's pinned
+WebSockets (1012) and aborts its SSE streams after a grace
+(`FRONT_DOOR_DRAIN_GRACE_MS`, default 5s), so clients reconnect onto
+the new slot through their own reconnect paths instead of pinning
+forever. The sidecar's stable port and rollback remain.
 
 **Deploy sequence (2026-12-23):** `scripts/deploy.ts` starts the inactive
 slot through `supervisor ensure`, gates it on app + sidecar health, flips
@@ -469,9 +474,11 @@ works, the piece is not finished), **planned** (decided, not built).
   - planned: uniform `/health` endpoints and log rotation.
 - **Blue-green - partial.** implemented: the shadow copy with the
   migration gate and WAL, slot identity (the `active` pointer), the
-  stable front door (HTTP / SSE / WebSocket), and the deploy sequence
+  stable front door (HTTP / SSE / WebSocket, with drain-on-flip: pinned
+  connections to the old backend close 1012 / abort after the grace so
+  clients reconnect onto the new slot), and the deploy sequence
   (start, health gate, flip, verify, rollback). Remaining: the
-  sidecar's stable port (Serve 8443), drain on flip, and pointing
+  sidecar's stable port (Serve 8443) and pointing
   Tailscale Serve at the door (deployment-side, outside the repo).
 - **UI Manager - partial.** implemented: the boundary
   (`docs/ui-manager-boundary.md`) and its proofs. First: the menu
