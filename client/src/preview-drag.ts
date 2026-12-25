@@ -105,12 +105,12 @@ export function centerSpotFromRect(
 }
 
 
-export type CanvasPreviewSource = "camera" | "video" | "photo" | "none";
+export type CameraPreviewSource = "camera" | "video" | "photo" | "none";
 
-/** What the canvas preview shows, derived from the stage's own state:
+/** What the camera preview shows, derived from the stage's own state:
  *  blank whenever the stage itself shows no feed picture. */
-export function canvasPreviewStatus(
-  source: CanvasPreviewSource,
+export function cameraPreviewStatus(
+  source: CameraPreviewSource,
   feedHidden: boolean,
 ): "blank" | "camera" | "video" | "photo" {
   if (feedHidden || source === "none") return "blank";

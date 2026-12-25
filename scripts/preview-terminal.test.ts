@@ -19,7 +19,7 @@ test("preview command ids are unique with labels and arias", () => {
   const ids = PREVIEW_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
   for (const c of PREVIEW_COMMANDS) {
-    expect(c.id).toMatch(/^preview\.(terminal|chat|canvas)\.[a-z]+$/);
+    expect(c.id).toMatch(/^preview\.(terminal|chat|camera)\.[a-z]+$/);
     expect(c.label.length).toBeGreaterThan(0);
     expect(c.aria.length).toBeGreaterThan(0);
   }
@@ -117,8 +117,8 @@ test("open affordances are wired: voice phrases and the window button", async ()
   expect(app).toContain('runPreviewCommandRef.current("preview.chat.open")');
   expect(app).toContain('runPreviewCommandRef.current("preview.chat.close")');
   expect(app).toContain('"preview.chat.fullscreen"');
-  expect(app).toContain('runPreviewCommandRef.current("preview.canvas.open")');
-  expect(app).toContain("<CanvasPreviewCard");
+  expect(app).toContain('runPreviewCommandRef.current("preview.camera.open")');
+  expect(app).toContain("<CameraPreviewCard");
   expect(app).toContain("<ChatPreviewCard");
   // The terminal header eye button was removed by request: preview
   // opens via voice/orb only now, so the window must not reference
@@ -153,9 +153,9 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
     "preview.chat.open",
     "preview.chat.close",
     "preview.chat.fullscreen",
-    "preview.canvas.open",
-    "preview.canvas.close",
-    "preview.canvas.fullscreen",
+    "preview.camera.open",
+    "preview.camera.close",
+    "preview.camera.fullscreen",
   ]);
   const descriptor = ACTION_LIBRARY.find((a) => a.id === "preview.command");
   expect(descriptor?.params?.previewCommand).toEqual(AVATAR_PREVIEW_COMMANDS);
@@ -286,13 +286,13 @@ test("spot conversions round-trip and clamp", async () => {
 // Canvas preview status: blank whenever the stage itself shows no
 // feed picture (no source, or mirror mode hiding it).
 test("canvas preview is blank exactly when the stage feed is blank", async () => {
-  const { canvasPreviewStatus } = await import(
+  const { cameraPreviewStatus } = await import(
     "../client/src/preview-drag"
   );
-  expect(canvasPreviewStatus("none", false)).toBe("blank");
-  expect(canvasPreviewStatus("camera", true)).toBe("blank");
-  expect(canvasPreviewStatus("video", true)).toBe("blank");
-  expect(canvasPreviewStatus("camera", false)).toBe("camera");
-  expect(canvasPreviewStatus("video", false)).toBe("video");
-  expect(canvasPreviewStatus("photo", false)).toBe("photo");
+  expect(cameraPreviewStatus("none", false)).toBe("blank");
+  expect(cameraPreviewStatus("camera", true)).toBe("blank");
+  expect(cameraPreviewStatus("video", true)).toBe("blank");
+  expect(cameraPreviewStatus("camera", false)).toBe("camera");
+  expect(cameraPreviewStatus("video", false)).toBe("video");
+  expect(cameraPreviewStatus("photo", false)).toBe("photo");
 });

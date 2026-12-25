@@ -2019,7 +2019,7 @@ export const FIELDS = {
           "step": "any"
         }
       },
-      "canvas": {
+      "camera": {
         "x": {
           "name": "x",
           "type": "number",

@@ -54,19 +54,25 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
 
   // The preview spot defaults null, clamps like chip spots, and
   // malformed values fall back to null.
-  expect(base.preview).toEqual({ terminal: null, chat: null, canvas: null });
+  expect(base.preview).toEqual({ terminal: null, chat: null, camera: null });
   expect(
     normalizeChipArrangement({ preview: { terminal: { x: 150, y: -5 } } })
       .preview,
-  ).toEqual({ terminal: { x: 100, y: 0 }, chat: null, canvas: null });
+  ).toEqual({ terminal: { x: 100, y: 0 }, chat: null, camera: null });
   expect(
     normalizeChipArrangement({ preview: { terminal: "junk" } }).preview,
-  ).toEqual({ terminal: null, chat: null, canvas: null });
+  ).toEqual({ terminal: null, chat: null, camera: null });
   expect(normalizeChipArrangement({ preview: {} }).preview).toEqual({
     terminal: null,
     chat: null,
-    canvas: null,
+    camera: null,
   });
+  // Legacy carry-over: a doc stored before the rename keeps its spot
+  // under preview.canvas; normalization migrates it to preview.camera.
+  expect(
+    normalizeChipArrangement({ preview: { canvas: { x: 15, y: 55 } } })
+      .preview.camera,
+  ).toEqual({ x: 15, y: 55 });
 
   // The input bar piece defaults both fields null, clamps its spot,
   // and only accepts known tint names.
@@ -120,7 +126,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     preview: {
       terminal: { x: number; y: number } | null;
       chat: { x: number; y: number } | null;
-      canvas: { x: number; y: number } | null;
+      camera: { x: number; y: number } | null;
     };
     inputBar: {
       spot: { x: number; y: number } | null;
@@ -167,7 +173,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(merged.spots.dock).toBeNull();
     expect(merged.spots.chat).toEqual({ x: 90, y: 50 });
     expect(merged.basket).toEqual(["terminal"]);
-    expect(merged.preview).toEqual({ terminal: null, chat: null, canvas: null });
+    expect(merged.preview).toEqual({ terminal: null, chat: null, camera: null });
 
     // The preview spot merges the same way in both directions: saving
     // it keeps spots/basket, and a spots-only save keeps it.
@@ -198,18 +204,18 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(afterChat.preview.chat).toEqual({ x: 33, y: 44 });
     expect(afterChat.preview.terminal).toEqual({ x: 10, y: 10 });
 
-    // The canvas preview spot merges independently the same way.
+    // The camera preview spot merges independently the same way.
     const withCanvas = await post("saveChipArrangement", {
-      preview: { canvas: { x: 15, y: 55 } },
+      preview: { camera: { x: 15, y: 55 } },
     });
-    expect(withCanvas.preview.canvas).toEqual({ x: 15, y: 55 });
+    expect(withCanvas.preview.camera).toEqual({ x: 15, y: 55 });
     expect(withCanvas.preview.chat).toEqual({ x: 33, y: 44 });
     expect(withCanvas.preview.terminal).toEqual({ x: 10, y: 10 });
-    const canvasCleared = await post("saveChipArrangement", {
-      preview: { canvas: null },
+    const cameraCleared = await post("saveChipArrangement", {
+      preview: { camera: null },
     });
-    expect(canvasCleared.preview.canvas).toBeNull();
-    expect(canvasCleared.preview.chat).toEqual({ x: 33, y: 44 });
+    expect(cameraCleared.preview.camera).toBeNull();
+    expect(cameraCleared.preview.chat).toEqual({ x: 33, y: 44 });
 
     // The input bar piece merges per field, like the preview spots:
     // saving its spot+tint leaves everything else untouched, and a

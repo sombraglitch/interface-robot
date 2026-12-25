@@ -28,7 +28,7 @@ export function PreviewShell({
   onExpand,
   children,
 }: {
-  kind: "terminal" | "chat" | "canvas";
+  kind: "terminal" | "chat" | "camera";
   title: string;
   statusText: string;
   expandAria: string;

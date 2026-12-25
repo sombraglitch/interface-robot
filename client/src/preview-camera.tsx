@@ -1,4 +1,4 @@
-// The canvas preview card: a small live miniature beside the orb of
+// The camera preview card: a small live miniature beside the orb of
 // the stage's FEED (camera/video/photo — a second <video> on the same
 // MediaStream, or the same photo URL). It is deliberately feed-only:
 // the agent's overlay windows are live DOM with running scripts and
@@ -11,12 +11,12 @@
 import { useEffect, useRef } from "react";
 import { PreviewShell } from "./preview-shell";
 import {
-  canvasPreviewStatus,
-  type CanvasPreviewSource,
+  cameraPreviewStatus,
+  type CameraPreviewSource,
   type PreviewSpot,
 } from "./preview-drag";
 
-export function CanvasPreviewCard({
+export function CameraPreviewCard({
   source,
   feedHidden,
   mirrored,
@@ -27,7 +27,7 @@ export function CanvasPreviewCard({
   onClose,
   onExpand,
 }: {
-  source: CanvasPreviewSource;
+  source: CameraPreviewSource;
   /** Mirror mode: the stage hides the feed, so the preview is blank
    *  (and never attaches the stream) exactly like the stage. */
   feedHidden: boolean;
@@ -41,7 +41,7 @@ export function CanvasPreviewCard({
   onExpand: () => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const shown = canvasPreviewStatus(source, feedHidden);
+  const shown = cameraPreviewStatus(source, feedHidden);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -64,13 +64,13 @@ export function CanvasPreviewCard({
 
   return (
     <PreviewShell
-      kind="canvas"
-      title="Canvas"
+      kind="camera"
+      title="Camera"
       statusText={statusText}
-      expandAria="Expand the canvas preview"
-      closeAria="Close the canvas preview"
-      bodyAria="Expand the canvas preview to the canvas page"
-      moveAria="Move canvas preview"
+      expandAria="Expand the camera preview"
+      closeAria="Close the camera preview"
+      bodyAria="Expand the camera preview to the canvas page"
+      moveAria="Move camera preview"
       spot={spot}
       onSpotChange={onSpotChange}
       onClose={onClose}
@@ -79,14 +79,14 @@ export function CanvasPreviewCard({
       {shown === "blank" ? (
         <div className="flex h-full items-center justify-center">
           <p className="font-mono text-[10px] leading-tight text-[var(--dim)]">
-            Blank canvas
+            {feedHidden ? "Camera hidden" : "No camera feed"}
           </p>
         </div>
       ) : shown === "photo" ? (
         photoUrl ? (
           <img
             src={photoUrl}
-            alt="Canvas photo feed"
+            alt="Camera photo feed"
             className={`h-full w-full object-cover${
               mirrored ? " -scale-x-100" : ""
             }`}
@@ -94,7 +94,7 @@ export function CanvasPreviewCard({
         ) : (
           <div className="flex h-full items-center justify-center">
             <p className="font-mono text-[10px] leading-tight text-[var(--dim)]">
-              Blank canvas
+              {feedHidden ? "Camera hidden" : "No camera feed"}
             </p>
           </div>
         )
@@ -104,7 +104,7 @@ export function CanvasPreviewCard({
           autoPlay
           playsInline
           muted
-          aria-label="Canvas feed preview"
+          aria-label="Camera feed preview"
           className={`h-full w-full object-cover${
             mirrored ? " -scale-x-100" : ""
           }`}

@@ -342,9 +342,9 @@ export const AVATAR_PREVIEW_COMMANDS = [
   "preview.chat.open",
   "preview.chat.close",
   "preview.chat.fullscreen",
-  "preview.canvas.open",
-  "preview.canvas.close",
-  "preview.canvas.fullscreen",
+  "preview.camera.open",
+  "preview.camera.close",
+  "preview.camera.fullscreen",
 ] as const;
 export type AvatarPreviewCommand =
   (typeof AVATAR_PREVIEW_COMMANDS)[number];
@@ -491,7 +491,7 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     id: "preview.command",
     group: "preview",
     description:
-      "Open, close, or expand a PREVIEW beside you by command id: the terminal preview (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) or the chat preview (preview.chat.open shows the small conversation view next to you, preview.chat.close hides it, preview.chat.fullscreen expands it into the chat page) — ONLY when the user explicitly asked you to preview, expand a preview, or close one. Never on your own initiative, and never in observer comments. These are NOT the surfaces themselves: preview.terminal.open does not open the terminal window (terminal.command show/putAway does), and preview.chat.fullscreen is the expand gesture while chat.command switches pages; preview.canvas.* shows/hides the small live canvas-feed view beside you (fullscreen returns to the canvas page).",
+      "Open, close, or expand a PREVIEW beside you by command id: the terminal preview (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) or the chat preview (preview.chat.open shows the small conversation view next to you, preview.chat.close hides it, preview.chat.fullscreen expands it into the chat page) — ONLY when the user explicitly asked you to preview, expand a preview, or close one. Never on your own initiative, and never in observer comments. These are NOT the surfaces themselves: preview.terminal.open does not open the terminal window (terminal.command show/putAway does), and preview.chat.fullscreen is the expand gesture while chat.command switches pages; preview.camera.* shows/hides the small live camera-feed view beside you (fullscreen returns to the canvas page).",
     params: { previewCommand: AVATAR_PREVIEW_COMMANDS },
   },
   {

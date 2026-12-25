@@ -175,7 +175,7 @@ import {
 } from "./preview-commands";
 import { TerminalPreviewCard } from "./preview-terminal";
 import { ChatPreviewCard } from "./preview-chat";
-import { CanvasPreviewCard } from "./preview-canvas";
+import { CameraPreviewCard } from "./preview-camera";
 import {
   INPUTBAR_COMMAND_EVENT,
   inputbarCommandMeta,
@@ -706,7 +706,7 @@ export function App() {
       preview?: {
         terminal?: { x: number; y: number } | null;
         chat?: { x: number; y: number } | null;
-        canvas?: { x: number; y: number } | null;
+        camera?: { x: number; y: number } | null;
       };
       inputBar?: {
         spot?: { x: number; y: number } | null;
@@ -748,7 +748,7 @@ export function App() {
       setChipBasket(basket);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
-      if (doc.preview?.canvas) setCanvasPreviewSpot(doc.preview.canvas);
+      if (doc.preview?.camera) setCameraPreviewSpot(doc.preview.camera);
       if (doc.inputBar?.spot) setInputBarSpot(doc.inputBar.spot);
       if (doc.inputBar?.color) setInputBarColor(doc.inputBar.color);
     } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
@@ -1439,20 +1439,20 @@ export function App() {
   }, []);
   // Canvas preview: the feed miniature. Expanding returns to the
   // canvas page (the stage itself), distinct from chat page switches.
-  const [canvasPreviewOpen, setCanvasPreviewOpen] = useState(false);
-  const [canvasPreviewSpot, setCanvasPreviewSpot] = useState<{
+  const [cameraPreviewOpen, setCameraPreviewOpen] = useState(false);
+  const [cameraPreviewSpot, setCameraPreviewSpot] = useState<{
     x: number;
     y: number;
   } | null>(null);
-  const persistCanvasPreviewSpot = useCallback(
+  const persistCameraPreviewSpot = useCallback(
     (spot: { x: number; y: number }) => {
-      setCanvasPreviewSpot(spot);
-      saveChipArrangementMutateRef.current({ preview: { canvas: spot } });
+      setCameraPreviewSpot(spot);
+      saveChipArrangementMutateRef.current({ preview: { camera: spot } });
     },
     [],
   );
-  const expandCanvasPreview = useCallback(() => {
-    setCanvasPreviewOpen(false);
+  const expandCameraPreview = useCallback(() => {
+    setCameraPreviewOpen(false);
     runChatCommandRef.current("chat.hide");
   }, []);
   const getFeedStream = useCallback(() => {
@@ -1644,9 +1644,9 @@ export function App() {
     "preview.chat.open": () => setChatPreviewOpen(true),
     "preview.chat.close": () => setChatPreviewOpen(false),
     "preview.chat.fullscreen": expandChatPreview,
-    "preview.canvas.open": () => setCanvasPreviewOpen(true),
-    "preview.canvas.close": () => setCanvasPreviewOpen(false),
-    "preview.canvas.fullscreen": expandCanvasPreview,
+    "preview.camera.open": () => setCameraPreviewOpen(true),
+    "preview.camera.close": () => setCameraPreviewOpen(false),
+    "preview.camera.fullscreen": expandCameraPreview,
   };
   const runPreviewCommandRef = useRef<(id: PreviewCommandId) => void>(() => {});
   runPreviewCommandRef.current = (id) => previewCommandHandlers[id]();
@@ -6619,9 +6619,9 @@ export function App() {
     // phrases below, whose "open ... terminal" would otherwise claim
     // "open the terminal preview" for the full window.
     if (/\b(close|hide|dismiss)\b[^.]*\bpreview\b/.test(t)) {
-      if (/\bcanvas\b/.test(t)) {
-        runPreviewCommandRef.current("preview.canvas.close");
-        setNotice({ kind: "ok", text: "Canvas preview closed." });
+      if (/\bcamera\b/.test(t)) {
+        runPreviewCommandRef.current("preview.camera.close");
+        setNotice({ kind: "ok", text: "Camera preview closed." });
       } else if (/\bchat\b/.test(t)) {
         runPreviewCommandRef.current("preview.chat.close");
         setNotice({ kind: "ok", text: "Chat preview closed." });
@@ -6636,8 +6636,8 @@ export function App() {
       /\bpreview\b[^.]*\b(fullscreen|full screen)\b/.test(t)
     ) {
       runPreviewCommandRef.current(
-        /\bcanvas\b/.test(t)
-          ? "preview.canvas.fullscreen"
+        /\bcamera\b/.test(t)
+          ? "preview.camera.fullscreen"
           : /\bchat\b/.test(t)
             ? "preview.chat.fullscreen"
             : "preview.terminal.fullscreen",
@@ -6663,11 +6663,11 @@ export function App() {
       });
       return;
     }
-    if (/\bpreview\b[^.]*\bcanvas\b/.test(t) || /\bcanvas preview\b/.test(t)) {
-      runPreviewCommandRef.current("preview.canvas.open");
+    if (/\bpreview\b[^.]*\bcamera\b/.test(t) || /\bcamera preview\b/.test(t)) {
+      runPreviewCommandRef.current("preview.camera.open");
       setNotice({
         kind: "ok",
-        text: "Canvas preview beside the orb — tap it (or say “expand preview”) for the canvas page.",
+        text: "Camera preview beside the orb — tap it (or say “expand preview”) for the canvas page.",
       });
       return;
     }
@@ -10986,7 +10986,7 @@ export function App() {
               onExpand={expandChatPreview}
             />
           )}
-        {canvasPreviewOpen &&
+        {cameraPreviewOpen &&
           introDone &&
           !(
             avatarShow != null &&
@@ -10995,16 +10995,16 @@ export function App() {
               (avatarShow.mode === "stay" || avatarShow.mode === "drift")
             )
           ) && (
-            <CanvasPreviewCard
+            <CameraPreviewCard
               source={source}
               feedHidden={feedHiddenActive}
               mirrored={mirrored}
               photoUrl={photoUrl}
               getStream={getFeedStream}
-              spot={canvasPreviewSpot}
-              onSpotChange={persistCanvasPreviewSpot}
-              onClose={() => setCanvasPreviewOpen(false)}
-              onExpand={expandCanvasPreview}
+              spot={cameraPreviewSpot}
+              onSpotChange={persistCameraPreviewSpot}
+              onClose={() => setCameraPreviewOpen(false)}
+              onExpand={expandCameraPreview}
             />
           )}
         {/* Takeovers render only in the separated avatar widget
