@@ -58,6 +58,7 @@ import {
   terminalCommandMeta,
   type TerminalCommandId,
 } from "./terminal-commands";
+import { PREVIEW_COMMAND_EVENT } from "./preview-commands";
 import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
@@ -1488,6 +1489,12 @@ export function TerminalWindow({
     "terminal.ctrl": () => toggleCtrl(),
     "terminal.copy": () => void copySelection(),
     "terminal.clip": () => toggleClip(),
+    "terminal.preview": () =>
+      window.dispatchEvent(
+        new CustomEvent(PREVIEW_COMMAND_EVENT, {
+          detail: { command: "preview.terminal.open" },
+        }),
+      ),
     "terminal.left": () => sendArrow("D"),
     "terminal.up": () => sendArrow("A"),
     "terminal.down": () => sendArrow("B"),
@@ -1650,6 +1657,15 @@ export function TerminalWindow({
           className="hidden h-9 shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg)] px-2.5 font-mono text-[11px] font-bold text-[var(--dim)] disabled:opacity-45 md:inline-flex"
         >
           Reset
+        </button>
+        <button
+          type="button"
+          aria-label="Show terminal preview beside the orb"
+          title="Preview beside the orb"
+          onClick={() => runTerminalCommand("terminal.preview")}
+          className="h-9 w-9 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] font-mono text-base text-[var(--dim)]"
+        >
+          👁
         </button>
         <button
           type="button"

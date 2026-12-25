@@ -6325,6 +6325,34 @@ export function App() {
       return;
     }
 
+    // Terminal preview beside the orb: open / close / expand the live
+    // view into the session. Checked BEFORE the generic terminal-open
+    // phrases below, whose "open ... terminal" would otherwise claim
+    // "open the terminal preview" for the full window.
+    if (/\b(close|hide|dismiss)\b[^.]*\bpreview\b/.test(t)) {
+      runPreviewCommandRef.current("preview.terminal.close");
+      setNotice({ kind: "ok", text: "Terminal preview closed." });
+      return;
+    }
+    if (
+      /\b(expand|fullscreen|full screen|open up)\b[^.]*\bpreview\b/.test(t) ||
+      /\bpreview\b[^.]*\b(fullscreen|full screen)\b/.test(t)
+    ) {
+      runPreviewCommandRef.current("preview.terminal.fullscreen");
+      return;
+    }
+    if (
+      /\bpreview\b[^.]*\bterminal\b/.test(t) ||
+      /\bterminal preview\b/.test(t)
+    ) {
+      runPreviewCommandRef.current("preview.terminal.open");
+      setNotice({
+        kind: "ok",
+        text: "Terminal preview beside the orb — tap it (or say “expand preview”) for the full window.",
+      });
+      return;
+    }
+
     // Terminal window up / away: opening it here is the same door
     // as the >_ chip and the menu row — the window toggles on this
     // page (never a cloned page); putting it away keeps it mounted

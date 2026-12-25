@@ -69,3 +69,19 @@ test("appendTerminalText bounds the buffer to the tail", () => {
   expect(out.endsWith("y".repeat(10))).toBe(true);
   expect(tailText("short")).toBe("short");
 });
+
+// Open affordances: the voice phrases dispatch through the same seam,
+// and the terminal window's 👁 button dispatches preview.terminal.open.
+test("open affordances are wired: voice phrases and the window button", async () => {
+  const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  expect(app).toContain('runPreviewCommandRef.current("preview.terminal.open")');
+  expect(app).toContain('runPreviewCommandRef.current("preview.terminal.close")');
+  expect(app).toContain('runPreviewCommandRef.current("preview.terminal.fullscreen")');
+  const win = await readFile(
+    join(repoRoot, "client/src/terminal-window.tsx"),
+    "utf8",
+  );
+  expect(win).toContain('runTerminalCommand("terminal.preview")');
+  expect(win).toContain('"preview.terminal.open"');
+  expect(win).toContain("PREVIEW_COMMAND_EVENT");
+});
