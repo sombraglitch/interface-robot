@@ -22,7 +22,7 @@ import {
   removePidfile,
   writePidfile,
 } from "../server/src/pidfile";
-import { ACTIVE_POINTER, slotsRoot } from "../server/src/slots";
+import { slotsRoot } from "../server/src/slots";
 import {
   browserRequestAllowed,
   isAllowedTerminalPeer,
@@ -262,6 +262,15 @@ const server = Bun.serve<DoorData>({
           liveStreams.set(target, set);
         }
         set.add(streamController);
+        // Client disconnect detection that does not depend on the
+        // response-stream cancel reaching us: the request signal
+        // aborts when the client goes away.
+        req.signal.addEventListener("abort", () => {
+          untrackStream(target, streamController);
+          try {
+            streamController.abort();
+          } catch {}
+        });
         // Pump through an explicit stream so EVERY termination path
         // untracks: natural end (done), upstream error (read rejects),
         // and downstream cancellation (cancel()). Without this the
@@ -310,8 +319,10 @@ const server = Bun.serve<DoorData>({
 // noteTarget is unchanged. A failed watch only loses the early
 // trigger — requests still drive noteTarget as before.
 try {
-  watch(slotsRoot(), (_event, filename) => {
-    if (filename !== null && filename !== ACTIVE_POINTER) return;
+  // Unfiltered: rename events on some filesystems (overlayfs in CI)
+  // report the temp name, not the destination. Re-resolving is cheap
+  // and noteTarget is idempotent for an unchanged target.
+  watch(slotsRoot(), () => {
     void activeTarget()
       .then((t) => noteTarget(t))
       .catch(() => {});
@@ -322,6 +333,17 @@ try {
     err instanceof Error ? err.message : err,
   );
 }
+// Belt and suspenders for the watch: re-resolve once a second regardless
+// of traffic, so a flip (or a backend death) while idle still drains
+// within ~1s + grace even if a watch event is ever missed. The cost is
+// one pidfile read + one /proc read per second.
+const targetPoll = setInterval(() => {
+  void activeTarget()
+    .then((t) => noteTarget(t))
+    .catch(() => {});
+}, 1000);
+(targetPoll as unknown as { unref?: () => void }).unref?.();
+
 try {
   await writePidfile("frontdoor", server.port ?? FRONT_PORT);
 } catch (err) {
