@@ -2345,6 +2345,17 @@ test("sidecarPort follows the active slot convention unless SIDECAR_PORT is set"
     expect(sidecarPort()).toBe(4022);
     process.env.SIDECAR_PORT = "3456";
     expect(sidecarPort()).toBe(3456);
+    delete process.env.SIDECAR_PORT;
+    // Slot-dir env (a slot main/supervisor process: SUPERVISOR_DIR
+    // points INTO green/, pointer lives at the parent root): the
+    // convention still resolves — regression for the post-flip
+    // restart abort where portsFor probed legacy 3002.
+    process.env.SUPERVISOR_DIR = join(dir, "green");
+    expect(sidecarPort()).toBe(4022);
+    process.env.SUPERVISOR_DIR = join(dir, "blue");
+    expect(sidecarPort()).toBe(3012);
+    process.env.BLUE_SIDECAR_PORT = "4012";
+    expect(sidecarPort()).toBe(4012);
   } finally {
     for (const k of keys) {
       const v = saved.get(k);

@@ -9,7 +9,7 @@
 // This module starts nothing, stops nothing, and kills nothing.
 
 import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { Reach } from "./connectivity";
@@ -18,7 +18,6 @@ import {
   supervisorDir,
   type SupervisedPiece,
 } from "../server/src/pidfile";
-import { readActiveSlot, slotsRoot } from "../server/src/slots";
 
 /** Bump when the report's shape changes incompatibly. */
 export const SUPERVISOR_REPORT_VERSION = 1;
@@ -59,13 +58,18 @@ export const PIECE_PROGRAMS: Record<SupervisedPiece, string> = {
 /** The sidecar port to probe for the active slot's main: an explicit
  *  SIDECAR_PORT env wins (deploy sets it per slot when it spawns);
  *  otherwise the slot convention deploy uses (blue 3012 / green 3022,
- *  legacy 3002). Env-only resolution probed the legacy 3002 forever
- *  after a flip when the operator shell had no SIDECAR_PORT set. */
+ *  legacy 3002). The slot is derived from the resolved state dir's
+ *  basename — NOT from reading the pointer at slotsRoot() — because
+ *  slot main/supervisor processes run with SUPERVISOR_DIR set to the
+ *  slot dir itself, where slotsRoot() returns that dir and the
+ *  pointer read misses (the same class as the sharedRoot pidfile
+ *  fix). With a root env, supervisorDir() already resolves through
+ *  the pointer to the same basename. */
 export function sidecarPortForSlotEnv(): number {
   if (process.env.SIDECAR_PORT) return Number(process.env.SIDECAR_PORT);
-  const slot = readActiveSlot(slotsRoot());
-  if (slot === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
-  if (slot === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
+  const base = basename(resolve(supervisorDir()));
+  if (base === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
+  if (base === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
   return 3002;
 }
 
