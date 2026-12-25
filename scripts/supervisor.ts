@@ -213,6 +213,35 @@ async function spawnAndWait(
   return ok;
 }
 
+/**
+ * Spawn for a restart, with ONE immediate retry when the first spawn
+ * crashed on startup (pidfile pid dead, or no pidfile ever written):
+ * transient startup failures — the dying copy still holding the DB
+ * lock, ports still releasing — usually clear by the second spawn.
+ * An alive-but-unhealthy copy is never respawned over (that is the
+ * tick's grace path, and a second copy would only collide with it).
+ */
+async function spawnWithStartupRetry(
+  cfg: PieceConfig,
+  port: number,
+  previousPid: number | null,
+): Promise<boolean> {
+  const ok = await spawnAndWait(cfg, port, previousPid);
+  if (ok) return true;
+  const failed = await readPidfile(cfg.piece);
+  if (failed && isPidAlive(failed.pid)) return false;
+  console.error(
+    `supervisor: ${cfg.piece} crashed on startup; retrying once.`,
+  );
+  logSupervisorEvent({
+    event: "restart",
+    piece: cfg.piece,
+    reason: "startup-retry",
+    pid: failed?.pid,
+  });
+  return spawnAndWait(cfg, port, failed?.pid ?? previousPid);
+}
+
 async function restartPiece(cfg: PieceConfig): Promise<boolean> {
   const name = cfg.piece;
   const record = await readPidfile(name);
@@ -231,7 +260,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
       return false;
     }
     console.log(`${name}: asleep since ${asleep.since}; starting on :${port}`);
-    const ok = await spawnAndWait(cfg, port, null);
+    const ok = await spawnWithStartupRetry(cfg, port, null);
     if (ok) await removeAsleepMarker(name);
     if (ok) await setIdleSince(name, null);
     if (ok) await setUnhealthySince(name, null);
@@ -346,7 +375,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
 
-  const ok = await spawnAndWait(cfg, port, record.pid);
+  const ok = await spawnWithStartupRetry(cfg, port, record.pid);
   if (ok) await setIdleSince(name, null);
   if (ok) await cancelDrainQuietly(name, port);
   if (ok) {

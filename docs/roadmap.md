@@ -413,7 +413,9 @@ Detached status, per piece:
   aborts while old ports still answer, creates its log dir, and escalates
   a SIGTERM-ignoring piece to SIGKILL only after re-verifying its
   program at escalation time (the tick's unhealthy restart shares the
-  path); exposed
+  path), and a copy that crashes on startup is retried once immediately
+  (an alive-but-unhealthy copy is left to the tick grace, never
+  respawned over); exposed
   to the agent through the approval-gated shell; the idle rule for
   lazy-start has its pure sleep decision built and tested (strict
   zero-live rule plus a grace window), an asleep marker that status

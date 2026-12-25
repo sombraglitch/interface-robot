@@ -206,6 +206,10 @@ async function runStatus(dir: string, ports: Ports) {
 
 async function runRestart(dir: string, piece: string, ports: Ports) {
   return runSupervisor(["restart", piece], dir, ports, {
+    // A restart that gets as far as spawning must run against the
+    // throwaway DB, never the live one (the env spreads process.env,
+    // which has no DATABASE_URL and would default to data/app.db).
+    ...(await throwawayEnv(dir)),
     SUPERVISOR_LOG_DIR: join(dir, "logs"),
   });
 }
@@ -634,6 +638,62 @@ test("restart escalates to SIGKILL (program re-verified) when SIGTERM is ignored
     } catch {}
     try {
       stubborn.kill();
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
+// A new copy that crashes on startup (here: DATABASE_URL points at a
+// directory, so migration throws before the server can serve) is
+// retried once immediately instead of leaving the piece down until
+// the tick's crash-restart backoff. The watcher replaces the obstacle
+// with a real empty DB file once the first crash hits the service
+// log — well before the first spawn's wait deadline expires.
+test("restart retries once when the new copy crashes on startup", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const fake = fakePiece("server.ts");
+  await mkdir(join(dir, "db", "app.db"), { recursive: true });
+  const watcher = Bun.spawn({
+    cmd: [
+      process.execPath,
+      "-e",
+      `
+      const { readFile, rm, writeFile } = await import("node:fs/promises");
+      const deadline = Date.now() + 60000;
+      let seen = "";
+      while (Date.now() < deadline) {
+        try {
+          seen = await readFile(process.env.WATCH_LOG, "utf8");
+          if (seen.includes("Unable to open connection")) break;
+        } catch {}
+        await Bun.sleep(100);
+      }
+      await rm(process.env.WATCH_DB, { recursive: true, force: true });
+      await writeFile(process.env.WATCH_DB, "");
+      `,
+    ],
+    env: {
+      ...process.env,
+      WATCH_LOG: join(dir, "logs", "ir-server.log"),
+      WATCH_DB: join(dir, "db", "app.db"),
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await writePid(dir, "main", fake.pid, ports.app);
+    const res = await runRestart(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(res.stdout + res.stderr).toContain("crashed on startup; retrying once");
+    expect((await fetch(`http://127.0.0.1:${ports.app}/health`)).status).toBe(200);
+  } finally {
+    watcher.kill();
+    try {
+      await stopThrowawayService(dir, ports.app);
+    } catch {}
+    try {
+      fake.kill();
     } catch {}
     await rm(dir, { recursive: true, force: true });
   }
