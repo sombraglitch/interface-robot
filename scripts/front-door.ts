@@ -22,7 +22,7 @@ import {
   removePidfile,
   writePidfile,
 } from "../server/src/pidfile";
-import { slotsRoot } from "../server/src/slots";
+import { readActiveSlot, slotsRoot } from "../server/src/slots";
 import {
   browserRequestAllowed,
   isAllowedTerminalPeer,
@@ -115,19 +115,42 @@ function drainPort(port: number): void {
   }
 }
 
-/** The target resolved changes are detected here, on the next proxied
- *  request after a flip (or after the backend dies): the old port's
- *  pinned connections drain after the grace, unless the flap reverses
- *  and it becomes the target again in the meantime. */
-let lastTarget: number | null = null;
-function noteTarget(target: number | null): void {
-  if (target === lastTarget) return;
-  const previous = lastTarget;
-  lastTarget = target;
+/** Target changes are detected here (per proxied request, the pointer
+ *  watch, and the 1s poll): the old port's pinned connections drain
+ *  after the grace, unless the flap reverses and it becomes the target
+ *  again in the meantime. Main and sidecar ports drain independently —
+ *  a flip changes both. */
+const lastTargets: Record<"main" | "sidecar", number | null> = {
+  main: null,
+  sidecar: null,
+};
+function noteTarget(kind: "main" | "sidecar", target: number | null): void {
+  if (target === lastTargets[kind]) return;
+  const previous = lastTargets[kind];
+  lastTargets[kind] = target;
   if (previous === null) return;
   setTimeout(() => {
-    if (previous !== lastTarget) drainPort(previous);
+    if (previous !== lastTargets[kind]) drainPort(previous);
   }, DRAIN_GRACE_MS);
+}
+
+/** Note both resolved targets from one main resolution (the sidecar
+ *  follows the main's liveness — see resolveSidecarPort). */
+function noteResolved(mainTarget: number | null): void {
+  noteTarget("main", mainTarget);
+  noteTarget("sidecar", mainTarget === null ? null : resolveSidecarPort());
+}
+
+/** The active slot's sidecar port, by the same env convention deploy
+ *  uses (BLUE_SIDECAR_PORT/GREEN_SIDECAR_PORT, defaults 3012/3022; the
+ *  legacy layout uses SIDECAR_PORT, default 3002). The sidecar runs
+ *  in-process with its slot's main, so a dead main means a dead
+ *  sidecar: null when no main target resolves. */
+function resolveSidecarPort(): number | null {
+  const slot = readActiveSlot(slotsRoot());
+  if (slot === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
+  if (slot === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
+  return Number(process.env.SIDECAR_PORT ?? 3002);
 }
 
 /** The active slot's main-server port, or null when it is not running.
@@ -224,15 +247,30 @@ const server = Bun.serve<DoorData>({
       return new Response("Forbidden.", { status: 403 });
     }
     const target = await activeTarget();
-    noteTarget(target);
-    if (target === null) {
+    // The sidecar runs in-process with its slot's main: a dead main
+    // means a dead sidecar, so its target follows the main's liveness.
+    const sidecarTarget = target === null ? null : resolveSidecarPort();
+    noteResolved(target);
+    if (target === null || sidecarTarget === null) {
       return new Response("The active slot is not running.", { status: 503 });
     }
-    const path = `${url.pathname}${url.search}`;
+    // /sidecar/* forwards to the active slot's sidecar with the prefix
+    // stripped (the same-origin path browsers already use through the
+    // main proxy) — EXCEPT /sidecar/terminal/*, which stays on the main
+    // path: terminal sockets keep the main proxy's peer rule and
+    // detached-service wake semantics byte-for-byte.
+    const sidecarPath = url.pathname.slice("/sidecar".length) || "/";
+    const isSidecarRoute =
+      (url.pathname === "/sidecar" || url.pathname.startsWith("/sidecar/")) &&
+      !sidecarPath.startsWith("/terminal/");
+    const forwardPort = isSidecarRoute ? sidecarTarget : target;
+    const path = isSidecarRoute
+      ? `${sidecarPath}${url.search}`
+      : `${url.pathname}${url.search}`;
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const upgraded = srv.upgrade(req, {
         data: {
-          port: target,
+          port: forwardPort,
           path,
           host: req.headers.get("host"),
           origin: req.headers.get("origin"),
@@ -253,20 +291,20 @@ const server = Bun.serve<DoorData>({
       init.body = await req.arrayBuffer();
     }
     try {
-      const res = await fetch(`http://127.0.0.1:${target}${path}`, init);
+      const res = await fetch(`http://127.0.0.1:${forwardPort}${path}`, init);
       let body = res.body;
       if (res.headers.get("content-type")?.includes("text/event-stream") && res.body) {
-        let set = liveStreams.get(target);
+        let set = liveStreams.get(forwardPort);
         if (!set) {
           set = new Set();
-          liveStreams.set(target, set);
+          liveStreams.set(forwardPort, set);
         }
         set.add(streamController);
         // Client disconnect detection that does not depend on the
         // response-stream cancel reaching us: the request signal
         // aborts when the client goes away.
         req.signal.addEventListener("abort", () => {
-          untrackStream(target, streamController);
+          untrackStream(forwardPort, streamController);
           try {
             streamController.abort();
           } catch {}
@@ -282,24 +320,24 @@ const server = Bun.serve<DoorData>({
             // Bun 1.3.x): desiredSize goes null after cancellation —
             // stop pumping and untrack instead of enqueueing forever.
             if (controller.desiredSize === null) {
-              untrackStream(target, streamController);
+              untrackStream(forwardPort, streamController);
               return;
             }
             try {
               const { done, value } = await reader.read();
               if (done) {
-                untrackStream(target, streamController);
+                untrackStream(forwardPort, streamController);
                 controller.close();
               } else {
                 controller.enqueue(value);
               }
             } catch (err) {
-              untrackStream(target, streamController);
+              untrackStream(forwardPort, streamController);
               controller.error(err);
             }
           },
           cancel() {
-            untrackStream(target, streamController);
+            untrackStream(forwardPort, streamController);
             void reader.cancel().catch(() => {});
           },
         });
@@ -331,7 +369,7 @@ try {
   // and noteTarget is idempotent for an unchanged target.
   watch(slotsRoot(), () => {
     void activeTarget()
-      .then((t) => noteTarget(t))
+      .then((t) => noteResolved(t))
       .catch(() => {});
   });
 } catch (err) {
@@ -346,7 +384,7 @@ try {
 // one pidfile read + one /proc read per second.
 const targetPoll = setInterval(() => {
   void activeTarget()
-    .then((t) => noteTarget(t))
+    .then((t) => noteResolved(t))
     .catch(() => {});
 }, 1000);
 (targetPoll as unknown as { unref?: () => void }).unref?.();

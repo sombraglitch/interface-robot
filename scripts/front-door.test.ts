@@ -545,3 +545,87 @@ test("a flip with no following traffic still drains pinned sockets", async () =>
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+// /sidecar proxy: the door forwards /sidecar/* to the ACTIVE slot's
+// sidecar (prefix stripped), flipping with the pointer — while
+// /sidecar/terminal/* stays on the main path (the B echo, not a
+// sidecar identity, proves it never reached the sidecar backends).
+test("the door proxies /sidecar to the active slot's sidecar", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const script = join(dir, "server.ts");
+  await writeFile(script, BACKEND_CODE);
+  const front = freePort();
+  const a = await startBackend(script, "A");
+  const b = await startBackend(script, "B");
+  const sideA = await startBackend(script, "SA");
+  const sideB = await startBackend(script, "SB");
+  const record = (pid: number, port: number) =>
+    JSON.stringify({ piece: "main", pid, port, startedAt: new Date(0).toISOString() });
+  await writeFile(join(dir, "main.json"), record(a.proc.pid, a.port));
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      FRONT_PORT: String(front),
+      SUPERVISOR_DIR: dir,
+      FRONT_DOOR_DRAIN_GRACE_MS: "800",
+      BLUE_SIDECAR_PORT: String(sideA.port),
+      GREEN_SIDECAR_PORT: String(sideB.port),
+      SIDECAR_PORT: String(sideA.port),
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const origin = `http://127.0.0.1:${front}`;
+  const headers = { host: `127.0.0.1:${front}`, origin };
+  const get = async (path: string) =>
+    (await fetch(`http://127.0.0.1:${front}${path}`, { headers })).text();
+  try {
+    const deadline = Date.now() + 15_000;
+    let up = false;
+    while (Date.now() < deadline && !up) {
+      try {
+        up = (await fetch(`http://127.0.0.1:${front}/x`, { headers })).status === 200;
+      } catch {}
+      if (!up) await sleep(50);
+    }
+    expect(up).toBe(true);
+
+    // Legacy layout: /sidecar reaches A's sidecar (SA identity echo,
+    // with the door's Host forwarded verbatim).
+    expect(await get("/sidecar/api/cartridges")).toContain(`SA:127.0.0.1:${front}:${origin}`);
+
+    // Flip to green: the same path now lands on B's sidecar.
+    await mkdir(join(dir, "green"), { recursive: true });
+    await writeFile(join(dir, "green", "main.json"), record(b.proc.pid, b.port));
+    await writeActiveSlot("green", dir);
+    expect(await get("/sidecar/api/cartridges")).toContain("SB:");
+
+    // A fresh stream socket after the flip also lands on SB.
+    const ws = wsClient(`ws://127.0.0.1:${front}/sidecar/api/cartridge/x/stream`, origin);
+    await ws.open;
+    expect(await ws.next()).toContain("SB-ws:");
+    ws.ws.close();
+
+    // Terminal exception: /sidecar/terminal/* stays on the MAIN path
+    // (B's identity, not SB's) — the main proxy owns the peer rule
+    // and the detached-service wake.
+    expect(await get("/sidecar/terminal/abc")).toContain("B:");
+  } finally {
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited;
+    for (const backend of [a, b, sideA, sideB]) {
+      try {
+        backend.proc.kill("SIGTERM");
+      } catch {}
+      await backend.proc.exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
