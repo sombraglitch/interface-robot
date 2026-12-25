@@ -25,6 +25,7 @@
 // silent.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { CartridgeStreamSync } from "./cartridge-stream";
 
 /** Sidecar base URL: same-origin `/sidecar`, which the main server
  *  proxies to the loopback sidecar (server.ts). One base for every way
@@ -159,6 +160,10 @@ export function CartridgeMount() {
   }, []);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  // Stream resync policy (cartridge-stream.ts): pending local edits win
+  // on reconnect, otherwise the server snapshot is applied. Reset per
+  // cartridge in the stream effect below.
+  const streamSyncRef = useRef<CartridgeStreamSync>(new CartridgeStreamSync());
 
   const select = useCallback((id: string | null) => {
     setCartridgeId(id);
@@ -228,19 +233,49 @@ export function CartridgeMount() {
       }
     };
     void load();
+    // Fresh resync state per cartridge: pending edits from a previously
+    // mounted cartridge must never push into this one's state.json.
+    const sync = new CartridgeStreamSync();
+    streamSyncRef.current = sync;
+    let attempt = 0;
+    const schedule = () => {
+      if (cancelled) return;
+      const backoff = Math.min(8000, 500 * 2 ** attempt) + Math.random() * 250;
+      attempt += 1;
+      retry = window.setTimeout(connect, backoff);
+    };
     const connect = () => {
       try {
         const ws = new WebSocket(
           `${SIDECAR.replace(/^http/, "ws")}/api/cartridge/${encodeURIComponent(cartridgeId)}/stream`,
         );
         wsRef.current = ws;
-        ws.onopen = () => !cancelled && setLive(true);
+        ws.onopen = () => {
+          attempt = 0;
+          if (!cancelled) setLive(true);
+        };
         ws.onmessage = (ev) => {
           try {
             const msg = JSON.parse(ev.data) as { type?: string; state?: unknown };
             if (msg.type === "changed") void load(); // hot-swap
+            if (msg.type === "sync") {
+              // Connect-time snapshot: push edits made while the stream
+              // was down, or catch up from the server's state.
+              const decision = sync.onSync(msg.state);
+              if ("push" in decision) {
+                try {
+                  ws.send(JSON.stringify({ type: "state", state: decision.push }));
+                } catch {}
+              } else {
+                iframeRef.current?.contentWindow?.postMessage(
+                  { type: "cartridge-state-sync", state: decision.apply },
+                  "*",
+                );
+              }
+            }
             if (msg.type === "state") {
               // Another view saved: keep this one in sync without a reload.
+              sync.remoteApplied(msg.state);
               iframeRef.current?.contentWindow?.postMessage(
                 { type: "cartridge-state-sync", state: msg.state },
                 "*",
@@ -251,11 +286,11 @@ export function CartridgeMount() {
         ws.onclose = () => {
           if (cancelled) return;
           setLive(false);
-          retry = window.setTimeout(connect, 2000);
+          schedule();
         };
         ws.onerror = () => ws.close();
       } catch {
-        retry = window.setTimeout(connect, 2000);
+        schedule();
       }
     };
     connect();
@@ -277,9 +312,17 @@ export function CartridgeMount() {
       if (!frame || ev.source !== frame.contentWindow) return;
       const data = ev.data as { type?: string; state?: unknown } | null;
       if (data?.type !== "cartridge-state") return;
-      try {
-        wsRef.current?.send(JSON.stringify({ type: "state", state: data.state }));
-      } catch {}
+      // Recorded for reconnect resync: if the stream is down the edit
+      // stays dirty and is pushed back on the next sync (see above).
+      const ws = wsRef.current;
+      let sentNow = false;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "state", state: data.state }));
+          sentNow = true;
+        } catch {}
+      }
+      streamSyncRef.current.localPosted(data.state, sentNow);
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
