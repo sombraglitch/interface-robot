@@ -15,12 +15,14 @@
 //
 // The door owns no state and never starts or stops a piece.
 
+import { watch } from "node:fs";
 import {
   isPidAlive,
   readPidfile,
   removePidfile,
   writePidfile,
 } from "../server/src/pidfile";
+import { ACTIVE_POINTER, slotsRoot } from "../server/src/slots";
 import {
   browserRequestAllowed,
   isAllowedTerminalPeer,
@@ -77,6 +79,23 @@ function untrackSocket(port: number, ws: { close(code?: number, reason?: string)
   if (!set) return;
   set.delete(ws);
   if (set.size === 0) liveSockets.delete(port);
+}
+
+function untrackStream(port: number, controller: AbortController): void {
+  const set = liveStreams.get(port);
+  if (!set) return;
+  set.delete(controller);
+  if (set.size === 0) liveStreams.delete(port);
+}
+
+/** Tracked-connection totals for the native /healthz answer (ops
+ *  visibility, and the proof that finished streams are untracked). */
+function trackedCounts(): { websockets: number; streams: number } {
+  let websockets = 0;
+  for (const set of liveSockets.values()) websockets += set.size;
+  let streams = 0;
+  for (const set of liveStreams.values()) streams += set.size;
+  return { websockets, streams };
 }
 
 function drainPort(port: number): void {
@@ -192,7 +211,7 @@ const server = Bun.serve<DoorData>({
       try {
         target = await activeTarget();
       } catch {}
-      return Response.json({ ok: true, target });
+      return Response.json({ ok: true, target, ...trackedCounts() });
     }
     if (!browserRequestAllowed(req, FRONT_PORT)) {
       return new Response("Forbidden.", { status: 403 });
@@ -235,15 +254,41 @@ const server = Bun.serve<DoorData>({
     }
     try {
       const res = await fetch(`http://127.0.0.1:${target}${path}`, init);
-      if (res.headers.get("content-type")?.includes("text/event-stream")) {
+      let body = res.body;
+      if (res.headers.get("content-type")?.includes("text/event-stream") && res.body) {
         let set = liveStreams.get(target);
         if (!set) {
           set = new Set();
           liveStreams.set(target, set);
         }
         set.add(streamController);
+        // Pump through an explicit stream so EVERY termination path
+        // untracks: natural end (done), upstream error (read rejects),
+        // and downstream cancellation (cancel()). Without this the
+        // controller lingers in liveStreams until the next drain.
+        const reader = res.body.getReader();
+        body = new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) {
+                untrackStream(target, streamController);
+                controller.close();
+              } else {
+                controller.enqueue(value);
+              }
+            } catch (err) {
+              untrackStream(target, streamController);
+              controller.error(err);
+            }
+          },
+          cancel() {
+            untrackStream(target, streamController);
+            void reader.cancel().catch(() => {});
+          },
+        });
       }
-      return new Response(res.body, {
+      return new Response(body, {
         status: res.status,
         headers: hopFreeHeaders(res.headers),
       });
@@ -257,6 +302,26 @@ const server = Bun.serve<DoorData>({
 // process is slot-agnostic), written before serving starts so the
 // supervisor's status/ensure/tick can see and own it. A failed
 // write logs but never blocks serving.
+// Flip observation: noteTarget otherwise only runs on proxied
+// requests, so a manual `slots set` (or a deploy flip) while traffic
+// is idle would leave pinned connections on the old backend until
+// the next request happened along. Watching the pointer file makes
+// the drain trigger at flip time; the grace + flap-reversal logic in
+// noteTarget is unchanged. A failed watch only loses the early
+// trigger — requests still drive noteTarget as before.
+try {
+  watch(slotsRoot(), (_event, filename) => {
+    if (filename !== null && filename !== ACTIVE_POINTER) return;
+    void activeTarget()
+      .then((t) => noteTarget(t))
+      .catch(() => {});
+  });
+} catch (err) {
+  console.error(
+    "front door: pointer watch failed (drain triggers on next request):",
+    err instanceof Error ? err.message : err,
+  );
+}
 try {
   await writePidfile("frontdoor", server.port ?? FRONT_PORT);
 } catch (err) {

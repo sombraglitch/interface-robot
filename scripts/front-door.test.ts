@@ -54,6 +54,30 @@ Bun.serve({
       });
       return new Response(stream, { headers: { "content-type": "text/event-stream" } });
     }
+    if (new URL(req.url).pathname === "/sse-finite") {
+      const enc = new TextEncoder();
+      const NL = String.fromCharCode(10);
+      const stream = new ReadableStream({
+        start(controller) {
+          for (let i = 0; i < 3; i++) {
+            controller.enqueue(enc.encode("data: " + name + "-finite-" + i + NL + NL));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
+    if (new URL(req.url).pathname === "/sse-error") {
+      const enc = new TextEncoder();
+      const NL = String.fromCharCode(10);
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(enc.encode("data: " + name + "-error-0" + NL + NL));
+          setTimeout(() => controller.error(new Error("backend boom")), 300);
+        },
+      });
+      return new Response(stream, { headers: { "content-type": "text/event-stream" } });
+    }
     return new Response(name + ":" + host + ":" + (origin ?? "-"));
   },
   websocket: {
@@ -337,6 +361,171 @@ test("SSE streams forward through the door and drain after a flip grace", async 
   } finally {
     await first?.cancel();
     await second?.cancel();
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited;
+    for (const backend of [a, b]) {
+      try {
+        backend.proc.kill("SIGTERM");
+      } catch {}
+      await backend.proc.exited;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// SSE lifecycle: tracked streams are removed on EVERY termination path
+// — natural end, upstream error, and downstream cancellation — proven
+// via the door's /healthz tracked counts returning to zero.
+test("SSE stream tracking cleans up on end, error, and client cancel", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const script = join(dir, "server.ts");
+  await writeFile(script, BACKEND_CODE);
+  const front = freePort();
+  const a = await startBackend(script, "A");
+  const record = (pid: number, port: number) =>
+    JSON.stringify({ piece: "main", pid, port, startedAt: new Date(0).toISOString() });
+  await writeFile(join(dir, "main.json"), record(a.proc.pid, a.port));
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      FRONT_PORT: String(front),
+      SUPERVISOR_DIR: dir,
+      FRONT_DOOR_DRAIN_GRACE_MS: "800",
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const origin = `http://127.0.0.1:${front}`;
+  const headers = { host: `127.0.0.1:${front}`, origin };
+  const streamCount = async (): Promise<number> => {
+    const res = await fetch(`http://127.0.0.1:${front}/healthz`);
+    const body = (await res.json()) as { streams?: number };
+    return body.streams ?? -1;
+  };
+  const waitStreamCount = async (want: number): Promise<boolean> => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      if ((await streamCount().catch(() => -1)) === want) return true;
+      await sleep(100);
+    }
+    return false;
+  };
+  try {
+    // Wait for the door via a proxied request.
+    const deadline = Date.now() + 15_000;
+    let up = false;
+    while (Date.now() < deadline && !up) {
+      try {
+        up = (await fetch(`http://127.0.0.1:${front}/x`, { headers })).status === 200;
+      } catch {}
+      if (!up) await sleep(50);
+    }
+    expect(up).toBe(true);
+    expect(await streamCount()).toBe(0);
+
+    // Natural end: finite stream runs to completion.
+    const finite = await fetch(`http://127.0.0.1:${front}/sse-finite`, { headers });
+    expect(finite.status).toBe(200);
+    expect(await finite.text()).toContain("A-finite-2");
+    expect(await waitStreamCount(0)).toBe(true);
+
+    // Upstream error: first event arrives, then the stream errors.
+    const failing = await fetch(`http://127.0.0.1:${front}/sse-error`, { headers });
+    expect(failing.status).toBe(200);
+    const failingReader = eventReader(failing.body!);
+    expect(await failingReader.next()).toContain("A-error-0");
+    let failingDone = false;
+    try {
+      await failingReader.next();
+    } catch {
+      failingDone = true;
+    }
+    expect(failingDone).toBe(true);
+    expect(await waitStreamCount(0)).toBe(true);
+
+    // Downstream cancellation: read one event, then cancel.
+    const infinite = await fetch(`http://127.0.0.1:${front}/sse`, { headers });
+    expect(infinite.status).toBe(200);
+    const reader = eventReader(infinite.body!);
+    expect(await reader.next()).toContain("A-sse-0");
+    expect(await waitStreamCount(1)).toBe(true);
+    await reader.cancel();
+    expect(await waitStreamCount(0)).toBe(true);
+  } finally {
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited;
+    try {
+      a.proc.kill("SIGTERM");
+    } catch {}
+    await a.proc.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+// Drain trigger without traffic: flipping the pointer while no further
+// requests arrive must still drain the old backend's pinned sockets
+// (the door observes the pointer file; it does not wait for a request).
+test("a flip with no following traffic still drains pinned sockets", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const script = join(dir, "server.ts");
+  await writeFile(script, BACKEND_CODE);
+  const front = freePort();
+  const a = await startBackend(script, "A");
+  const b = await startBackend(script, "B");
+  const record = (pid: number, port: number) =>
+    JSON.stringify({ piece: "main", pid, port, startedAt: new Date(0).toISOString() });
+  await writeFile(join(dir, "main.json"), record(a.proc.pid, a.port));
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      FRONT_PORT: String(front),
+      SUPERVISOR_DIR: dir,
+      FRONT_DOOR_DRAIN_GRACE_MS: "800",
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const origin = `http://127.0.0.1:${front}`;
+  try {
+    const deadline = Date.now() + 15_000;
+    let up = false;
+    while (Date.now() < deadline && !up) {
+      try {
+        up = (await fetch(`http://127.0.0.1:${front}/x`, {
+          headers: { host: `127.0.0.1:${front}`, origin },
+        })).status === 200;
+      } catch {}
+      if (!up) await sleep(50);
+    }
+    expect(up).toBe(true);
+
+    const pinned = wsClient(`ws://127.0.0.1:${front}/terminal/one`, origin);
+    await pinned.open;
+    expect(await pinned.next()).toContain("A-ws:");
+
+    // Flip the pointer and then make NO further requests: the drain
+    // must still fire (pointer observation), closing the socket 1012
+    // after the grace. The wsClient close watchdog is 5s.
+    await mkdir(join(dir, "green"), { recursive: true });
+    await writeFile(join(dir, "green", "main.json"), record(b.proc.pid, b.port));
+    await writeActiveSlot("green", dir);
+    const drained = await pinned.closed;
+    expect(drained.code).toBe(1012);
+  } finally {
     try {
       door.kill("SIGTERM");
     } catch {}
