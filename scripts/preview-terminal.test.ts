@@ -19,7 +19,7 @@ test("preview command ids are unique with labels and arias", () => {
   const ids = PREVIEW_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
   for (const c of PREVIEW_COMMANDS) {
-    expect(c.id).toMatch(/^preview\.terminal\.[a-z]+$/);
+    expect(c.id).toMatch(/^preview\.(terminal|chat)\.[a-z]+$/);
     expect(c.label.length).toBeGreaterThan(0);
     expect(c.aria.length).toBeGreaterThan(0);
   }
@@ -113,7 +113,11 @@ test("open affordances are wired: voice phrases and the window button", async ()
   const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
   expect(app).toContain('runPreviewCommandRef.current("preview.terminal.open")');
   expect(app).toContain('runPreviewCommandRef.current("preview.terminal.close")');
-  expect(app).toContain('runPreviewCommandRef.current("preview.terminal.fullscreen")');
+  expect(app).toContain('"preview.terminal.fullscreen"');
+  expect(app).toContain('runPreviewCommandRef.current("preview.chat.open")');
+  expect(app).toContain('runPreviewCommandRef.current("preview.chat.close")');
+  expect(app).toContain('"preview.chat.fullscreen"');
+  expect(app).toContain("<ChatPreviewCard");
   const win = await readFile(
     join(repoRoot, "client/src/terminal-window.tsx"),
     "utf8",
@@ -142,6 +146,9 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
     "preview.terminal.open",
     "preview.terminal.close",
     "preview.terminal.fullscreen",
+    "preview.chat.open",
+    "preview.chat.close",
+    "preview.chat.fullscreen",
   ]);
   const descriptor = ACTION_LIBRARY.find((a) => a.id === "preview.command");
   expect(descriptor?.params?.previewCommand).toEqual(AVATAR_PREVIEW_COMMANDS);
@@ -152,7 +159,7 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
   // The prompt states the explicit-ask rule and the distinction.
   const prompt = buildRespondPrompt({ transcript: "preview the terminal" });
   expect(prompt).toContain("Preview caution");
-  expect(prompt).toContain("terminal.command show/putAway remains the full window itself");
+  expect(prompt).toContain("terminal.command show/putAway remains the full terminal window itself");
 
   const cmd = (previewCommand: string) =>
     ({ command: "preview.command", params: { previewCommand } }) as never;

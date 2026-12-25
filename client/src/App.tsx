@@ -174,6 +174,7 @@ import {
   type PreviewCommandId,
 } from "./preview-commands";
 import { TerminalPreviewCard } from "./preview-terminal";
+import { ChatPreviewCard } from "./preview-chat";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -691,7 +692,10 @@ export function App() {
     mutationFn: (doc: {
       spots?: Partial<Record<ChipId, { x: number; y: number } | null>>;
       basket?: string[];
-      preview?: { terminal?: { x: number; y: number } | null };
+      preview?: {
+        terminal?: { x: number; y: number } | null;
+        chat?: { x: number; y: number } | null;
+      };
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
@@ -727,6 +731,7 @@ export function App() {
       chipBasketRef.current = basket;
       setChipBasket(basket);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
+      if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
     } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
       // First device to arrive: migrate its local spots into the document.
       saveChipArrangementMutateRef.current({
@@ -1394,6 +1399,25 @@ export function App() {
     },
     [],
   );
+  // Chat preview: same pattern, its own persisted spot. Expanding
+  // hands off to the chat page (chat.show) — distinct from the
+  // preview open/close itself.
+  const [chatPreviewOpen, setChatPreviewOpen] = useState(false);
+  const [chatPreviewSpot, setChatPreviewSpot] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const persistChatPreviewSpot = useCallback(
+    (spot: { x: number; y: number }) => {
+      setChatPreviewSpot(spot);
+      saveChipArrangementMutateRef.current({ preview: { chat: spot } });
+    },
+    [],
+  );
+  const expandChatPreview = useCallback(() => {
+    setChatPreviewOpen(false);
+    runChatCommandRef.current("chat.show");
+  }, []);
   const previewSession =
     terminalSessions.find((s) => s.state === "running") ??
     terminalSessions[0] ??
@@ -1412,6 +1436,9 @@ export function App() {
     "preview.terminal.open": () => setTerminalPreviewOpen(true),
     "preview.terminal.close": () => setTerminalPreviewOpen(false),
     "preview.terminal.fullscreen": expandTerminalPreview,
+    "preview.chat.open": () => setChatPreviewOpen(true),
+    "preview.chat.close": () => setChatPreviewOpen(false),
+    "preview.chat.fullscreen": expandChatPreview,
   };
   const runPreviewCommandRef = useRef<(id: PreviewCommandId) => void>(() => {});
   runPreviewCommandRef.current = (id) => previewCommandHandlers[id]();
@@ -6346,15 +6373,24 @@ export function App() {
     // phrases below, whose "open ... terminal" would otherwise claim
     // "open the terminal preview" for the full window.
     if (/\b(close|hide|dismiss)\b[^.]*\bpreview\b/.test(t)) {
-      runPreviewCommandRef.current("preview.terminal.close");
-      setNotice({ kind: "ok", text: "Terminal preview closed." });
+      if (/\bchat\b/.test(t)) {
+        runPreviewCommandRef.current("preview.chat.close");
+        setNotice({ kind: "ok", text: "Chat preview closed." });
+      } else {
+        runPreviewCommandRef.current("preview.terminal.close");
+        setNotice({ kind: "ok", text: "Terminal preview closed." });
+      }
       return;
     }
     if (
       /\b(expand|fullscreen|full screen|open up)\b[^.]*\bpreview\b/.test(t) ||
       /\bpreview\b[^.]*\b(fullscreen|full screen)\b/.test(t)
     ) {
-      runPreviewCommandRef.current("preview.terminal.fullscreen");
+      runPreviewCommandRef.current(
+        /\bchat\b/.test(t)
+          ? "preview.chat.fullscreen"
+          : "preview.terminal.fullscreen",
+      );
       return;
     }
     if (
@@ -6365,6 +6401,14 @@ export function App() {
       setNotice({
         kind: "ok",
         text: "Terminal preview beside the orb — tap it (or say “expand preview”) for the full window.",
+      });
+      return;
+    }
+    if (/\bpreview\b[^.]*\bchat\b/.test(t) || /\bchat preview\b/.test(t)) {
+      runPreviewCommandRef.current("preview.chat.open");
+      setNotice({
+        kind: "ok",
+        text: "Chat preview beside the orb — tap it (or say “expand preview”) for the chat page.",
       });
       return;
     }
@@ -10664,6 +10708,23 @@ export function App() {
               onSpotChange={persistTerminalPreviewSpot}
               onClose={() => setTerminalPreviewOpen(false)}
               onExpand={expandTerminalPreview}
+            />
+          )}
+        {chatPreviewOpen &&
+          introDone &&
+          !(
+            avatarShow != null &&
+            !(
+              avatarShow.intro === true &&
+              (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+            )
+          ) && (
+            <ChatPreviewCard
+              entries={pageChat}
+              spot={chatPreviewSpot}
+              onSpotChange={persistChatPreviewSpot}
+              onClose={() => setChatPreviewOpen(false)}
+              onExpand={expandChatPreview}
             />
           )}
         {/* Takeovers render only in the separated avatar widget

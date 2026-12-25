@@ -54,16 +54,17 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
 
   // The preview spot defaults null, clamps like chip spots, and
   // malformed values fall back to null.
-  expect(base.preview).toEqual({ terminal: null });
+  expect(base.preview).toEqual({ terminal: null, chat: null });
   expect(
     normalizeChipArrangement({ preview: { terminal: { x: 150, y: -5 } } })
       .preview,
-  ).toEqual({ terminal: { x: 100, y: 0 } });
+  ).toEqual({ terminal: { x: 100, y: 0 }, chat: null });
   expect(
     normalizeChipArrangement({ preview: { terminal: "junk" } }).preview,
-  ).toEqual({ terminal: null });
+  ).toEqual({ terminal: null, chat: null });
   expect(normalizeChipArrangement({ preview: {} }).preview).toEqual({
     terminal: null,
+    chat: null,
   });
 });
 
@@ -99,7 +100,10 @@ test("the chip arrangement round-trips through the running server", async () => 
     version: 1;
     spots: Record<string, { x: number; y: number } | null>;
     basket: string[];
-    preview: { terminal: { x: number; y: number } | null };
+    preview: {
+      terminal: { x: number; y: number } | null;
+      chat: { x: number; y: number } | null;
+    };
     stored: boolean;
   };
   const post = async (action: string, args: unknown): Promise<Doc> => {
@@ -141,7 +145,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(merged.spots.dock).toBeNull();
     expect(merged.spots.chat).toEqual({ x: 90, y: 50 });
     expect(merged.basket).toEqual(["terminal"]);
-    expect(merged.preview).toEqual({ terminal: null });
+    expect(merged.preview).toEqual({ terminal: null, chat: null });
 
     // The preview spot merges the same way in both directions: saving
     // it keeps spots/basket, and a spots-only save keeps it.
@@ -159,6 +163,18 @@ test("the chip arrangement round-trips through the running server", async () => 
       preview: { terminal: null },
     });
     expect(cleared.preview.terminal).toBeNull();
+
+    // The chat preview spot merges independently of the terminal spot.
+    const withChat = await post("saveChipArrangement", {
+      preview: { chat: { x: 33, y: 44 } },
+    });
+    expect(withChat.preview.chat).toEqual({ x: 33, y: 44 });
+    expect(withChat.preview.terminal).toBeNull();
+    const afterChat = await post("saveChipArrangement", {
+      preview: { terminal: { x: 10, y: 10 } },
+    });
+    expect(afterChat.preview.chat).toEqual({ x: 33, y: 44 });
+    expect(afterChat.preview.terminal).toEqual({ x: 10, y: 10 });
   } finally {
     try {
       proc.kill("SIGTERM");

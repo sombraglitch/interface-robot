@@ -6,14 +6,17 @@
 // without a handler is a compile error. Pure data — no imports.
 //
 // A preview is a VIEW into an existing surface (today: the terminal
-// session beside the orb), never a second owner of it: expanding
-// hands off to the real interface's own show command, and the orb
-// itself is untouched.
+// session and the chat conversation, beside the orb), never a second
+// owner of it: expanding hands off to the real interface's own show
+// command, and the orb itself is untouched.
 
 export const PREVIEW_COMMANDS = [
   { id: "preview.terminal.open", label: "Preview terminal", aria: "Show the terminal preview beside the orb" },
   { id: "preview.terminal.close", label: "Close preview", aria: "Close the terminal preview" },
   { id: "preview.terminal.fullscreen", label: "Expand preview", aria: "Expand the preview into the terminal window" },
+  { id: "preview.chat.open", label: "Preview chat", aria: "Show the chat preview beside the orb" },
+  { id: "preview.chat.close", label: "Close chat preview", aria: "Close the chat preview" },
+  { id: "preview.chat.fullscreen", label: "Expand chat preview", aria: "Expand the chat preview into the chat page" },
 ] as const;
 
 export type PreviewCommandId = (typeof PREVIEW_COMMANDS)[number]["id"];

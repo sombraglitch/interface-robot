@@ -44,9 +44,9 @@ export interface AvatarEffects {
   runCameraCommand: (command: string) => void;
   /** Switch chat page / transcript visibility by command id (host applies it). */
   runChatCommand: (command: string) => void;
-  /** Open/close/expand the terminal preview beside the orb — explicit
-   *  asks only (host applies it; the preview is a view, distinct from
-   *  runTerminalCommand's full-window show/putAway). */
+  /** Open/close/expand a preview (terminal or chat) beside the orb —
+   *  explicit asks only (host applies it; previews are views, distinct
+   *  from the surfaces' own show/putAway/page commands). */
   runPreviewCommand: (command: string) => void;
 }
 

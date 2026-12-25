@@ -329,15 +329,19 @@ export type AvatarChatCommand = (typeof AVATAR_CHAT_COMMANDS)[number];
 
 /** The preview commands the avatar may run, and only on an explicit
  *  ask (direct talk — see sanitizeCommands' explicitAsk gate, the
- *  same rule as camera.command): open/close/expand the terminal
- *  PREVIEW beside the orb. The preview is a view into the session,
- *  distinct from the terminal window itself (terminal.command
- *  show/putAway): opening the preview never opens the window, and
- *  closing it never puts the window away. */
+ *  same rule as camera.command): open/close/expand the terminal or
+ *  chat PREVIEW beside the orb. A preview is a view into an existing
+ *  surface, distinct from the surface's own commands: opening the
+ *  terminal preview never opens the terminal window (and closing it
+ *  never puts the window away), and the chat preview's fullscreen is
+ *  the chat page switch (chat.command chat.show). */
 export const AVATAR_PREVIEW_COMMANDS = [
   "preview.terminal.open",
   "preview.terminal.close",
   "preview.terminal.fullscreen",
+  "preview.chat.open",
+  "preview.chat.close",
+  "preview.chat.fullscreen",
 ] as const;
 export type AvatarPreviewCommand =
   (typeof AVATAR_PREVIEW_COMMANDS)[number];
@@ -471,7 +475,7 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     id: "preview.command",
     group: "preview",
     description:
-      "Open, close, or expand the terminal PREVIEW beside you by command id (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) — ONLY when the user explicitly asked you to preview the terminal, expand the preview, or close it. Never on your own initiative, and never in observer comments. This is NOT the terminal window itself: preview.terminal.open does not open the window, preview.terminal.close does not put it away — for the full window use terminal.command (show/putAway).",
+      "Open, close, or expand a PREVIEW beside you by command id: the terminal preview (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) or the chat preview (preview.chat.open shows the small conversation view next to you, preview.chat.close hides it, preview.chat.fullscreen expands it into the chat page) — ONLY when the user explicitly asked you to preview, expand a preview, or close one. Never on your own initiative, and never in observer comments. These are NOT the surfaces themselves: preview.terminal.open does not open the terminal window (terminal.command show/putAway does), and preview.chat.fullscreen is the expand gesture while chat.command switches pages.",
     params: { previewCommand: AVATAR_PREVIEW_COMMANDS },
   },
 ] as const;
