@@ -11,7 +11,7 @@
 // itself (default data/run/, gitignored local state).
 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { activeStateDir, slotsRoot } from "./slots";
 
 /** The pieces the supervisor knows. This is the single runtime list; the
@@ -42,10 +42,24 @@ export function supervisorDir(): string {
   return activeStateDir();
 }
 
+/** The slots root as seen by THIS process. Operator shells point
+ *  SUPERVISOR_DIR at the root, but slot main processes are spawned
+ *  with SUPERVISOR_DIR set to their slot dir (deploy/supervisor
+ *  spawn), where slotsRoot() would wrongly return the slot dir and
+ *  shared pidfiles at the real root stop resolving — exactly the
+ *  post-flip "no pidfile" status bug. A blue/green basename means
+ *  this dir is a slot dir: the root is its parent. */
+function sharedRoot(): string {
+  const dir = resolve(supervisorDir());
+  const base = basename(dir);
+  if (base === "blue" || base === "green") return dirname(dir);
+  return slotsRoot();
+}
+
 function fileFor(piece: SupervisedPiece): string {
   return join(
     piece === "frontdoor" || piece === "terminal"
-      ? slotsRoot()
+      ? sharedRoot()
       : supervisorDir(),
     `${piece}.json`,
   );
@@ -123,7 +137,12 @@ export interface AsleepRecord {
 }
 
 function asleepFileFor(piece: SupervisedPiece): string {
-  return join(supervisorDir(), `${piece}.asleep.json`);
+  return join(
+    piece === "frontdoor" || piece === "terminal"
+      ? sharedRoot()
+      : supervisorDir(),
+    `${piece}.asleep.json`,
+  );
 }
 
 /** Record an intentional stop (atomic write). Nothing here stops a piece:

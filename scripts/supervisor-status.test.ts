@@ -3,7 +3,14 @@
 // DB, blobs, cartridges, and SUPERVISOR_DIR; the live app is never touched.
 
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { supervisorReportSchema } from "./supervisor-contract";
 
@@ -123,3 +130,105 @@ test("status UI names each piece distinctly (no duplicate Terminal)", async () =
   expect(region).toContain('frontdoor: "Front door"');
   expect(region).not.toContain('? "App" : "Terminal"');
 });
+
+// Regression: after a flip, the ACTIVE slot's main process runs with
+// SUPERVISOR_DIR=<root>/blue. Shared pidfiles (terminal, front door)
+// live at the root, so resolution from inside the slot process must
+// still find them — previously slotsRoot() returned the slot dir and
+// the status UI showed both shared pieces as "no pidfile" while
+// their ports answered 200.
+test("getSupervisorStatus resolves shared pidfiles from a slot-dir process", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const root = join(dir, "run");
+  const blueDir = join(root, "blue");
+  await mkdir(blueDir, { recursive: true });
+  await writeFile(join(root, "active"), "blue\n");
+  const app = freePort();
+  const sidecar = freePort();
+  const termPort = freePort();
+  const frontPort = freePort();
+  const termHealth = Bun.serve({
+    port: termPort,
+    hostname: "127.0.0.1",
+    fetch: () => new Response("ok"),
+  });
+  const frontHealth = Bun.serve({
+    port: frontPort,
+    hostname: "127.0.0.1",
+    fetch: () => new Response("ok"),
+  });
+  const termFake = Bun.spawn({ cmd: ["sleep", "30"], stdout: "ignore", stderr: "ignore" });
+  const frontFake = Bun.spawn({ cmd: ["sleep", "30"], stdout: "ignore", stderr: "ignore" });
+  const record = (piece: string, pid: number, port: number) =>
+    `${JSON.stringify({ piece, pid, port, startedAt: new Date(0).toISOString() })}\n`;
+  await writeFile(join(root, "terminal.json"), record("terminal", termFake.pid, termPort));
+  await writeFile(join(root, "frontdoor.json"), record("frontdoor", frontFake.pid, frontPort));
+  // The slot main process: SUPERVISOR_DIR is its slot dir, as deploy/
+  // supervisor spawn it.
+  const proc = Bun.spawn({
+    cmd: [process.execPath, "server/src/server.ts"],
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOST: "127.0.0.1",
+      PORT: String(app),
+      SIDECAR_PORT: String(sidecar),
+      TERMINAL_PORT: String(termPort),
+      SUPERVISOR_DIR: blueDir,
+      DATABASE_URL: `file:${join(dir, "app.db")}`,
+      BLOB_DIR: join(dir, "blobs"),
+      SIDECAR_DIR: join(dir, "cartridges"),
+      TERMINAL_SERVICE_URL: "",
+      BRAIN_URL: "",
+      OPENCODE_SERVICE_URL: "",
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    const deadline = Date.now() + 20_000;
+    let up = false;
+    while (Date.now() < deadline) {
+      up =
+        (await healthy(`http://127.0.0.1:${app}/health`)) &&
+        (await healthy(`http://127.0.0.1:${sidecar}/api/health`));
+      if (up) break;
+      await sleep(100);
+    }
+    expect(up).toBe(true);
+
+    const res = await fetch(`http://127.0.0.1:${app}/actions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "getSupervisorStatus", args: {} }),
+    });
+    expect(res.status).toBe(200);
+    const report = supervisorReportSchema.parse(await res.json());
+    const terminal = report.pieces.find((p) => p.piece === "terminal");
+    const frontdoor = report.pieces.find((p) => p.piece === "frontdoor");
+    // The shared pidfiles at the root resolve from the slot process:
+    // pids recorded, ports recorded, health reachable — not "no
+    // pidfile" beside an answering port.
+    expect(terminal?.pid).toBe(termFake.pid);
+    expect(terminal?.port).toBe(termPort);
+    expect(terminal?.health.reachable).toBe(true);
+    expect(frontdoor?.pid).toBe(frontFake.pid);
+    expect(frontdoor?.port).toBe(frontPort);
+    expect(frontdoor?.health.reachable).toBe(true);
+  } finally {
+    try {
+      proc.kill("SIGTERM");
+    } catch {}
+    await proc.exited;
+    try {
+      termFake.kill();
+      frontFake.kill();
+    } catch {}
+    termHealth.stop(true);
+    frontHealth.stop(true);
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);
