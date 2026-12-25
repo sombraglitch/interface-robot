@@ -55,12 +55,19 @@ export function PreviewShell({
   } | null>(null);
 
   // Apply the persisted spot once when it first arrives (converted
-  // with the card's measured size, clamped on screen). A spot that
-  // arrives after the user has dragged this session does not move
-  // the card again — the live drag wins until reopen.
+  // with the card's measured size, clamped on screen). A new spot that
+  // arrives after the user has dragged this session does not move the
+  // card again — the live drag wins until reopen. Clearing the spot
+  // (the reset action) does return the open card to its default anchor.
   const appliedSpotRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!spot || pos || !cardRef.current) return;
+    if (!cardRef.current) return;
+    if (!spot) {
+      appliedSpotRef.current = null;
+      if (pos) setPos(null);
+      return;
+    }
+    if (pos) return;
     const key = `${spot.x},${spot.y}`;
     if (appliedSpotRef.current === key) return;
     appliedSpotRef.current = key;

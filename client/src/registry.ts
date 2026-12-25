@@ -481,7 +481,7 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     tab: "settings",
     kind: "action",
     availability: "always",
-    shortcuts: ["Drag the dock, camera, and chat chips anywhere"],
+    shortcuts: ["Drag any chip, preview card, or the input bar anywhere"],
     persisted: true,
   },
   {

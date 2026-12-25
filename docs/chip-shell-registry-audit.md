@@ -47,7 +47,7 @@ at 390×844 and 1280×800. Nothing live was touched.
      see §6.2).
   3. "Reset chip positions" ignores the canvas and avatar chips, preview
      spots, and the input bar, and is disabled ("Nothing to reset") when only
-     one of those moved.
+     one of those moved (fixed 2026-12-25 — see §6.3).
   4. Opening more than one preview without moving them stacks all cards
      exactly on the same anchor; only the last card (camera) receives pointer
      events.
@@ -255,7 +255,15 @@ on one viewport can therefore leave the viewport after rotation or resize, and
 the four presets always do. A pure clamp/placement helper and a test at
 390×844 and 1280×800 would close both paths.
 
-### 6.3 "Reset chip positions" ignores newer chips and the preview/input-bar pieces
+### 6.3 "Reset chip positions" ignores newer chips and the preview/input-bar pieces — fixed 2026-12-25
+
+**Fixed in the follow-up slice:** `preview-drag.ts` exports
+`hasShellPositionsToReset`; the row now checks all six chip spots, the basket,
+all three preview spots, and the input bar's spot and tint, and its handler
+clears all of them on the server document and in live state. Clearing a
+preview spot also returns an already-open preview card to its default anchor
+(`preview-shell.tsx`). `scripts/chip-arrangement.test.ts` pins the coverage
+and the App reset wiring. The original audit record follows.
 
 `renderMenuControl`'s `"chip-positions-reset"` branch (`App.tsx` 9221–9254)
 computes `moved` from `chipSpots.dock/camera/chat/terminal` and `chipBasket`
@@ -371,10 +379,10 @@ architecture:**
    `inputBar.spot`; add unit tests for 390×844 and 1280×800. Alternatively give
    the input bar its own safe presets computed from the bar width; the clamp is
    still needed on restore.
-3. Extend `"chip-positions-reset"` to count and reset `canvas`, `avatar`,
-   `preview.*`, and `inputBar.*` (and update its wording/aria label), or split
-   a separate "reset card positions" button if the owner prefers the old
-   meaning. Decide the same for "Reset all settings".
+3. **(done 2026-12-25)** Extend `"chip-positions-reset"` to count and reset
+   `canvas`, `avatar`, `preview.*`, and `inputBar.*` (and update its wording/
+   aria label), or split a separate "reset card positions" button if the owner
+   prefers the old meaning. Decide the same for "Reset all settings".
 
 **Slice B — sync the registry and documentation:**
 

@@ -104,6 +104,32 @@ export function centerSpotFromRect(
   };
 }
 
+/** The shell pieces that carry a user-movable spot or tint. */
+export interface ShellPositionState {
+  spots: Record<string, PreviewSpot | null>;
+  basket: readonly string[];
+  preview: {
+    terminal: PreviewSpot | null;
+    chat: PreviewSpot | null;
+    camera: PreviewSpot | null;
+  };
+  inputBar: { spot: PreviewSpot | null; color: string | null };
+}
+
+/** True when any chip, saved basket entry, preview card, or the input bar
+ *  has moved or been tinted away from its default. */
+export function hasShellPositionsToReset(input: ShellPositionState): boolean {
+  return (
+    Object.values(input.spots).some((spot) => spot != null) ||
+    input.basket.length > 0 ||
+    input.preview.terminal != null ||
+    input.preview.chat != null ||
+    input.preview.camera != null ||
+    input.inputBar.spot != null ||
+    input.inputBar.color != null
+  );
+}
+
 export const INPUT_BAR_MAX_WIDTH = 560;
 export const INPUT_BAR_WIDTH_FRACTION = 0.92;
 export const INPUT_BAR_FALLBACK_HEIGHT = 58;

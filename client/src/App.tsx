@@ -184,6 +184,7 @@ import {
 import {
   centerSpotFromRect,
   dragPreviewPosition,
+  hasShellPositionsToReset,
   INPUT_BAR_FALLBACK_HEIGHT,
   inputBarPositionFromSpot,
   inputBarWidthFor,
@@ -9244,34 +9245,47 @@ export function App() {
         );
       }
       case "chip-positions-reset": {
-        const moved = !!(
-          chipSpots.dock ||
-          chipSpots.camera ||
-          chipSpots.chat ||
-          chipSpots.terminal ||
-          chipBasket.length > 0
-        );
+        const moved = hasShellPositionsToReset({
+          spots: chipSpots,
+          basket: chipBasket,
+          preview: {
+            terminal: terminalPreviewSpot,
+            chat: chatPreviewSpot,
+            camera: cameraPreviewSpot,
+          },
+          inputBar: { spot: inputBarSpot, color: inputBarColor },
+        });
         return (
           <MenuActionRow
             label={def.label}
             sub={
               moved
-                ? "Dock, camera, chat, and terminal chips go back to their home spots"
-                : "Chips are at their home spots — drag them anywhere"
+                ? "All chips, preview cards, and the input bar go back to their home spots"
+                : "Everything is at its home spot — drag a chip, preview card, or the input bar to move it"
             }
             reason={moved ? null : "Nothing to reset"}
             buttonLabel="Reset"
-            buttonAriaLabel="Reset the dock, camera, chat, terminal, and canvas chip positions"
+            buttonAriaLabel="Reset every chip, preview card, and the input bar to their home spots"
             onAction={() => {
               const home: ChipSpots = { dock: null, camera: null, chat: null, terminal: null, canvas: null, avatar: null };
               setChipSpots(home);
               saveChipSpots(home);
               chipBasketRef.current = [];
               setChipBasket([]);
-              persistChipArrangement(home, []);
+              setTerminalPreviewSpot(null);
+              setChatPreviewSpot(null);
+              setCameraPreviewSpot(null);
+              setInputBarSpot(null);
+              setInputBarColor(null);
+              saveChipArrangementMutateRef.current({
+                spots: home,
+                basket: [],
+                preview: { terminal: null, chat: null, camera: null },
+                inputBar: { spot: null, color: null },
+              });
               setNotice({
                 kind: "ok",
-                text: "Chips are back at their home spots. Drag any of them to move it again.",
+                text: "Chips, preview cards, and the input bar are back at their home spots. Drag any of them to move them again.",
               });
             }}
           />

@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CHIP_IDS, normalizeChipArrangement } from "../server/src/actions/chips";
+import { hasShellPositionsToReset } from "../client/src/preview-drag";
 
 const repoRoot = join(import.meta.dir, "..");
 const TEST_PREFIX = "/tmp/opencode/chip-arrangement-test-";
@@ -89,6 +90,69 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
       inputBar: { spot: { x: 10, y: 10 }, color: "magenta" },
     }).inputBar,
   ).toEqual({ spot: null, color: null });
+});
+
+test("reset chip positions sees every chip, basket entry, preview card, and the input bar", () => {
+  const empty = {
+    spots: {
+      dock: null,
+      camera: null,
+      chat: null,
+      terminal: null,
+      canvas: null,
+      avatar: null,
+    },
+    basket: [],
+    preview: { terminal: null, chat: null, camera: null },
+    inputBar: { spot: null, color: null },
+  };
+  expect(hasShellPositionsToReset(empty)).toBe(false);
+  for (const id of CHIP_IDS) {
+    expect(
+      hasShellPositionsToReset({
+        ...empty,
+        spots: { ...empty.spots, [id]: { x: 10, y: 12 } },
+      }),
+    ).toBe(true);
+  }
+  expect(hasShellPositionsToReset({ ...empty, basket: ["terminal"] })).toBe(
+    true,
+  );
+  for (const kind of ["terminal", "chat", "camera"] as const) {
+    expect(
+      hasShellPositionsToReset({
+        ...empty,
+        preview: { ...empty.preview, [kind]: { x: 10, y: 12 } },
+      }),
+    ).toBe(true);
+  }
+  expect(
+    hasShellPositionsToReset({
+      ...empty,
+      inputBar: { spot: { x: 10, y: 12 }, color: null },
+    }),
+  ).toBe(true);
+  expect(
+    hasShellPositionsToReset({
+      ...empty,
+      inputBar: { spot: null, color: "pink" },
+    }),
+  ).toBe(true);
+});
+
+test("the reset action clears every chip, preview card, and the input bar", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(join(import.meta.dir, "..", "client/src/App.tsx"), "utf8");
+  expect(src).toContain("hasShellPositionsToReset({");
+  expect(src).toContain("setTerminalPreviewSpot(null)");
+  expect(src).toContain("setChatPreviewSpot(null)");
+  expect(src).toContain("setCameraPreviewSpot(null)");
+  expect(src).toContain("setInputBarSpot(null)");
+  expect(src).toContain("setInputBarColor(null)");
+  expect(src).toContain(
+    "preview: { terminal: null, chat: null, camera: null }",
+  );
+  expect(src).toContain("inputBar: { spot: null, color: null }");
 });
 
 test("the chip arrangement round-trips through the running server", async () => {
