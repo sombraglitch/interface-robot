@@ -48,6 +48,10 @@ export interface AvatarEffects {
    *  explicit asks only (host applies it; previews are views, distinct
    *  from the surfaces' own show/putAway/page commands). */
   runPreviewCommand: (command: string) => void;
+  /** Show/hide/move/recolor the actual input bar — explicit asks only
+   *  (host applies it; `value` is the spot label for move, the color
+   *  name for recolor, undefined for hide/show). */
+  runInputBarCommand: (command: string, value?: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library —
@@ -164,6 +168,23 @@ export function executeCommand(
       const id = command.params?.previewCommand;
       if (!id) return false;
       effects.runPreviewCommand(id);
+      return true;
+    }
+    case "inputbar.command": {
+      const id = command.params?.inputBarCommand;
+      if (!id) return false;
+      // Move/recolor cannot run without their value: no invented
+      // defaults at this seam (same rule as bare commands elsewhere).
+      const value =
+        id === "inputbar.move"
+          ? command.params?.spot
+          : id === "inputbar.recolor"
+            ? command.params?.color
+            : undefined;
+      if ((id === "inputbar.move" || id === "inputbar.recolor") && !value) {
+        return false;
+      }
+      effects.runInputBarCommand(id, value);
       return true;
     }
     default:

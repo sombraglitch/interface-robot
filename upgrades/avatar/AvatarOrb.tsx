@@ -53,6 +53,7 @@ import { CANVAS_COMMAND_EVENT } from "../../client/src/canvas-commands";
 import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
 import { CHAT_COMMAND_EVENT } from "../../client/src/chat-commands";
 import { PREVIEW_COMMAND_EVENT } from "../../client/src/preview-commands";
+import { INPUTBAR_COMMAND_EVENT } from "../../client/src/inputbar-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -938,6 +939,17 @@ export function AvatarOrb({
         window.dispatchEvent(
           new CustomEvent(PREVIEW_COMMAND_EVENT, {
             detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Input-bar show/hide/move/recolor (explicit asks only, enforced
+    // server-side): the host page owns the actual bar.
+    runInputBarCommand: (command, value) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(INPUTBAR_COMMAND_EVENT, {
+            detail: { command, value },
           }),
         );
       } catch {}

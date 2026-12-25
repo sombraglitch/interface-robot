@@ -112,6 +112,7 @@ test("the executor routes chat.command and drops bare ones", () => {
     runCameraCommand: noop,
     runChatCommand: (id) => seen.push(id),
     runPreviewCommand: noop,
+    runInputBarCommand: noop,
   };
   expect(
     executeCommand(

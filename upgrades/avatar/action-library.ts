@@ -346,6 +346,19 @@ export const AVATAR_PREVIEW_COMMANDS = [
 export type AvatarPreviewCommand =
   (typeof AVATAR_PREVIEW_COMMANDS)[number];
 
+/** The input-bar piece commands the avatar may run, only on an
+ *  explicit ask (the same gate as preview/camera): hide/show/move/
+ *  recolor the ACTUAL input bar in place — there is no preview copy
+ *  of the bar. Move takes a spot label, recolor a color name. */
+export const AVATAR_INPUTBAR_COMMANDS = [
+  "inputbar.hide",
+  "inputbar.show",
+  "inputbar.move",
+  "inputbar.recolor",
+] as const;
+export type AvatarInputBarCommand =
+  (typeof AVATAR_INPUTBAR_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -478,6 +491,17 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Open, close, or expand a PREVIEW beside you by command id: the terminal preview (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) or the chat preview (preview.chat.open shows the small conversation view next to you, preview.chat.close hides it, preview.chat.fullscreen expands it into the chat page) — ONLY when the user explicitly asked you to preview, expand a preview, or close one. Never on your own initiative, and never in observer comments. These are NOT the surfaces themselves: preview.terminal.open does not open the terminal window (terminal.command show/putAway does), and preview.chat.fullscreen is the expand gesture while chat.command switches pages.",
     params: { previewCommand: AVATAR_PREVIEW_COMMANDS },
   },
+  {
+    id: "inputbar.command",
+    group: "inputbar",
+    description:
+      "Show, hide, move, or recolor the actual INPUT BAR by command id (inputbar.show brings the real bar back, inputbar.hide puts the real bar away leaving only its small restore pill, inputbar.move sends it to a named spot — spot param required, inputbar.recolor tints it — color param required). ONLY when the user explicitly asked you to show, hide, move, or recolor the input bar. Never on your own initiative, and never in observer comments. This moves the real bar in place; there is no preview copy of it, and showing it again is inputbar.show (or the restore pill).",
+    params: {
+      inputBarCommand: AVATAR_INPUTBAR_COMMANDS,
+      spot: CHIP_SPOT_LABELS,
+      color: CHIP_COLORS,
+    },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -502,6 +526,7 @@ export interface AvatarActionCommand {
     cameraCommand?: AvatarCameraCommand;
     chatCommand?: AvatarChatCommand;
     previewCommand?: AvatarPreviewCommand;
+    inputBarCommand?: AvatarInputBarCommand;
   };
 }
 

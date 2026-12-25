@@ -30,6 +30,17 @@ export const CHIP_IDS: readonly ChipId[] = [
 /** The chip that must always stay reachable. */
 export const PROTECTED_CHIP: ChipId = "chat";
 
+/** Input-bar tint names (mirrors CHIP_COLORS in the avatar library;
+ *  "default" is stored as null by the client). */
+export const INPUT_BAR_COLORS = [
+  "default",
+  "green",
+  "amber",
+  "pink",
+  "blue",
+] as const;
+export type InputBarColor = (typeof INPUT_BAR_COLORS)[number];
+
 const spotSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -50,6 +61,15 @@ export const chipArrangementRequest = z.object({
       chat: spotSchema.nullable().optional(),
     })
     .optional(),
+  // The input bar piece's persisted spot (center percents) + tint,
+  // partial like spots: unmentioned keeps the stored value, an
+  // explicit null returns that field to its default.
+  inputBar: z
+    .object({
+      spot: spotSchema.nullable().optional(),
+      color: z.enum(INPUT_BAR_COLORS).nullable().optional(),
+    })
+    .optional(),
 });
 
 export const chipArrangementDoc = z.object({
@@ -62,6 +82,10 @@ export const chipArrangementDoc = z.object({
   preview: z.object({
     terminal: spotSchema.nullable(),
     chat: spotSchema.nullable(),
+  }),
+  inputBar: z.object({
+    spot: spotSchema.nullable(),
+    color: z.enum(INPUT_BAR_COLORS).nullable(),
   }),
 });
 
@@ -106,11 +130,23 @@ export function normalizeChipArrangement(raw: unknown): ChipArrangementDoc {
   const previewChat = parsed.success
     ? cleanSpot(parsed.data.preview?.chat)
     : null;
+  const inputBarColorRaw = parsed.success
+    ? parsed.data.inputBar?.color
+    : undefined;
+  const inputBarColor: InputBarColor | null =
+    inputBarColorRaw &&
+    (INPUT_BAR_COLORS as readonly string[]).includes(inputBarColorRaw)
+      ? inputBarColorRaw
+      : null;
   return {
     version: 1,
     spots,
     basket,
     preview: { terminal: previewTerminal, chat: previewChat },
+    inputBar: {
+      spot: parsed.success ? cleanSpot(parsed.data.inputBar?.spot) : null,
+      color: inputBarColor,
+    },
   };
 }
 
@@ -136,7 +172,7 @@ export async function loadChipArrangement(
 export const chipActions = {
   getChipArrangement: defineAction({
     description:
-      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray) and the preview cards' spots (terminal and chat; each left/top as percents of the viewport, or null for its default anchor beside the orb). `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
+      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray) and the preview cards' spots (terminal and chat; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
     request: z.object({}),
     response: chipArrangementResponse,
     async handler(ctx): Promise<ChipArrangementDoc & { stored: boolean }> {
@@ -146,7 +182,7 @@ export const chipActions = {
 
   saveChipArrangement: defineAction({
     description:
-      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, and `preview.terminal`/`preview.chat` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
+      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, and `preview.terminal`/`preview.chat` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
     request: chipArrangementRequest,
     response: chipArrangementResponse,
     async handler(
@@ -175,6 +211,19 @@ export const chipActions = {
         Object.hasOwn(parsed.data.preview, "chat")
           ? cleanSpot(parsed.data.preview.chat)
           : current.preview.chat;
+      const inputBarSpot =
+        parsed.success &&
+        parsed.data.inputBar &&
+        Object.hasOwn(parsed.data.inputBar, "spot")
+          ? cleanSpot(parsed.data.inputBar.spot)
+          : current.inputBar.spot;
+      const inputBarColor =
+        parsed.success &&
+        parsed.data.inputBar &&
+        Object.hasOwn(parsed.data.inputBar, "color")
+          ? normalizeChipArrangement({ inputBar: parsed.data.inputBar })
+              .inputBar.color
+          : current.inputBar.color;
       const next: ChipArrangementDoc = {
         version: 1,
         spots,
@@ -183,6 +232,7 @@ export const chipActions = {
             ? normalizeChipArrangement({ basket: parsed.data.basket }).basket
             : current.basket,
         preview: { terminal: previewTerminal, chat: previewChat },
+        inputBar: { spot: inputBarSpot, color: inputBarColor },
       };
       const now = new Date();
       await db

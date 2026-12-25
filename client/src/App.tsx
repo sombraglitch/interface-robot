@@ -175,6 +175,16 @@ import {
 } from "./preview-commands";
 import { TerminalPreviewCard } from "./preview-terminal";
 import { ChatPreviewCard } from "./preview-chat";
+import {
+  INPUTBAR_COMMAND_EVENT,
+  inputbarCommandMeta,
+  type InputBarCommandId,
+} from "./inputbar-commands";
+import {
+  centerSpotFromRect,
+  dragPreviewPosition,
+  type PreviewPosition,
+} from "./preview-drag";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -696,6 +706,10 @@ export function App() {
         terminal?: { x: number; y: number } | null;
         chat?: { x: number; y: number } | null;
       };
+      inputBar?: {
+        spot?: { x: number; y: number } | null;
+        color?: "default" | "green" | "amber" | "pink" | "blue" | null;
+      };
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
@@ -732,6 +746,8 @@ export function App() {
       setChipBasket(basket);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
+      if (doc.inputBar?.spot) setInputBarSpot(doc.inputBar.spot);
+      if (doc.inputBar?.color) setInputBarColor(doc.inputBar.color);
     } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
       // First device to arrive: migrate its local spots into the document.
       saveChipArrangementMutateRef.current({
@@ -1418,6 +1434,165 @@ export function App() {
     setChatPreviewOpen(false);
     runChatCommandRef.current("chat.show");
   }, []);
+
+  // ---- Input bar piece: hide/show/move/recolor the ACTUAL bar ----
+  // Spot (center percents) and tint persist in the chip arrangement
+  // doc; hiding is session-only (the restore pill stays reachable).
+  // There is deliberately no preview copy of the bar.
+  const [inputBarHidden, setInputBarHidden] = useState(false);
+  const [inputBarSpot, setInputBarSpot] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [inputBarColor, setInputBarColor] = useState<string | null>(null);
+  const inputBarRef = useRef<HTMLFormElement | null>(null);
+  const [inputBarDragPos, setInputBarDragPos] =
+    useState<PreviewPosition | null>(null);
+  const inputBarDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPos: PreviewPosition;
+    w: number;
+    h: number;
+  } | null>(null);
+  const persistInputBar = useCallback(
+    (patch: {
+      spot?: { x: number; y: number } | null;
+      color?: "default" | "green" | "amber" | "pink" | "blue" | null;
+    }) => {
+      if (patch.spot !== undefined) setInputBarSpot(patch.spot);
+      if (patch.color !== undefined) setInputBarColor(patch.color);
+      saveChipArrangementMutateRef.current({ inputBar: patch });
+    },
+    [],
+  );
+  const inputBarCommandHandlers: Record<
+    InputBarCommandId,
+    (value?: string) => void
+  > = {
+    "inputbar.hide": () => setInputBarHidden(true),
+    "inputbar.show": () => setInputBarHidden(false),
+    "inputbar.move": (label) => {
+      const preset = label ? CHIP_SPOT_PRESETS[label] : undefined;
+      if (preset === undefined) return;
+      persistInputBar({ spot: preset });
+    },
+    "inputbar.recolor": (color) => {
+      if (!color || !(color in CHIP_COLOR_HEX)) return;
+      const name = color as "default" | "green" | "amber" | "pink" | "blue";
+      persistInputBar({ color: name === "default" ? null : name });
+    },
+  };
+  const runInputBarCommandRef = useRef<
+    (id: InputBarCommandId, value?: string) => void
+  >(() => {});
+  runInputBarCommandRef.current = (id, value) =>
+    inputBarCommandHandlers[id](value);
+  useEffect(() => {
+    const onInputBarCommand = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ command?: unknown; value?: unknown }>
+      ).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!inputbarCommandMeta(detail.command)) return;
+      runInputBarCommandRef.current(
+        detail.command as InputBarCommandId,
+        typeof detail.value === "string" ? detail.value : undefined,
+      );
+    };
+    window.addEventListener(INPUTBAR_COMMAND_EVENT, onInputBarCommand);
+    return () =>
+      window.removeEventListener(INPUTBAR_COMMAND_EVENT, onInputBarCommand);
+  }, []);
+  const onInputBarGripDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    const form = inputBarRef.current;
+    if (!form) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = form.getBoundingClientRect();
+    inputBarDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPos: { left: rect.left, top: rect.top },
+      w: rect.width,
+      h: rect.height,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+  const onInputBarGripMove = (
+    e: React.PointerEvent<HTMLButtonElement>,
+  ) => {
+    const drag = inputBarDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    setInputBarDragPos(
+      dragPreviewPosition(
+        drag.startPos,
+        e.clientX - drag.startX,
+        e.clientY - drag.startY,
+        window.innerWidth,
+        window.innerHeight,
+        drag.w,
+        drag.h,
+      ),
+    );
+  };
+  const endInputBarDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = inputBarDragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      inputBarDragRef.current = null;
+      const final = dragPreviewPosition(
+        drag.startPos,
+        e.clientX - drag.startX,
+        e.clientY - drag.startY,
+        window.innerWidth,
+        window.innerHeight,
+        drag.w,
+        drag.h,
+      );
+      persistInputBar({
+        spot: centerSpotFromRect(
+          { left: final.left, top: final.top, width: drag.w, height: drag.h },
+          window.innerWidth,
+          window.innerHeight,
+        ),
+      });
+      setInputBarDragPos(null);
+    }
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+  const inputBarColorHex = inputBarColor
+    ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
+    : null;
+  const inputBarStyle: CSSProperties | undefined = inputBarDragPos
+    ? {
+        position: "fixed",
+        left: inputBarDragPos.left,
+        top: inputBarDragPos.top,
+        width: "min(560px, 92vw)",
+        zIndex: 36,
+        ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
+      }
+    : inputBarSpot
+      ? {
+          position: "fixed",
+          left: `${inputBarSpot.x}%`,
+          top: `${inputBarSpot.y}%`,
+          transform: "translate(-50%, -50%)",
+          width: "min(560px, 92vw)",
+          zIndex: 36,
+          ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
+        }
+      : inputBarColorHex
+        ? { backgroundColor: inputBarColorHex }
+        : undefined;
   const previewSession =
     terminalSessions.find((s) => s.state === "running") ??
     terminalSessions[0] ??
@@ -6366,6 +6541,44 @@ export function App() {
           : "Approval gates on — the agent asks before edits, shell, web, and browser actions again. Saved for next session too.",
       });
       return;
+    }
+
+    // Input bar piece: hide/show/move/recolor the ACTUAL bar (spot
+    // and tint persist; hiding is session-only behind its pill).
+    if (/\binput bar\b/.test(t)) {
+      const spotWord = t.match(
+        /\b(top left|top right|bottom left|bottom right|center|home)\b/,
+      )?.[1];
+      const colorWord = t.match(/\b(green|amber|pink|blue|default)\b/)?.[1];
+      if (/\bmove\b/.test(t) && spotWord) {
+        runInputBarCommandRef.current(
+          "inputbar.move",
+          spotWord.replace(" ", "-"),
+        );
+        setNotice({ kind: "ok", text: "Input bar moved." });
+        return;
+      }
+      if (
+        /\b(recolor|recolour|color|colour|paint|tint)\b/.test(t) &&
+        colorWord
+      ) {
+        runInputBarCommandRef.current("inputbar.recolor", colorWord);
+        setNotice({ kind: "ok", text: "Input bar recolored." });
+        return;
+      }
+      if (/\b(hide|dismiss)\b/.test(t)) {
+        runInputBarCommandRef.current("inputbar.hide");
+        setNotice({
+          kind: "ok",
+          text: "Input bar hidden — its pill at the bottom brings it back, or say “show input bar”.",
+        });
+        return;
+      }
+      if (/\b(show|bring back|unhide)\b/.test(t)) {
+        runInputBarCommandRef.current("inputbar.show");
+        setNotice({ kind: "ok", text: "Input bar back." });
+        return;
+      }
     }
 
     // Terminal preview beside the orb: open / close / expand the live
@@ -11752,7 +11965,10 @@ export function App() {
             {askError}
           </p>
         )}
+        {!inputBarHidden && (
         <form
+          ref={inputBarRef}
+          style={inputBarStyle}
           className="flex items-center gap-2 py-2"
           onSubmit={(e) => {
             e.preventDefault();
@@ -11775,6 +11991,18 @@ export function App() {
             if (!chatBusyRef.current) setQuestion("");
           }}
         >
+          <button
+            type="button"
+            aria-label="Move input bar"
+            title="Drag to move the bar"
+            onPointerDown={onInputBarGripDown}
+            onPointerMove={onInputBarGripMove}
+            onPointerUp={endInputBarDrag}
+            onPointerCancel={endInputBarDrag}
+            className="flex h-10 w-6 shrink-0 cursor-grab touch-none items-center justify-center rounded-full font-mono text-xs text-[var(--dim)] active:cursor-grabbing"
+          >
+            ⠿
+          </button>
           <button
             type="button"
             aria-label={menuOpen ? "Close menu" : "Open menu"}
@@ -11864,6 +12092,17 @@ export function App() {
             </svg>
           </button>
         </form>
+        )}
+        {inputBarHidden && (
+          <button
+            type="button"
+            aria-label="Show input bar"
+            onClick={() => setInputBarHidden(false)}
+            className="mx-auto flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono text-xs text-[var(--dim)]"
+          >
+            ⌨ Input bar
+          </button>
+        )}
       </div>
 
       <input

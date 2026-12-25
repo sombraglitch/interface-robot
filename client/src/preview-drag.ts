@@ -90,3 +90,16 @@ export function previewPositionFromSpot(
     cardH,
   );
 }
+
+/** The center spot (percents) of a measured rect — the input bar's
+ *  persisted form (chip spots are also center percents). */
+export function centerSpotFromRect(
+  rect: { left: number; top: number; width: number; height: number },
+  viewportW: number,
+  viewportH: number,
+): PreviewSpot {
+  return {
+    x: toPercent(rect.left + rect.width / 2, viewportW),
+    y: toPercent(rect.top + rect.height / 2, viewportH),
+  };
+}

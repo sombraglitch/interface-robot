@@ -66,6 +66,22 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
     terminal: null,
     chat: null,
   });
+
+  // The input bar piece defaults both fields null, clamps its spot,
+  // and only accepts known tint names.
+  expect(base.inputBar).toEqual({ spot: null, color: null });
+  expect(
+    normalizeChipArrangement({
+      inputBar: { spot: { x: 150, y: -5 }, color: "pink" },
+    }).inputBar,
+  ).toEqual({ spot: { x: 100, y: 0 }, color: "pink" });
+  // An unknown tint fails the whole request parse, so — like every
+  // other field — the document falls back to defaults wholesale.
+  expect(
+    normalizeChipArrangement({
+      inputBar: { spot: { x: 10, y: 10 }, color: "magenta" },
+    }).inputBar,
+  ).toEqual({ spot: null, color: null });
 });
 
 test("the chip arrangement round-trips through the running server", async () => {
@@ -103,6 +119,10 @@ test("the chip arrangement round-trips through the running server", async () => 
     preview: {
       terminal: { x: number; y: number } | null;
       chat: { x: number; y: number } | null;
+    };
+    inputBar: {
+      spot: { x: number; y: number } | null;
+      color: string | null;
     };
     stored: boolean;
   };
@@ -175,6 +195,29 @@ test("the chip arrangement round-trips through the running server", async () => 
     });
     expect(afterChat.preview.chat).toEqual({ x: 33, y: 44 });
     expect(afterChat.preview.terminal).toEqual({ x: 10, y: 10 });
+
+    // The input bar piece merges per field, like the preview spots:
+    // saving its spot+tint leaves everything else untouched, and a
+    // later spots-only save keeps both.
+    const withBar = await post("saveChipArrangement", {
+      inputBar: { spot: { x: 50, y: 92 }, color: "amber" },
+    });
+    expect(withBar.inputBar).toEqual({
+      spot: { x: 50, y: 92 },
+      color: "amber",
+    });
+    expect(withBar.preview.chat).toEqual({ x: 33, y: 44 });
+    const recolored = await post("saveChipArrangement", {
+      inputBar: { color: "blue" },
+    });
+    expect(recolored.inputBar).toEqual({
+      spot: { x: 50, y: 92 },
+      color: "blue",
+    });
+    const barCleared = await post("saveChipArrangement", {
+      inputBar: { spot: null, color: null },
+    });
+    expect(barCleared.inputBar).toEqual({ spot: null, color: null });
   } finally {
     try {
       proc.kill("SIGTERM");

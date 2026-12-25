@@ -2019,6 +2019,23 @@ export const FIELDS = {
           "step": "any"
         }
       }
+    },
+    "inputBar": {
+      "spot": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any"
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any"
+        }
+      },
+      "color": {
+        "name": "color"
+      }
     }
   },
   "getShellLayout": {},

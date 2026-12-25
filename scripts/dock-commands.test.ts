@@ -209,6 +209,7 @@ test("the executor routes dock.command to the host effect by id", () => {
     runCameraCommand: noop,
     runChatCommand: noop,
     runPreviewCommand: noop,
+    runInputBarCommand: noop,
   };
   expect(
     executeCommand(
