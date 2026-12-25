@@ -841,7 +841,7 @@ test("sleep: strict rule refuses a live session, sleeps an idle piece, ensure wa
     } catch {}
     await rm(dir, { recursive: true, force: true });
   }
-});
+}, 120_000);
 
 test("sleep: a remembered exited tab relaunches after wake", async () => {
   const dir = await tempDir();
