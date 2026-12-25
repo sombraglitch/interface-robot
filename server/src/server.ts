@@ -66,6 +66,12 @@ type ActionBody = { action?: unknown; args?: unknown };
 // a local or LAN-exposed (HOST=0.0.0.0) caller can make us buffer.
 const ACTION_BODY_MAX_BYTES = 32 * 1024 * 1024;
 
+// Canvas SSE heartbeat cadence (see the /events/canvas handler).
+const CANVAS_HEARTBEAT_MS =
+  Number(process.env.CANVAS_HEARTBEAT_MS ?? 15_000) > 0
+    ? Number(process.env.CANVAS_HEARTBEAT_MS ?? 15_000)
+    : 15_000;
+
 async function handleAction(req: Request): Promise<Response> {
   const declared = Number(req.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > ACTION_BODY_MAX_BYTES) {
@@ -416,6 +422,7 @@ const server = Bun.serve<WsData>({
       // live this way, including mid-authoring previews).
       const encoder = new TextEncoder();
       let unsubscribe = () => {};
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           const send = (reason: string, card?: unknown) => {
@@ -432,8 +439,18 @@ const server = Bun.serve<WsData>({
           };
           send("ready");
           unsubscribe = subscribeCanvasChanges(send);
+          // Heartbeat: named events, so clients can tell a live-but-idle
+          // stream from a half-open one (no FIN ever arrives through
+          // the Serve proxy) and reconnect when heartbeats stop. The
+          // traffic also keeps intermediaries from idle-killing it.
+          heartbeat = setInterval(() => {
+            try {
+              controller.enqueue(encoder.encode("event: heartbeat\ndata: {}\n\n"));
+            } catch {}
+          }, CANVAS_HEARTBEAT_MS);
           req.signal.addEventListener("abort", () => {
             unsubscribe();
+            if (heartbeat) clearInterval(heartbeat);
             try {
               controller.close();
             } catch {}
@@ -441,6 +458,7 @@ const server = Bun.serve<WsData>({
         },
         cancel() {
           unsubscribe();
+          if (heartbeat) clearInterval(heartbeat);
         },
       });
       return new Response(stream, {

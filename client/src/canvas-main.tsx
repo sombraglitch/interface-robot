@@ -208,13 +208,43 @@ export function CanvasApp({
 
   useEffect(() => {
     void load();
-    const events = new EventSource("/events/canvas");
-    events.onopen = () => setLive(true);
-    events.onerror = () => setLive(false);
-    events.addEventListener("canvas", () => {
-      void load();
-    });
-    return () => events.close();
+    // Heartbeat watchdog (see App.tsx): an OPEN stream silent for 45s+
+    // is half-open — replace it; native EventSource reconnect owns
+    // the CONNECTING state in between. This view has no poll fallback,
+    // so the watchdog is its only staleness recovery.
+    let events: EventSource;
+    let lastSeen = Date.now();
+    const attach = (s: EventSource) => {
+      s.onopen = () => {
+        lastSeen = Date.now();
+        setLive(true);
+      };
+      s.onerror = () => setLive(false);
+      s.addEventListener("heartbeat", () => {
+        lastSeen = Date.now();
+      });
+      s.addEventListener("canvas", () => {
+        lastSeen = Date.now();
+        void load();
+      });
+    };
+    events = new EventSource("/events/canvas");
+    attach(events);
+    const watchdog = window.setInterval(() => {
+      if (
+        events.readyState === EventSource.OPEN &&
+        Date.now() - lastSeen > 45_000
+      ) {
+        events.close();
+        lastSeen = Date.now();
+        events = new EventSource("/events/canvas");
+        attach(events);
+      }
+    }, 5_000);
+    return () => {
+      window.clearInterval(watchdog);
+      events.close();
+    };
   }, [load]);
 
   useEffect(() => {

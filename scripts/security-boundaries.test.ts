@@ -95,6 +95,7 @@ test("/blobs/ is guarded and a ts.net Origin must name its Host", async () => {
       SIDECAR_DIR: join(dir, "cartridges"),
       TERMINAL_SERVICE_URL: "",
       BRAIN_URL: "",
+      CANVAS_HEARTBEAT_MS: "200",
     },
     stdout: "ignore",
     stderr: "ignore",
@@ -205,6 +206,37 @@ test("/blobs/ is guarded and a ts.net Origin must name its Host", async () => {
       body: pad(1024 * 1024),
     });
     expect(under.status).not.toBe(413);
+
+    // Canvas SSE heartbeat: the stream opens with the ready canvas
+    // event and beats on the configured cadence (200ms in this spawn),
+    // so clients can tell a live-but-idle stream from a half-open one.
+    const heard = await new Promise<string>((resolve, reject) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: app,
+          path: "/events/canvas",
+          headers: { host: `127.0.0.1:${app}`, connection: "close" },
+        },
+        (res) => {
+          let buf = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => {
+            buf += chunk;
+            if (buf.includes("event: heartbeat")) {
+              req.destroy();
+              resolve(buf);
+            }
+          });
+          res.on("end", () => resolve(buf));
+        },
+      );
+      req.on("error", reject);
+      req.end();
+      setTimeout(() => reject(new Error("no heartbeat within 5s")), 5000).unref?.();
+    });
+    expect(heard).toContain("event: canvas");
+    expect(heard).toContain("event: heartbeat");
   } finally {
     try {
       proc.kill("SIGTERM");

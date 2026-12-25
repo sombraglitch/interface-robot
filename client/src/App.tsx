@@ -1988,8 +1988,13 @@ export function App() {
   // fallback if the stream drops.
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    const source = new EventSource("/events/canvas");
-    source.addEventListener("canvas", (event) => {
+    // Heartbeat watchdog: the server beats every 15s; an OPEN stream
+    // silent for 45s+ is half-open (no FIN through the Serve proxy),
+    // which EventSource cannot notice — replace it ourselves. The
+    // 15s poll below remains the backstop for the memory query.
+    let lastSeen = Date.now();
+    const onCanvas = (event: Event) => {
+      lastSeen = Date.now();
       void queryClient.invalidateQueries({ queryKey: ["canvasMemory"] });
       // The same stream feeds the avatar's observations: what landed
       // on the canvas (a card, a delegation) is exactly what a
@@ -2036,8 +2041,30 @@ export function App() {
           }
         }
       } catch {}
-    });
-    return () => source.close();
+    };
+    const attach = (s: EventSource) => {
+      s.addEventListener("heartbeat", () => {
+        lastSeen = Date.now();
+      });
+      s.addEventListener("canvas", onCanvas);
+    };
+    let source = new EventSource("/events/canvas");
+    attach(source);
+    const watchdog = window.setInterval(() => {
+      if (
+        source.readyState === EventSource.OPEN &&
+        Date.now() - lastSeen > 45_000
+      ) {
+        source.close();
+        lastSeen = Date.now();
+        source = new EventSource("/events/canvas");
+        attach(source);
+      }
+    }, 5_000);
+    return () => {
+      window.clearInterval(watchdog);
+      source.close();
+    };
   }, [queryClient]);
 
   // Persist slot changes that didn't come from an agent pass —
