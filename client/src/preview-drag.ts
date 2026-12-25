@@ -1,9 +1,9 @@
 // Preview-card drag math: pure position helpers for the corner grab
-// handle. Positions are viewport pixels (left/top of the card); the
-// card stays fully on screen by clamping against the viewport minus
-// the card's measured size. Session-only by design — no persistence
-// in this slice (chip spots persist via chip_arrangement; preview
-// placement persistence is a later decision, not assumed here).
+// handle. Live positions are viewport pixels (left/top of the card),
+// clamped fully on screen against the card's measured size. The
+// PERSISTED form is percent-of-viewport (chip-arrangement style, so
+// it survives viewport changes): conversions below round-trip through
+// clampPreviewPosition at both ends.
 
 export interface PreviewPosition {
   left: number;
@@ -47,5 +47,46 @@ export function dragPreviewPosition(
     cardW,
     cardH,
     margin,
+  );
+}
+
+/** The persisted spot form: left/top as percents of the viewport. */
+export interface PreviewSpot {
+  x: number;
+  y: number;
+}
+
+function toPercent(value: number, total: number): number {
+  if (!(total > 0)) return 0;
+  const pct = (value / total) * 100;
+  return Math.min(100, Math.max(0, Math.round(pct * 10) / 10));
+}
+
+/** Pixels → persisted percents (1 decimal, clamped 0–100). */
+export function previewSpotFromPosition(
+  pos: PreviewPosition,
+  viewportW: number,
+  viewportH: number,
+): PreviewSpot {
+  return {
+    x: toPercent(pos.left, viewportW),
+    y: toPercent(pos.top, viewportH),
+  };
+}
+
+/** Persisted percents → clamped pixels for this viewport/card size. */
+export function previewPositionFromSpot(
+  spot: PreviewSpot,
+  viewportW: number,
+  viewportH: number,
+  cardW: number,
+  cardH: number,
+): PreviewPosition {
+  return clampPreviewPosition(
+    { left: (spot.x / 100) * viewportW, top: (spot.y / 100) * viewportH },
+    viewportW,
+    viewportH,
+    cardW,
+    cardH,
   );
 }

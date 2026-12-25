@@ -51,6 +51,20 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
   // Malformed input normalizes to defaults, never throws.
   expect(normalizeChipArrangement("garbage")).toEqual(base);
   expect(normalizeChipArrangement({ spots: { dock: { x: "a" } } })).toEqual(base);
+
+  // The preview spot defaults null, clamps like chip spots, and
+  // malformed values fall back to null.
+  expect(base.preview).toEqual({ terminal: null });
+  expect(
+    normalizeChipArrangement({ preview: { terminal: { x: 150, y: -5 } } })
+      .preview,
+  ).toEqual({ terminal: { x: 100, y: 0 } });
+  expect(
+    normalizeChipArrangement({ preview: { terminal: "junk" } }).preview,
+  ).toEqual({ terminal: null });
+  expect(normalizeChipArrangement({ preview: {} }).preview).toEqual({
+    terminal: null,
+  });
 });
 
 test("the chip arrangement round-trips through the running server", async () => {
@@ -85,6 +99,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     version: 1;
     spots: Record<string, { x: number; y: number } | null>;
     basket: string[];
+    preview: { terminal: { x: number; y: number } | null };
     stored: boolean;
   };
   const post = async (action: string, args: unknown): Promise<Doc> => {
@@ -126,6 +141,24 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(merged.spots.dock).toBeNull();
     expect(merged.spots.chat).toEqual({ x: 90, y: 50 });
     expect(merged.basket).toEqual(["terminal"]);
+    expect(merged.preview).toEqual({ terminal: null });
+
+    // The preview spot merges the same way in both directions: saving
+    // it keeps spots/basket, and a spots-only save keeps it.
+    const withPreview = await post("saveChipArrangement", {
+      preview: { terminal: { x: 25, y: 40 } },
+    });
+    expect(withPreview.preview.terminal).toEqual({ x: 25, y: 40 });
+    expect(withPreview.spots.chat).toEqual({ x: 90, y: 50 });
+    expect(withPreview.basket).toEqual(["terminal"]);
+    const afterPreview = await post("saveChipArrangement", {
+      spots: { dock: { x: 5, y: 5 } },
+    });
+    expect(afterPreview.preview.terminal).toEqual({ x: 25, y: 40 });
+    const cleared = await post("saveChipArrangement", {
+      preview: { terminal: null },
+    });
+    expect(cleared.preview.terminal).toBeNull();
   } finally {
     try {
       proc.kill("SIGTERM");

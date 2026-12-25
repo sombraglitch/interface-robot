@@ -1993,6 +1993,20 @@ export const FIELDS = {
       "name": "basket",
       "minLength": 1,
       "maxLength": 60
+    },
+    "preview": {
+      "terminal": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any"
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any"
+        }
+      }
     }
   },
   "getShellLayout": {},

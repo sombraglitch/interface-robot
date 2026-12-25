@@ -691,6 +691,7 @@ export function App() {
     mutationFn: (doc: {
       spots?: Partial<Record<ChipId, { x: number; y: number } | null>>;
       basket?: string[];
+      preview?: { terminal?: { x: number; y: number } | null };
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
@@ -725,6 +726,7 @@ export function App() {
       const basket = (doc.basket as ChipId[]).filter((id) => id !== "chat");
       chipBasketRef.current = basket;
       setChipBasket(basket);
+      if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
     } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
       // First device to arrive: migrate its local spots into the document.
       saveChipArrangementMutateRef.current({
@@ -1378,6 +1380,20 @@ export function App() {
   // owner: expanding hands off to the real terminal window. Session
   // state is UI-session only, like the other toggles.
   const [terminalPreviewOpen, setTerminalPreviewOpen] = useState(false);
+  // Persisted preview spot (chip-arrangement doc, preview.terminal):
+  // loaded with the arrangement, saved on drag end (partial update —
+  // spots/basket stay untouched server-side).
+  const [terminalPreviewSpot, setTerminalPreviewSpot] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const persistTerminalPreviewSpot = useCallback(
+    (spot: { x: number; y: number }) => {
+      setTerminalPreviewSpot(spot);
+      saveChipArrangementMutateRef.current({ preview: { terminal: spot } });
+    },
+    [],
+  );
   const previewSession =
     terminalSessions.find((s) => s.state === "running") ??
     terminalSessions[0] ??
@@ -10644,6 +10660,8 @@ export function App() {
               title={previewSession?.title ?? "Terminal"}
               cols={previewSession?.cols}
               rows={previewSession?.rows}
+              spot={terminalPreviewSpot}
+              onSpotChange={persistTerminalPreviewSpot}
               onClose={() => setTerminalPreviewOpen(false)}
               onExpand={expandTerminalPreview}
             />

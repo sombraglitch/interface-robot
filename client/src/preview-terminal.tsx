@@ -11,7 +11,10 @@ import { SIDECAR } from "./cartridge-mount";
 import { TerminalScreen } from "./preview-text";
 import {
   dragPreviewPosition,
+  previewPositionFromSpot,
+  previewSpotFromPosition,
   type PreviewPosition,
+  type PreviewSpot,
 } from "./preview-drag";
 
 type PreviewStatus = "connecting" | "live" | "exited" | "gone" | "refused";
@@ -21,6 +24,8 @@ export function TerminalPreviewCard({
   title,
   cols,
   rows,
+  spot,
+  onSpotChange,
   onClose,
   onExpand,
 }: {
@@ -30,6 +35,11 @@ export function TerminalPreviewCard({
    *  sending resize frames (which would resize the shared PTY). */
   cols?: number;
   rows?: number;
+  /** Persisted spot (left/top percents) from the chip arrangement;
+   *  null = the default anchor beside the orb. */
+  spot?: PreviewSpot | null;
+  /** Called on drag end with the new persisted spot. */
+  onSpotChange?: (spot: PreviewSpot) => void;
   onClose: () => void;
   onExpand: () => void;
 }) {
@@ -49,6 +59,28 @@ export function TerminalPreviewCard({
     cardW: number;
     cardH: number;
   } | null>(null);
+
+  // Apply the persisted spot once when it first arrives (converted
+  // with the card's measured size, clamped on screen). A spot that
+  // arrives after the user has dragged this session does not move
+  // the card again — the live drag wins until reopen.
+  const appliedSpotRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!spot || pos || !cardRef.current) return;
+    const key = `${spot.x},${spot.y}`;
+    if (appliedSpotRef.current === key) return;
+    appliedSpotRef.current = key;
+    const rect = cardRef.current.getBoundingClientRect();
+    setPos(
+      previewPositionFromSpot(
+        spot,
+        window.innerWidth,
+        window.innerHeight,
+        rect.width,
+        rect.height,
+      ),
+    );
+  }, [spot, pos]);
 
   const onHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const card = cardRef.current;
@@ -84,7 +116,27 @@ export function TerminalPreviewCard({
     );
   };
   const endDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (dragRef.current?.pointerId === e.pointerId) dragRef.current = null;
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      dragRef.current = null;
+      // Persist the resting spot (percent form) — the chip-arrangement
+      // doc owns it from here; this session keeps the pixel position.
+      onSpotChange?.(
+        previewSpotFromPosition(
+          dragPreviewPosition(
+            drag.startPos,
+            e.clientX - drag.startX,
+            e.clientY - drag.startY,
+            window.innerWidth,
+            window.innerHeight,
+            drag.cardW,
+            drag.cardH,
+          ),
+          window.innerWidth,
+          window.innerHeight,
+        ),
+      );
+    }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}

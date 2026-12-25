@@ -231,3 +231,25 @@ test("the card has a corner drag handle; buttons and body stay tap/click", async
   expect(src).toContain("Expand the terminal preview to the full window");
   expect(src).toContain('aria-label="Close the terminal preview"');
 });
+
+// Persisted spot conversions: pixel positions round-trip through
+// percents, and out-of-range percents clamp back on screen.
+test("spot conversions round-trip and clamp", async () => {
+  const { previewSpotFromPosition, previewPositionFromSpot } = await import(
+    "../client/src/preview-drag"
+  );
+  const spot = previewSpotFromPosition({ left: 400, top: 300 }, 800, 600);
+  expect(spot).toEqual({ x: 50, y: 50 });
+  expect(previewPositionFromSpot(spot, 800, 600, 320, 200)).toEqual({
+    left: 400,
+    top: 300,
+  });
+  expect(previewPositionFromSpot({ x: 120, y: -10 }, 800, 600, 320, 200)).toEqual({
+    left: 472,
+    top: 8,
+  });
+  expect(previewSpotFromPosition({ left: 0, top: 0 }, 800, 600)).toEqual({
+    x: 0,
+    y: 0,
+  });
+});
