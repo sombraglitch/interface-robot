@@ -32,12 +32,12 @@ at 390×844 and 1280×800. Nothing live was touched.
   chat page's `pageChat` list; camera clones only the stage feed stream (blank
   when the stage is blank). Expanding routes through the existing surface
   command seams.
-- **All command tables are present and their App handler records are pinned,
-  except the shell inventory has drifted.** The menu registry is not the
-  complete map it claims to be: the canvas chip, avatar chip, all three preview
-  cards, and the input-bar piece are absent from `CONTROL_REGISTRY`, and three
-  registry rows carry stale `persisted` values (avatar mute is marked
-  "This session only" while `shell_layout` saves and restores it).
+- **The command tables are present and their App handler records are pinned;
+  the registry inventory drift is fixed (2026-12-25, §6.4).** The canvas chip,
+  avatar chip, all three preview cards, and the input-bar piece now have
+  `CONTROL_REGISTRY` rows, and the three stale `persisted` flags (including
+  avatar mute, which `shell_layout` saves and restores) are corrected and
+  pinned by a test.
 - **Five concrete seam defects were verified** (detailed in §6):
   1. `saveMenuArrangement` is not a merge: a partial save resets every other
      group to registry order (fixed 2026-12-25 — see §6.1).
@@ -284,7 +284,15 @@ voice, dock mode, and wallpapers, but not preview spots, input-bar spot/color,
 avatar skin/scale/mute, transcript/canvas visibility, or terminal modes. The
 "Defaults for everything above" label overpromises.
 
-### 6.4 Control registry inventory and metadata have drifted
+### 6.4 Control registry inventory and metadata have drifted — fixed 2026-12-25
+
+**Fixed in the follow-up slice:** `CONTROL_REGISTRY` now carries stage rows for
+`canvas-chip`, `avatar-chip`, `input-bar` (replacing the old `ask-bar` row), and
+`preview-terminal` / `preview-chat` / `preview-camera`; `transcript`,
+`canvas-app`, and `avatar-mute` carry `persisted: true`.
+`scripts/menu-registry.test.ts` pins the stage shell control ids and the exact
+persisted set, and `scripts/avatar-self-commands.test.ts` now asserts the
+persisted mute row. The original audit record follows.
 
 `client/src/registry.ts`'s opening rule is that the registry is the whole
 inventory and "nothing exists only as a gesture or a chip" (1–25, 504–506).
@@ -386,11 +394,11 @@ architecture:**
 
 **Slice B — sync the registry and documentation:**
 
-4. Add registry rows (and menu handling if they should be user-visible) for
-   the canvas/avatar chips, the three preview cards, and the input-bar piece;
-   correct `persisted` on `transcript`, `canvas-app`, and `avatar-mute`; update
-   the stale test assertion in `avatar-self-commands.test.ts`; add a registry
-   completeness/metadata test.
+4. **(done 2026-12-25)** Add registry rows (and menu handling if they should
+   be user-visible) for the canvas/avatar chips, the three preview cards, and
+   the input-bar piece; correct `persisted` on `transcript`, `canvas-app`, and
+   `avatar-mute`; update the stale test assertion in
+   `avatar-self-commands.test.ts`; add a registry completeness/metadata test.
 5. De-duplicate the preset/overlap default (give each preview kind a distinct
    default anchor or offset, and clamp the default anchor on narrow viewports).
 6. Add the three UI documents, preview shell, and input-bar piece to

@@ -75,11 +75,11 @@ test("no mute descriptor exists — mute stays the user's switch", () => {
   for (const a of ACTION_LIBRARY) {
     expect(a.id.toLowerCase()).not.toContain("mute");
   }
-  // The menu registry owns the mute row instead.
+  // The menu registry owns the mute row; its value persists in shell_layout.
   const row = CONTROL_REGISTRY.find((c) => c.id === "avatar-mute");
   expect(row?.tab).toBe("settings");
   expect(row?.kind).toBe("toggle");
-  expect(row?.persisted).toBeUndefined();
+  expect(row?.persisted).toBe(true);
 });
 
 test("sanitize drops invalid skin/size values, keeps valid ones", () => {
