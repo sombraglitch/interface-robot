@@ -278,6 +278,13 @@ const server = Bun.serve<DoorData>({
         const reader = res.body.getReader();
         body = new ReadableStream<Uint8Array>({
           async pull(controller) {
+            // Downstream gone but cancel() never delivered (seen on
+            // Bun 1.3.x): desiredSize goes null after cancellation —
+            // stop pumping and untrack instead of enqueueing forever.
+            if (controller.desiredSize === null) {
+              untrackStream(target, streamController);
+              return;
+            }
             try {
               const { done, value } = await reader.read();
               if (done) {

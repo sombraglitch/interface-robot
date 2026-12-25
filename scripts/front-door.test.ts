@@ -450,13 +450,19 @@ test("SSE stream tracking cleans up on end, error, and client cancel", async () 
     expect(failingDone).toBe(true);
     expect(await waitStreamCount(0)).toBe(true);
 
-    // Downstream cancellation: read one event, then cancel.
-    const infinite = await fetch(`http://127.0.0.1:${front}/sse`, { headers });
+    // Downstream cancellation: read one event, then close the whole
+    // fetch (what a real EventSource.close() does — reader.cancel()
+    // alone doesn't reliably close the socket under Bun 1.3.x).
+    const ac = new AbortController();
+    const infinite = await fetch(`http://127.0.0.1:${front}/sse`, {
+      headers,
+      signal: ac.signal,
+    });
     expect(infinite.status).toBe(200);
     const reader = eventReader(infinite.body!);
     expect(await reader.next()).toContain("A-sse-0");
     expect(await waitStreamCount(1)).toBe(true);
-    await reader.cancel();
+    ac.abort();
     expect(await waitStreamCount(0)).toBe(true);
   } finally {
     try {
