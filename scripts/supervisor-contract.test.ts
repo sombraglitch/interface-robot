@@ -901,30 +901,57 @@ test("sleep: strict rule refuses a live session, sleeps an idle piece, ensure wa
     expect(kept.stdout).toContain("staying awake");
     expect((await fetch(`${base}/health`)).status).toBe(200);
 
-    // With no sessions and no sockets, the strict rule allows the stop.
-    await post("closeTerminalSession", { id: opened.session.id });
-    // Wait until the facts the sleep rule reads have caught up: zero
-    // live AND some activity recorded. Under CI load the shell's first
-    // output can lag behind the close, and with lastActivityAt still
-    // unknown the rule correctly refuses as unknown-activity — that
-    // lag, not the policy, was the flake.
-    const factsDeadline = Date.now() + 10_000;
-    let factsReady = false;
-    while (Date.now() < factsDeadline && !factsReady) {
+    // Generate activity deterministically: attach a socket and send
+    // input (the input path always marks activity), then wait until
+    // the facts record it. Shell-prompt output alone is timing-
+    // dependent under CI load — the sleep rule correctly refuses as
+    // unknown-activity while lastActivityAt is null, which is exactly
+    // how this test used to flake twice.
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${ports.terminal}/terminal/${opened.session.id}`,
+    );
+    ws.binaryType = "arraybuffer";
+    ws.onmessage = () => {};
+    await new Promise<void>((resolve, reject) => {
+      ws.onopen = () => resolve();
+      ws.onerror = () => reject(new Error("terminal socket failed"));
+    });
+    ws.send(new TextEncoder().encode("echo sleep-test\r"));
+    const factsOf = async () => {
       const res = await fetch(`${base}/internal/terminal/facts`).catch(
         () => null,
       );
-      if (res?.ok) {
-        const body = (await res.json()) as {
-          facts?: { liveSessions: number; lastActivityAt: string | null };
+      if (!res?.ok) return null;
+      const body = (await res.json()) as {
+        facts?: {
+          liveSessions: number;
+          attachedSockets: number;
+          lastActivityAt: string | null;
         };
-        factsReady =
-          body.facts?.liveSessions === 0 &&
-          body.facts?.lastActivityAt !== null;
+      };
+      return body.facts ?? null;
+    };
+    const waitFacts = async (
+      pred: (f: NonNullable<Awaited<ReturnType<typeof factsOf>>>) => boolean,
+    ) => {
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        const facts = await factsOf();
+        if (facts && pred(facts)) return true;
+        await new Promise((r) => setTimeout(r, 100));
       }
-      if (!factsReady) await new Promise((r) => setTimeout(r, 100));
-    }
-    expect(factsReady).toBe(true);
+      return false;
+    };
+    expect(await waitFacts((f) => f.lastActivityAt !== null)).toBe(true);
+    ws.close();
+
+    // With no sessions and no sockets, the strict rule allows the stop.
+    await post("closeTerminalSession", { id: opened.session.id });
+    expect(
+      await waitFacts(
+        (f) => f.liveSessions === 0 && f.attachedSockets === 0,
+      ),
+    ).toBe(true);
     const slept = await runSleep(dir, "terminal", ports, extraEnv);
     expect(slept.code).toBe(SUPERVISOR_EXIT.ok);
     expect(slept.stdout).toContain("asleep on");
