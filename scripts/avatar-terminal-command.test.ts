@@ -104,6 +104,7 @@ test("the executor routes terminal.command to the host effect by id", () => {
     runCanvasCommand: noop,
     runCameraCommand: noop,
     runChatCommand: noop,
+    runPreviewCommand: noop,
   };
   expect(
     executeCommand(

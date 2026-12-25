@@ -41,6 +41,7 @@ function effects(capture: (kind: string, value: string) => void): AvatarEffects 
     runCanvasCommand: noop,
     runCameraCommand: noop,
     runChatCommand: noop,
+    runPreviewCommand: noop,
   };
 }
 

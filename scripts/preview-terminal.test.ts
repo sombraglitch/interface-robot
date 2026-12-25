@@ -122,3 +122,65 @@ test("open affordances are wired: voice phrases and the window button", async ()
   expect(win).toContain('"preview.terminal.open"');
   expect(win).toContain("PREVIEW_COMMAND_EVENT");
 });
+
+// Orb preview awareness: the avatar may open/close/expand the preview
+// ONLY on an explicit ask (direct talk), distinct from terminal
+// show/putAway — mirroring the camera on/off gate. Observer comments
+// never drive it.
+test("orb preview subset is explicit-ask only, distinct from terminal show", async () => {
+  const { ACTION_LIBRARY, AVATAR_PREVIEW_COMMANDS } = await import(
+    "../upgrades/avatar/action-library"
+  );
+  const { sanitizeCommands, buildRespondPrompt } = await import(
+    "../upgrades/avatar/server/respond"
+  );
+  const { executeCommand } = await import(
+    "../upgrades/avatar/action-executor"
+  );
+
+  expect(AVATAR_PREVIEW_COMMANDS).toEqual([
+    "preview.terminal.open",
+    "preview.terminal.close",
+    "preview.terminal.fullscreen",
+  ]);
+  const descriptor = ACTION_LIBRARY.find((a) => a.id === "preview.command");
+  expect(descriptor?.params?.previewCommand).toEqual(AVATAR_PREVIEW_COMMANDS);
+  // Every orb-invocable preview id is a real preview command.
+  for (const id of AVATAR_PREVIEW_COMMANDS) {
+    expect(previewCommandMeta(id)?.id).toBe(id);
+  }
+  // The prompt states the explicit-ask rule and the distinction.
+  const prompt = buildRespondPrompt({ transcript: "preview the terminal" });
+  expect(prompt).toContain("Preview caution");
+  expect(prompt).toContain("terminal.command show/putAway remains the full window itself");
+
+  const cmd = (previewCommand: string) =>
+    ({ command: "preview.command", params: { previewCommand } }) as never;
+  // Explicit ask (direct talk): each passes (one per reply — the
+  // sanitizer caps a reply at 3 commands including the face line).
+  for (const id of AVATAR_PREVIEW_COMMANDS) {
+    const asked = sanitizeCommands([cmd(id)], { explicitAsk: true });
+    expect(asked.filter((a) => a.command === "preview.command").map((a) => a.params?.previewCommand))
+      .toEqual([id]);
+  }
+  // No explicit ask: stripped. Observer: stripped. Bare/invalid: stripped.
+  expect(sanitizeCommands([cmd("preview.terminal.open")]).filter((a) => a.command === "preview.command")).toEqual([]);
+  expect(sanitizeCommands([cmd("preview.terminal.open")], { observer: true }).filter((a) => a.command === "preview.command")).toEqual([]);
+  expect(sanitizeCommands([cmd("preview.terminal.explode")], { explicitAsk: true }).filter((a) => a.command === "preview.command")).toEqual([]);
+  expect(sanitizeCommands([{ command: "preview.command" }], { explicitAsk: true }).filter((a) => a.command === "preview.command")).toEqual([]);
+
+  // Executor routes by id and drops bare commands (no invented default).
+  const seen: string[] = [];
+  const noop = () => {};
+  const effects = {
+    setEmotion: noop, look: noop, spin: noop, bounce: noop, squish: noop,
+    glitch: noop, hearts: noop, ripple: noop, glowPulse: noop, setSize: noop,
+    moveTo: noop, setSkin: noop, moveChip: noop, recolorChip: noop,
+    basketChip: noop, runTerminalCommand: noop, runDockCommand: noop,
+    runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop,
+    runPreviewCommand: (id: string) => seen.push(id),
+  };
+  expect(executeCommand(cmd("preview.terminal.fullscreen") as never, effects as never)).toBe(true);
+  expect(executeCommand({ command: "preview.command" } as never, effects as never)).toBe(false);
+  expect(seen).toEqual(["preview.terminal.fullscreen"]);
+});

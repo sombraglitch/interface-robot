@@ -52,6 +52,7 @@ import { DOCK_COMMAND_EVENT } from "../../client/src/dock-commands";
 import { CANVAS_COMMAND_EVENT } from "../../client/src/canvas-commands";
 import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
 import { CHAT_COMMAND_EVENT } from "../../client/src/chat-commands";
+import { PREVIEW_COMMAND_EVENT } from "../../client/src/preview-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -925,6 +926,17 @@ export function AvatarOrb({
       try {
         window.dispatchEvent(
           new CustomEvent(CHAT_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Terminal preview open/close/expand (explicit asks only, enforced
+    // server-side): the host page owns the preview card beside the orb.
+    runPreviewCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(PREVIEW_COMMAND_EVENT, {
             detail: { command },
           }),
         );

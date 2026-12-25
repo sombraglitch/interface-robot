@@ -44,6 +44,10 @@ export interface AvatarEffects {
   runCameraCommand: (command: string) => void;
   /** Switch chat page / transcript visibility by command id (host applies it). */
   runChatCommand: (command: string) => void;
+  /** Open/close/expand the terminal preview beside the orb — explicit
+   *  asks only (host applies it; the preview is a view, distinct from
+   *  runTerminalCommand's full-window show/putAway). */
+  runPreviewCommand: (command: string) => void;
 }
 
 /** Run one command. Returns false for anything not in the library —
@@ -154,6 +158,12 @@ export function executeCommand(
       const id = command.params?.chatCommand;
       if (!id) return false;
       effects.runChatCommand(id);
+      return true;
+    }
+    case "preview.command": {
+      const id = command.params?.previewCommand;
+      if (!id) return false;
+      effects.runPreviewCommand(id);
       return true;
     }
     default:

@@ -327,6 +327,21 @@ export const AVATAR_CHAT_COMMANDS = [
 ] as const;
 export type AvatarChatCommand = (typeof AVATAR_CHAT_COMMANDS)[number];
 
+/** The preview commands the avatar may run, and only on an explicit
+ *  ask (direct talk — see sanitizeCommands' explicitAsk gate, the
+ *  same rule as camera.command): open/close/expand the terminal
+ *  PREVIEW beside the orb. The preview is a view into the session,
+ *  distinct from the terminal window itself (terminal.command
+ *  show/putAway): opening the preview never opens the window, and
+ *  closing it never puts the window away. */
+export const AVATAR_PREVIEW_COMMANDS = [
+  "preview.terminal.open",
+  "preview.terminal.close",
+  "preview.terminal.fullscreen",
+] as const;
+export type AvatarPreviewCommand =
+  (typeof AVATAR_PREVIEW_COMMANDS)[number];
+
 export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
   {
     id: "face.set_emotion",
@@ -452,6 +467,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       "Switch pages or show/hide the transcript by command id (chat.show = open the chat page, chat.hide = back to the canvas, transcript.show/transcript.hide). Purely cosmetic navigation chrome, like the chip and dock commands. Never send messages or open the wiring map unasked.",
     params: { chatCommand: AVATAR_CHAT_COMMANDS },
   },
+  {
+    id: "preview.command",
+    group: "preview",
+    description:
+      "Open, close, or expand the terminal PREVIEW beside you by command id (preview.terminal.open shows the small live terminal view next to you, preview.terminal.close hides that view, preview.terminal.fullscreen expands it into the full terminal window) — ONLY when the user explicitly asked you to preview the terminal, expand the preview, or close it. Never on your own initiative, and never in observer comments. This is NOT the terminal window itself: preview.terminal.open does not open the window, preview.terminal.close does not put it away — for the full window use terminal.command (show/putAway).",
+    params: { previewCommand: AVATAR_PREVIEW_COMMANDS },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -475,6 +497,7 @@ export interface AvatarActionCommand {
     canvasCommand?: AvatarCanvasCommand;
     cameraCommand?: AvatarCameraCommand;
     chatCommand?: AvatarChatCommand;
+    previewCommand?: AvatarPreviewCommand;
   };
 }
 
