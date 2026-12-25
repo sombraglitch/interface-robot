@@ -127,3 +127,20 @@ test("browser guard policies: strict terminal-service vs sidecar vs default", ()
   expect(browserRequestAllowed(req("foo.ts.net:3002", "https://other.ts.net:8443"), 3000, sidecar)).toBe(false);
   expect(browserRequestAllowed(req("foo.ts.net:3002", "https://foo.ts.net"), 3000, sidecar)).toBe(true);
 });
+
+// The door's own guard runs with tailnetOriginPort (Serve fronts it on
+// 443 and 8443): a ported ts.net origin that names the addressed host
+// passes; one naming any other host — or a foreign origin — refuses.
+test("door guard accepts ported ts.net origins naming the host only", () => {
+  const req = (host: string, origin?: string) =>
+    new Request("http://127.0.0.1:3080/x", {
+      headers: { host, ...(origin ? { origin } : {}) },
+    });
+  const door = { tailnetOriginPort: true } as const;
+  expect(browserRequestAllowed(req("foo.ts.net:3080", "https://foo.ts.net:8443"), 3080, door)).toBe(true);
+  expect(browserRequestAllowed(req("foo.ts.net:3080", "https://foo.ts.net"), 3080, door)).toBe(true);
+  expect(browserRequestAllowed(req("foo.ts.net:3080", "https://other.ts.net:8443"), 3080, door)).toBe(false);
+  expect(browserRequestAllowed(req("foo.ts.net:3080", "https://evil.example:8443"), 3080, door)).toBe(false);
+  // Without the option (the pre-fix door), the ported origin refused.
+  expect(browserRequestAllowed(req("foo.ts.net:3080", "https://foo.ts.net:8443"), 3080)).toBe(false);
+});

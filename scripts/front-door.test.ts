@@ -629,3 +629,62 @@ test("the door proxies /sidecar to the active slot's sidecar", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+// Regression: a browser on the Serve sidecar mount sends Origin
+// https://<host>:8443 — the door must accept it when it names the
+// addressed host (the 8443 repoint depended on this), and refuse
+// ported origins naming any other host.
+test("the door accepts ported ts.net origins naming its host", async () => {
+  const dir = await mkdtemp(TEST_PREFIX);
+  if (!dir.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${dir}" as a test dir.`);
+  }
+  const script = join(dir, "server.ts");
+  await writeFile(script, BACKEND_CODE);
+  const front = freePort();
+  const a = await startBackend(script, "A");
+  const record = (pid: number, port: number) =>
+    JSON.stringify({ piece: "main", pid, port, startedAt: new Date(0).toISOString() });
+  await writeFile(join(dir, "main.json"), record(a.proc.pid, a.port));
+  const door = Bun.spawn({
+    cmd: [process.execPath, join(import.meta.dir, "front-door.ts")],
+    cwd: repoRoot,
+    env: { ...process.env, FRONT_PORT: String(front), SUPERVISOR_DIR: dir },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const get = async (host: string, origin: string) => {
+    const res = await fetch(`http://127.0.0.1:${front}/x`, {
+      headers: { host, origin },
+    });
+    return { status: res.status, text: await res.text() };
+  };
+  try {
+    const deadline = Date.now() + 15_000;
+    let up = false;
+    while (Date.now() < deadline && !up) {
+      try {
+        up = (await get(`doorport.ts.net:${front}`, "https://doorport.ts.net")).status === 200;
+      } catch {}
+      if (!up) await sleep(50);
+    }
+    expect(up).toBe(true);
+
+    const ported = await get(`doorport.ts.net:${front}`, "https://doorport.ts.net:8443");
+    expect(ported.status).toBe(200);
+    expect(ported.text).toContain("https://doorport.ts.net:8443");
+
+    const foreign = await get(`doorport.ts.net:${front}`, "https://other.ts.net:8443");
+    expect(foreign.status).toBe(403);
+  } finally {
+    try {
+      door.kill("SIGTERM");
+    } catch {}
+    await door.exited;
+    try {
+      a.proc.kill("SIGTERM");
+    } catch {}
+    await a.proc.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 60_000);

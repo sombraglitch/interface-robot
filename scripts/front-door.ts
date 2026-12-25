@@ -236,7 +236,12 @@ const server = Bun.serve<DoorData>({
       } catch {}
       return Response.json({ ok: true, target, ...trackedCounts() });
     }
-    if (!browserRequestAllowed(req, FRONT_PORT)) {
+    // Ported ts.net origins allowed (name-pinned to the addressed
+    // host): browsers reach the door through Serve on 443 and on the
+    // sidecar mount's 8443, and an origin naming this device's own
+    // tailnet host is the same trust class on either port. A foreign
+    // or other-tailnet origin still never matches the name pin.
+    if (!browserRequestAllowed(req, FRONT_PORT, { tailnetOriginPort: true })) {
       return new Response("Forbidden.", { status: 403 });
     }
     const url = new URL(req.url);
