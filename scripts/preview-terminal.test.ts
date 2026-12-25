@@ -296,3 +296,85 @@ test("canvas preview is blank exactly when the stage feed is blank", async () =>
   expect(cameraPreviewStatus("video", false)).toBe("video");
   expect(cameraPreviewStatus("photo", false)).toBe("photo");
 });
+
+test("preview default anchors are distinct, clamped, and non-overlapping when they fit", async () => {
+  const { PREVIEW_KINDS, previewDefaultPosition } = await import(
+    "../client/src/preview-drag"
+  );
+  for (const [w, h] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    const cardW = Math.min(320, w * 0.72);
+    const cardH = 191;
+    const placed = PREVIEW_KINDS.map((kind) => ({
+      kind,
+      pos: previewDefaultPosition(kind, w, h, cardW, cardH),
+    }));
+    for (const { pos } of placed) {
+      expect(pos.left).toBeGreaterThanOrEqual(8);
+      expect(pos.top).toBeGreaterThanOrEqual(8);
+      expect(pos.left + cardW).toBeLessThanOrEqual(w - 8 + 1e-6);
+      expect(pos.top + cardH).toBeLessThanOrEqual(h - 8 + 1e-6);
+    }
+    // No two defaults overlap while the stack fits.
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i]!.pos;
+        const b = placed[j]!.pos;
+        const overlaps =
+          a.left < b.left + cardW &&
+          a.left + cardW > b.left &&
+          a.top < b.top + cardH &&
+          a.top + cardH > b.top;
+        expect(overlaps).toBe(false);
+      }
+    }
+  }
+
+  // Phone: left clamps to the 8px right margin; terminal keeps the bottom
+  // anchor and chat/camera stack above it with an 8px gap.
+  const phoneW = 390;
+  const phoneCardW = Math.min(320, phoneW * 0.72);
+  const t = previewDefaultPosition("terminal", phoneW, 844, phoneCardW, 191);
+  const c = previewDefaultPosition("chat", phoneW, 844, phoneCardW, 191);
+  const cam = previewDefaultPosition("camera", phoneW, 844, phoneCardW, 191);
+  expect(t.left).toBeCloseTo(phoneW - phoneCardW - 8, 5);
+  expect(t.top).toBe(597);
+  expect(c.top).toBe(398);
+  expect(cam.top).toBe(199);
+
+  // Desktop: 120px left anchor stays in place; the stack still fits.
+  expect(previewDefaultPosition("terminal", 1280, 800, 320, 191)).toEqual({
+    left: 120,
+    top: 553,
+  });
+  expect(previewDefaultPosition("chat", 1280, 800, 320, 191)).toEqual({
+    left: 120,
+    top: 354,
+  });
+  expect(previewDefaultPosition("camera", 1280, 800, 320, 191)).toEqual({
+    left: 120,
+    top: 155,
+  });
+
+  // Too-short viewport: the stack compresses but all three stay distinct
+  // and fully inside the viewport.
+  const shortTops = PREVIEW_KINDS.map(
+    (kind) =>
+      previewDefaultPosition(kind, 390, 568, phoneCardW, 191).top,
+  );
+  expect(new Set(shortTops).size).toBe(3);
+  for (const top of shortTops) {
+    expect(top).toBeGreaterThanOrEqual(8);
+    expect(top + 191).toBeLessThanOrEqual(568 - 8);
+  }
+});
+
+test("PreviewShell computes default anchors through previewDefaultPosition", async () => {
+  const shell = await readFile(
+    join(repoRoot, "client/src/preview-shell.tsx"),
+    "utf8",
+  );
+  expect(shell).toContain("previewDefaultPosition(");
+});

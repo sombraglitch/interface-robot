@@ -91,6 +91,53 @@ export function previewPositionFromSpot(
   );
 }
 
+export type PreviewKind = "terminal" | "chat" | "camera";
+export const PREVIEW_KINDS: readonly PreviewKind[] = [
+  "terminal",
+  "chat",
+  "camera",
+];
+export const PREVIEW_DEFAULT_LEFT = 120;
+export const PREVIEW_DEFAULT_BOTTOM = 56;
+export const PREVIEW_DEFAULT_GAP = 8;
+
+/** Default anchor for a preview card when it has no saved spot: the
+ *  terminal keeps the original bottom-left spot beside the perch orb,
+ *  and chat/camera stack upward from it in the fixed PREVIEW_KINDS order
+ *  so several open previews do not land on top of one another. The stack
+ *  compresses when the viewport is too short, and the position always
+ *  clamps fully on screen (so the old 120px anchor never overflows a
+ *  narrow viewport). */
+export function previewDefaultPosition(
+  kind: PreviewKind,
+  viewportW: number,
+  viewportH: number,
+  cardW: number,
+  cardH: number,
+  margin = 8,
+): PreviewPosition {
+  const index = Math.max(0, PREVIEW_KINDS.indexOf(kind));
+  const maxStep = Math.max(
+    0,
+    viewportH - PREVIEW_DEFAULT_BOTTOM - margin - cardH,
+  );
+  const desiredStep = cardH + PREVIEW_DEFAULT_GAP;
+  const step =
+    PREVIEW_KINDS.length > 1 &&
+    maxStep < desiredStep * (PREVIEW_KINDS.length - 1)
+      ? maxStep / (PREVIEW_KINDS.length - 1)
+      : desiredStep;
+  const top = viewportH - PREVIEW_DEFAULT_BOTTOM - cardH - index * step;
+  return clampPreviewPosition(
+    { left: PREVIEW_DEFAULT_LEFT, top },
+    viewportW,
+    viewportH,
+    cardW,
+    cardH,
+    margin,
+  );
+}
+
 /** The center spot (percents) of a measured rect — the input bar's
  *  persisted form (chip spots are also center percents). */
 export function centerSpotFromRect(

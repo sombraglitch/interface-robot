@@ -1,5 +1,5 @@
 // The shared preview-card shell: chrome + corner-drag + persisted
-// spot, used by the terminal and chat preview cards. The shell owns
+// spot, used by the terminal, chat, and camera preview cards. The shell owns
 // position state (session pixels while dragging, persisted percent
 // spot on drop); each card supplies only its title/status and body
 // content. Dragging is from the corner grip ONLY — header buttons
@@ -8,8 +8,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   dragPreviewPosition,
+  previewDefaultPosition,
   previewPositionFromSpot,
   previewSpotFromPosition,
+  type PreviewKind,
   type PreviewPosition,
   type PreviewSpot,
 } from "./preview-drag";
@@ -28,7 +30,7 @@ export function PreviewShell({
   onExpand,
   children,
 }: {
-  kind: "terminal" | "chat" | "camera";
+  kind: PreviewKind;
   title: string;
   statusText: string;
   expandAria: string;
@@ -54,34 +56,61 @@ export function PreviewShell({
     cardH: number;
   } | null>(null);
 
-  // Apply the persisted spot once when it first arrives (converted
-  // with the card's measured size, clamped on screen). A new spot that
-  // arrives after the user has dragged this session does not move the
-  // card again — the live drag wins until reopen. Clearing the spot
-  // (the reset action) does return the open card to its default anchor.
-  const appliedSpotRef = useRef<string | null>(null);
+  const [viewport, setViewport] = useState(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }));
   useEffect(() => {
-    if (!cardRef.current) return;
+    const onResize = () =>
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Apply the persisted spot when it arrives (converted with the card's
+  // measured size, clamped on screen); with no spot, place the card at
+  // its kind's distinct, clamped default anchor. A new spot that arrives
+  // after the user has dragged this session does not move the card
+  // again — the live drag wins until reopen. Clearing the spot (the reset
+  // action) returns the open card to its default anchor.
+  const appliedSpotRef = useRef<string | null>(null);
+  const userDraggedRef = useRef(false);
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
     if (!spot) {
       appliedSpotRef.current = null;
-      if (pos) setPos(null);
+      userDraggedRef.current = false;
+      const next = previewDefaultPosition(
+        kind,
+        viewport.w,
+        viewport.h,
+        rect.width || Math.min(320, viewport.w * 0.72),
+        rect.height || 191,
+      );
+      setPos((prev) =>
+        prev && prev.left === next.left && prev.top === next.top
+          ? prev
+          : next,
+      );
       return;
     }
-    if (pos) return;
+    if (userDraggedRef.current) return;
     const key = `${spot.x},${spot.y}`;
     if (appliedSpotRef.current === key) return;
     appliedSpotRef.current = key;
-    const rect = cardRef.current.getBoundingClientRect();
-    setPos(
-      previewPositionFromSpot(
-        spot,
-        window.innerWidth,
-        window.innerHeight,
-        rect.width,
-        rect.height,
-      ),
+    const next = previewPositionFromSpot(
+      spot,
+      viewport.w,
+      viewport.h,
+      rect.width,
+      rect.height,
     );
-  }, [spot, pos]);
+    setPos((prev) =>
+      prev && prev.left === next.left && prev.top === next.top ? prev : next,
+    );
+  }, [spot, kind, viewport.w, viewport.h]);
 
   const onHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const card = cardRef.current;
@@ -104,6 +133,7 @@ export function PreviewShell({
   const onHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
+    userDraggedRef.current = true;
     setPos(
       dragPreviewPosition(
         drag.startPos,

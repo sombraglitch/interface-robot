@@ -50,9 +50,9 @@ at 390×844 and 1280×800. Nothing live was touched.
      one of those moved (fixed 2026-12-25 — see §6.3).
   4. Opening more than one preview without moving them stacks all cards
      exactly on the same anchor; only the last card (camera) receives pointer
-     events.
+     events (fixed 2026-12-25 — see §6.5).
   5. The default preview anchor overflows narrow viewports (at 390×844 the
-     card ends at x = 401, 11 px off-screen).
+     card ended at x = 401, 11 px off-screen) (fixed 2026-12-25 — see §6.5).
 - **The wiring map and API.md have drifted from the registry documents.** The
   seed map still has 67 nodes and no entries for `menu_arrangement`,
   `chip_arrangement`, `shell_layout`, the preview shell, or the input-bar
@@ -319,7 +319,18 @@ Today:
   do not check registry completeness or `persisted` against the shell-layout
   fields.
 
-### 6.5 Multiple preview cards stack exactly on top of each other
+### 6.5 Multiple preview cards stack exactly on top of each other — fixed 2026-12-25
+
+**Fixed in the follow-up slice:** `preview-drag.ts` exports
+`previewDefaultPosition`; each preview kind gets a fixed slot in the stack
+(terminal keeps the original bottom-left anchor, chat and camera stack above
+it with an 8px gap, compressing on short viewports) and every default clamps
+fully on screen with an 8px margin. `PreviewShell` applies the clamped default
+when no spot is saved, re-applies clamped saved spots on viewport resize, and
+still returns to the default on reset.
+`scripts/preview-terminal.test.ts` pins distinctness, clamping, and non-overlap
+at 390×844 and 1280×800 plus the compressed short-viewport case. The original
+audit record follows.
 
 All three cards default to the same `PreviewShell` anchor
 (`fixed bottom-14 left-[7.5rem] z-[36]`, `preview-shell.tsx` 144), and the
@@ -399,8 +410,9 @@ architecture:**
    the input-bar piece; correct `persisted` on `transcript`, `canvas-app`, and
    `avatar-mute`; update the stale test assertion in
    `avatar-self-commands.test.ts`; add a registry completeness/metadata test.
-5. De-duplicate the preset/overlap default (give each preview kind a distinct
-   default anchor or offset, and clamp the default anchor on narrow viewports).
+5. **(done 2026-12-25)** De-duplicate the preset/overlap default (give each
+   preview kind a distinct default anchor or offset, and clamp the default
+   anchor on narrow viewports).
 6. Add the three UI documents, preview shell, and input-bar piece to
    `server/src/robotMapSeed.ts`; update `API.md`'s chip-arrangement section and
    the `ins-menu` detail.
