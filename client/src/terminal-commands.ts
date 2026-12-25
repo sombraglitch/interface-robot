@@ -17,6 +17,7 @@ export const TERMINAL_COMMANDS = [
   { id: "terminal.tab", label: "Tab", aria: "Send Tab key" },
   { id: "terminal.ctrl", label: "Ctrl", aria: "Sticky Control key — applies to the next typed character" },
   { id: "terminal.copy", label: "Copy", aria: "Copy selected terminal text" },
+  { id: "terminal.copyCmd", label: "/copy", aria: "Type /copy into the terminal input" },
   { id: "terminal.clip", label: "Clip", aria: "Last response clipboard" },
   { id: "terminal.left", label: "←", aria: "Send left arrow key" },
   { id: "terminal.up", label: "↑", aria: "Send up arrow key" },

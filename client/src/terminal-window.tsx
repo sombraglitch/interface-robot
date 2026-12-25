@@ -1487,6 +1487,7 @@ export function TerminalWindow({
     "terminal.tab": () => sendKey("\t"),
     "terminal.ctrl": () => toggleCtrl(),
     "terminal.copy": () => void copySelection(),
+    "terminal.copyCmd": () => sendKey("/copy\r"),
     "terminal.clip": () => toggleClip(),
     "terminal.left": () => sendArrow("D"),
     "terminal.up": () => sendArrow("A"),
@@ -2126,6 +2127,7 @@ export function TerminalWindow({
         {(
           [
             { label: "⌨", aria: "Toggle phone keyboard", id: "terminal.keyboard" },
+            { label: "/copy", aria: "Type /copy into the terminal input", id: "terminal.copyCmd" },
             { label: "Reset", aria: "Reset terminal controls", id: "terminal.reset" },
             { label: "Enter", aria: "Send Enter key", id: "terminal.enter" },
             { label: "Esc", aria: "Send Escape key", id: "terminal.esc" },

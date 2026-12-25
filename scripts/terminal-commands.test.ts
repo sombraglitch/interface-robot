@@ -29,6 +29,7 @@ test("the dispatch seam's core commands exist and unknown ids miss", () => {
     "terminal.search",
     "terminal.clip",
     "terminal.copy",
+    "terminal.copyCmd",
     "terminal.esc",
     "terminal.enter",
     "terminal.openOpenCode",
@@ -56,4 +57,17 @@ test("every registry id has exactly one handler (and vice versa)", async () => {
   expect([...handlerIds].sort()).toEqual(
     TERMINAL_COMMANDS.map((c) => c.id).sort(),
   );
+});
+
+// The /copy shortcut: the phone key row carries it right after the
+// keyboard toggle, and the handler types the command text (with
+// Enter) into the session rather than copying a selection.
+test("the /copy shortcut is wired in the phone row and types the command", async () => {
+  const src = await readFile(join(repoRoot, "client/src/terminal-window.tsx"), "utf8");
+  expect(src).toContain('id: "terminal.copyCmd"');
+  expect(src).toContain('"terminal.copyCmd": () => sendKey("/copy\\r")');
+  const keyboardAt = src.indexOf('id: "terminal.keyboard"');
+  const copyCmdAt = src.indexOf('id: "terminal.copyCmd"');
+  expect(keyboardAt).toBeGreaterThan(-1);
+  expect(copyCmdAt).toBeGreaterThan(keyboardAt);
 });
