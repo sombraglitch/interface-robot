@@ -591,6 +591,54 @@ test("restart aborts instead of starting a second copy while the port answers", 
   }
 });
 
+// A piece that ignores SIGTERM is escalated to SIGKILL — but only after
+// the program check passes again at escalation time — and the restart
+// then proceeds under a fresh pid.
+test("restart escalates to SIGKILL (program re-verified) when SIGTERM is ignored", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const stubborn = Bun.spawn({
+    cmd: [
+      process.execPath,
+      "-e",
+      "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)",
+      "server.ts",
+    ],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    await writePid(dir, "main", stubborn.pid, ports.app);
+    const res = await runRestart(dir, "main", ports);
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(res.stdout + res.stderr).toContain("escalating to SIGKILL");
+    // The stubborn process is dead (SIGKILL lands, it cannot be caught);
+    // our spawn handle may lag the supervisor's own exit wait by a tick.
+    const exited = await Promise.race([
+      stubborn.exited.then(() => true),
+      new Promise<false>((r) => setTimeout(() => r(false), 5000)),
+    ]);
+    expect(exited).toBe(true);
+    // Signal deaths report signalCode, not exitCode — and it must be
+    // SIGKILL, proving the escalation (not the ignored SIGTERM) landed.
+    expect(stubborn.signalCode).toBe("SIGKILL");
+    // A fresh copy owns the pidfile now.
+    const record = JSON.parse(
+      await readFile(join(dir, "main.json"), "utf8"),
+    ) as { pid: number };
+    expect(record.pid).not.toBe(stubborn.pid);
+    expect((await fetch(`http://127.0.0.1:${ports.app}/health`)).status).toBe(200);
+  } finally {
+    try {
+      await stopThrowawayService(dir, ports.app);
+    } catch {}
+    try {
+      stubborn.kill();
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
 // ---------------------------------------------------------------------------
 // Ensure: start only when absent, refuse everything else, under one lock
 

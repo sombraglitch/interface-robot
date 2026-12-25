@@ -287,11 +287,47 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
   if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
+    // Escalation: the piece ignored SIGTERM. Re-verify identity before
+    // SIGKILL — the PID may have exited and been recycled during the
+    // wait — using the same fail-closed program check as the first
+    // stop. Only a re-verified piece is ever escalated against.
+    const stillLine = await processCmdline(record.pid);
+    if (!stillLine.includes(PIECE_PROGRAMS[name])) {
+      console.error(
+        `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms and no longer names ${PIECE_PROGRAMS[name]} (${stillLine || "unreadable"}); refusing to escalate.`,
+      );
+      logSupervisorEvent({
+        event: "refusal",
+        piece: name,
+        reason: "stop-timeout-escalation-refused",
+      });
+      return false;
+    }
     console.error(
-      `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms; not starting a second copy.`,
+      `supervisor: ${name} pid ${record.pid} ignored SIGTERM for ${STOP_TIMEOUT_MS}ms; escalating to SIGKILL (program re-verified).`,
     );
-    logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-timeout" });
-    return false;
+    logSupervisorEvent({
+      event: "restart",
+      piece: name,
+      reason: "sigterm-escalation",
+      pid: record.pid,
+    });
+    try {
+      process.kill(record.pid, "SIGKILL");
+    } catch (err) {
+      console.error(
+        `supervisor: could not SIGKILL ${record.pid}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-failed" });
+      return false;
+    }
+    if (!(await waitForExit(record.pid, STOP_TIMEOUT_MS))) {
+      console.error(
+        `supervisor: ${name} pid ${record.pid} did not stop even after SIGKILL; not starting a second copy.`,
+      );
+      logSupervisorEvent({ event: "refusal", piece: name, reason: "stop-timeout" });
+      return false;
+    }
   }
 
   // No second copy: wait for every port this piece binds to stop answering,

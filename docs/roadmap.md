@@ -410,7 +410,10 @@ Detached status, per piece:
   finish its start); the
   terminal service exposes read-only idle facts — live sessions,
   attached sockets, last activity; restart verifies the PID's program,
-  aborts while old ports still answer, and creates its log dir; exposed
+  aborts while old ports still answer, creates its log dir, and escalates
+  a SIGTERM-ignoring piece to SIGKILL only after re-verifying its
+  program at escalation time (the tick's unhealthy restart shares the
+  path); exposed
   to the agent through the approval-gated shell; the idle rule for
   lazy-start has its pure sleep decision built and tested (strict
   zero-live rule plus a grace window), an asleep marker that status
