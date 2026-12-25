@@ -121,9 +121,11 @@ piece takes the other's lock.
   tab renders the typed report, and an asleep piece is shown from the
   report's `asleep` state (the marker is the supervisor's own record
   behind it, never read by the UI directly).
-- Remaining deployment-side: blue-green's sidecar stable port
-  (Serve 8443), drain on flip, and pointing Tailscale Serve at the
-  front door live outside the repo. The interface stays unaware of
+- Resolved deployment-side (verified live 2026-12-25): blue-green's
+  sidecar stable port is the door's `/sidecar` proxy, drain on flip
+  closes the old backend's pinned connections after its grace, and
+  Tailscale Serve points at the front door on both mounts (443 →
+  door, 8443 → door `/sidecar`). The interface stays unaware of
   which copy serves it; the swap is the supervisor's/deploy script's,
   not a UI state.
 - Still open by design: the dock is deliberately not migrated to the

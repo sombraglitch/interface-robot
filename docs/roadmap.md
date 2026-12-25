@@ -130,7 +130,7 @@ a blob write, and stops without the active copy's records or health
 changing. It never migrates (the startup gate keeps that to the
 active copy, logged); the shared DB runs WAL with a busy timeout, so a
 second copy's writer waits instead of failing; it never takes traffic;
-the swap and rollback remain.
+the swap and rollback are built (deploy sequence below).
 
 **Slot identity (2026-12-23):** the supervisor's state is per slot now.
 `SUPERVISOR_DIR` is the slots root, an `active` pointer names the served
@@ -139,7 +139,7 @@ root layout, so an existing install is untouched). `scripts/slots.ts`
 reads and sets the pointer; every supervisor command, its lifecycle
 lock, the event log, idle/crash history, and the pieces' pidfiles
 resolve through it. The swap itself (start the idle slot, verify, then
-point) and rollback remain.
+point) and rollback are built in the deploy sequence below.
 
 **Front door (2026-12-23):** `scripts/front-door.ts` is one stable
 loopback port in front of the active slot: HTTP, SSE, and WebSocket
@@ -159,7 +159,8 @@ forever. The door also proxies `/sidecar/*` to the active slot's
 sidecar (port by the deploy env convention, prefix stripped;
 `/sidecar/terminal/*` stays on the main path for its peer rule and
 detached-service wake), which is the stable sidecar port: Serve needs
-only ever point at the door. Rollback remains.
+only ever point at the door. Rollback is built (deploy-internal restore,
+`slots clear`, and full flip cycles verified live).
 
 **Deploy sequence (2026-12-23):** `scripts/deploy.ts` starts the inactive
 slot through `supervisor ensure`, gates it on app + sidecar health, flips
@@ -254,7 +255,7 @@ locks stay split: lifecycle lock vs registry lock. See
 menu/chip/shell documents, the supervisor-status projection, the dock
 dispatch seam, and the split locks are all in main).
 
-## Current position (2026-12-23)
+## Current position (2026-12-25)
 
 Phase 1 sidecar + Phase 2 static cartridges done in main.
 Phase 3 detached canvas and Phase 4 detached avatar first slices
@@ -398,6 +399,39 @@ Since then, pushed:
   actually gates it) and lets a fill rearrange the template's
   declared blocks (`arrangement.blocks`, validated against the
   manifest) - fill and arrange, never rewrite. Engine tests added.
+- **deploy/supervisor hardening:** the deploy sequence is serialized
+  by a cross-process SQLite lock and holds the active slot's
+  supervisor lock inside it (deploy -> supervisor order); `slots set`
+  and the new `slots clear` write the pointer under the deploy lock.
+  The browser guard and env scrubber are consolidated
+  (`browser-guard.ts` + `scrub-env.ts`), and `POST /actions` carries a
+  32MiB body cap. Supervisor restart escalates SIGTERM -> SIGKILL only
+  after re-verifying the program, and a startup crash retries once
+  immediately on both the manual restart and tick stale-restart
+  paths. Slot port conventions (blue 3010/3012, green 3020/3022) now
+  resolve in code for spawn, probing, and status — a plain
+  post-reboot `ensure main` with no surviving pidfile spawns the
+  active slot on its convention ports, and an `@reboot` cron tick
+  brings the stack back seconds after boot (a cleanly stopped stack
+  deliberately stays down).
+- **front door:** flip detection is pointer-watch plus a 1s poll,
+  pinned WebSockets/SSE drain after a 5s grace (1012/abort), and
+  `/sidecar` proxies to the active slot's sidecar — the stable
+  sidecar port. Tailscale Serve terminates at the door on both
+  mounts (443 -> door, 8443 -> door `/sidecar`), verified with
+  browser-Origin requests; real flip cycles blue<->green have run
+  live with rollback copies retained.
+- **preview foundation:** terminal, chat, and camera preview cards
+  beside the orb share one shell (chrome + corner drag + persisted
+  spot in the chip-arrangement doc): terminal is a read-only second
+  socket attach, chat a read view, camera feed-only (blank when the
+  stage feed is blank/hidden). Expanding hands off to the real
+  surface; voice and explicit-ask orb commands drive them.
+- **input bar piece:** the real input bar is operated in place (no
+  preview copy) — drag grip, hide with restore pill, persisted
+  spot/tint, session-only hidden state — by voice and the orb's
+  explicit-ask subset. The terminal gained a `/copy` phone-row
+  shortcut.
 
 Seam audits written this round in `docs/`: tracking-camera, voice,
 brain, cartridges, avatar awareness, mesh helper, supervisor, terminal
@@ -472,24 +506,30 @@ works, the piece is not finished), **planned** (decided, not built).
     the cross-process lifecycle lock; idle hysteresis, the drain gate,
     and the event log; crash restart with backoff and a breaker; the
     tick's alive-but-unanswering restart past a persisted grace clock
-    (shared breaker, guarded restart path); the
+    (shared breaker, guarded restart path); SIGKILL escalation only
+    after re-verifying the program; a startup crash retried once
+    immediately (manual restart and tick stale-restart paths); the
     gated stdio MCP adapter.
   - **cron vs daemon:** the five-minute cron tick is the timer today
     and stays the fallback; a **daemon is planned, not built** - it
     would observe continuously instead of every five minutes, seal the
     last-round-trip wake window, and own the crash-restart loop between
     ticks. It replaces the tick, not the rules.
-  - planned: uniform `/health` endpoints and log rotation.
+  - health endpoints: implemented per piece (main `/health`,
+    terminal `/health`, door `/healthz` by design).
+  - planned: log rotation for the unbounded app log (`ir-server.log`
+    in /tmp); the sleep-tick and supervisor event logs are already
+    capped in code.
 - **Blue-green - partial.** implemented: the shadow copy with the
   migration gate and WAL, slot identity (the `active` pointer), the
   stable front door (HTTP / SSE / WebSocket, with drain-on-flip: pinned
   connections to the old backend close 1012 / abort after the grace so
   clients reconnect onto the new slot), a `/sidecar` proxy to the
   active slot's sidecar (the stable sidecar port), and the deploy
-  sequence (start, health gate, flip, verify, rollback). Remaining:
-  pointing Tailscale Serve at the door (deployment-side, outside the
-  repo; today 443 → main :3000 and 8443 → legacy sidecar :3002, both
-  of which a flip leaves behind).
+  sequence (start, health gate, flip, verify, rollback). Deployment
+  (verified live 2026-12-25): Tailscale Serve points at the door on
+  both mounts — 443 → door :3080 and 8443 → door :3080/sidecar
+  (browser-Origin verified) — so a flip leaves Serve untouched.
 - **UI Manager - partial.** implemented: the boundary
   (`docs/ui-manager-boundary.md`) and its proofs. First: the menu
   arrangement as stored JSON (`menu_arrangement`, `getMenuArrangement` /
@@ -504,11 +544,14 @@ works, the piece is not finished), **planned** (decided, not built).
   builder behind the CLI and the action), with no lifecycle writes -
   lifecycle stays behind the gated shell/MCP commands. Third: the stage
   chips' arrangement as stored JSON (`chip_arrangement`,
-  `getChipArrangement` / `saveChipArrangement`): spots and the basket in
-  one document (localStorage kept as the instant-paint cache, migrating
-  up on first read), with the chat chip protected - it can be dragged
-  anywhere but is always stripped from the basket, so the way back to
-  chat can never be hidden away. Chip colors stay session-only.
+  `getChipArrangement` / `saveChipArrangement`): stage spots, the
+  basket, the preview cards' spots (`preview.terminal` /
+  `preview.chat` / `preview.camera`), and the input bar piece's
+  spot+tint in one document (localStorage kept as the instant-paint
+  cache, migrating up on first read), with the chat chip protected -
+  it can be dragged anywhere but is always stripped from the basket,
+  so the way back to chat can never be hidden away. Chip colors stay
+  session-only (preview spots and the input bar's spot/tint persist).
   Fourth: the shell layout (`shell_layout`, `getShellLayout` /
   `saveShellLayout`) - one document over the surfaces' composition
   state (page, transcript/canvas visibility, terminal mode/font/cwd,
