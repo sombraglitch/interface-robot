@@ -7,6 +7,8 @@
 // this for reachability.
 
 import { hostname, networkInterfaces } from "node:os";
+import { basename, resolve } from "node:path";
+import { supervisorDir } from "../server/src/pidfile";
 
 export const PROBE_TIMEOUT_MS = 2500;
 
@@ -38,10 +40,23 @@ export interface ConnectivityReport {
   };
 }
 
+/** The sidecar port convention for the resolved state dir (mirrors
+ *  supervisor-contract's sidecarPortForSlotEnv): explicit SIDECAR_PORT
+ *  wins; a blue/green basename means a slot dir (or a pointer-resolved
+ *  one); otherwise legacy 3002. Env-only probing kept hitting the
+ *  legacy sidecar after flips. */
+function sidecarConventionPort(): number {
+  if (process.env.SIDECAR_PORT) return Number(process.env.SIDECAR_PORT);
+  const base = basename(resolve(supervisorDir()));
+  if (base === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
+  if (base === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
+  return 3002;
+}
+
 export function defaultPorts(): ProbePorts {
   return {
     app: Number(process.env.PORT ?? 3000),
-    sidecar: Number(process.env.SIDECAR_PORT ?? 3002),
+    sidecar: sidecarConventionPort(),
     terminal: Number(process.env.TERMINAL_PORT ?? 3001),
   };
 }
