@@ -1,5 +1,6 @@
-// Browser-guard boundaries: /blobs/ is behind the same Host/Origin guard as
-// /actions, and the sidecar pins a ts.net Origin to the Host it addressed.
+// Browser-guard boundaries: /blobs/ and POST /actions are behind the
+// same Host/Origin guard (and /actions bodies are capped), and the
+// sidecar pins a ts.net Origin to the Host it addressed.
 // Throwaway server on scratch ports with a temp SQLite DB, blobs, cartridges,
 // and SUPERVISOR_DIR; the live app and data/ are never touched.
 
@@ -169,6 +170,41 @@ test("/blobs/ is guarded and a ts.net Origin must name its Host", async () => {
       body: JSON.stringify({ title: "ViaProxy", slots: { html: "<p>x</p>" } }),
     });
     expect(viaProxy.status).toBe(200);
+
+    // The actions endpoint itself: a foreign Origin or Host is refused
+    // before any action runs; the app's own origin (and origin-less
+    // loopback clients like curl) still work.
+    const act = (host: string, origin?: string) =>
+      call(app, "/actions", {
+        method: "POST",
+        host,
+        origin,
+        body: JSON.stringify({ action: "listDockWindows", args: { limit: 1 } }),
+      });
+    expect((await act(`127.0.0.1:${app}`, "https://evil.example")).status).toBe(403);
+    expect((await act(`attacker.example:${app}`)).status).toBe(403);
+    expect((await act(`127.0.0.1:${app}`, `http://127.0.0.1:${app}`)).status).toBe(200);
+    expect((await act(`127.0.0.1:${app}`)).status).toBe(200);
+
+    // Body cap: over ACTION_BODY_MAX_BYTES (32MiB) is 413 before schema
+    // validation; just under it reaches validation (400, not 413).
+    const pad = (n: number) =>
+      JSON.stringify({
+        action: "listDockWindows",
+        args: { limit: 1, pad: "x".repeat(n) },
+      });
+    const over = await call(app, "/actions", {
+      method: "POST",
+      host: `127.0.0.1:${app}`,
+      body: pad(32 * 1024 * 1024),
+    });
+    expect(over.status).toBe(413);
+    const under = await call(app, "/actions", {
+      method: "POST",
+      host: `127.0.0.1:${app}`,
+      body: pad(1024 * 1024),
+    });
+    expect(under.status).not.toBe(413);
   } finally {
     try {
       proc.kill("SIGTERM");

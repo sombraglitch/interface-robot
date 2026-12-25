@@ -60,10 +60,30 @@ if (MIGRATE_ON_START) {
 
 type ActionBody = { action?: unknown; args?: unknown };
 
+// Body cap for /actions: the largest legitimate request carries five
+// base64 stills at the schema's 4,000,000-char ceiling (~20MB) plus
+// history and JSON overhead; 32MiB leaves headroom while bounding what
+// a local or LAN-exposed (HOST=0.0.0.0) caller can make us buffer.
+const ACTION_BODY_MAX_BYTES = 32 * 1024 * 1024;
+
 async function handleAction(req: Request): Promise<Response> {
+  const declared = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > ACTION_BODY_MAX_BYTES) {
+    return Response.json(
+      { error: "Request body too large." },
+      { status: 413 },
+    );
+  }
   let body: ActionBody;
   try {
-    body = (await req.json()) as ActionBody;
+    const raw = await req.arrayBuffer();
+    if (raw.byteLength > ACTION_BODY_MAX_BYTES) {
+      return Response.json(
+        { error: "Request body too large." },
+        { status: 413 },
+      );
+    }
+    body = JSON.parse(new TextDecoder().decode(raw)) as ActionBody;
   } catch {
     return Response.json({ error: "Request body must be JSON." }, { status: 400 });
   }
