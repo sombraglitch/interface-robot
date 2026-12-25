@@ -32,7 +32,6 @@ test("the dispatch seam's core commands exist and unknown ids miss", () => {
     "terminal.esc",
     "terminal.enter",
     "terminal.openOpenCode",
-    "terminal.preview",
   ] as const) {
     expect(terminalCommandMeta(id)?.id).toBe(id);
   }

@@ -118,13 +118,15 @@ test("open affordances are wired: voice phrases and the window button", async ()
   expect(app).toContain('runPreviewCommandRef.current("preview.chat.close")');
   expect(app).toContain('"preview.chat.fullscreen"');
   expect(app).toContain("<ChatPreviewCard");
+  // The terminal header eye button was removed by request: preview
+  // opens via voice/orb only now, so the window must not reference
+  // the preview seam or a terminal.preview command at all.
   const win = await readFile(
     join(repoRoot, "client/src/terminal-window.tsx"),
     "utf8",
   );
-  expect(win).toContain('runTerminalCommand("terminal.preview")');
-  expect(win).toContain('"preview.terminal.open"');
-  expect(win).toContain("PREVIEW_COMMAND_EVENT");
+  expect(win).not.toContain("terminal.preview");
+  expect(win).not.toContain("PREVIEW_COMMAND_EVENT");
 });
 
 // Orb preview awareness: the avatar may open/close/expand the preview
