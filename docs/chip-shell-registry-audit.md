@@ -53,11 +53,12 @@ at 390×844 and 1280×800. Nothing live was touched.
      events (fixed 2026-12-25 — see §6.5).
   5. The default preview anchor overflows narrow viewports (at 390×844 the
      card ended at x = 401, 11 px off-screen) (fixed 2026-12-25 — see §6.5).
-- **The wiring map and API.md have drifted from the registry documents.** The
-  seed map still has 67 nodes and no entries for `menu_arrangement`,
-  `chip_arrangement`, `shell_layout`, the preview shell, or the input-bar
-  piece; `API.md`'s `saveChipArrangement` request/response omits both the
-  preview spots and the input-bar fields.
+- **The wiring map and API.md drifted from the registry documents (fixed
+  2026-12-25, §6.7).** The seed map now carries `menu_arrangement`,
+  `chip_arrangement`, `shell_layout`, the preview shell, and the input-bar
+  piece (72 nodes / 115 edges, version 11, with a v11 upgrade for stored
+  maps), and `API.md`'s chip-arrangement contract documents the preview spots
+  and input-bar fields.
 
 ## 1. Ownership map
 
@@ -355,7 +356,18 @@ chat page's `pageChat`, while the stage's `chatLog` is a separate list — which
 is correct for the named "chat preview", but worth recording because "chat"
 is two stores.
 
-### 6.7 API.md and the wiring-map seed are out of step with the documents
+### 6.7 API.md and the wiring-map seed are out of step with the documents — fixed 2026-12-25
+
+**Fixed in the follow-up slice:** `API.md`'s chip-arrangement section now
+documents `preview.{terminal,chat,camera}`, `inputBar.{spot,color}`, partial
+merge semantics, and the full request/response shapes.
+`server/src/robotMapSeed.ts` now carries `store-menu`, `store-chips`,
+`store-shell`, `found-preview`, and `found-inputbar` (72 nodes / 115 edges,
+version 11), updates `ins-menu` to name the shell layout, and
+`server/src/actions/map.ts` upgrades stored v10 maps to those pieces once.
+README/ARCHITECTURE/HARNESS counts are synced. `scripts/map-seed-docs.test.ts`
+pins the new nodes, edges, version, v11 upgrade idempotence, API.md fields,
+and the matching schema tables. The original audit record follows.
 
 - `API.md` 693–728 documents `getChipArrangement` / `saveChipArrangement` as
   `{ version, spots, basket, stored }` only. The real schema (`chips.ts`
@@ -413,9 +425,9 @@ architecture:**
 5. **(done 2026-12-25)** De-duplicate the preset/overlap default (give each
    preview kind a distinct default anchor or offset, and clamp the default
    anchor on narrow viewports).
-6. Add the three UI documents, preview shell, and input-bar piece to
-   `server/src/robotMapSeed.ts`; update `API.md`'s chip-arrangement section and
-   the `ins-menu` detail.
+6. **(done 2026-12-25)** Add the three UI documents, preview shell, and
+   input-bar piece to `server/src/robotMapSeed.ts`; update `API.md`'s
+   chip-arrangement section and the `ins-menu` detail.
 
 **Not a slice:** moving the preview cards or input bar into a detached window,
 or letting a brain pass command previews/input bar (only the local voice

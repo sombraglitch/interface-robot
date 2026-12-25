@@ -60,7 +60,7 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-visual-answer", "Visual-answer guide", "instruction", "VISUAL_ANSWER_GUIDE — a question that describes its layout is a build order: answer by building the described window, not with plain text."),
   N("ins-video", "Video guide", "instruction", "VIDEO_GUIDE — real video from the internet: an embeddable player piece on the canvas; the user's configured channel is a channel card, not a player load."),
   N("ins-wallpaper", "Wallpaper guide", "instruction", "WALLPAPER_GUIDE — only when the user asks: restyle the boot-up intro and blank-canvas wallpapers (style, count, color, speed)."),
-  N("ins-menu", "Menu arrangement", "instruction", "MENU_GUIDE — only when the user asks: reorder the real menu sheet through getMenuArrangement / saveMenuArrangement; never build a mock menu in the slots; protected controls (chat chip, menu button, camera off) stay."),
+  N("ins-menu", "Menu arrangement", "instruction", "MENU_GUIDE — only when the user asks: reorder the real menu sheet through getMenuArrangement / saveMenuArrangement, and rearrange the shell through getShellLayout / saveShellLayout (page, transcript/canvas visibility, terminal, dock list, avatar skin/scale; avatar mute stays user-only); never build a mock menu or shell in the slots; protected controls (chat chip, menu button, camera off) stay."),
   N("ins-dock", "Dock guide", "instruction", "DOCK_GUIDE — working with the dock: every saved window is readable (title, thumbnail, saved JSON); restore, update in place, or save the current window on order."),
   N("ins-library", "Library instructions", "instruction", "The catalog pattern: a one-line pointer per app rides every pass (spliced in at the {{app pointers}} line of this set's text); the full instructions for an app — carried on that tool piece itself — are injected only when that app is in play. Never rebuild a library app in the slots."),
   N("ins-templates", "Template catalog", "instruction", "TEMPLATE_GUIDE — proven window shapes kept as editable code under a JSON manifest (client/src/templates/); the agent may select a template and fill its fields instead of hand-writing slot code, and may always choose freeform instead. The catalog spliced into this set is generated from the manifest each pass; cutting this wire returns the robot to pure freeform."),
@@ -111,6 +111,8 @@ export const SEED_NODES: SeedNode[] = [
   N("found-templates", "Template library", "foundation", "Editable code templates managed with JSON: each template is a folder of real HTML/CSS/JS with {{field}} holes, registered in manifest.json (enabled, order, typed fields with limits/defaults). The foundation validates a fill against the manifest and injects it deterministically; an invalid fill falls back to freeform. Always optional — enabled:false ships a template dark, and freeform stays first-class."),
   N("found-map", "Wiring map (in chat)", "foundation", "The robot's picture of its own brain, built into chat mode: every instruction set, brain pass, sense, tool, foundation piece and storage table as one pan-and-zoom diagram. Chat answers light up the pieces they mean; tap any piece for what it does and what it connects to, ask the robot about it, or edit the diagram — JSON underneath — without leaving chat. The map is live: instruction pieces carry their actual guide text, and their wires decide which passes receive them, so editing the map edits what the robot runs."),
   N("found-terminal", "Detached terminal app", "foundation", "The standalone terminal app/PWA: tabs are live PTY sessions (WS /terminal/:id), owned by the PTY host on this machine (the robot server by default, or the detached terminal service when TERMINAL_SERVICE_URL proxies delegation to it); its >_ chip in the robot app opens it in its own tab/task. The agent's channel into it is terminalAction (gated); the user's own typing is never gated."),
+  N("found-preview", "Preview shell", "foundation", "The shared terminal/chat/camera preview cards beside the orb: chrome, corner drag, and a persisted spot in chip_arrangement.preview. Terminal is a read-only second attach to the session; chat is a read view of the chat page; camera is feed-only and blank when the stage is blank or hidden. Open/close/expand run through the preview.command seam (voice and explicit-ask orb commands)."),
+  N("found-inputbar", "Input bar piece", "foundation", "The real ask/input bar operated in place (never a preview copy): drag grip, hide with restore pill, persisted spot (center percents) and tint in chip_arrangement.inputBar. Commands run through the inputbar.command seam (voice and the orb's explicit-ask subset)."),
 
   // ---- Storage: the robot's own tables. ----
   N("store-captures", "captures", "storage", "Saved stills: tracked-rectangle captures, chain proof photos, and look pictures — image blobs with labels."),
@@ -122,6 +124,9 @@ export const SEED_NODES: SeedNode[] = [
   N("store-map", "map_doc", "storage", "The wiring map itself: one JSON document (nodes, edges, positions, instruction texts) — the source of truth behind the diagram in chat AND the instruction ledger every brain pass loads its guides from."),
   N("store-terminal", "terminal_registry", "storage", "The detached terminal app's session tabs as remembered metadata (id, title, command, cwd, owner, last state, size) — relaunched on the computer version after a restart; scrollback itself is never stored."),
   N("store-approvals", "approval_gate_state", "storage", "Approval-gates toggle state: whether the agent must ask before external/computer actions and terminal delegation. Saved server-side; the Settings toggle and the 'approval gates on/off' commands read and write it."),
+  N("store-menu", "menu_arrangement", "storage", "The UI Manager's menu arrangement: one JSON document ({ version, tabs: { controls, camera, windows, settings, stage } }) holding each group's control ids in render order. Protected controls (chat chip, menu button, camera off) stay at their registry positions whatever the document says."),
+  N("store-chips", "chip_arrangement", "storage", "The UI Manager's chip and floating-piece arrangement: one JSON document holding per-chip spots, the chip basket, the preview cards' spots (preview.terminal/chat/camera), and the input bar's spot and tint. The chat chip is always stripped from the basket."),
+  N("store-shell", "shell_layout", "storage", "The UI Manager's shell layout: one JSON document holding page, transcript/canvas visibility, terminal mode/font/folder, the detached terminal/canvas page keys, dock list mode, and avatar skin/scale/mute. Avatar mute is never settable through a pass layout order."),
 ];
 
 const E = (from: string, to: string, label?: string): SeedEdge =>
@@ -230,6 +235,12 @@ export const SEED_EDGES: SeedEdge[] = [
   E("pass-region", "store-history"),
   E("found-map", "store-map", "JSON underneath"),
   E("found-chatbar", "store-approvals", "approval gates"),
+  E("pass-place", "store-menu", "menu order"),
+  E("pass-draw", "store-menu", "menu order"),
+  E("pass-place", "store-shell", "layout order"),
+  E("pass-draw", "store-shell", "layout order"),
+  E("found-preview", "store-chips", "preview spots"),
+  E("found-inputbar", "store-chips", "spot + tint"),
 ];
 
 const COLUMN_X: Record<NodeKind, number> = {
@@ -248,5 +259,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 6, nodes, edges: SEED_EDGES };
+  return { version: 11, nodes, edges: SEED_EDGES };
 }

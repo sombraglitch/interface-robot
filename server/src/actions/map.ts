@@ -530,9 +530,51 @@ function addMenuPieces(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 10, nodes, edges };
 }
 
+/** UI Manager addition (2026-12-25, chip shell/registry audit): the menu/
+ *  chip/shell arrangement tables plus the preview-shell and input-bar
+ *  foundation pieces. Stored documents predate them; add the pieces and their
+ *  wires once on read, like templates/terminal/menu. Version 11 marks it done. */
+const UI_MANAGER_PIECES = [
+  "store-menu",
+  "store-chips",
+  "store-shell",
+  "found-preview",
+  "found-inputbar",
+];
+
+function addUiManagerPieces(map: RobotMapDoc): RobotMapDoc {
+  const nodes = [...map.nodes];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of UI_MANAGER_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...map.edges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!UI_MANAGER_PIECES.includes(e.from) && !UI_MANAGER_PIECES.includes(e.to))
+      continue;
+    // Only add the UI pieces' own wires when the other end already exists in
+    // a stored document that predates the new pieces.
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+    have.add(`${e.from}->${e.to}`);
+  }
+  return { ...map, version: 11, nodes, edges };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 10) return map;
-  return addMenuPieces(upgradeToV9(map));
+  if (map.version >= 11) return map;
+  return addUiManagerPieces(addMenuPieces(upgradeToV9(map)));
 }
 
 /** The pre-v10 chain, unchanged: reconciles any stored document to

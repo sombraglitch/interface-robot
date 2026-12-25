@@ -509,7 +509,7 @@ avatar's expression channel, never a big show that slows the look.
 Chat mode holds a diagram of the robot's brain (`client/src/robotmap.tsx`):
 instruction sets, brain passes, senses, library tools, foundation
 pieces, and storage tables as nodes, their composition as wires —
-67 pieces extracted one-to-one from the source
+72 pieces extracted one-to-one from the source
 (`server/src/robotMapSeed.ts` is the seed and reset point). The stored
 document (`map_doc`, migration 0011; `getMap` / `seedMap` / `saveMap`
 / `resetMap`) IS the instruction ledger: every instruction piece —

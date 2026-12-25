@@ -177,7 +177,7 @@ names, and their zod schemas are the contract — see [API.md](API.md).
   against the manifest and injects it deterministically into the
   template code (bundled as text imports), shipping rendered slots.
   Always optional: `template: null`, an invalid fill, the catalog
-  wire cut in the wiring map (`ins-templates`, 67 pieces / 109 wires),
+  wire cut in the wiring map (`ins-templates`, 72 pieces / 115 wires),
   or `enabled: false` in the manifest all mean freeform
   slot code exactly as before. The dock saves the rendered slots
   like any window.
