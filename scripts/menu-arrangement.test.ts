@@ -142,11 +142,32 @@ test("the arrangement round-trips through the running server", async () => {
     expect(ids(saved, "controls")[0]).toBe("transcript");
     expect(await post("getMenuArrangement", {})).toEqual(saved);
 
-    // Protected entries survive even an empty list on the wire.
+    // A later partial save named only for another group keeps the stored
+    // order of every unnamed group (regression: it used to reset them to
+    // registry order).
+    const partial = await post("saveMenuArrangement", {
+      tabs: { camera: ["media"] },
+    });
+    expect(ids(partial, "controls")[0]).toBe("transcript");
+    expect(ids(partial, "camera").slice(0, 2)).toEqual([
+      "camera-power",
+      "media",
+    ]);
+    const roundTripped = await post("getMenuArrangement", {});
+    expect(ids(roundTripped, "controls")[0]).toBe("transcript");
+    expect(ids(roundTripped, "camera").slice(0, 2)).toEqual([
+      "camera-power",
+      "media",
+    ]);
+
+    // Protected entries survive even an empty list on the wire, and an
+    // empty named group resets only that group.
     const enforced = await post("saveMenuArrangement", {
       tabs: { camera: [], stage: [] },
     });
     expect(ids(enforced, "camera")[0]).toBe("camera-power");
+    expect(ids(enforced, "camera")[1]).toBe("selfie-flip");
+    expect(ids(enforced, "controls")[0]).toBe("transcript");
     expect(ids(enforced, "stage").slice(0, 2)).toEqual([
       "chat-chip",
       "menu-button",

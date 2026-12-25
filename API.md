@@ -679,8 +679,10 @@ response = {
 
 ### `saveMenuArrangement` → `{ version, tabs }` · persists to `menu_arrangement`
 
-Partial: name what you want ordered, per group; everything else keeps registry
-order. Returns the normalized document that was stored.
+Partial: name only the groups you want ordered; unnamed groups keep their
+stored order, and within a named group controls you leave out keep registry
+order after the named ones. Protected controls stay at their registry
+positions. Returns the normalized document that was stored.
 
 ```ts
 request = {
