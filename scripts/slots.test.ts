@@ -322,3 +322,56 @@ test("terminal and frontdoor pidfiles live at the root; main follows the pointer
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// Status must not imply the shared terminal is missing from the
+// active slot: slot lines list slot-owned main only, and the shared
+// root services (terminal, front door) get their own labeled line —
+// in both the legacy and flipped layouts.
+test("status separates slot-owned main from shared root services", async () => {
+  const dir = await tempDir();
+  const previous = process.env.SUPERVISOR_DIR;
+  process.env.SUPERVISOR_DIR = dir;
+  const runStatus = async () => {
+    const proc = Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "slots.ts"), "status"],
+      cwd: repoRoot,
+      env: { ...process.env, SUPERVISOR_DIR: dir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    expect(await proc.exited).toBe(0);
+    return out.split("\n");
+  };
+  const line = (lines: string[], prefix: string) =>
+    lines.find((l) => l.trim().startsWith(prefix)) ?? "";
+  try {
+    // Legacy layout: root is the state dir, all pieces listed there.
+    await writePidfile("main", 3000);
+    await writePidfile("terminal", 3001);
+    await writePidfile("frontdoor", 3080);
+    const legacy = await runStatus();
+    expect(line(legacy, "blue:")).toBe("  blue: main -");
+    expect(line(legacy, "root (legacy state dir):")).toContain("main pid");
+    expect(line(legacy, "root (legacy state dir):")).toContain("terminal pid");
+    expect(line(legacy, "root (legacy state dir):")).toContain("frontdoor pid");
+
+    // Flipped: blue's main sits in blue/, the shared services stay
+    // visible on their own root line, and the legacy main is labeled
+    // as the rollback copy — terminal is never shown absent.
+    await writeActiveSlot("blue", dir);
+    await writePidfile("main", 3010);
+    const flipped = await runStatus();
+    expect(line(flipped, "blue:")).toContain("main pid");
+    expect(line(flipped, "blue:")).not.toContain("terminal");
+    expect(line(flipped, "green:")).toBe("  green: main -");
+    expect(line(flipped, "shared (root):")).toContain("terminal pid");
+    expect(line(flipped, "shared (root):")).toContain("frontdoor pid");
+    expect(line(flipped, "legacy root (rollback copy):")).toContain("main pid");
+    expect(line(flipped, "legacy root (rollback copy):")).not.toContain("terminal");
+  } finally {
+    if (previous === undefined) delete process.env.SUPERVISOR_DIR;
+    else process.env.SUPERVISOR_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

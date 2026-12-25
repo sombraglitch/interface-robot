@@ -15,7 +15,12 @@
 // refuses without touching the pointer, instead of racing the
 // deploy's flip/rollback.
 
-import { isPidAlive, readPidfileAt, SUPERVISED_PIECES } from "../server/src/pidfile";
+import {
+  isPidAlive,
+  readPidfileAt,
+  SUPERVISED_PIECES,
+  type SupervisedPiece,
+} from "../server/src/pidfile";
 import {
   activeStateDir,
   clearActiveSlot,
@@ -28,14 +33,18 @@ import {
 } from "../server/src/slots";
 import { DeployBusyError, withDeployLock } from "./deploy-lock";
 
-/** The pieces recorded in one dir, and how many name a live process.
- *  The front door's pidfile lives at the root only (slot-agnostic),
- *  so slot dirs list just main/terminal. */
-async function piecesIn(dir: string): Promise<{ text: string; live: number }> {
+/** The given pieces recorded in one dir, and how many name a live
+ *  process. Callers pass the pieces that belong in a dir: slot dirs
+ *  hold main only; the shared services (terminal, front door) keep
+ *  their pidfiles at the root, so they are listed there, never
+ *  implied absent from a slot line. */
+async function piecesIn(
+  dir: string,
+  pieces: readonly SupervisedPiece[],
+): Promise<{ text: string; live: number }> {
   const parts: string[] = [];
   let live = 0;
-  for (const piece of SUPERVISED_PIECES) {
-    if (piece === "frontdoor" && dir !== root) continue;
+  for (const piece of pieces) {
     const record = await readPidfileAt(dir, piece);
     if (!record) {
       parts.push(`${piece} -`);
@@ -77,7 +86,7 @@ if (command === "set") {
   });
   const target = slotDir(arg, root);
   console.log(`active slot: ${arg} (${target})`);
-  const pieces = await piecesIn(target);
+  const pieces = await piecesIn(target, ["main"]);
   if (pieces.live === 0) {
     console.log(
       `note: ${arg} has no live piece (${pieces.text}); the supervisor reads it as down until one is started.`,
@@ -101,11 +110,17 @@ if (command === "set") {
       : "active: none (legacy layout: the root itself is the state dir)",
   );
   for (const slot of [active ?? "blue", active ? otherSlot(active) : "green"]) {
-    const pieces = await piecesIn(slotDir(slot, root));
+    const pieces = await piecesIn(slotDir(slot, root), ["main"]);
     console.log(`  ${slot}: ${pieces.text}`);
   }
   if (active) {
-    console.log(`  legacy root: ${(await piecesIn(root)).text}`);
+    const shared = await piecesIn(root, ["terminal", "frontdoor"]);
+    console.log(`  shared (root): ${shared.text}`);
+    const legacy = await piecesIn(root, ["main"]);
+    console.log(`  legacy root (rollback copy): ${legacy.text}`);
+  } else {
+    const all = await piecesIn(root, SUPERVISED_PIECES);
+    console.log(`  root (legacy state dir): ${all.text}`);
   }
 } else {
   console.error("usage: slots.ts status | slots.ts set blue|green | slots.ts clear");
