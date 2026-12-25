@@ -103,3 +103,16 @@ export function centerSpotFromRect(
     y: toPercent(rect.top + rect.height / 2, viewportH),
   };
 }
+
+
+export type CanvasPreviewSource = "camera" | "video" | "photo" | "none";
+
+/** What the canvas preview shows, derived from the stage's own state:
+ *  blank whenever the stage itself shows no feed picture. */
+export function canvasPreviewStatus(
+  source: CanvasPreviewSource,
+  feedHidden: boolean,
+): "blank" | "camera" | "video" | "photo" {
+  if (feedHidden || source === "none") return "blank";
+  return source;
+}

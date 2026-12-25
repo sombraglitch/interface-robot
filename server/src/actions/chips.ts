@@ -59,6 +59,7 @@ export const chipArrangementRequest = z.object({
     .object({
       terminal: spotSchema.nullable().optional(),
       chat: spotSchema.nullable().optional(),
+      canvas: spotSchema.nullable().optional(),
     })
     .optional(),
   // The input bar piece's persisted spot (center percents) + tint,
@@ -82,6 +83,7 @@ export const chipArrangementDoc = z.object({
   preview: z.object({
     terminal: spotSchema.nullable(),
     chat: spotSchema.nullable(),
+    canvas: spotSchema.nullable(),
   }),
   inputBar: z.object({
     spot: spotSchema.nullable(),
@@ -130,6 +132,9 @@ export function normalizeChipArrangement(raw: unknown): ChipArrangementDoc {
   const previewChat = parsed.success
     ? cleanSpot(parsed.data.preview?.chat)
     : null;
+  const previewCanvas = parsed.success
+    ? cleanSpot(parsed.data.preview?.canvas)
+    : null;
   const inputBarColorRaw = parsed.success
     ? parsed.data.inputBar?.color
     : undefined;
@@ -142,7 +147,11 @@ export function normalizeChipArrangement(raw: unknown): ChipArrangementDoc {
     version: 1,
     spots,
     basket,
-    preview: { terminal: previewTerminal, chat: previewChat },
+    preview: {
+      terminal: previewTerminal,
+      chat: previewChat,
+      canvas: previewCanvas,
+    },
     inputBar: {
       spot: parsed.success ? cleanSpot(parsed.data.inputBar?.spot) : null,
       color: inputBarColor,
@@ -172,7 +181,7 @@ export async function loadChipArrangement(
 export const chipActions = {
   getChipArrangement: defineAction({
     description:
-      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray) and the preview cards' spots (terminal and chat; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
+      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray) and the preview cards' spots (terminal, chat, and canvas; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
     request: z.object({}),
     response: chipArrangementResponse,
     async handler(ctx): Promise<ChipArrangementDoc & { stored: boolean }> {
@@ -182,7 +191,7 @@ export const chipActions = {
 
   saveChipArrangement: defineAction({
     description:
-      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, and `preview.terminal`/`preview.chat` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
+      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, and `preview.terminal`/`preview.chat`/`preview.canvas` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
     request: chipArrangementRequest,
     response: chipArrangementResponse,
     async handler(
@@ -211,6 +220,12 @@ export const chipActions = {
         Object.hasOwn(parsed.data.preview, "chat")
           ? cleanSpot(parsed.data.preview.chat)
           : current.preview.chat;
+      const previewCanvas =
+        parsed.success &&
+        parsed.data.preview &&
+        Object.hasOwn(parsed.data.preview, "canvas")
+          ? cleanSpot(parsed.data.preview.canvas)
+          : current.preview.canvas;
       const inputBarSpot =
         parsed.success &&
         parsed.data.inputBar &&
@@ -231,7 +246,11 @@ export const chipActions = {
           parsed.success && parsed.data.basket !== undefined
             ? normalizeChipArrangement({ basket: parsed.data.basket }).basket
             : current.basket,
-        preview: { terminal: previewTerminal, chat: previewChat },
+        preview: {
+          terminal: previewTerminal,
+          chat: previewChat,
+          canvas: previewCanvas,
+        },
         inputBar: { spot: inputBarSpot, color: inputBarColor },
       };
       const now = new Date();

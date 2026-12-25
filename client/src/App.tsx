@@ -175,6 +175,7 @@ import {
 } from "./preview-commands";
 import { TerminalPreviewCard } from "./preview-terminal";
 import { ChatPreviewCard } from "./preview-chat";
+import { CanvasPreviewCard } from "./preview-canvas";
 import {
   INPUTBAR_COMMAND_EVENT,
   inputbarCommandMeta,
@@ -705,6 +706,7 @@ export function App() {
       preview?: {
         terminal?: { x: number; y: number } | null;
         chat?: { x: number; y: number } | null;
+        canvas?: { x: number; y: number } | null;
       };
       inputBar?: {
         spot?: { x: number; y: number } | null;
@@ -746,6 +748,7 @@ export function App() {
       setChipBasket(basket);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
+      if (doc.preview?.canvas) setCanvasPreviewSpot(doc.preview.canvas);
       if (doc.inputBar?.spot) setInputBarSpot(doc.inputBar.spot);
       if (doc.inputBar?.color) setInputBarColor(doc.inputBar.color);
     } else if (Object.values(chipSpotsRef.current).some(Boolean)) {
@@ -1434,6 +1437,33 @@ export function App() {
     setChatPreviewOpen(false);
     runChatCommandRef.current("chat.show");
   }, []);
+  // Canvas preview: the feed miniature. Expanding returns to the
+  // canvas page (the stage itself), distinct from chat page switches.
+  const [canvasPreviewOpen, setCanvasPreviewOpen] = useState(false);
+  const [canvasPreviewSpot, setCanvasPreviewSpot] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const persistCanvasPreviewSpot = useCallback(
+    (spot: { x: number; y: number }) => {
+      setCanvasPreviewSpot(spot);
+      saveChipArrangementMutateRef.current({ preview: { canvas: spot } });
+    },
+    [],
+  );
+  const expandCanvasPreview = useCallback(() => {
+    setCanvasPreviewOpen(false);
+    runChatCommandRef.current("chat.hide");
+  }, []);
+  const getFeedStream = useCallback(() => {
+    const s = videoRef.current?.srcObject;
+    return s instanceof MediaStream ? s : null;
+  },
+    // videoRef is declared further down (useCamera destructure); the
+    // callback only reads it at call time, after mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // ---- Input bar piece: hide/show/move/recolor the ACTUAL bar ----
   // Spot (center percents) and tint persist in the chip arrangement
@@ -1614,6 +1644,9 @@ export function App() {
     "preview.chat.open": () => setChatPreviewOpen(true),
     "preview.chat.close": () => setChatPreviewOpen(false),
     "preview.chat.fullscreen": expandChatPreview,
+    "preview.canvas.open": () => setCanvasPreviewOpen(true),
+    "preview.canvas.close": () => setCanvasPreviewOpen(false),
+    "preview.canvas.fullscreen": expandCanvasPreview,
   };
   const runPreviewCommandRef = useRef<(id: PreviewCommandId) => void>(() => {});
   runPreviewCommandRef.current = (id) => previewCommandHandlers[id]();
@@ -6586,7 +6619,10 @@ export function App() {
     // phrases below, whose "open ... terminal" would otherwise claim
     // "open the terminal preview" for the full window.
     if (/\b(close|hide|dismiss)\b[^.]*\bpreview\b/.test(t)) {
-      if (/\bchat\b/.test(t)) {
+      if (/\bcanvas\b/.test(t)) {
+        runPreviewCommandRef.current("preview.canvas.close");
+        setNotice({ kind: "ok", text: "Canvas preview closed." });
+      } else if (/\bchat\b/.test(t)) {
         runPreviewCommandRef.current("preview.chat.close");
         setNotice({ kind: "ok", text: "Chat preview closed." });
       } else {
@@ -6600,9 +6636,11 @@ export function App() {
       /\bpreview\b[^.]*\b(fullscreen|full screen)\b/.test(t)
     ) {
       runPreviewCommandRef.current(
-        /\bchat\b/.test(t)
-          ? "preview.chat.fullscreen"
-          : "preview.terminal.fullscreen",
+        /\bcanvas\b/.test(t)
+          ? "preview.canvas.fullscreen"
+          : /\bchat\b/.test(t)
+            ? "preview.chat.fullscreen"
+            : "preview.terminal.fullscreen",
       );
       return;
     }
@@ -6622,6 +6660,14 @@ export function App() {
       setNotice({
         kind: "ok",
         text: "Chat preview beside the orb — tap it (or say “expand preview”) for the chat page.",
+      });
+      return;
+    }
+    if (/\bpreview\b[^.]*\bcanvas\b/.test(t) || /\bcanvas preview\b/.test(t)) {
+      runPreviewCommandRef.current("preview.canvas.open");
+      setNotice({
+        kind: "ok",
+        text: "Canvas preview beside the orb — tap it (or say “expand preview”) for the canvas page.",
       });
       return;
     }
@@ -10938,6 +10984,27 @@ export function App() {
               onSpotChange={persistChatPreviewSpot}
               onClose={() => setChatPreviewOpen(false)}
               onExpand={expandChatPreview}
+            />
+          )}
+        {canvasPreviewOpen &&
+          introDone &&
+          !(
+            avatarShow != null &&
+            !(
+              avatarShow.intro === true &&
+              (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+            )
+          ) && (
+            <CanvasPreviewCard
+              source={source}
+              feedHidden={feedHiddenActive}
+              mirrored={mirrored}
+              photoUrl={photoUrl}
+              getStream={getFeedStream}
+              spot={canvasPreviewSpot}
+              onSpotChange={persistCanvasPreviewSpot}
+              onClose={() => setCanvasPreviewOpen(false)}
+              onExpand={expandCanvasPreview}
             />
           )}
         {/* Takeovers render only in the separated avatar widget

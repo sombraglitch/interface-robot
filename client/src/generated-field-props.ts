@@ -2018,6 +2018,18 @@ export const FIELDS = {
           "type": "number",
           "step": "any"
         }
+      },
+      "canvas": {
+        "x": {
+          "name": "x",
+          "type": "number",
+          "step": "any"
+        },
+        "y": {
+          "name": "y",
+          "type": "number",
+          "step": "any"
+        }
       }
     },
     "inputBar": {
