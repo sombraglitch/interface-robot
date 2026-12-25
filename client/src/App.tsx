@@ -184,6 +184,9 @@ import {
 import {
   centerSpotFromRect,
   dragPreviewPosition,
+  INPUT_BAR_FALLBACK_HEIGHT,
+  inputBarPositionFromSpot,
+  inputBarWidthFor,
   type PreviewPosition,
 } from "./preview-drag";
 import { useChat } from "./use-chat";
@@ -1478,6 +1481,16 @@ export function App() {
   const inputBarRef = useRef<HTMLFormElement | null>(null);
   const [inputBarDragPos, setInputBarDragPos] =
     useState<PreviewPosition | null>(null);
+  const [inputBarViewport, setInputBarViewport] = useState(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }));
+  useEffect(() => {
+    const onResize = () =>
+      setInputBarViewport({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const inputBarDragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1601,22 +1614,34 @@ export function App() {
   const inputBarColorHex = inputBarColor
     ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
     : null;
+  const inputBarWidth = inputBarWidthFor(inputBarViewport.w);
+  const inputBarHeight =
+    inputBarRef.current?.getBoundingClientRect().height ||
+    INPUT_BAR_FALLBACK_HEIGHT;
+  const inputBarClamped = inputBarSpot
+    ? inputBarPositionFromSpot(
+        inputBarSpot,
+        inputBarViewport.w,
+        inputBarViewport.h,
+        inputBarWidth,
+        inputBarHeight,
+      )
+    : null;
   const inputBarStyle: CSSProperties | undefined = inputBarDragPos
     ? {
         position: "fixed",
         left: inputBarDragPos.left,
         top: inputBarDragPos.top,
-        width: "min(560px, 92vw)",
+        width: inputBarWidth,
         zIndex: 36,
         ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
       }
-    : inputBarSpot
+    : inputBarClamped
       ? {
           position: "fixed",
-          left: `${inputBarSpot.x}%`,
-          top: `${inputBarSpot.y}%`,
-          transform: "translate(-50%, -50%)",
-          width: "min(560px, 92vw)",
+          left: inputBarClamped.left,
+          top: inputBarClamped.top,
+          width: inputBarWidth,
           zIndex: 36,
           ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
         }

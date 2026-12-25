@@ -104,6 +104,39 @@ export function centerSpotFromRect(
   };
 }
 
+export const INPUT_BAR_MAX_WIDTH = 560;
+export const INPUT_BAR_WIDTH_FRACTION = 0.92;
+export const INPUT_BAR_FALLBACK_HEIGHT = 58;
+
+/** The input bar's fixed width for a viewport: `min(560px, 92vw)`. */
+export function inputBarWidthFor(viewportW: number): number {
+  return Math.min(INPUT_BAR_MAX_WIDTH, viewportW * INPUT_BAR_WIDTH_FRACTION);
+}
+
+/** Clamp an input-bar center spot so the whole bar stays on screen with
+ *  `margin` to spare. The spot is center percents (presets included), the
+ *  returned value is the clamped top-left pixel position. */
+export function inputBarPositionFromSpot(
+  spot: PreviewSpot,
+  viewportW: number,
+  viewportH: number,
+  barW: number,
+  barH: number,
+  margin = 8,
+): PreviewPosition {
+  return clampPreviewPosition(
+    {
+      left: (spot.x / 100) * viewportW - barW / 2,
+      top: (spot.y / 100) * viewportH - barH / 2,
+    },
+    viewportW,
+    viewportH,
+    barW,
+    barH,
+    margin,
+  );
+}
+
 
 export type CameraPreviewSource = "camera" | "video" | "photo" | "none";
 

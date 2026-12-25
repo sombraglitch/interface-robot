@@ -10,7 +10,12 @@ import {
   INPUTBAR_COMMAND_EVENT,
   inputbarCommandMeta,
 } from "../client/src/inputbar-commands";
-import { centerSpotFromRect } from "../client/src/preview-drag";
+import {
+  centerSpotFromRect,
+  INPUT_BAR_FALLBACK_HEIGHT,
+  inputBarPositionFromSpot,
+  inputBarWidthFor,
+} from "../client/src/preview-drag";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -61,6 +66,75 @@ test("centerSpotFromRect converts a measured rect to percents", () => {
   expect(
     centerSpotFromRect({ left: 0, top: 0, width: 800, height: 600 }, 800, 600),
   ).toEqual({ x: 50, y: 50 });
+});
+
+// Regression: the chip-sized corner presets (10%/90% center) and any saved
+// off-centre spot must be clamped so the whole wide input bar stays inside
+// the viewport, on phone and desktop sizes alike.
+test("input bar presets and restored spots clamp fully inside the viewport", () => {
+  const presets = [
+    { x: 10, y: 12 }, // top-left
+    { x: 90, y: 12 }, // top-right
+    { x: 10, y: 88 }, // bottom-left
+    { x: 90, y: 88 }, // bottom-right
+    { x: 50, y: 50 }, // center
+  ];
+  for (const [w, h] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    const barW = inputBarWidthFor(w);
+    expect(barW).toBeCloseTo(Math.min(560, w * 0.92), 5);
+    for (const spot of [...presets, { x: 0, y: 0 }, { x: 100, y: 100 }]) {
+      const pos = inputBarPositionFromSpot(
+        spot,
+        w,
+        h,
+        barW,
+        INPUT_BAR_FALLBACK_HEIGHT,
+      );
+      expect(pos.left).toBeGreaterThanOrEqual(8);
+      expect(pos.top).toBeGreaterThanOrEqual(8);
+      expect(pos.left + barW).toBeLessThanOrEqual(w - 8 + 1e-6);
+      expect(pos.top + INPUT_BAR_FALLBACK_HEIGHT).toBeLessThanOrEqual(
+        h - 8 + 1e-6,
+      );
+    }
+  }
+  // Phone: the 358.8px-wide (92vw) bar clamps to 8px on the left and
+  // viewport - bar - 8 on the right; the center stays centered.
+  const phoneW = 390;
+  const phoneBarW = inputBarWidthFor(phoneW);
+  expect(
+    inputBarPositionFromSpot({ x: 10, y: 12 }, phoneW, 844, phoneBarW, 58)
+      .left,
+  ).toBe(8);
+  expect(
+    inputBarPositionFromSpot({ x: 90, y: 12 }, phoneW, 844, phoneBarW, 58)
+      .left,
+  ).toBeCloseTo(phoneW - phoneBarW - 8, 5);
+  const phoneCenter = inputBarPositionFromSpot(
+    { x: 50, y: 50 },
+    phoneW,
+    844,
+    phoneBarW,
+    58,
+  );
+  expect(phoneCenter.left).toBeCloseTo(15.6, 5);
+  expect(phoneCenter.top).toBe(393);
+  // Desktop: 560px wide, clamped to the 8px margins too.
+  expect(
+    inputBarPositionFromSpot({ x: 10, y: 12 }, 1280, 800, 560, 58),
+  ).toEqual({ left: 8, top: 67 });
+  expect(
+    inputBarPositionFromSpot({ x: 90, y: 12 }, 1280, 800, 560, 58),
+  ).toEqual({ left: 712, top: 67 });
+});
+
+test("App applies the clamped input bar placement", async () => {
+  const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  expect(src).toContain("inputBarPositionFromSpot(");
+  expect(src).toContain("inputBarWidthFor(");
 });
 
 test("orb input-bar subset is explicit-ask only and value-checked", async () => {

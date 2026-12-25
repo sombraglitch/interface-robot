@@ -43,7 +43,8 @@ at 390×844 and 1280×800. Nothing live was touched.
      group to registry order (fixed 2026-12-25 — see §6.1).
   2. The four corner presets for `inputbar.move` (and restoring any saved
      off-centre spot) put the input bar partly off-screen; measured 140–152 px
-     off the left/right edge at both 390×844 and 1280×800.
+     off the left/right edge at both 390×844 and 1280×800 (fixed 2026-12-25 —
+     see §6.2).
   3. "Reset chip positions" ignores the canvas and avatar chips, preview
      spots, and the input bar, and is disabled ("Nothing to reset") when only
      one of those moved.
@@ -231,7 +232,14 @@ document, as `chips.ts` and `shell.ts` already do, is the consistent choice.
 `scripts/menu-arrangement.test.ts` only tests single saves and never saves one
 group after another.
 
-### 6.2 Input-bar corner presets and restored spots put the bar off-screen
+### 6.2 Input-bar corner presets and restored spots put the bar off-screen — fixed 2026-12-25
+
+**Fixed in the follow-up slice:** `preview-drag.ts` now exports
+`inputBarWidthFor` and `inputBarPositionFromSpot`; `App.tsx` clamps every
+stored/preset centre spot against the viewport and the bar's measured width/
+height on render (and re-clamps on resize), while keeping the stored centre
+percent semantics. `scripts/inputbar-commands.test.ts` pins all presets at
+390×844 and 1280×800 plus a wiring check. The original audit record follows.
 
 `CHIP_SPOT_PRESETS` (`App.tsx` 671–678) is shared by the chips and the input
 bar. It was sized for 40 px chips; the input bar is `min(560px, 92vw)` wide and
@@ -357,11 +365,12 @@ architecture:**
    requested groups, normalize), and add a regression test that saves one group
    after another and asserts the first group's order survives. Align `API.md`
    and the guide wording with that contract.
-2. Add a pure input-bar placement helper in `preview-drag.ts` (clamp the
-   measured bar inside the viewport) and use it both for `CHIP_SPOT_PRESETS`
-   on `inputbar.move` and for restoring a saved `inputBar.spot`; add unit tests
-   for 390×844 and 1280×800. Alternatively give the input bar its own safe
-   presets computed from the bar width; the clamp is still needed on restore.
+2. **(done 2026-12-25)** Add a pure input-bar placement helper in
+   `preview-drag.ts` (clamp the measured bar inside the viewport) and use it
+   both for `CHIP_SPOT_PRESETS` on `inputbar.move` and for restoring a saved
+   `inputBar.spot`; add unit tests for 390×844 and 1280×800. Alternatively give
+   the input bar its own safe presets computed from the bar width; the clamp is
+   still needed on restore.
 3. Extend `"chip-positions-reset"` to count and reset `canvas`, `avatar`,
    `preview.*`, and `inputBar.*` (and update its wording/aria label), or split
    a separate "reset card positions" button if the owner prefers the old
