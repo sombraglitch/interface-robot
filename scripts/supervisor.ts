@@ -29,7 +29,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   isPidAlive,
   isSupervisedPiece,
@@ -165,7 +165,26 @@ async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
   return !isPidAlive(pid);
 }
 
+/**
+ * The SIDECAR_PORT to inject when spawning main, or undefined to leave
+ * the environment as-is. An explicit SIDECAR_PORT wins (deploy sets it
+ * per slot). Otherwise the slot convention: spawning into blue/green
+ * must bind that slot's sidecar port — without this, a plain restart
+ * after a flip defaulted the sidecar to legacy 3002, colliding with
+ * the still-running legacy copy and leaving the slot sidecar-less.
+ * Legacy layout (state dir is the root) returns undefined: the
+ * server's own 3002 default is already correct there.
+ */
+function sidecarPortForSpawn(): number | undefined {
+  if (process.env.SIDECAR_PORT) return undefined;
+  const base = basename(supervisorDir());
+  if (base === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
+  if (base === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
+  return undefined;
+}
+
 /** Spawn one detached copy and wait until a fresh pidfile owner is healthy. */
+
 async function spawnAndWait(
   cfg: PieceConfig,
   port: number,
@@ -188,7 +207,12 @@ async function spawnAndWait(
         ? { TERMINAL_PORT: String(port) }
         : name === "frontdoor"
           ? { FRONT_PORT: String(port) }
-          : { PORT: String(port) }),
+          : {
+              PORT: String(port),
+              ...(name === "main" && sidecarPortForSpawn() !== undefined
+                ? { SIDECAR_PORT: String(sidecarPortForSpawn()) }
+                : {}),
+            }),
     },
   });
   child.unref();

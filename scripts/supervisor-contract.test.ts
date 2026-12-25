@@ -701,6 +701,77 @@ test("restart retries once when the new copy crashes on startup", async () => {
   }
 }, 120_000);
 
+// Regression (first found live after the first flip): a plain
+// `restart main` on the active blue slot spawned the new copy with NO
+// SIDECAR_PORT, so its sidecar defaulted to legacy 3002 — colliding
+// with the still-running legacy copy and leaving blue sidecar-less
+// while the app itself came up healthy. The spawn must inject the
+// slot convention port (3012 for blue) when SIDECAR_PORT is unset.
+test("restart on the blue slot spawns the sidecar on the slot port without env", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const fake = fakePiece("server.ts");
+  const blueDir = join(dir, "blue");
+  await mkdir(blueDir, { recursive: true });
+  await writeActiveSlot("blue", dir);
+  const savedEnv = {
+    SIDECAR_PORT: process.env.SIDECAR_PORT,
+    BLUE_SIDECAR_PORT: process.env.BLUE_SIDECAR_PORT,
+  };
+  delete process.env.SIDECAR_PORT;
+  // Pin the convention override to a scratch port: the real 3012 may be
+  // occupied by a live copy on this machine, which would answer the
+  // probe and mask a missing injection.
+  process.env.BLUE_SIDECAR_PORT = String(ports.sidecar);
+  let newPid: number | null = null;
+  try {
+    await writeFile(
+      join(blueDir, "main.json"),
+      `${JSON.stringify({ piece: "main", pid: fake.pid, port: ports.app, startedAt: new Date(0).toISOString() })}\n`,
+    );
+    // Invoke the supervisor as a plain operator shell would: no
+    // SIDECAR_PORT (runSupervisor normally injects the scratch one,
+    // which masked this bug — the spawn must inject it itself from
+    // the slot convention instead).
+    const res = await runSupervisor(["restart", "main"], dir, ports, {
+      ...(await throwawayEnv(dir)),
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      SIDECAR_PORT: "",
+    });
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    // The sidecar came up on blue's convention port (pinned to the
+    // scratch override above), not legacy 3002.
+    expect(
+      (await fetch(`http://127.0.0.1:${ports.sidecar}/api/health`)).status,
+    ).toBe(200);
+    const record = JSON.parse(
+      await readFile(join(blueDir, "main.json"), "utf8"),
+    ) as { pid: number };
+    newPid = record.pid;
+    expect(record.pid).not.toBe(fake.pid);
+  } finally {
+    if (savedEnv.SIDECAR_PORT === undefined) delete process.env.SIDECAR_PORT;
+    else process.env.SIDECAR_PORT = savedEnv.SIDECAR_PORT;
+    if (savedEnv.BLUE_SIDECAR_PORT === undefined)
+      delete process.env.BLUE_SIDECAR_PORT;
+    else process.env.BLUE_SIDECAR_PORT = savedEnv.BLUE_SIDECAR_PORT;
+    try {
+      const pid =
+        newPid ??
+        (
+          JSON.parse(await readFile(join(blueDir, "main.json"), "utf8")) as {
+            pid: number;
+          }
+        ).pid;
+      process.kill(pid, "SIGTERM");
+    } catch {}
+    try {
+      fake.kill();
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
 // ---------------------------------------------------------------------------
 // Ensure: start only when absent, refuse everything else, under one lock
 
