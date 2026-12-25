@@ -897,7 +897,7 @@ async function tickPiece(cfg: PieceConfig): Promise<boolean> {
   console.log(
     `${name}: stale pidfile (pid ${record?.pid}); restarting (attempt ${decision.attempt})`,
   );
-  const ok = await spawnAndWait(cfg, port, record?.pid ?? null);
+  const ok = await spawnWithStartupRetry(cfg, port, record?.pid ?? null);
   // Count the attempt either way: the breaker watches crashes, not successes.
   await setCrashHistory(name, recordCrashAttempt(history, now));
   if (ok) {

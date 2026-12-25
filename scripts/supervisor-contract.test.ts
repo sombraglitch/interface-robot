@@ -1518,6 +1518,68 @@ test("tick: restarts a stale piece once, persists the attempt, then holds", asyn
   }
 });
 
+// The tick's stale-restart shares the manual restart's startup
+// retry: a copy that crashes on startup (here the DB path is a
+// directory, so migration throws before the service can serve) is
+// retried once immediately instead of waiting out backoff ticks.
+// The watcher swaps in a real DB file once the crash hits the log.
+test("tick: a stale piece that crashes on startup is retried immediately", async () => {
+  const dir = await tempDir();
+  const ports = scratchPorts();
+  const extraEnv = {
+    ...(await throwawayEnv(dir)),
+    SUPERVISOR_SLEEP_GRACE_MS: "0",
+  };
+  await mkdir(join(dir, "db", "app.db"), { recursive: true });
+  const watcher = Bun.spawn({
+    cmd: [
+      process.execPath,
+      "-e",
+      `
+      const { readFile, rm, writeFile } = await import("node:fs/promises");
+      const deadline = Date.now() + 60000;
+      let seen = "";
+      while (Date.now() < deadline) {
+        try {
+          seen = await readFile(process.env.WATCH_LOG, "utf8");
+          if (seen.includes("Unable to open connection")) break;
+        } catch {}
+        await Bun.sleep(100);
+      }
+      await rm(process.env.WATCH_DB, { recursive: true, force: true });
+      await writeFile(process.env.WATCH_DB, "");
+      `,
+    ],
+    env: {
+      ...process.env,
+      WATCH_LOG: join(dir, "logs", "terminal-service.log"),
+      WATCH_DB: join(dir, "db", "app.db"),
+    },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    const dead = await deadPid();
+    await writePid(dir, "terminal", dead, ports.terminal);
+    const res = await runSupervisor(["tick"], dir, ports, {
+      SUPERVISOR_LOG_DIR: join(dir, "logs"),
+      ...extraEnv,
+    });
+    expect(res.code).toBe(SUPERVISOR_EXIT.ok);
+    expect(res.stdout).toContain("restarting (attempt 1)");
+    expect(res.stdout + res.stderr).toContain("crashed on startup; retrying once");
+    expect((await fetch(`http://127.0.0.1:${ports.terminal}/health`)).status).toBe(200);
+    const started = await readPidRecord(dir);
+    expect(started.pid).not.toBe(dead);
+  } finally {
+    watcher.kill();
+    try {
+      await stopThrowawayService(dir, ports.terminal);
+    } catch {}
+    await rm(dir, { recursive: true, force: true });
+  }
+}, 120_000);
+
 test("tick: restarts an alive-but-unanswering piece past grace, not before", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
