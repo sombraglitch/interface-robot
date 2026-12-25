@@ -181,6 +181,10 @@ the ensure child locks the target slot dir, a different file).
 `scripts/slots.ts set` writes the pointer under the
 same lock, so a manual flip queues behind a running deploy or refuses
 past its wait budget instead of racing the deploy's flip/rollback.
+`slots.ts clear` removes the pointer under the same lock (manual
+rollback to the legacy layout), the shared terminal service's pidfile
+is slot-agnostic at the root like the front door's, and supervisor
+sidecar probing follows the active slot's port convention.
 
 ## Placement summary
 

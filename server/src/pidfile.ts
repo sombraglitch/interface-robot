@@ -16,9 +16,11 @@ import { activeStateDir, slotsRoot } from "./slots";
 
 /** The pieces the supervisor knows. This is the single runtime list; the
  *  type derives from it, so adding a piece is one edit here. The front
- *  door is slot-agnostic (it forwards to whichever slot is active), so
- *  its pidfile lives at the slots ROOT, never inside a slot dir —
- *  a flip must not strand its identity in the inactive slot. */
+ *  door and the terminal service are slot-agnostic (the door forwards
+ *  to whichever slot is active; the terminal is the one shared
+ *  service both slots delegate to), so their pidfiles live at the
+ *  slots ROOT, never inside a slot dir — a flip must not strand their
+ *  identity in the inactive slot. */
 export const SUPERVISED_PIECES = ["main", "terminal", "frontdoor"] as const;
 
 export type SupervisedPiece = (typeof SUPERVISED_PIECES)[number];
@@ -42,7 +44,9 @@ export function supervisorDir(): string {
 
 function fileFor(piece: SupervisedPiece): string {
   return join(
-    piece === "frontdoor" ? slotsRoot() : supervisorDir(),
+    piece === "frontdoor" || piece === "terminal"
+      ? slotsRoot()
+      : supervisorDir(),
     `${piece}.json`,
   );
 }

@@ -14,6 +14,7 @@ import {
   isSupervisedPiece,
   SUPERVISED_PIECES,
 } from "../server/src/pidfile";
+import { writeActiveSlot } from "../server/src/slots";
 import {
   classifyPiece,
   clearCrashHistory,
@@ -29,6 +30,7 @@ import {
   isSleepablePiece,
   piecesOk,
   recordCrashAttempt,
+  sidecarPort,
   SLEEPABLE_PIECES,
   supervisorReportSchema,
   SUPERVISOR_EXIT,
@@ -2240,4 +2242,44 @@ test("unhealthy clock: starts, holds, and clears on any other state", () => {
   expect(
     updateUnhealthySince(new Date(NOW + 1_000).toISOString(), "unhealthy", NOW),
   ).toBe(new Date(NOW).toISOString());
+});
+
+// sidecarPort: explicit SIDECAR_PORT wins (deploy sets it per slot);
+// otherwise the active slot's convention (blue 3012 / green 3022,
+// legacy 3002) — an env-only probe kept answering on the legacy
+// sidecar forever after a flip.
+test("sidecarPort follows the active slot convention unless SIDECAR_PORT is set", async () => {
+  const dir = await tempDir();
+  const keys = [
+    "SUPERVISOR_DIR",
+    "SIDECAR_PORT",
+    "BLUE_SIDECAR_PORT",
+    "GREEN_SIDECAR_PORT",
+  ] as const;
+  const saved = new Map(keys.map((k) => [k, process.env[k]]));
+  try {
+    process.env.SUPERVISOR_DIR = dir;
+    delete process.env.SIDECAR_PORT;
+    delete process.env.BLUE_SIDECAR_PORT;
+    delete process.env.GREEN_SIDECAR_PORT;
+    expect(sidecarPort()).toBe(3002);
+    await writeActiveSlot("blue", dir);
+    expect(sidecarPort()).toBe(3012);
+    process.env.BLUE_SIDECAR_PORT = "4012";
+    expect(sidecarPort()).toBe(4012);
+    delete process.env.BLUE_SIDECAR_PORT;
+    await writeActiveSlot("green", dir);
+    expect(sidecarPort()).toBe(3022);
+    process.env.GREEN_SIDECAR_PORT = "4022";
+    expect(sidecarPort()).toBe(4022);
+    process.env.SIDECAR_PORT = "3456";
+    expect(sidecarPort()).toBe(3456);
+  } finally {
+    for (const k of keys) {
+      const v = saved.get(k);
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
 });

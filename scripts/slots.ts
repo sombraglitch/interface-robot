@@ -2,20 +2,23 @@
 //
 //   bun ./scripts/slots.ts status
 //   bun ./scripts/slots.ts set blue|green
+//   bun ./scripts/slots.ts clear   (remove the pointer: legacy layout)
 //
 // The pointer is $SUPERVISOR_DIR/active (default data/run/active); the
 // supervisor resolves its state dir from it on every command (slots.ts).
 // `set` records identity only: it starts, stops, and health-checks nothing.
 // Sequence a swap yourself (start the target slot, verify it, then point) -
 // the supervisor's own commands stay the gated way to touch the pieces.
-// The write runs under the cross-process deploy lock (deploy-lock.ts),
-// the same lock a running deploy holds: a manual flip queues behind it
-// (DEPLOY_LOCK_WAIT_MS, default 120s) or refuses without touching the
-// pointer, instead of racing the deploy's flip/rollback.
+// Pointer writes (set and clear) run under the cross-process deploy
+// lock (deploy-lock.ts), the same lock a running deploy holds: a
+// manual flip queues behind it (DEPLOY_LOCK_WAIT_MS, default 120s) or
+// refuses without touching the pointer, instead of racing the
+// deploy's flip/rollback.
 
 import { isPidAlive, readPidfileAt, SUPERVISED_PIECES } from "../server/src/pidfile";
 import {
   activeStateDir,
+  clearActiveSlot,
   isSlot,
   otherSlot,
   readActiveSlot,
@@ -48,19 +51,13 @@ async function piecesIn(dir: string): Promise<{ text: string; live: number }> {
 const [command, arg] = process.argv.slice(2);
 const root = slotsRoot();
 
-if (command === "set") {
-  if (!isSlot(arg)) {
-    console.error("usage: slots.ts set blue|green");
-    process.exit(2);
-  }
+/** Run a pointer write under the deploy lock (see the header): queues
+ *  behind a running deploy within DEPLOY_LOCK_WAIT_MS, else refuses
+ *  with the pointer unchanged. */
+async function writePointerUnderLock(fn: () => Promise<void>): Promise<void> {
   const waitMs = Number(process.env.DEPLOY_LOCK_WAIT_MS ?? 120_000);
   try {
-    await withDeployLock(
-      async () => {
-        await writeActiveSlot(arg, root);
-      },
-      { root, waitMs },
-    );
+    await withDeployLock(fn, { root, waitMs });
   } catch (err) {
     if (err instanceof DeployBusyError) {
       console.error(`slots: ${err.message} Pointer unchanged.`);
@@ -68,6 +65,16 @@ if (command === "set") {
     }
     throw err;
   }
+}
+
+if (command === "set") {
+  if (!isSlot(arg)) {
+    console.error("usage: slots.ts set blue|green");
+    process.exit(2);
+  }
+  await writePointerUnderLock(async () => {
+    await writeActiveSlot(arg, root);
+  });
   const target = slotDir(arg, root);
   console.log(`active slot: ${arg} (${target})`);
   const pieces = await piecesIn(target);
@@ -76,6 +83,15 @@ if (command === "set") {
       `note: ${arg} has no live piece (${pieces.text}); the supervisor reads it as down until one is started.`,
     );
   }
+} else if (command === "clear") {
+  // Manual rollback to the legacy layout: remove the pointer under the
+  // same lock, so a clear can never race a deploy's flip/rollback.
+  await writePointerUnderLock(async () => {
+    await clearActiveSlot(root);
+  });
+  console.log(
+    "active slot: none (legacy layout: the root itself is the state dir)",
+  );
 } else if (command === undefined || command === "status") {
   const active = readActiveSlot(root);
   console.log(`slots root: ${root}`);
@@ -92,6 +108,6 @@ if (command === "set") {
     console.log(`  legacy root: ${(await piecesIn(root)).text}`);
   }
 } else {
-  console.error("usage: slots.ts status | slots.ts set blue|green");
+  console.error("usage: slots.ts status | slots.ts set blue|green | slots.ts clear");
   process.exit(2);
 }

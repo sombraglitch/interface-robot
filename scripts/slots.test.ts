@@ -2,9 +2,14 @@
 // Temp dirs under /tmp/opencode and scratch ports; nothing live is touched.
 
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { supervisorDir } from "../server/src/pidfile";
+import {
+  readPidfile,
+  supervisorDir,
+  writePidfile,
+} from "../server/src/pidfile";
 import {
   ACTIVE_POINTER,
   activeStateDir,
@@ -245,6 +250,45 @@ test("set queues behind the deploy lock and refuses past its wait budget", async
     expect(Date.now() - started).toBeGreaterThanOrEqual(1000);
     expect(readActiveSlot(dir)).toBe("green");
     await queuedHolder.exited;
+
+    // Clear obeys the same lock: refused past budget while held, then
+    // applies once free — and clearing with no pointer is idempotent.
+    await rm(holdingFile, { force: true });
+    const clearHolder = spawnHolder(60_000);
+    try {
+      expect(await waitHolding()).toBe(true);
+      const runClear = (waitMs: string) => {
+        const proc = Bun.spawn({
+          cmd: [process.execPath, join(import.meta.dir, "slots.ts"), "clear"],
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            SUPERVISOR_DIR: dir,
+            DEPLOY_LOCK_WAIT_MS: waitMs,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        const out = Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+        ]).then(([a, b]) => a + b);
+        return { code: proc.exited, out };
+      };
+      const refusedClear = runClear("600");
+      expect(await refusedClear.code).toBe(1);
+      expect(await refusedClear.out).toContain("another deploy is running");
+      expect(readActiveSlot(dir)).toBe("green");
+      clearHolder.kill("SIGKILL");
+      await clearHolder.exited;
+      const cleared = runClear("10000");
+      expect(await cleared.code).toBe(0);
+      expect(readActiveSlot(dir)).toBeNull();
+      expect(await runClear("10000").code).toBe(0);
+    } finally {
+      clearHolder.kill("SIGKILL");
+      await clearHolder.exited.catch(() => {});
+    }
   } finally {
     try {
       holder.kill("SIGKILL");
@@ -253,3 +297,28 @@ test("set queues behind the deploy lock and refuses past its wait budget", async
     await rm(dir, { recursive: true, force: true });
   }
 }, 120_000);
+
+// Shared services keep their pidfiles at the slots root across flips:
+// the terminal (like the front door) must not strand its identity in
+// the previously-active slot dir when the pointer moves.
+test("terminal and frontdoor pidfiles live at the root; main follows the pointer", async () => {
+  const dir = await tempDir();
+  const previous = process.env.SUPERVISOR_DIR;
+  process.env.SUPERVISOR_DIR = dir;
+  try {
+    await writeActiveSlot("blue", dir);
+    await writePidfile("terminal", 3001);
+    await writePidfile("frontdoor", 3080);
+    await writePidfile("main", 3010);
+    expect(existsSync(join(dir, "terminal.json"))).toBe(true);
+    expect(existsSync(join(dir, "frontdoor.json"))).toBe(true);
+    expect(existsSync(join(dir, "blue", "main.json"))).toBe(true);
+    expect(existsSync(join(dir, "blue", "terminal.json"))).toBe(false);
+    expect((await readPidfile("terminal"))?.port).toBe(3001);
+    expect((await readPidfile("main"))?.port).toBe(3010);
+  } finally {
+    if (previous === undefined) delete process.env.SUPERVISOR_DIR;
+    else process.env.SUPERVISOR_DIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

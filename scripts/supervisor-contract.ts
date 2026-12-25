@@ -18,6 +18,7 @@ import {
   supervisorDir,
   type SupervisedPiece,
 } from "../server/src/pidfile";
+import { readActiveSlot, slotsRoot } from "../server/src/slots";
 
 /** Bump when the report's shape changes incompatibly. */
 export const SUPERVISOR_REPORT_VERSION = 1;
@@ -55,6 +56,19 @@ export const PIECE_PROGRAMS: Record<SupervisedPiece, string> = {
   frontdoor: "front-door.ts",
 };
 
+/** The sidecar port to probe for the active slot's main: an explicit
+ *  SIDECAR_PORT env wins (deploy sets it per slot when it spawns);
+ *  otherwise the slot convention deploy uses (blue 3012 / green 3022,
+ *  legacy 3002). Env-only resolution probed the legacy 3002 forever
+ *  after a flip when the operator shell had no SIDECAR_PORT set. */
+export function sidecarPortForSlotEnv(): number {
+  if (process.env.SIDECAR_PORT) return Number(process.env.SIDECAR_PORT);
+  const slot = readActiveSlot(slotsRoot());
+  if (slot === "blue") return Number(process.env.BLUE_SIDECAR_PORT ?? 3012);
+  if (slot === "green") return Number(process.env.GREEN_SIDECAR_PORT ?? 3022);
+  return 3002;
+}
+
 /** The port a piece binds when no pidfile says otherwise. */
 export function defaultPortFor(piece: SupervisedPiece): number {
   return piece === "main"
@@ -66,7 +80,7 @@ export function defaultPortFor(piece: SupervisedPiece): number {
 
 /** The sidecar shares the main process but binds its own port. */
 export function sidecarPort(): number {
-  return Number(process.env.SIDECAR_PORT ?? 3002);
+  return sidecarPortForSlotEnv();
 }
 
 /** Read a process's command line (Linux /proc); "" when unreadable. */
