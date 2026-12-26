@@ -105,7 +105,7 @@ test("invokeCapability validates id, params, and caller permission with truthful
   expect(isRegisteredCapability(descriptor.id)).toBe(false);
 });
 
-test("explicit-ask descriptors refuse agent calls without an explicit ask", async () => {
+test("explicit-ask descriptors refuse non-user calls without an explicit ask", async () => {
   const descriptor: CapabilityDescriptor = {
     id: "test.explicit",
     label: "Explicit only",
@@ -121,13 +121,22 @@ test("explicit-ask descriptors refuse agent calls without an explicit ask", asyn
   };
   registerCapability(descriptor);
   try {
+    for (const caller of ["agent", "canvas"] as const) {
+      expect(await invokeCapability(descriptor.id, {}, { caller })).toEqual({
+        ok: false,
+        error: {
+          code: "forbidden",
+          message: "Explicit only needs an explicit ask before it can run.",
+        },
+      });
+    }
     expect(
-      await invokeCapability(descriptor.id, {}, { caller: "agent" }),
+      await invokeCapability(descriptor.id, {}, { caller: "observer" }),
     ).toEqual({
       ok: false,
       error: {
         code: "forbidden",
-        message: "Explicit only needs an explicit ask before the orb can run it.",
+        message: "Explicit only cannot run from an observer comment.",
       },
     });
     expect(
@@ -137,8 +146,59 @@ test("explicit-ask descriptors refuse agent calls without an explicit ask", asyn
         { caller: "agent", explicitAsk: true },
       ),
     ).toEqual({ ok: true, changed: false });
+    expect(
+      await invokeCapability(
+        descriptor.id,
+        {},
+        { caller: "canvas", explicitAsk: true },
+      ),
+    ).toEqual({ ok: true, changed: false });
+    // User taps on trusted host UI are not blocked by the explicit-ask gate;
+    // canvas-authored code must never be able to claim that trust level.
+    expect(await invokeCapability(descriptor.id, {}, { caller: "user" })).toEqual(
+      { ok: true, changed: false },
+    );
   } finally {
     unregisterCapability(descriptor);
+  }
+});
+
+test("canvas caller obeys subset and observer fences", async () => {
+  const userOnly: CapabilityDescriptor = {
+    id: "test.useronly",
+    label: "User only",
+    params: {},
+    permission: {
+      explicitAsk: false,
+      observer: false,
+      avatarSubset: false,
+      robotPasses: [],
+    },
+    current: () => ({ active: false }),
+    invoke: async () => ({ ok: true, changed: false }),
+  };
+  registerCapability(userOnly);
+  try {
+    expect(
+      await invokeCapability(userOnly.id, {}, { caller: "canvas" }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "forbidden",
+        message: "User only is not available to canvas-authored controls.",
+      },
+    });
+    expect(
+      await invokeCapability(userOnly.id, {}, { caller: "observer" }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "forbidden",
+        message: "User only cannot run from an observer comment.",
+      },
+    });
+  } finally {
+    unregisterCapability(userOnly);
   }
 });
 
@@ -160,9 +220,8 @@ test("App registers transcript.show/hide through the existing handler and real m
   // placed canvas control and the agent event.
   expect(app).toContain('runChatCommandRef.current("transcript.toggle")');
   expect(app).not.toContain("onToggle={() => setTranscriptHidden((h) => !h)}");
-  expect(app).toContain(
-    "visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(",
-  );
+  expect(app).toContain("stageCapabilityPlacements.map(renderPlacementControl)");
+  expect(app).toContain("capabilityLayer={canvasCapabilityPlacements.map(");
   expect(app).toContain("<CapabilityPlacementControl");
   // Host context exposes the current state to the model.
   expect(app).toContain(

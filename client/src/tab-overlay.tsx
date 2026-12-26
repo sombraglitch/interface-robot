@@ -5,6 +5,7 @@
 // App.tsx's top section (2026-12-14 split).
 import {
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -31,6 +32,8 @@ import {
   placedAvatarSpec,
 } from "./placed-avatar";
 import { introBotHTML } from "./avatar-takeover";
+import { invokeCapability as invokeHostCapability } from "./capability-bridge";
+import { syncCapabilityElements } from "./capability-placement";
 
 // ---- One open tab's overlay, mounted and running ----
 // Every open tab renders one of these for as long as the tab
@@ -74,6 +77,7 @@ export function TabOverlay({
   onArmChain,
   onDisarmChain,
   lookPhotos,
+  capabilityLayer,
 }: {
   tabId: string;
   slots: OverlaySlots;
@@ -110,6 +114,10 @@ export function TabOverlay({
    *  Timer card's "When done → Notes + proof" toggle). */
   onArmChain: (tabId: string, sourceAppId: string, targetAppId: string) => void;
   onDisarmChain: (tabId: string, sourceAppId: string) => void;
+  /** Host-rendered canvas-surface capability controls: above the HTML
+   *  creation, clipped to the canvas bounds, in canvas coordinates, and
+   *  moving/hiding with the canvas's transform and visibility. */
+  capabilityLayer?: ReactNode;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
@@ -243,6 +251,25 @@ export function TabOverlay({
         speakVoice(String(text ?? ""));
       },
       stopSpeak: () => stopVoice(),
+      // Invoke a registered host capability from a slot script (the same
+      // bridge a [data-capability] button uses). Validated by the host.
+      invokeCapability: (id: unknown, params?: unknown) => {
+        const capabilityId = typeof id === "string" ? id.trim() : "";
+        if (!capabilityId) {
+          return Promise.resolve({
+            ok: false as const,
+            error: {
+              code: "invalid-params" as const,
+              message: "capabilityId is required.",
+            },
+          });
+        }
+        const p =
+          params && typeof params === "object" && !Array.isArray(params)
+            ? (params as Record<string, unknown>)
+            : {};
+        return invokeHostCapability(capabilityId, p, { caller: "canvas" });
+      },
       // Autonomous tab chains: a tab whose little task just
       // completed reports it here, with the result facts. The
       // host holds the delegation registry — if a chain was
@@ -302,6 +329,8 @@ export function TabOverlay({
         "the script never ran — it has a syntax error (a missing or extra bracket is the usual cause), so none of its buttons respond. Ask me to fix the script and I'll repair it.",
       );
     }
+    // Hydrate authored capability buttons after the HTML and script settle.
+    syncCapabilityElements(root);
     return () => {
       // The placeholders are about to be wiped with the root's
       // innerHTML (or the tab is closing); their PlacedAvatar
@@ -330,6 +359,14 @@ export function TabOverlay({
     onArmChain,
     onDisarmChain,
   ]);
+
+  // Keep authored [data-capability] buttons in step whenever the host
+  // re-renders (menu row, placement, agent event, or save rollback).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    syncCapabilityElements(root);
+  });
 
   // Look photos (declared after the slot runner so it runs on
   // the fresh markup): a window may carry a photograph the robot took
@@ -403,6 +440,16 @@ export function TabOverlay({
           }}
           onClick={onSayClick}
         />
+        {capabilityLayer ? (
+          <div
+            data-canvas-capability-layer
+            onClick={onSayClick}
+            className="absolute inset-0 z-[1] overflow-hidden"
+            style={{ pointerEvents: "none" }}
+          >
+            {capabilityLayer}
+          </div>
+        ) : null}
       </div>
       {/* Placed avatars: a PlacedAvatar portal per avatar
           placeholder the runner found in this tab's HTML slot,

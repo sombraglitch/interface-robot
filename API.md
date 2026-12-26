@@ -797,19 +797,42 @@ yet (`stored` false) and the device has explicit local choices.
 its chip's `chipPos`, owned by that page and migrated up the same way;
 the main stage's `canvas.hidden` above is a separate key.
 
-`capabilities.placements` is the generic capability placement ledger on the
+`capabilities.placements` is the generic capability placement ledger for the
 freeform canvas. Each entry is `{ capabilityId, surface, x, y, size, color,
-label }`: `capabilityId` names a registered descriptor in the client capability
-bridge; `surface` is `"canvas"` (default; belongs to the canvas layer and
-hides/shows with `canvas.hidden`) or `"stage"` (reserved for always-on stage UI);
-`x`/`y` are percents of the freeform stage (0–100), `size` is the control
-height in px (clamped 24–80), `color` is a hex accent (invalid values fall
-back to `#3dff73`), and `label` overrides the descriptor label when non-empty.
-The default placement is the real `transcript.toggle` control on the `canvas`
-surface. The generic renderer looks the descriptor up by id, reads
-`descriptor.current()`, and invokes the same capability id on tap — there is no
-per-capability renderer branch. Entries with an unknown capability id render
-nothing.
+label }`: `capabilityId` names a registered client capability descriptor or a
+non-stage `CONTROL_REGISTRY` menu control id; `surface` is `"canvas"` (default;
+rendered by a host layer **inside the canvas surface**, above the HTML creation,
+clipped to the canvas bounds, with `x`/`y` relative to the canvas, and
+hiding/moving with the canvas) or `"stage"` (always-on stage layer, stays
+visible when the canvas is hidden); `x`/`y` are percents (0–100), `size` is the
+control height in px (clamped 24–80), `color` is a hex accent (invalid values
+fall back to `#3dff73`), and `label` overrides the descriptor label when
+non-empty. The default placement is the real `transcript.toggle` control on the
+`canvas` surface. Descriptor-backed controls render through `descriptor.current()`
+and invoke the same capability id on tap; menu-control ids render the real menu
+row component. There is no per-capability renderer branch. Entries with an
+unknown capability id render nothing.
+
+A Robot pass may place, update, or remove a placement by returning
+`capabilityPlacements` on `drawFrame`/`placeOverlay`:
+`{ op: "place" | "update" | "remove", capabilityId, surface?, x?, y?, size?,
+color?, label? }[]`. `update` changes only the supplied fields (move, recolor,
+resize, relabel, or change surface) and preserves omitted fields. Automatic
+passes and intro/failed steps drop the order; controls are only placed or
+changed on a user request.
+
+Authored HTML buttons may invoke capabilities with
+`<button data-capability="<id>">…</button>`; a JS slot may call
+`api.invokeCapability(id, params)` for the same host bridge. Both run through
+the bridge as caller `"canvas"`: only descriptor-backed ids work, the caller is
+subject to the descriptor's subset and explicit-ask gates, and the host writes
+`aria-pressed` / `data-capability-active` back and fires
+`interface-robot:capability-state`. Today the registered descriptor ids are
+`transcript.show`, `transcript.hide`, and `transcript.toggle`. A non-descriptor
+id (including a menu-control placement id such as `panels` or `approval-gates`)
+fails with `Unknown capability "<id>".` and changes nothing; those ids work
+only through the placement ledger's real menu-row renderer until a descriptor
+is registered.
 
 ```ts
 request = {}

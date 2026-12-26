@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   applyCapabilityPlacementOrder,
+  placementsForSurface,
   visibleCapabilityPlacements,
   type CapabilityPlacement,
 } from "../client/src/capability-bridge";
@@ -42,6 +43,12 @@ test("visibleCapabilityPlacements hides canvas placements with canvasHidden and 
   ).toEqual(["transcript.toggle", "stage.control", "legacy.canvas"]);
   expect(
     visibleCapabilityPlacements(placements, true).map((p) => p.capabilityId),
+  ).toEqual(["stage.control"]);
+  expect(
+    placementsForSurface(placements, "canvas").map((p) => p.capabilityId),
+  ).toEqual(["transcript.toggle", "legacy.canvas"]);
+  expect(
+    placementsForSurface(placements, "stage").map((p) => p.capabilityId),
   ).toEqual(["stage.control"]);
 });
 
@@ -112,6 +119,52 @@ test("applyCapabilityPlacementOrder places/removes, clamps, and drops unknown id
   ).toEqual([]);
   expect(visibleCapabilityPlacements([], false)).toEqual([]);
   expect(visibleCapabilityPlacements([], true)).toEqual([]);
+
+  // update changes only supplied fields and preserves the rest in place.
+  const updated = applyCapabilityPlacementOrder(
+    [base],
+    [
+      {
+        op: "update",
+        capabilityId: "transcript.toggle",
+        x: 42,
+        y: 77,
+        color: "#ff6bd6",
+        label: "Chat log",
+      },
+    ],
+    resolve,
+  );
+  expect(updated).toEqual([
+    {
+      capabilityId: "transcript.toggle",
+      surface: "canvas",
+      x: 42,
+      y: 77,
+      size: 44,
+      color: "#ff6bd6",
+      label: "Chat log",
+    },
+  ]);
+  // Updating only the surface preserves position/size/color/label.
+  expect(
+    applyCapabilityPlacementOrder(
+      updated,
+      [{ op: "update", capabilityId: "transcript.toggle", surface: "stage" }],
+      resolve,
+    ),
+  ).toEqual([{ ...updated[0]!, surface: "stage" }]);
+  // size-only update keeps the rest too, and unknown update is a no-op.
+  expect(
+    applyCapabilityPlacementOrder(
+      updated,
+      [
+        { op: "update", capabilityId: "transcript.toggle", size: 60 },
+        { op: "update", capabilityId: "missing.control", color: "#000000" },
+      ],
+      resolve,
+    ),
+  ).toEqual([{ ...updated[0]!, size: 60 }]);
 });
 
 test("App renders canvas placements through descriptor or real menu-control fallback", async () => {
@@ -119,9 +172,11 @@ test("App renders canvas placements through descriptor or real menu-control fall
     join(repoRoot, "client/src/App.tsx"),
     "utf8",
   );
-  expect(app).toContain(
-    "visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(",
-  );
+  expect(app).toContain("placementsForSurface(");
+  expect(app).toContain('placementsForSurface(\n    capabilityPlacements,\n    "canvas",\n  )');
+  expect(app).toContain('placementsForSurface(\n    capabilityPlacements,\n    "stage",\n  )');
+  expect(app).toContain("stageCapabilityPlacements.map(renderPlacementControl)");
+  expect(app).toContain("capabilityLayer={canvasCapabilityPlacements.map(");
   expect(app).toContain(
     "if (getCapabilityDescriptor(placement.capabilityId)) {",
   );
@@ -129,6 +184,13 @@ test("App renders canvas placements through descriptor or real menu-control fall
   expect(app).toContain("{renderMenuControl(def)}");
   // Every non-stage menu control is eligible for the generic fallback.
   expect(CONTROL_REGISTRY.filter((d) => d.tab !== "stage").length).toBe(46);
+  const tabOverlay = await readFile(
+    join(repoRoot, "client/src/tab-overlay.tsx"),
+    "utf8",
+  );
+  expect(tabOverlay).toContain("data-canvas-capability-layer");
+  expect(tabOverlay).toContain("overflow-hidden");
+  expect(tabOverlay).toContain("{capabilityLayer}");
   // The pass response applies placement ops on both draw and place landings.
   const passes = await readFile(
     join(repoRoot, "client/src/use-passes.ts"),
@@ -152,19 +214,54 @@ test("menuArrangementLines tells the Robot the control ids and current placement
       capabilityId: "transcript.toggle",
       surface: "canvas",
       label: "Transcript",
+      x: 6,
+      y: 18,
+      size: 44,
+      color: "#3dff73",
     },
   ]).join("\n");
   expect(text).toContain("MENU CONTROLS ON THE FREE CANVAS");
   expect(text).toContain("capabilityPlacements");
-  expect(text).toContain("op:'place'");
-  expect(text).toContain("op:'remove'");
+  expect(text).toContain("op:'place'|'update'|'remove'");
+  expect(text).toContain("`surface:'canvas'`");
+  expect(text).toContain("`surface:'stage'`");
+  expect(text).toContain("`update` changes only the supplied fields");
   expect(text).toContain("- controls: live-ai · Live AI | tracker · Tracker | panels · Panels | transcript · Transcript");
   expect(text).toContain(
-    "CURRENT CAPABILITY PLACEMENTS: transcript.toggle · Transcript · surface=canvas",
+    "CURRENT CAPABILITY PLACEMENTS (capabilityId · label · surface · x,y · size · color): transcript.toggle · Transcript · surface=canvas · x=6 · y=18 · size=44 · color=#3dff73",
   );
   expect(menuArrangementLines(doc).join("\n")).toContain(
-    "CURRENT CAPABILITY PLACEMENTS: (none)",
+    "CURRENT CAPABILITY PLACEMENTS (capabilityId · label · surface · x,y · size · color): (none)",
   );
+});
+
+test("authored [data-capability] buttons and api.invokeCapability share the host bridge", async () => {
+  const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const overlay = await readFile(
+    join(repoRoot, "client/src/tab-overlay.tsx"),
+    "utf8",
+  );
+  const placement = await readFile(
+    join(repoRoot, "client/src/capability-placement.tsx"),
+    "utf8",
+  );
+  expect(app).toContain('closest<HTMLElement>(\n        "[data-capability]",');
+  expect(app).toContain("invokeCapability(id, params, { caller: \"canvas\" })");
+  expect(app).toContain("updateCapabilityElement(el, id, result, { force: true })");
+  expect(overlay).toContain("invokeCapability: (id: unknown, params?: unknown) =>");
+  expect(overlay).toContain("invokeHostCapability(capabilityId, p, { caller: \"canvas\" })");
+  expect(overlay).toContain("syncCapabilityElements(root)");
+  expect(placement).toContain('el.setAttribute("data-capability-active", next)');
+  expect(placement).toContain('el.setAttribute("aria-pressed", next)');
+  expect(placement).toContain('"interface-robot:capability-state"');
+  const canvas = await readFile(
+    join(repoRoot, "server/src/actions/canvas.ts"),
+    "utf8",
+  );
+  expect(canvas).toContain('data-capability=\\"<id>\\"');
+  expect(canvas).toContain("api.invokeCapability(id, params)");
+  expect(canvas).toContain("Descriptor-backed ids are ONLY transcript.show, transcript.hide, and transcript.toggle");
+  expect(canvas).toContain("returns Unknown capability");
 });
 
 test("canvas passes carry capabilityPlacements only on a user ask", async () => {

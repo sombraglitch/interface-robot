@@ -112,6 +112,10 @@ export function menuArrangementLines(
     capabilityId: string;
     surface?: string;
     label?: string;
+    x?: number;
+    y?: number;
+    size?: number;
+    color?: string;
   }[] = [],
 ): string[] {
   const byId = new Map(CONTROL_REGISTRY.map((def) => [def.id, def] as const));
@@ -124,8 +128,8 @@ export function menuArrangementLines(
         .join(" | ")}`;
     }),
     "To move a toggle/control, return the COMPLETE id list for every tab you change in its final order; tabs you do not name keep their stored order.",
-    "MENU CONTROLS ON THE FREE CANVAS: when (and ONLY when) the user asks to put a menu control on the canvas or remove one, return `capabilityPlacements` as ops: {op:'place', capabilityId:'<control id from the list above or a current placement>', surface?:'canvas'|'stage', x?:0-100, y?:0-100, size?:24-80, color?:'#rrggbb', label?:'...'} or {op:'remove', capabilityId:'<id>'}. Never place one unasked; ordinary asks carry no placement order.",
-    `CURRENT CAPABILITY PLACEMENTS: ${placements.length ? placements.map((p) => `${p.capabilityId} · ${p.label || p.capabilityId} · surface=${p.surface ?? "canvas"}`).join(" | ") : "(none)"}`,
+    "MENU CONTROLS ON THE FREE CANVAS: when (and ONLY when) the user asks to put a menu control on the canvas, change one there, or remove one, return `capabilityPlacements` as ops: {op:'place'|'update'|'remove', capabilityId:'<control id from the list above or a current placement>', surface?:'canvas'|'stage', x?:0-100, y?:0-100, size?:24-80, color?:'#rrggbb', label?:'...'}. `surface:'canvas'` (the default) renders inside the canvas layer above the HTML creation, clipped to the canvas bounds, with x/y relative to the canvas, and hides/moves with the canvas; `surface:'stage'` renders on the stage and stays visible when the canvas is hidden. `update` changes only the supplied fields (move, recolor, resize, relabel, or change surface) and preserves every omitted field. Never place or update one unasked; ordinary asks carry no placement order.",
+    `CURRENT CAPABILITY PLACEMENTS (capabilityId · label · surface · x,y · size · color): ${placements.length ? placements.map((p) => `${p.capabilityId} · ${p.label || p.capabilityId} · surface=${p.surface ?? "canvas"} · x=${p.x ?? "-"} · y=${p.y ?? "-"} · size=${p.size ?? "-"} · color=${p.color ?? "-"}`).join(" | ") : "(none)"}`,
   ];
 }
 

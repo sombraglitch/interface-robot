@@ -12,7 +12,7 @@
 // start, stop, or signal a process, and observer callers can only reach
 // descriptors marked observer (the expression-only fence).
 
-export type CapabilityCaller = "user" | "agent" | "observer";
+export type CapabilityCaller = "user" | "agent" | "canvas" | "observer";
 
 export interface CapabilityParamSpec {
   type: "enum" | "string" | "number" | "boolean";
@@ -73,7 +73,7 @@ export function visibleCapabilityPlacements(
 /** One capability placement order returned by a pass. Only instructed passes
  *  may carry these (the server gates the field to the user's ask). */
 export interface CapabilityPlacementOp {
-  op: "place" | "remove";
+  op: "place" | "update" | "remove";
   capabilityId: string;
   surface?: "canvas" | "stage";
   x?: number;
@@ -83,10 +83,32 @@ export interface CapabilityPlacementOp {
   label?: string;
 }
 
+/** The placements belonging to one layer: canvas (default) or stage. */
+export function placementsForSurface(
+  placements: readonly CapabilityPlacement[],
+  surface: "canvas" | "stage",
+): CapabilityPlacement[] {
+  return placements.filter(
+    (placement) => (placement.surface === "stage" ? "stage" : "canvas") === surface,
+  );
+}
+
 const PLACEMENT_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
 
+function clampPlacementNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function cleanPlacementColor(value: string | undefined, fallback: string): string {
+  return typeof value === "string" && PLACEMENT_HEX_RE.test(value)
+    ? value.toLowerCase()
+    : fallback;
+}
+
 /** Apply Robot placement ops to the placement ledger without losing existing
- *  controls. Unknown capability ids (no label resolver) are ignored. */
+ *  controls. `update` changes only the supplied fields and keeps the rest;
+ *  `place` adds/replaces; `remove` drops. Unknown capability ids (no label
+ *  resolver) are ignored for place/update. */
 export function applyCapabilityPlacementOrder(
   current: readonly CapabilityPlacement[],
   ops: readonly CapabilityPlacementOp[],
@@ -94,19 +116,55 @@ export function applyCapabilityPlacementOrder(
 ): CapabilityPlacement[] {
   let next = [...current];
   for (const op of ops) {
-    next = next.filter((p) => p.capabilityId !== op.capabilityId);
-    if (op.op !== "place") continue;
+    if (op.op === "remove") {
+      next = next.filter((p) => p.capabilityId !== op.capabilityId);
+      continue;
+    }
     const resolvedLabel = resolveLabel(op.capabilityId);
+    if (op.op === "update") {
+      const index = next.findIndex((p) => p.capabilityId === op.capabilityId);
+      if (index < 0) continue;
+      const cur = next[index]!;
+      next[index] = {
+        capabilityId: cur.capabilityId,
+        surface:
+          op.surface === "stage"
+            ? "stage"
+            : op.surface === "canvas"
+              ? "canvas"
+              : (cur.surface ?? "canvas"),
+        x:
+          typeof op.x === "number" && Number.isFinite(op.x)
+            ? Math.round(clampPlacementNumber(op.x, 0, 100) * 10) / 10
+            : cur.x,
+        y:
+          typeof op.y === "number" && Number.isFinite(op.y)
+            ? Math.round(clampPlacementNumber(op.y, 0, 100) * 10) / 10
+            : cur.y,
+        size:
+          typeof op.size === "number" && Number.isFinite(op.size)
+            ? Math.min(80, Math.max(24, Math.round(op.size)))
+            : cur.size,
+        color:
+          op.color !== undefined
+            ? cleanPlacementColor(op.color, "#3dff73")
+            : cur.color,
+        label:
+          typeof op.label === "string"
+            ? op.label.trim()
+              ? op.label.trim().slice(0, 80)
+              : (resolvedLabel ?? cur.label)
+            : cur.label,
+      };
+      continue;
+    }
     if (resolvedLabel === undefined) continue;
-    const clamp = (n: number) => Math.min(100, Math.max(0, n));
+    next = next.filter((p) => p.capabilityId !== op.capabilityId);
     const x = typeof op.x === "number" && Number.isFinite(op.x) ? op.x : 20;
     const y = typeof op.y === "number" && Number.isFinite(op.y) ? op.y : 40;
     const size =
       typeof op.size === "number" && Number.isFinite(op.size) ? op.size : 44;
-    const color =
-      typeof op.color === "string" && PLACEMENT_HEX_RE.test(op.color)
-        ? op.color.toLowerCase()
-        : "#3dff73";
+    const color = cleanPlacementColor(op.color, "#3dff73");
     const label =
       typeof op.label === "string" && op.label.trim()
         ? op.label.trim().slice(0, 80)
@@ -114,8 +172,8 @@ export function applyCapabilityPlacementOrder(
     next.push({
       capabilityId: op.capabilityId,
       surface: op.surface === "stage" ? "stage" : "canvas",
-      x: Math.round(clamp(x) * 10) / 10,
-      y: Math.round(clamp(y) * 10) / 10,
+      x: Math.round(clampPlacementNumber(x, 0, 100) * 10) / 10,
+      y: Math.round(clampPlacementNumber(y, 0, 100) * 10) / 10,
       size: Math.min(80, Math.max(24, Math.round(size))),
       color,
       label,
@@ -258,8 +316,17 @@ export async function invokeCapability(
       },
     };
   }
+  if (caller === "canvas" && !descriptor.permission.avatarSubset) {
+    return {
+      ok: false,
+      error: {
+        code: "forbidden",
+        message: `${descriptor.label} is not available to canvas-authored controls.`,
+      },
+    };
+  }
   if (
-    caller === "agent" &&
+    caller !== "user" &&
     descriptor.permission.explicitAsk &&
     opts?.explicitAsk !== true
   ) {
@@ -267,7 +334,7 @@ export async function invokeCapability(
       ok: false,
       error: {
         code: "forbidden",
-        message: `${descriptor.label} needs an explicit ask before the orb can run it.`,
+        message: `${descriptor.label} needs an explicit ask before it can run.`,
       },
     };
   }

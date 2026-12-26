@@ -217,15 +217,18 @@ import {
   getCapabilityDescriptor,
   invokeCapability,
   isRegisteredCapability,
+  placementsForSurface,
   registerCapability,
   unregisterCapability,
-  visibleCapabilityPlacements,
   type CapabilityDescriptor,
   type CapabilityPlacement,
   type CapabilityPlacementOp,
   type CapabilityResult,
 } from "./capability-bridge";
-import { CapabilityPlacementControl } from "./capability-placement";
+import {
+  CapabilityPlacementControl,
+  updateCapabilityElement,
+} from "./capability-placement";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -2678,6 +2681,41 @@ export function App() {
   // wiring for it at all.
   const onOvSayClick = useCallback(
     (ev: ReactMouseEvent<HTMLDivElement>) => {
+      // Authored capability buttons: <button data-capability="transcript.toggle">
+      // invokes the registered capability through the host bridge, then pushes
+      // the new state back onto every matching button.
+      const capabilityEl = (ev.target as HTMLElement).closest<HTMLElement>(
+        "[data-capability]",
+      );
+      if (capabilityEl && ev.currentTarget.contains(capabilityEl)) {
+        const id = (capabilityEl.getAttribute("data-capability") ?? "").trim();
+        if (!id) return;
+        let params: Record<string, unknown> = {};
+        const rawParams = capabilityEl.getAttribute("data-capability-params");
+        if (rawParams) {
+          try {
+            const parsed = JSON.parse(rawParams);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              params = parsed as Record<string, unknown>;
+            }
+          } catch {}
+        }
+        void invokeCapability(id, params, { caller: "canvas" }).then(
+          (result) => {
+            document
+              .querySelectorAll<HTMLElement>("[data-capability]")
+              .forEach((el) => {
+                if ((el.getAttribute("data-capability") ?? "").trim() === id) {
+                  updateCapabilityElement(el, id, result, { force: true });
+                }
+              });
+            if (!result.ok && result.error.code !== "save-failed") {
+              setNotice({ kind: "err", text: result.error.message });
+            }
+          },
+        );
+        return;
+      }
       const sayEl = (ev.target as HTMLElement).closest<HTMLElement>(
         "[data-say]",
       );
@@ -10317,6 +10355,63 @@ export function App() {
     </div>
   );
 
+  const canvasCapabilityPlacements = placementsForSurface(
+    capabilityPlacements,
+    "canvas",
+  );
+  const stageCapabilityPlacements = placementsForSurface(
+    capabilityPlacements,
+    "stage",
+  );
+  const renderPlacementControl = (
+    placement: CapabilityPlacement,
+    i: number,
+  ) => {
+    const key = `${placement.capabilityId}-${i}`;
+    if (getCapabilityDescriptor(placement.capabilityId)) {
+      return (
+        <CapabilityPlacementControl
+          key={key}
+          placement={placement}
+          onError={(message) => setNotice({ kind: "err", text: message })}
+        />
+      );
+    }
+    // Real menu controls placed by their CONTROL_REGISTRY id render the same
+    // live row component the sheet uses (one generic path for every
+    // non-stage control, no per-control renderer).
+    const def = CONTROL_REGISTRY.find(
+      (item) => item.tab !== "stage" && item.id === placement.capabilityId,
+    );
+    if (!def) return null;
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(placement.color)
+      ? placement.color
+      : "#3dff73";
+    const stageW = stageSize.w || window.innerWidth;
+    const stageH = stageSize.h || window.innerHeight;
+    const maxLeft = Math.max(8, stageW - Math.min(360, stageW * 0.92) - 8);
+    const maxTop = Math.max(8, stageH - 88);
+    const left = Math.min(Math.max(8, (placement.x / 100) * stageW), maxLeft);
+    const top = Math.min(Math.max(8, (placement.y / 100) * stageH), maxTop);
+    return (
+      <div
+        key={key}
+        data-capability-placement={placement.capabilityId}
+        data-capability-surface={placement.surface ?? "canvas"}
+        aria-label={placement.label || def.label}
+        style={{
+          left,
+          top,
+          minHeight: placement.size,
+          borderColor: color,
+        }}
+        className="pointer-events-auto absolute z-[19] w-[min(360px,92vw)] overflow-hidden rounded-2xl border bg-[var(--surface)]/95 shadow-lg backdrop-blur-sm"
+      >
+        {renderMenuControl(def)}
+      </div>
+    );
+  };
+
   // ---- render ----
   return (
     <div
@@ -10602,7 +10697,7 @@ export function App() {
             restored one before the strip woke) renders under
             the "__canvas" id until its tab is created. */}
         {tabs.length === 0
-          ? overlayLive && (
+          ? (overlayLive || canvasCapabilityPlacements.length > 0) && (
               <TabOverlay
                 key="__canvas"
                 tabId="__canvas"
@@ -10624,6 +10719,9 @@ export function App() {
                 onArmChain={handleArmChain}
                 onDisarmChain={handleDisarmChain}
                 lookPhotos={lookPhotos}
+                capabilityLayer={canvasCapabilityPlacements.map(
+                  renderPlacementControl,
+                )}
               />
             )
           : tabs.map((tab) => {
@@ -10634,7 +10732,12 @@ export function App() {
               const isActiveTab = tab.id === activeTabId;
               const isActive = isActiveTab && !canvasHidden;
               const tabSlots = isActiveTab ? slots : tab.slots;
-              if (!tabSlots.html && !tabSlots.css && !tabSlots.js) {
+              if (
+                !tabSlots.html &&
+                !tabSlots.css &&
+                !tabSlots.js &&
+                !(isActiveTab && canvasCapabilityPlacements.length > 0)
+              ) {
                 return null;
               }
               return (
@@ -10659,6 +10762,11 @@ export function App() {
                   onArmChain={handleArmChain}
                   onDisarmChain={handleDisarmChain}
                   lookPhotos={lookPhotos}
+                  capabilityLayer={
+                    isActiveTab
+                      ? canvasCapabilityPlacements.map(renderPlacementControl)
+                      : null
+                  }
                 />
               );
             })}
@@ -11985,68 +12093,10 @@ export function App() {
               onCommand={dispatchPreviewCommand}
             />
           )}
-        {/* Capability placements: generic controls placed on the freeform
-            canvas from the capability placement ledger. Canvas-surface
-            placements hide/show with canvasHidden without touching the
-            ledger or their capability state; the renderer looks up each
-            descriptor by capabilityId and reads/invokes through the host
-            bridge — no per-capability branches here. */}
-        {visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(
-          (placement, i) => {
-            const key = `${placement.capabilityId}-${i}`;
-            if (getCapabilityDescriptor(placement.capabilityId)) {
-              return (
-                <CapabilityPlacementControl
-                  key={key}
-                  placement={placement}
-                  onError={(message) =>
-                    setNotice({ kind: "err", text: message })
-                  }
-                />
-              );
-            }
-            // Real menu controls placed by their CONTROL_REGISTRY id render
-            // the same live row component the sheet uses (one generic path
-            // for every non-stage control, no per-control renderer).
-            const def = CONTROL_REGISTRY.find(
-              (item) =>
-                item.tab !== "stage" && item.id === placement.capabilityId,
-            );
-            if (!def) return null;
-            const color = /^#[0-9a-fA-F]{3,8}$/.test(placement.color)
-              ? placement.color
-              : "#3dff73";
-            const stageW = stageSize.w || window.innerWidth;
-            const stageH = stageSize.h || window.innerHeight;
-            const maxLeft = Math.max(8, stageW - Math.min(360, stageW * 0.92) - 8);
-            const maxTop = Math.max(8, stageH - 88);
-            const left = Math.min(
-              Math.max(8, (placement.x / 100) * stageW),
-              maxLeft,
-            );
-            const top = Math.min(
-              Math.max(8, (placement.y / 100) * stageH),
-              maxTop,
-            );
-            return (
-              <div
-                key={key}
-                data-capability-placement={placement.capabilityId}
-                data-capability-surface={placement.surface ?? "canvas"}
-                aria-label={placement.label || def.label}
-                style={{
-                  left,
-                  top,
-                  minHeight: placement.size,
-                  borderColor: color,
-                }}
-                className="absolute z-[19] w-[min(360px,92vw)] overflow-hidden rounded-2xl border bg-[var(--surface)]/95 shadow-lg backdrop-blur-sm"
-              >
-                {renderMenuControl(def)}
-              </div>
-            );
-          },
-        )}
+        {/* Stage-surface capability placements stay stage-owned: always on
+            the stage, not clipped to or hidden with the canvas. Canvas-surface
+            placements live in TabOverlay's canvas layer. */}
+        {stageCapabilityPlacements.map(renderPlacementControl)}
         {/* Takeovers render only in the separated avatar widget
             (always mounted above): it shows the same takeover from
             the bridge directive and reports completion back

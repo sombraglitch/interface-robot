@@ -82,6 +82,9 @@ import {
   layoutOrder,
   loadShellLayout,
 } from "./shell";
+
+const CONNECTED_SLOT_BUTTONS_LINE =
+  "CONNECTED SLOT BUTTONS: a <button data-capability=\"<id>\">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids are ONLY transcript.show, transcript.hide, and transcript.toggle today; any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -613,6 +616,7 @@ export const canvasActions = {
         currentList,
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep it, replace it whole, or patch one exact snippet:",
         slotsText,
+        CONNECTED_SLOT_BUTTONS_LINE,
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-draw", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -1122,6 +1126,7 @@ export const canvasActions = {
         currentList,
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep the slots the request doesn't touch; patch or replace the ones it does:",
         slotsText,
+        CONNECTED_SLOT_BUTTONS_LINE,
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-place", {
           includeGuide: capabilityIds.has("ins-dock"),

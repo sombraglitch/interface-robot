@@ -56,7 +56,7 @@ export const DEFAULT_CAPABILITY_PLACEMENTS = [
  *  canvas. Only instructed passes may carry one; automatic passes drop it
  *  (like menu/layout/wallpaper orders). */
 export const capabilityPlacementOp = z.object({
-  op: z.enum(["place", "remove"]),
+  op: z.enum(["place", "update", "remove"]),
   capabilityId: z.string().trim().min(1).max(80),
   surface: z.enum(["canvas", "stage"]).optional(),
   x: z.number().finite().optional(),

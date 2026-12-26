@@ -35,7 +35,7 @@ export function moveMenuItem(
 const MENU_WORD_RE = /\b(menu|hamburger|sheet)\b/i;
 const MENU_REORDER_RE = /\b(rearrange|reorder|reorganize|tidy|sort)\b/i;
 const MENU_ORDER_RE =
-  /\b(move|put|shift|send|bring|place|push|order|group|first|last|top|bottom|up|down|above|below|higher|lower|remove|add|delete)\b/i;
+  /\b(move|put|shift|send|bring|place|push|order|group|first|last|top|bottom|up|down|above|below|higher|lower|remove|add|delete|update|change|edit|resize|recolor|relabel|rename)\b/i;
 const MENU_NOUN_RE =
   /\b(toggle|toggles|control|controls|button|buttons|item|items|entry|entries|option|options|setting|settings|category|categories|tab|tabs|section|sections|row|rows|group|groups|menu|list)\b/i;
 const OTHER_SHELL_RE =
