@@ -197,6 +197,7 @@ import {
   dragPreviewPosition,
   hasShellPositionsToReset,
   INPUT_BAR_FALLBACK_HEIGHT,
+  inputBarAccentStyle,
   inputBarPositionFromSpot,
   inputBarWidthFor,
   type PreviewPosition,
@@ -1726,6 +1727,7 @@ export function App() {
   const inputBarColorHex = inputBarColor
     ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
     : null;
+  const inputBarAccent = inputBarAccentStyle(inputBarColorHex) as CSSProperties | null;
   const inputBarWidth = inputBarWidthFor(inputBarViewport.w);
   const inputBarHeight =
     inputBarRef.current?.getBoundingClientRect().height ||
@@ -1746,7 +1748,7 @@ export function App() {
         top: inputBarDragPos.top,
         width: inputBarWidth,
         zIndex: 36,
-        ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
+        ...(inputBarAccent ?? {}),
       }
     : inputBarClamped
       ? {
@@ -1755,11 +1757,9 @@ export function App() {
           top: inputBarClamped.top,
           width: inputBarWidth,
           zIndex: 36,
-          ...(inputBarColorHex ? { backgroundColor: inputBarColorHex } : {}),
+          ...(inputBarAccent ?? {}),
         }
-      : inputBarColorHex
-        ? { backgroundColor: inputBarColorHex }
-        : undefined;
+      : inputBarAccent ?? undefined;
   // The basket tray and its restore pill share one draggable spot (saved in
   // chip_arrangement.basketTray as centre percents). The tray is rendered at
   // the root, above the chat page, so a basketed chat chip can always be

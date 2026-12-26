@@ -13,6 +13,7 @@ import {
 import {
   centerSpotFromRect,
   INPUT_BAR_FALLBACK_HEIGHT,
+  inputBarAccentStyle,
   inputBarPositionFromSpot,
   inputBarWidthFor,
 } from "../client/src/preview-drag";
@@ -66,6 +67,23 @@ test("centerSpotFromRect converts a measured rect to percents", () => {
   expect(
     centerSpotFromRect({ left: 0, top: 0, width: 800, height: 600 }, 800, 600),
   ).toEqual({ x: 50, y: 50 });
+});
+
+test("input-bar recolor tints accents instead of filling the background", () => {
+  expect(inputBarAccentStyle(null)).toBeNull();
+  expect(inputBarAccentStyle("#ff6bd6")).toEqual({ "--accent": "#ff6bd6" });
+  expect(inputBarAccentStyle("#3dff73")).toEqual({ "--accent": "#3dff73" });
+});
+
+test("App applies the input-bar tint through --accent, never a backgroundColor", async () => {
+  const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  expect(src).toContain("inputBarAccentStyle(inputBarColorHex)");
+  expect(src).not.toContain("backgroundColor: inputBarColorHex");
+  const start = src.indexOf("const inputBarStyle");
+  const end = src.indexOf("// The basket tray", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  expect(src.slice(start, end)).not.toContain("backgroundColor");
 });
 
 // Regression: the chip-sized corner presets (10%/90% center) and any saved

@@ -193,6 +193,15 @@ export function inputBarWidthFor(viewportW: number): number {
   return Math.min(INPUT_BAR_MAX_WIDTH, viewportW * INPUT_BAR_WIDTH_FRACTION);
 }
 
+/** CSS custom-property map for the input bar's recolor: tints the bar's
+ *  accent-driven children (menu icon/border, focus border, send button)
+ *  without painting a background on the bar itself. */
+export function inputBarAccentStyle(
+  colorHex: string | null,
+): { "--accent": string } | null {
+  return colorHex ? { "--accent": colorHex } : null;
+}
+
 /** Clamp a centre-percent spot so the whole piece stays on screen with
  *  `margin` to spare. Shared by the input bar and the basket tray/restore
  *  pill; the returned value is the clamped top-left pixel position. */
