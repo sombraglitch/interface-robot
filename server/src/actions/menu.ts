@@ -10,9 +10,12 @@
 // hidden or moved away: normalization always keeps them at their registry
 // position, so no stored document can remove the way back to chat, the menu,
 // or turning the camera off. Everything else may be reordered; unknown ids are
-// dropped and unnamed controls keep registry order (a new control appears).
+// dropped.
 // Saves are partial like the chip/shell documents: a save names only the groups
-// it changes and every unnamed group keeps its stored order.
+// it changes and every unnamed group keeps its stored order. Inside a named
+// group, named ids lead and omitted ids keep their current stored relative
+// order after them (registry order only applies when nothing was stored or a
+// new registry control appears).
 
 import { defineAction, z, type Ctx } from "../sdk-shim";
 import { eq } from "drizzle-orm";
@@ -22,8 +25,9 @@ import { CONTROL_GROUPS, CONTROL_REGISTRY } from "../../../client/src/registry";
 const idList = z.array(z.string().min(1).max(60)).max(200);
 
 /** Partial on purpose: a caller names the groups it wants ordered and unnamed
- *  groups keep their stored order (registry order when nothing is stored).
- *  Unknown groups are ignored. */
+ *  groups keep their stored order. Within a named group, omitted ids keep
+ *  their stored relative order after the named ones (registry order when
+ *  nothing is stored). Unknown groups are ignored. */
 export const menuArrangementRequest = z.object({
   version: z.literal(1).optional(),
   tabs: z.record(z.string(), idList).optional(),
@@ -37,8 +41,14 @@ export const menuArrangementDoc = z.object({
 
 export type MenuArrangementDoc = z.infer<typeof menuArrangementDoc>;
 
-/** Normalize any stored or requested arrangement against the registry. */
-export function normalizeMenuArrangement(raw: unknown): MenuArrangementDoc {
+/** Normalize any stored or requested arrangement against the registry.
+ *  `current` (when given, on save) is the stored document: ids omitted from
+ *  a named group keep their order from it instead of falling back to registry
+ *  order. Unknown ids are dropped and new registry controls append at the end. */
+export function normalizeMenuArrangement(
+  raw: unknown,
+  current?: MenuArrangementDoc | null,
+): MenuArrangementDoc {
   const parsed = menuArrangementRequest.safeParse(raw);
   const named = parsed.success ? (parsed.data.tabs ?? {}) : {};
   const tabs: Record<string, string[]> = {};
@@ -46,12 +56,20 @@ export function normalizeMenuArrangement(raw: unknown): MenuArrangementDoc {
     const defs = CONTROL_REGISTRY.filter((def) => def.tab === group);
     const byId = new Map(defs.map((def) => [def.id, def] as const));
     const wanted: string[] = [];
-    for (const id of named[group] ?? []) {
+    const add = (id: string) => {
       if (byId.has(id) && !wanted.includes(id)) wanted.push(id);
+    };
+    // A named group's ids lead in the order asked for.
+    if (Object.hasOwn(named, group)) {
+      for (const id of named[group] ?? []) add(id);
     }
-    for (const def of defs) {
-      if (!wanted.includes(def.id)) wanted.push(def.id);
-    }
+    // Omitted ids keep their stored relative order (registry order when
+    // nothing is stored yet), so a partial order never scrambles a tab.
+    const base =
+      current?.tabs[group] ?? defs.map((def) => def.id);
+    for (const id of base) add(id);
+    // Any new registry control always appears at the end.
+    for (const def of defs) add(def.id);
     // Protected controls keep their registry slot; the rest fill the other
     // slots in the arranged order.
     const movable = wanted.filter((id) => !byId.get(id)?.protected);
@@ -95,7 +113,7 @@ export const menuActions = {
 
   saveMenuArrangement: defineAction({
     description:
-      "Persists a reordering of the menu's controls: a partial document naming, per group (controls / camera / windows / settings / stage), the control ids in the order they should render. Unnamed groups keep their stored order; within a named group, unnamed controls keep registry order after the named ones. Unknown ids are dropped, and protected controls (chat chip, menu button, camera off) can never be hidden or moved away - they stay at their registry position whatever the document says. Returns the normalized document that was stored.",
+      "Persists a reordering of the menu's controls: a partial document naming, per group (controls / camera / windows / settings / stage), the control ids in the order they should render. Unnamed groups keep their stored order; within a named group, named ids lead and omitted ids keep their current stored relative order after them (registry order only when nothing was stored yet). Unknown ids are dropped, and protected controls (chat chip, menu button, camera off) can never be hidden or moved away - they stay at their registry position whatever the document says. Returns the normalized document that was stored.",
     request: menuArrangementRequest,
     response: menuArrangementDoc,
     async handler(
@@ -104,15 +122,7 @@ export const menuActions = {
     ): Promise<MenuArrangementDoc> {
       const db = ctx.db<typeof schema>();
       const current = await loadMenuArrangement(ctx);
-      const parsed = menuArrangementRequest.safeParse(args);
-      const named = parsed.success ? (parsed.data.tabs ?? {}) : {};
-      const tabs: Record<string, string[]> = {};
-      for (const group of CONTROL_GROUPS) {
-        tabs[group] = Object.hasOwn(named, group)
-          ? named[group]!
-          : current.tabs[group];
-      }
-      const next = normalizeMenuArrangement({ version: 1, tabs });
+      const next = normalizeMenuArrangement(args, current);
       const now = new Date();
       await db
         .insert(schema.menuArrangement)

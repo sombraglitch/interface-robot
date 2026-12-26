@@ -664,8 +664,8 @@ arrangement. The stored document reorders it per group: the four menu tabs
 in the inventory). Protected controls — the chat chip, the menu button, camera
 off (`camera-power`) — can never be hidden or moved away: normalization keeps
 them at their registry position whatever the document says. Unknown ids are
-dropped, and controls not named keep registry order, so a new control always
-appears.
+dropped; omitted controls keep their current stored relative order, and new
+registry controls appear at the end.
 
 ### `getMenuArrangement` → `{ version, tabs }`
 
@@ -680,9 +680,10 @@ response = {
 ### `saveMenuArrangement` → `{ version, tabs }` · persists to `menu_arrangement`
 
 Partial: name only the groups you want ordered; unnamed groups keep their
-stored order, and within a named group controls you leave out keep registry
-order after the named ones. Protected controls stay at their registry
-positions. Returns the normalized document that was stored.
+stored order, and within a named group controls you leave out keep their
+current stored relative order after the named ones (registry order only when
+nothing was stored yet). Protected controls stay at their registry positions.
+Returns the normalized document that was stored.
 
 ```ts
 request = {

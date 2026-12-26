@@ -210,6 +210,7 @@ import {
   type PreviewPosition,
   type PreviewSpot,
 } from "./preview-drag";
+import { moveMenuItem } from "./menu-order";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -1282,6 +1283,209 @@ export function App() {
       const order = data.menu;
       if (!order) return;
       saveMenuMutateRef.current(order);
+    },
+    [],
+  );
+
+  // ---- Direct menu-row reordering ----
+  // Drag the handle (or long-press a row without touching its controls)
+  // within its own tab; the dropped full tab order is saved to the same
+  // menu_arrangement ledger the agent writes.
+  const [menuDragOrder, setMenuDragOrder] = useState<{
+    tab: MenuTabId;
+    ids: string[];
+  } | null>(null);
+  const [menuDraggingId, setMenuDraggingId] = useState<string | null>(null);
+  const menuDragClickGuardRef = useRef(false);
+  const menuDragGuardTimerRef = useRef<number | null>(null);
+  const menuDragRef = useRef<{
+    pointerId: number;
+    tab: MenuTabId;
+    id: string;
+    startX: number;
+    startY: number;
+    armed: boolean;
+    moved: boolean;
+    fromHandle: boolean;
+    order: string[];
+    lockedIds: string[];
+    timer: number | null;
+  } | null>(null);
+  const clearMenuDragGuardTimer = () => {
+    if (menuDragGuardTimerRef.current != null) {
+      window.clearTimeout(menuDragGuardTimerRef.current);
+      menuDragGuardTimerRef.current = null;
+    }
+  };
+  const persistMenuTabOrder = useCallback(
+    (tab: MenuTabId, ids: string[]) => {
+      queryClient.setQueryData<
+        { version: 1; tabs: Record<string, string[]> } | undefined
+      >(["menu-arrangement"], (cur) =>
+        cur ? { ...cur, tabs: { ...cur.tabs, [tab]: ids } } : cur,
+      );
+      saveMenuMutateRef.current({ tabs: { [tab]: ids } });
+    },
+    [queryClient],
+  );
+  const onMenuRowPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    tab: MenuTabId,
+    id: string,
+    locked: boolean,
+  ) => {
+    if (locked || menuDragRef.current) return;
+    // Wait for the stored order so a drag never overwrites a custom saved
+    // arrangement with the registry's default order.
+    if (!menuArrangementQuery.data) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    const onHandle = !!target.closest("[data-menu-drag-handle]");
+    if (
+      !onHandle &&
+      target.closest(
+        'button, input, textarea, select, a, label, [role="switch"]',
+      )
+    ) {
+      return;
+    }
+    const base = orderedControls(
+      tab,
+      menuArrangementQuery.data?.tabs[tab],
+    ).map((def) => def.id);
+    const order =
+      menuDragOrder?.tab === tab
+        ? menuDragOrder.ids
+        : base;
+    const lockedIds = orderedControls(
+      tab,
+      menuArrangementQuery.data?.tabs[tab],
+    )
+      .filter((def) => def.protected)
+      .map((def) => def.id);
+    const wrapper = e.currentTarget;
+    clearMenuDragGuardTimer();
+    const drag = {
+      pointerId: e.pointerId,
+      tab,
+      id,
+      startX: e.clientX,
+      startY: e.clientY,
+      armed: onHandle,
+      moved: false,
+      fromHandle: onHandle,
+      order: [...order],
+      lockedIds,
+      timer: null as number | null,
+    };
+    menuDragRef.current = drag;
+    if (onHandle) {
+      e.preventDefault();
+      try {
+        wrapper.setPointerCapture(e.pointerId);
+      } catch {}
+    } else {
+      // Long-press: arm only after a steady hold so scrolling the sheet or
+      // tapping a control never starts a drag.
+      drag.timer = window.setTimeout(() => {
+        if (menuDragRef.current !== drag) return;
+        drag.armed = true;
+        drag.timer = null;
+        setMenuDraggingId(id);
+        try {
+          wrapper.setPointerCapture(e.pointerId);
+        } catch {}
+      }, 450);
+    }
+  };
+  const cancelMenuRowPress = (
+    drag: NonNullable<typeof menuDragRef.current>,
+  ) => {
+    if (drag.timer != null) {
+      window.clearTimeout(drag.timer);
+      drag.timer = null;
+    }
+    menuDragRef.current = null;
+    setMenuDraggingId(null);
+    setMenuDragOrder(null);
+  };
+  const onMenuRowPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = menuDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+    if (!drag.armed) {
+      if (dist > 8) cancelMenuRowPress(drag);
+      return;
+    }
+    if (!drag.moved) {
+      if (dist <= 4) return;
+      drag.moved = true;
+      setMenuDraggingId(drag.id);
+    }
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        `[data-menu-row-tab="${drag.tab}"]`,
+      ),
+    );
+    const others = rows.filter(
+      (row) => row.dataset.menuRowId !== drag.id,
+    );
+    let targetIndex = 0;
+    for (const row of others) {
+      const rect = row.getBoundingClientRect();
+      if (e.clientY > rect.top + rect.height / 2) targetIndex += 1;
+    }
+    const next = moveMenuItem(
+      drag.order,
+      drag.id,
+      targetIndex,
+      drag.lockedIds,
+    );
+    if (next.join("\u0000") !== drag.order.join("\u0000")) {
+      drag.order = next;
+      setMenuDragOrder({ tab: drag.tab, ids: next });
+    }
+  };
+  const endMenuRowDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    cancelled = false,
+  ) => {
+    const drag = menuDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (drag.timer != null) {
+      window.clearTimeout(drag.timer);
+      drag.timer = null;
+    }
+    const moved = drag.moved;
+    const armed = drag.armed;
+    const tab = drag.tab;
+    const order = drag.order;
+    menuDragRef.current = null;
+    setMenuDraggingId(null);
+    if (moved && !cancelled) {
+      persistMenuTabOrder(tab, order);
+      menuDragClickGuardRef.current = true;
+      menuDragGuardTimerRef.current = window.setTimeout(() => {
+        menuDragClickGuardRef.current = false;
+      }, 400);
+    } else if (armed && !drag.fromHandle && !cancelled) {
+      // A long-press that never moved still must not toggle the row on release.
+      menuDragClickGuardRef.current = true;
+      menuDragGuardTimerRef.current = window.setTimeout(() => {
+        menuDragClickGuardRef.current = false;
+      }, 400);
+    }
+    setMenuDragOrder(null);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+  useEffect(
+    () => () => {
+      clearMenuDragGuardTimer();
+      if (menuDragRef.current?.timer != null) {
+        window.clearTimeout(menuDragRef.current.timer);
+      }
     },
     [],
   );
@@ -9789,6 +9993,69 @@ export function App() {
     }
   };
 
+  const orderedMenuDefs = (() => {
+    const base = orderedControls(
+      menuTab,
+      menuArrangementQuery.data?.tabs[menuTab],
+    );
+    if (menuDragOrder?.tab !== menuTab) return base;
+    const byId = new Map(base.map((def) => [def.id, def] as const));
+    const out: ControlDef[] = [];
+    for (const id of menuDragOrder.ids) {
+      const def = byId.get(id);
+      if (def) {
+        out.push(def);
+        byId.delete(id);
+      }
+    }
+    for (const def of base) {
+      if (byId.has(def.id)) out.push(def);
+    }
+    return out;
+  })();
+  const renderMenuRow = (def: ControlDef) => (
+    <div
+      key={def.id}
+      data-menu-row-id={def.id}
+      data-menu-row-tab={menuTab}
+      data-menu-row-locked={def.protected ? "true" : undefined}
+      onPointerDown={(e) =>
+        onMenuRowPointerDown(e, menuTab, def.id, !!def.protected)
+      }
+      onPointerMove={onMenuRowPointerMove}
+      onPointerUp={(e) => endMenuRowDrag(e, false)}
+      onPointerCancel={(e) => endMenuRowDrag(e, true)}
+      onClickCapture={(e) => {
+        if (menuDragClickGuardRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          menuDragClickGuardRef.current = false;
+          clearMenuDragGuardTimer();
+        }
+      }}
+      className={`flex items-stretch ${
+        menuDraggingId === def.id
+          ? "relative z-10 rounded-lg bg-[var(--surface)] outline outline-1 outline-[var(--accent)]"
+          : ""
+      }`}
+    >
+      {def.protected ? (
+        <span aria-hidden className="w-5 shrink-0" />
+      ) : (
+        <button
+          type="button"
+          data-menu-drag-handle
+          aria-label={`Drag to reorder ${def.label}`}
+          title="Drag to reorder"
+          className="flex w-5 shrink-0 cursor-grab touch-none items-center justify-center font-mono text-[10px] text-[var(--dim)] active:cursor-grabbing"
+        >
+          ⠿
+        </button>
+      )}
+      <div className="min-w-0 flex-1">{renderMenuControl(def)}</div>
+    </div>
+  );
+
   // ---- render ----
   return (
     <div
@@ -12278,6 +12545,9 @@ export function App() {
                   onClick={() => {
                     setMenuTab(tab.id);
                     setResetArmed(false);
+                    setMenuDragOrder(null);
+                    setMenuDraggingId(null);
+                    menuDragRef.current = null;
                   }}
                   className={`min-w-0 flex-1 px-1 py-2.5 text-[13px] ${
                     menuTab === tab.id
@@ -12294,14 +12564,9 @@ export function App() {
             </p>
             <div className="mt-2 max-h-[56dvh] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--surface-raised)]">
               <div className="divide-y divide-[var(--border)]">
-                {orderedControls(
-                  menuTab,
-                  menuArrangementQuery.data?.tabs[menuTab],
-                )
+                {orderedMenuDefs
                   .filter((def) => !def.advanced)
-                  .map((def) => (
-                    <div key={def.id}>{renderMenuControl(def)}</div>
-                  ))}
+                  .map((def) => renderMenuRow(def))}
               </div>
               {menuTab === "windows" && (
                 <div className="border-t border-[var(--border)]">
@@ -12333,14 +12598,9 @@ export function App() {
                   </button>
                   {menuAdvancedOpen && (
                     <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
-                      {orderedControls(
-                        "windows",
-                        menuArrangementQuery.data?.tabs.windows,
-                      )
+                      {orderedMenuDefs
                         .filter((def) => def.advanced)
-                        .map((def) => (
-                          <div key={def.id}>{renderMenuControl(def)}</div>
-                        ))}
+                        .map((def) => renderMenuRow(def))}
                     </div>
                   )}
                 </div>

@@ -86,6 +86,53 @@ test("the passes carry a menu order field", async () => {
   }
 });
 
+test("a partial named group keeps omitted ids in their stored relative order", () => {
+  const current = normalizeMenuArrangement({
+    version: 1,
+    tabs: {
+      controls: ["panels", "transcript", "live-ai", "tracker"],
+      camera: [
+        "camera-power",
+        "media",
+        "look",
+        "selfie-flip",
+        "pause-resume",
+        "flashlight",
+        "hide-feed",
+        "restart-camera",
+        "live-camera-return",
+        "restart-video",
+      ],
+    },
+  });
+  const partial = normalizeMenuArrangement(
+    { tabs: { controls: ["tracker"] } },
+    current,
+  );
+  // Named id leads; the omitted Controls ids keep panels -> transcript ->
+  // live-ai (their stored relative order), not registry order.
+  expect(partial.tabs.controls).toEqual([
+    "tracker",
+    "panels",
+    "transcript",
+    "live-ai",
+  ]);
+  // Untouched groups keep their stored order.
+  expect(partial.tabs.camera).toEqual(current.tabs.camera);
+
+  // A named group with an empty list keeps the stored order unchanged.
+  expect(
+    normalizeMenuArrangement({ tabs: { controls: [] } }, current).tabs.controls,
+  ).toEqual(["panels", "transcript", "live-ai", "tracker"]);
+  // Protected camera-power stays first even when another id is named first.
+  expect(
+    normalizeMenuArrangement(
+      { tabs: { camera: ["media"] } },
+      current,
+    ).tabs.camera.slice(0, 3),
+  ).toEqual(["camera-power", "media", "look"]);
+});
+
 test("the arrangement round-trips through the running server", async () => {
   const dir = await mkdtemp(TEST_PREFIX);
   if (!dir.startsWith(TEST_PREFIX)) {
@@ -160,17 +207,41 @@ test("the arrangement round-trips through the running server", async () => {
       "media",
     ]);
 
-    // Protected entries survive even an empty list on the wire, and an
-    // empty named group resets only that group.
+    // Protected entries survive even an empty list on the wire; an empty
+    // named group is a partial list with no named ids, so it preserves the
+    // stored order (media stays first after locked camera-power) instead of
+    // resetting to registry order.
     const enforced = await post("saveMenuArrangement", {
       tabs: { camera: [], stage: [] },
     });
     expect(ids(enforced, "camera")[0]).toBe("camera-power");
-    expect(ids(enforced, "camera")[1]).toBe("selfie-flip");
+    expect(ids(enforced, "camera")[1]).toBe("media");
     expect(ids(enforced, "controls")[0]).toBe("transcript");
     expect(ids(enforced, "stage").slice(0, 2)).toEqual([
       "chat-chip",
       "menu-button",
+    ]);
+
+    // A complete affected-tab order is stored exactly as sent (the agent's
+    // full-tab contract / the drag UI's persistence shape).
+    const fullControls = ["panels", "transcript", "live-ai", "tracker"];
+    const fullSaved = await post("saveMenuArrangement", {
+      tabs: { controls: fullControls },
+    });
+    expect(ids(fullSaved, "controls")).toEqual(fullControls);
+    expect(ids(await post("getMenuArrangement", {}), "controls")).toEqual(
+      fullControls,
+    );
+    // A partial save within that touched tab preserves the omitted ids in
+    // their stored relative order (panels -> transcript -> live-ai).
+    const partialInTab = await post("saveMenuArrangement", {
+      tabs: { controls: ["tracker"] },
+    });
+    expect(ids(partialInTab, "controls")).toEqual([
+      "tracker",
+      "panels",
+      "transcript",
+      "live-ai",
     ]);
   } finally {
     try {

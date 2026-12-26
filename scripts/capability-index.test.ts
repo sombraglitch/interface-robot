@@ -222,7 +222,7 @@ test("prompt-size regression: ordinary draw/place carry no shell catalogs and st
   expect(effectiveText("pass-place", togglePhrase)).toContain(
     "THE MENU IS REAL",
   );
-  expect(effectiveChars("pass-place", togglePhrase)).toBe(62_689);
+  expect(effectiveChars("pass-place", togglePhrase)).toBe(63_068);
   expect(effectiveText("pass-draw")).toContain("SLOT");
   expect(effectiveText("pass-place")).toContain("THE SHOW");
 });
