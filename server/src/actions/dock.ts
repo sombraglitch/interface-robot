@@ -199,11 +199,15 @@ export function dockLines(
   }[],
   guides: GuideSet,
   passId: string,
+  opts?: { includeGuide?: boolean },
 ): string[] {
+  const includeGuide = opts?.includeGuide ?? true;
   if (dock.length === 0) {
     return [
-      "THE ORB DOCK: the user's dock (the slot machine) holds no saved windows right now — there is nothing saved to open or re-thumbnail. The guide below still applies: its save job files the window currently on the canvas, which needs nothing saved first.",
-      ...guides.line(passId, "ins-dock"),
+      includeGuide
+        ? "THE ORB DOCK: the user's dock (the slot machine) holds no saved windows right now — there is nothing saved to open or re-thumbnail. The guide below still applies: its save job files the window currently on the canvas, which needs nothing saved first."
+        : "THE ORB DOCK: the user's dock (the slot machine) holds no saved windows right now.",
+      ...(includeGuide ? guides.line(passId, "ins-dock") : []),
     ];
   }
   const lines = [
@@ -218,7 +222,7 @@ export function dockLines(
       `- id ${w.id} · title "${cleanDockWindowName(w.name)}" · filed in: ${w.list === "library" ? "the tool library" : "the saved-windows list"} · thumbnail: glyph "${w.thumbGlyph}", color ${w.thumbColor}, animation ${w.thumbAnim} · saved JSON: ${json}`,
     );
   }
-  lines.push(...guides.line(passId, "ins-dock"));
+  if (includeGuide) lines.push(...guides.line(passId, "ins-dock"));
   return lines;
 }
 

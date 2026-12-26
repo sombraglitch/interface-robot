@@ -18,6 +18,10 @@ import {
   libraryLines,
   loadDockForPass,
 } from "./dock";
+import {
+  CAPABILITY_GUIDE_IDS,
+  relevantCapabilityGuideIds,
+} from "./capability-index";
 import { loadGuides } from "./map";
 import type { GuideSet } from "./map";
 import {
@@ -575,6 +579,11 @@ export const canvasActions = {
         slotsText,
         bodyLines,
       } = sceneContext(args);
+      const capabilityIds = relevantCapabilityGuideIds({
+        passId: "pass-draw",
+        instruction: args.instruction,
+        slotsHtml: args.slots.html,
+      });
       const lines = [
         "The attached image is a COMPOSITE snapshot of the live camera feed: the camera frame with everything on screen composited on top of it exactly as it renders — the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. You can see your own work in it. You are the drawing layer of the app's one tracking mode. The app's tracker already boxes things it finds (an on-device object detector names the ones it knows; an edge detector catches the rest), but YOU decide what in the scene is worth marking: you choose what gets marked, how many marks to draw (usually 2-7, never more than 10), what shape each mark takes, and what color it is. Your marks are drawn live over the feed and you re-decide them each pass.",
         "Your canvas is the WHOLE frame: a mark does not need a tracked rectangle. Leave anchorTrackIds empty and bodyPart null and the mark's 0-1000 grid covers the whole frame, so you can draw anywhere on screen — corners, open space, the scene as a whole (a caption tag, a frame around everything, an arrow crossing the screen). The user does not have to pick a rectangle first.",
@@ -586,20 +595,29 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep it, replace it whole, or patch one exact snippet:",
         slotsText,
         ...memoryLines(args.memory),
-        ...dockLines(dockRows, guides, "pass-draw"),
-        ...wallpaperLines(wallpaper),
-        ...libraryLines({
-          guides,
-          passId: "pass-draw",
-          slotsHtml: args.slots.html,
-          ...(args.instruction ? { instruction: args.instruction } : {}),
+        ...dockLines(dockRows, guides, "pass-draw", {
+          includeGuide: capabilityIds.has("ins-dock"),
         }),
+        ...wallpaperLines(wallpaper),
+        ...(capabilityIds.has("ins-library")
+          ? libraryLines({
+              guides,
+              passId: "pass-draw",
+              slotsHtml: args.slots.html,
+              ...(args.instruction ? { instruction: args.instruction } : {}),
+            })
+          : []),
         ...(args.libraryResult
           ? [
               `THE LIBRARY JUST RAN — ground truth from the app itself: "${args.libraryResult}" Treat that line as what really happened and what the app currently says. If it reports a failure, say so plainly and retry correctly; do not re-issue the same operation unless the user asks again, and never contradict it with a result you merely expected.`,
             ]
           : []),
-        ...templateLines(guides, "pass-draw"),
+        ...(capabilityIds.has("ins-templates")
+          ? templateLines(guides, "pass-draw")
+          : []),
+        ...(capabilityIds.has("ins-menu")
+          ? guides.line("pass-draw", "ins-menu")
+          : []),
         ...terminal,
         ...cameraStateLines(args.cameraState, guides, "pass-draw"),
         ...trackingLines(args.trackingOn, args.activeTracker, guides, "pass-draw"),
@@ -629,7 +647,7 @@ export const canvasActions = {
         ...guides.line("pass-draw", "ins-next-step"),
         ...guides.line("pass-draw", "ins-avatar"),
         ...guides.line("pass-draw", "ins-wallpaper"),
-        ...guides.extras("pass-draw", ["ins-slot", "ins-sense", "ins-video", "ins-next-step", "ins-avatar", "ins-wallpaper", "ins-dock", "ins-library", "ins-templates", "ins-terminal", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
+        ...guides.extras("pass-draw", ["ins-slot", "ins-sense", "ins-video", "ins-next-step", "ins-avatar", "ins-wallpaper", "ins-dock", "ins-library", "ins-templates", "ins-terminal", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting", ...CAPABILITY_GUIDE_IDS]),
         "The avatar on THIS pass: a takeover belongs to a pass carrying a user instruction — a reply the user is waiting on, or a moment they asked for. On an automatic pass (no instruction) always return avatar=null; the live loop never barges in full-screen unasked.",
         "Offers on THIS pass: an offer belongs only to an automatic pass (no user instruction). When this pass carries a user instruction — including the user accepting an earlier offer, whose instruction arrives exactly that way — do the work asked and return offer=null; never answer a request with another offer. On an automatic pass where you make an offer, keep the marks as they are and all three slots on keep: the offer card is the whole move this pass.",
         "The lookup, on an instructed pass: if carrying out the user's instruction well needs a fact that is not in the frame — the current weather for a weather piece, a score, a price, a headline — do not guess it and do not stall. Set lookupQuery to a short web search phrase and keep everything else unchanged this pass; the app will search and call you again with the results in hand, and you will do the work then, from those facts only. On ordinary automatic passes (no user instruction), leave lookupQuery empty.",
@@ -1030,6 +1048,11 @@ export const canvasActions = {
         slotsText,
         bodyLines,
       } = sceneContext(args);
+      const capabilityIds = relevantCapabilityGuideIds({
+        passId: "pass-place",
+        instruction: args.instruction ?? args.chainOriginal,
+        slotsHtml: args.slots.html,
+      });
       const lines = [
         args.look
           ? "The attached image is the still you just snapped on a LOOK: the raw camera frame exactly as the lens saw it, with nothing composited on top — no tracking boxes, no overlay, and the user never saw this picture. Your current canvas is described in the slot code below; judge the scene from the still and your work from the code."
@@ -1071,20 +1094,29 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep the slots the request doesn't touch; patch or replace the ones it does:",
         slotsText,
         ...memoryLines(args.memory),
-        ...dockLines(dockRows, guides, "pass-place"),
-        ...wallpaperLines(wallpaper),
-        ...libraryLines({
-          guides,
-          passId: "pass-place",
-          slotsHtml: args.slots.html,
-          instruction: args.instruction,
+        ...dockLines(dockRows, guides, "pass-place", {
+          includeGuide: capabilityIds.has("ins-dock"),
         }),
+        ...wallpaperLines(wallpaper),
+        ...(capabilityIds.has("ins-library")
+          ? libraryLines({
+              guides,
+              passId: "pass-place",
+              slotsHtml: args.slots.html,
+              instruction: args.instruction,
+            })
+          : []),
         ...(args.libraryResult
           ? [
               `THE LIBRARY JUST RAN — ground truth from the app itself: "${args.libraryResult}" Treat that line as what really happened and what the app currently says. If it reports a failure, say so plainly and retry correctly; do not re-issue the same operation unless the user asks again, and never contradict it with a result you merely expected.`,
             ]
           : []),
-        ...templateLines(guides, "pass-place"),
+        ...(capabilityIds.has("ins-templates")
+          ? templateLines(guides, "pass-place")
+          : []),
+        ...(capabilityIds.has("ins-menu")
+          ? guides.line("pass-place", "ins-menu")
+          : []),
         ...terminal,
         ...conversationLines(args.history),
         ...cameraStateLines(args.cameraState, guides, "pass-place"),
@@ -1106,7 +1138,7 @@ export const canvasActions = {
         ...guides.line("pass-place", "ins-wallpaper"),
         ...guides.line("pass-place", "ins-balance"),
         ...guides.line("pass-place", "ins-show"),
-        ...guides.extras("pass-place", ["ins-slot", "ins-sense", "ins-visual-answer", "ins-video", "ins-avatar", "ins-wallpaper", "ins-balance", "ins-show", "ins-look", "ins-dock", "ins-library", "ins-templates", "ins-terminal", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting"]),
+        ...guides.extras("pass-place", ["ins-slot", "ins-sense", "ins-visual-answer", "ins-video", "ins-avatar", "ins-wallpaper", "ins-balance", "ins-show", "ins-look", "ins-dock", "ins-library", "ins-templates", "ins-terminal", "ins-charter", "ins-tracking", "ins-tracker", "ins-targeting", ...CAPABILITY_GUIDE_IDS]),
         "The lookup: if doing this request well needs a fact that is not in the frame — the current weather for a weather card, a game score, a price, a headline, a fact to write on a card — do not guess it and do not stall. Set lookupQuery to a short web search phrase (name the place for place-dependent facts when you know where the user is) and return keep edits for all three slots this time; the app will search and call you again with the results in hand, and you will build it then, from those facts only.",
         "The video lookup: if the request wants a real video from the internet on the screen — the user asked for one directly, or the request is the user accepting a video explainer you offered — set videoQuery to a short search phrase naming the video and return keep edits for all three slots this time; the app will search and call you again with embeddable videos and their embed URLs in hand, and you will build the player then, from the embed URL it gives you and no other.",
         "Positioning for the overlay pieces lives in the slot guide below: CSS percentages for static spots, the JS slot driving pieces that must follow a moving rectangle, face, hand, or fingertip.",
