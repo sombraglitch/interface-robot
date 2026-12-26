@@ -10,6 +10,7 @@ export const CHAT_COMMANDS = [
   { id: "chat.toggle", label: "Toggle chat", aria: "Switch between chat and canvas mode" },
   { id: "transcript.show", label: "Show transcript", aria: "Show the chat transcript" },
   { id: "transcript.hide", label: "Hide transcript", aria: "Hide the chat transcript" },
+  { id: "transcript.toggle", label: "Toggle transcript", aria: "Toggle the chat transcript" },
 ] as const;
 
 export type ChatCommandId = (typeof CHAT_COMMANDS)[number]["id"];

@@ -211,6 +211,16 @@ import {
   type PreviewSpot,
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
+import {
+  invokeCapability,
+  isRegisteredCapability,
+  registerCapability,
+  unregisterCapability,
+  type CapabilityDescriptor,
+  type CapabilityPlacement,
+  type CapabilityResult,
+} from "./capability-bridge";
+import { CapabilityPlacementControl } from "./capability-placement";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -454,6 +464,14 @@ export function App() {
   // user brings it back from the menu button by the chat box,
   // its slim bar, or by saying "show transcript".
   const [transcriptHidden, setTranscriptHidden] = useState(true);
+  const transcriptHiddenRef = useRef(transcriptHidden);
+  transcriptHiddenRef.current = transcriptHidden;
+  const [capabilityPlacements, setCapabilityPlacements] = useState<
+    CapabilityPlacement[]
+  >([]);
+  const applyTranscriptHiddenRef = useRef<
+    (hidden: boolean) => Promise<CapabilityResult>
+  >(async () => ({ ok: true, changed: false }));
   const chatSeqRef = useRef(0);
   const chatLogRef = useRef<HTMLDivElement | null>(null);
   // One ask in flight at a time: a second ask while one is working
@@ -640,24 +658,68 @@ export function App() {
   } = useChat();
 
   // ---- The chat command dispatch (one path for chip, voice, and seam) ----
-  const runChatCommandRef = useRef<(id: ChatCommandId) => void>(() => {});
+  const runChatCommandRef = useRef<
+    (
+      id: ChatCommandId,
+      params?: Record<string, unknown>,
+    ) => void | Promise<CapabilityResult>
+  >(() => {});
   // One handler per registry id: ChatCommandId derives from
   // CHAT_COMMANDS, so adding a registry row without a handler here is a
   // compile error, not a silent no-op behind the meta gate (the dock shape).
-  const chatCommandHandlers: Record<ChatCommandId, () => void> = {
+  // transcript.show/hide route through the capability bridge's host descriptor
+  // (registered below) so user taps and agent commands share one id.
+  const chatCommandHandlers: Record<
+    ChatCommandId,
+    () => void | Promise<CapabilityResult>
+  > = {
     "chat.show": () => showChatPage(),
     "chat.hide": () => showCanvasPage(),
     "chat.toggle": () => togglePage(),
-    "transcript.show": () => setTranscriptHidden(false),
-    "transcript.hide": () => setTranscriptHidden(true),
+    "transcript.show": () => applyTranscriptHiddenRef.current(false),
+    "transcript.hide": () => applyTranscriptHiddenRef.current(true),
+    "transcript.toggle": () =>
+      applyTranscriptHiddenRef.current(!transcriptHiddenRef.current),
   };
-  runChatCommandRef.current = (id) => chatCommandHandlers[id]();
+  runChatCommandRef.current = (id, params) => {
+    if (isRegisteredCapability(id)) {
+      return invokeCapability(id, params ?? {}, { caller: "user" }).then(
+        (result) => {
+          if (!result.ok && result.error.code !== "save-failed") {
+            setNotice({ kind: "err", text: result.error.message });
+          }
+          return result;
+        },
+      );
+    }
+    return chatCommandHandlers[id]();
+  };
   useEffect(() => {
     const onChatCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      const detail = (
+        event as CustomEvent<{ command?: unknown; params?: unknown }>
+      ).detail;
       if (typeof detail?.command !== "string") return;
       if (!chatCommandMeta(detail.command)) return;
-      runChatCommandRef.current(detail.command as ChatCommandId);
+      const id = detail.command as ChatCommandId;
+      if (isRegisteredCapability(id)) {
+        const params =
+          detail.params &&
+          typeof detail.params === "object" &&
+          !Array.isArray(detail.params)
+            ? (detail.params as Record<string, unknown>)
+            : {};
+        void invokeCapability(id, params, {
+          caller: "agent",
+          explicitAsk: true,
+        }).then((result) => {
+          if (!result.ok && result.error.code !== "save-failed") {
+            setNotice({ kind: "err", text: result.error.message });
+          }
+        });
+        return;
+      }
+      runChatCommandRef.current(id);
     };
     window.addEventListener(CHAT_COMMAND_EVENT, onChatCommand);
     return () => window.removeEventListener(CHAT_COMMAND_EVENT, onChatCommand);
@@ -3050,6 +3112,7 @@ export function App() {
       };
       dock?: { mode?: "windows" | "library" };
       avatar?: { skin?: SkinId; scale?: number; muted?: boolean };
+      capabilities?: { placements?: CapabilityPlacement[] };
     }) => api.saveShellLayout(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["shell-layout"], data);
@@ -3061,6 +3124,138 @@ export function App() {
   const saveShellLayoutMutateRef = useRef(saveShellLayoutMutation.mutate);
   saveShellLayoutMutateRef.current = saveShellLayoutMutation.mutate;
   const shellDocAppliedRef = useRef(false);
+  // A capability-driven write saves explicitly and awaits the result, so the
+  // generic state-change effect must skip that one render (no duplicate write).
+  const skipShellAutoSaveRef = useRef(false);
+  const transcriptInvokeBusyRef = useRef(false);
+  const applyTranscriptHidden = async (
+    hidden: boolean,
+  ): Promise<CapabilityResult> => {
+    const prev = transcriptHiddenRef.current;
+    if (prev === hidden) {
+      return {
+        ok: true,
+        changed: false,
+        state: { transcriptHidden: hidden },
+        ledger: {
+          table: "shell_layout",
+          key: "chat.transcriptHidden",
+          persisted: true,
+        },
+      };
+    }
+    if (transcriptInvokeBusyRef.current) {
+      return {
+        ok: false,
+        error: {
+          code: "busy",
+          message: "Still saving the transcript setting — try again.",
+        },
+      };
+    }
+    transcriptInvokeBusyRef.current = true;
+    skipShellAutoSaveRef.current = true;
+    setTranscriptHidden(hidden);
+    try {
+      await saveShellLayoutMutation.mutateAsync({
+        chat: { transcriptHidden: hidden },
+      });
+      return {
+        ok: true,
+        changed: true,
+        state: { transcriptHidden: hidden },
+        ledger: {
+          table: "shell_layout",
+          key: "chat.transcriptHidden",
+          persisted: true,
+        },
+      };
+    } catch (err) {
+      skipShellAutoSaveRef.current = true;
+      setTranscriptHidden(prev);
+      const message =
+        err instanceof Error ? err.message : "Couldn't save the shell layout.";
+      setNotice({
+        kind: "err",
+        text: `The transcript didn't change — saving failed: ${message}`,
+      });
+      return {
+        ok: false,
+        error: { code: "save-failed", message },
+      };
+    } finally {
+      transcriptInvokeBusyRef.current = false;
+    }
+  };
+  applyTranscriptHiddenRef.current = applyTranscriptHidden;
+  useEffect(() => {
+    const show = chatCommandMeta("transcript.show");
+    const hide = chatCommandMeta("transcript.hide");
+    const toggle = chatCommandMeta("transcript.toggle");
+    const descriptors: CapabilityDescriptor[] = [
+      {
+        id: "transcript.show",
+        label: show?.label ?? "Show transcript",
+        params: {},
+        permission: {
+          explicitAsk: false,
+          observer: false,
+          avatarSubset: true,
+          robotPasses: [],
+        },
+        current: () => ({
+          active: !transcriptHiddenRef.current,
+          transcriptHidden: transcriptHiddenRef.current,
+        }),
+        invoke: async () => {
+          const result = await chatCommandHandlers["transcript.show"]();
+          return result ?? { ok: true, changed: false };
+        },
+      },
+      {
+        id: "transcript.hide",
+        label: hide?.label ?? "Hide transcript",
+        params: {},
+        permission: {
+          explicitAsk: false,
+          observer: false,
+          avatarSubset: true,
+          robotPasses: [],
+        },
+        current: () => ({
+          active: !transcriptHiddenRef.current,
+          transcriptHidden: transcriptHiddenRef.current,
+        }),
+        invoke: async () => {
+          const result = await chatCommandHandlers["transcript.hide"]();
+          return result ?? { ok: true, changed: false };
+        },
+      },
+      {
+        id: "transcript.toggle",
+        label: toggle?.label ?? "Toggle transcript",
+        params: {},
+        permission: {
+          explicitAsk: false,
+          observer: false,
+          avatarSubset: true,
+          robotPasses: [],
+        },
+        current: () => ({
+          active: !transcriptHiddenRef.current,
+          transcriptHidden: transcriptHiddenRef.current,
+        }),
+        invoke: async () => {
+          const result = await chatCommandHandlers["transcript.toggle"]();
+          return result ?? { ok: true, changed: false };
+        },
+      },
+    ];
+    for (const descriptor of descriptors) registerCapability(descriptor);
+    return () => {
+      for (const descriptor of descriptors) unregisterCapability(descriptor);
+    };
+  }, []);
   const assembleShellLayout = useCallback(() => {
     const lsNum = (key: string): number | undefined => {
       try {
@@ -3092,6 +3287,7 @@ export function App() {
         scale: lsNum("interface-robot-avatar-scale") ?? 1,
         muted: avatarMuted,
       },
+      capabilities: { placements: capabilityPlacements },
     };
   }, [
     page,
@@ -3102,6 +3298,7 @@ export function App() {
     dockMode,
     avatarSkin,
     avatarMuted,
+    capabilityPlacements,
   ]);
   useEffect(() => {
     const doc = shellLayoutQuery.data;
@@ -3109,12 +3306,17 @@ export function App() {
     shellDocAppliedRef.current = true;
     if (!doc.stored) {
       // Nothing stored yet: migrate this device's current values up.
-      saveShellLayoutMutateRef.current(assembleShellLayout());
+      setCapabilityPlacements(doc.capabilities.placements);
+      saveShellLayoutMutateRef.current({
+        ...assembleShellLayout(),
+        capabilities: { placements: doc.capabilities.placements },
+      });
       return;
     }
     if (doc.chat.page === "chat") showChatPage();
     else showCanvasPage();
     setTranscriptHidden(doc.chat.transcriptHidden);
+    setCapabilityPlacements(doc.capabilities.placements);
     setCanvasHidden(doc.canvas.hidden);
     setTerminalFullscreen(doc.terminal.fullscreen);
     setTerminalTermux(doc.terminal.termux);
@@ -3153,6 +3355,10 @@ export function App() {
   }, [shellLayoutQuery.data]);
   useEffect(() => {
     if (!shellDocAppliedRef.current) return;
+    if (skipShellAutoSaveRef.current) {
+      skipShellAutoSaveRef.current = false;
+      return;
+    }
     saveShellLayoutMutateRef.current(assembleShellLayout());
   }, [
     assembleShellLayout,
@@ -3164,6 +3370,7 @@ export function App() {
     dockMode,
     avatarSkin,
     avatarMuted,
+    capabilityPlacements,
   ]);
 
   /** The one way app-side code raises, switches, or puts away the
@@ -8810,7 +9017,9 @@ export function App() {
             <MenuSwitch
               label="Show or hide the chat transcript"
               on={!transcriptHidden}
-              onToggle={() => setTranscriptHidden((h) => !h)}
+              onToggle={() => {
+                void runChatCommandRef.current("transcript.toggle");
+              }}
             />
           </MenuRowShell>
         );
@@ -10507,6 +10716,9 @@ export function App() {
                   state: s.state,
                 })),
               },
+              capabilities: {
+                transcript: { hidden: transcriptHidden },
+              },
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
                 chips: chipBasket,
@@ -11736,6 +11948,17 @@ export function App() {
               onCommand={dispatchPreviewCommand}
             />
           )}
+        {/* Capability placements: generic controls placed on the freeform
+            canvas from the capability placement ledger. The renderer looks up
+            each descriptor by capabilityId and reads/invokes through the host
+            bridge — no per-capability branches here. */}
+        {capabilityPlacements.map((placement, i) => (
+          <CapabilityPlacementControl
+            key={`${placement.capabilityId}-${i}`}
+            placement={placement}
+            onError={(message) => setNotice({ kind: "err", text: message })}
+          />
+        ))}
         {/* Takeovers render only in the separated avatar widget
             (always mounted above): it shows the same takeover from
             the bridge directive and reports completion back

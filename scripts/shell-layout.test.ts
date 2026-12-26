@@ -68,6 +68,47 @@ test("normalization defaults, clamps, and closes the enums", () => {
   expect(bad.avatar.scale).toBeGreaterThanOrEqual(0.16);
 });
 
+test("capability placements normalize the {capabilityId,x,y,size,color,label} contract", () => {
+  expect(SHELL_LAYOUT_DEFAULTS.capabilities.placements).toEqual([
+    {
+      capabilityId: "transcript.toggle",
+      x: 6,
+      y: 18,
+      size: 44,
+      color: "#3dff73",
+      label: "Transcript",
+    },
+  ]);
+  const doc = normalizeShellLayout({
+    capabilities: {
+      placements: [
+        {
+          capabilityId: " transcript.toggle ",
+          x: 150,
+          y: -5,
+          size: 999,
+          color: "not-a-color",
+          label: " Transcript ",
+        },
+      ],
+    },
+  });
+  expect(doc.capabilities.placements).toEqual([
+    {
+      capabilityId: "transcript.toggle",
+      x: 100,
+      y: 0,
+      size: 80,
+      color: "#3dff73",
+      label: "Transcript",
+    },
+  ]);
+  expect(
+    normalizeShellLayout({ capabilities: { placements: [] } }).capabilities
+      .placements,
+  ).toEqual([]);
+});
+
 test("terminalPage normalization: closed mode, clamped chip position", () => {
   expect(SHELL_LAYOUT_DEFAULTS.terminalPage).toEqual({
     mode: "small",
@@ -251,6 +292,42 @@ test("the shell layout round-trips through the running server", async () => {
     });
     expect(mainSaved2.canvasPage).toEqual(canvasSaved.canvasPage);
     expect(await post("getShellLayout", {})).toEqual(mainSaved2);
+
+    // Capability placements persist in shell_layout and are preserved by
+    // unrelated partial shell saves.
+    const placed = await post("saveShellLayout", {
+      capabilities: {
+        placements: [
+          {
+            capabilityId: "transcript.toggle",
+            x: 20,
+            y: 30,
+            size: 52,
+            color: "#ff6bd6",
+            label: "Transcript",
+          },
+        ],
+      },
+    });
+    expect(placed.capabilities.placements).toEqual([
+      {
+        capabilityId: "transcript.toggle",
+        x: 20,
+        y: 30,
+        size: 52,
+        color: "#ff6bd6",
+        label: "Transcript",
+      },
+    ]);
+    const afterPlacement = await post("saveShellLayout", {
+      canvas: { hidden: false },
+    });
+    expect(afterPlacement.capabilities.placements).toEqual(
+      placed.capabilities.placements,
+    );
+    expect((await post("getShellLayout", {})).capabilities.placements).toEqual(
+      placed.capabilities.placements,
+    );
   } finally {
     try {
       proc.kill("SIGTERM");

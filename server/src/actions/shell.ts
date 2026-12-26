@@ -22,6 +22,31 @@ import {
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
+/** One placed capability control on the freeform canvas. The renderer is
+ *  generic: it looks the descriptor up by capabilityId, reads current state
+ *  through it, and invokes the same capability id. Coordinates are percents
+ *  of the freeform stage (0-100); size is the control height in px; color is
+ *  a hex accent; label overrides the descriptor label when non-empty. */
+export const capabilityPlacementSchema = z.object({
+  capabilityId: z.string().trim().min(1).max(80),
+  x: z.number().finite(),
+  y: z.number().finite(),
+  size: z.number().finite(),
+  color: z.string().max(32).default("#3dff73"),
+  label: z.string().max(80).default(""),
+});
+
+export const DEFAULT_CAPABILITY_PLACEMENTS = [
+  {
+    capabilityId: "transcript.toggle",
+    x: 6,
+    y: 18,
+    size: 44,
+    color: "#3dff73",
+    label: "Transcript",
+  },
+] as const;
+
 export const shellLayoutRequest = z.object({
   version: z.literal(1).optional(),
   chat: section(
@@ -79,6 +104,11 @@ export const shellLayoutRequest = z.object({
       muted: z.boolean().optional(),
     }),
   ).optional(),
+  capabilities: section(
+    z.object({
+      placements: z.array(capabilityPlacementSchema).max(30).optional(),
+    }),
+  ).optional(),
 });
 
 export const shellLayoutDoc = z.object({
@@ -107,6 +137,9 @@ export const shellLayoutDoc = z.object({
     skin: z.enum(SKIN_IDS),
     scale: z.number(),
     muted: z.boolean(),
+  }),
+  capabilities: z.object({
+    placements: z.array(capabilityPlacementSchema),
   }),
 });
 
@@ -172,10 +205,35 @@ export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
   canvasPage: { mode: "solid", chipPos: null },
   dock: { mode: "windows" },
   avatar: { skin: "orb", scale: 1, muted: false },
+  capabilities: { placements: [...DEFAULT_CAPABILITY_PLACEMENTS] },
 };
 
 function clampFontSize(n: number): number {
   return Math.min(20, Math.max(10, Math.round(n)));
+}
+
+const PLACEMENT_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+function cleanPlacement(p: {
+  capabilityId: string;
+  x: number;
+  y: number;
+  size: number;
+  color?: string;
+  label?: string;
+}) {
+  const clamp = (n: number) => Math.min(100, Math.max(0, n));
+  return {
+    capabilityId: p.capabilityId.trim().slice(0, 80),
+    x: Math.round(clamp(p.x) * 10) / 10,
+    y: Math.round(clamp(p.y) * 10) / 10,
+    size: Math.min(80, Math.max(24, Math.round(p.size))),
+    color:
+      typeof p.color === "string" && PLACEMENT_COLOR_RE.test(p.color)
+        ? p.color.toLowerCase()
+        : "#3dff73",
+    label: (p.label ?? "").trim().slice(0, 80),
+  };
 }
 
 /** Normalize any stored or requested layout against the defaults. */
@@ -232,6 +290,12 @@ export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
           : d.avatar.scale,
       muted: src.avatar?.muted ?? d.avatar.muted,
     },
+    capabilities: {
+      placements: (
+        src.capabilities?.placements ??
+        d.capabilities.placements
+      ).map(cleanPlacement),
+    },
   };
 }
 
@@ -287,6 +351,10 @@ export const shellActions = {
         canvasPage: { ...current.canvasPage, ...(src.canvasPage ?? {}) },
         dock: { ...current.dock, ...(src.dock ?? {}) },
         avatar: { ...current.avatar, ...(src.avatar ?? {}) },
+        capabilities: {
+          ...current.capabilities,
+          ...(src.capabilities ?? {}),
+        },
       };
       const next = normalizeShellLayout(merged);
       const now = new Date();

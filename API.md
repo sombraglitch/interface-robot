@@ -785,7 +785,7 @@ until its chip, a command, or an order raises it). The avatar's
 `interface-robot:set-avatar-skin` / `:set-avatar-scale`); `muted`
 stays the user's switch alone and can never come from a pass order.
 
-### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, canvasPage, dock, avatar, stored }`
+### `getShellLayout` → `{ version, chat, canvas, terminal, terminalPage, canvasPage, dock, avatar, capabilities, stored }`
 
 `terminalPage` belongs to the detached terminal page (`terminal.html`): its
 `mode` (`small` window with controls vs `termux` clean fullscreen) and return
@@ -796,6 +796,17 @@ yet (`stored` false) and the device has explicit local choices.
 (`/canvas`): `mode` (`solid` main screen vs `overlay` pass-through) and
 its chip's `chipPos`, owned by that page and migrated up the same way;
 the main stage's `canvas.hidden` above is a separate key.
+
+`capabilities.placements` is the generic capability placement ledger on the
+freeform canvas. Each entry is `{ capabilityId, x, y, size, color, label }`:
+`capabilityId` names a registered descriptor in the client capability bridge;
+`x`/`y` are percents of the freeform stage (0–100), `size` is the control
+height in px (clamped 24–80), `color` is a hex accent (invalid values fall
+back to `#3dff73`), and `label` overrides the descriptor label when non-empty.
+The default placement is the real `transcript.toggle` control. The generic
+renderer looks the descriptor up by id, reads `descriptor.current()`, and
+invokes the same capability id on tap — there is no per-capability renderer
+branch. Entries with an unknown capability id render nothing.
 
 ```ts
 request = {}
@@ -808,6 +819,16 @@ response = {
   canvasPage: { mode: "solid" | "overlay", chipPos: { x: number, y: number } | null },
   dock: { mode: "windows" | "library" },
   avatar: { skin: "orb" | "retro" | "3d", scale: number, muted: boolean },
+  capabilities: {
+    placements: Array<{
+      capabilityId: string,
+      x: number,
+      y: number,
+      size: number,
+      color: string,
+      label: string,
+    }>,
+  },
   stored: boolean,
 }
 ```
