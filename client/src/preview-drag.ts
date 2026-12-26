@@ -161,10 +161,12 @@ export interface ShellPositionState {
     camera: PreviewSpot | null;
   };
   inputBar: { spot: PreviewSpot | null; color: string | null };
+  trayHidden?: boolean;
 }
 
 /** True when any chip, saved basket entry, preview card, or the input bar
- *  has moved or been tinted away from its default. */
+ *  has moved or been tinted away from its default (or the basket tray is
+ *  hidden). */
 export function hasShellPositionsToReset(input: ShellPositionState): boolean {
   return (
     Object.values(input.spots).some((spot) => spot != null) ||
@@ -173,7 +175,8 @@ export function hasShellPositionsToReset(input: ShellPositionState): boolean {
     input.preview.chat != null ||
     input.preview.camera != null ||
     input.inputBar.spot != null ||
-    input.inputBar.color != null
+    input.inputBar.color != null ||
+    input.trayHidden === true
   );
 }
 

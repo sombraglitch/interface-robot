@@ -6,6 +6,12 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CHIP_IDS, normalizeChipArrangement } from "../server/src/actions/chips";
 import { hasShellPositionsToReset } from "../client/src/preview-drag";
+import {
+  CHIP_BASKET_IDS,
+  PROTECTED_CHIP,
+  putChipsInBasket,
+  takeChipsFromBasket,
+} from "../client/src/chip-basket";
 
 const repoRoot = join(import.meta.dir, "..");
 const TEST_PREFIX = "/tmp/opencode/chip-arrangement-test-";
@@ -31,6 +37,8 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
   const base = normalizeChipArrangement(null);
   for (const id of CHIP_IDS) expect(base.spots[id]).toBeNull();
   expect(base.basket).toEqual([]);
+  expect(base.trayHidden).toBe(false);
+  expect(normalizeChipArrangement({ trayHidden: true }).trayHidden).toBe(true);
 
   const doc = normalizeChipArrangement({
     version: 1,
@@ -138,6 +146,25 @@ test("reset chip positions sees every chip, basket entry, preview card, and the 
       inputBar: { spot: null, color: "pink" },
     }),
   ).toBe(true);
+  expect(hasShellPositionsToReset({ ...empty, trayHidden: true })).toBe(true);
+});
+
+test("basket helpers protect chat, dedupe, preserve order, and restore ids", () => {
+  expect([...CHIP_BASKET_IDS].sort()).toEqual([...CHIP_IDS].sort());
+  expect(PROTECTED_CHIP).toBe("chat");
+  expect(putChipsInBasket([], ["terminal", "chat", "dock", "terminal"])).toEqual([
+    "terminal",
+    "dock",
+  ]);
+  expect(putChipsInBasket(["terminal"], ["dock", "terminal"])).toEqual([
+    "terminal",
+    "dock",
+  ]);
+  expect(takeChipsFromBasket(["terminal", "dock", "canvas"], ["dock"])).toEqual([
+    "terminal",
+    "canvas",
+  ]);
+  expect(takeChipsFromBasket(["terminal"], ["chat"])).toEqual(["terminal"]);
 });
 
 test("the reset action clears every chip, preview card, and the input bar", async () => {
@@ -153,6 +180,31 @@ test("the reset action clears every chip, preview card, and the input bar", asyn
     "preview: { terminal: null, chat: null, camera: null }",
   );
   expect(src).toContain("inputBar: { spot: null, color: null }");
+});
+
+test("the basket has a visible registry control, a hideable tray, and avatar put/take", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const src = await readFile(join(import.meta.dir, "..", "client/src/App.tsx"), "utf8");
+  const registry = await readFile(
+    join(import.meta.dir, "..", "client/src/registry.ts"),
+    "utf8",
+  );
+  expect(registry).toContain('id: "chip-basket"');
+  expect(src).toContain('case "chip-basket":');
+  expect(src).toContain('aria-label="Hide chip basket tray"');
+  expect(src).toContain('aria-label="Show chip basket tray"');
+  expect(src).toContain("persistBasketTrayHidden");
+  expect(src).toContain("putBasketTargets(targets)");
+  expect(src).toContain("takeBasketTargets(targets)");
+  // Avatar basket commands are not gated on the tray being visible.
+  const start = src.indexOf('detail.op === "basket"');
+  const end = src.indexOf(
+    'window.addEventListener("interface-robot:chip-command"',
+    start,
+  );
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  expect(src.slice(start, end)).not.toContain("chipBasketTrayHidden");
 });
 
 test("the chip arrangement round-trips through the running server", async () => {
@@ -196,6 +248,7 @@ test("the chip arrangement round-trips through the running server", async () => 
       spot: { x: number; y: number } | null;
       color: string | null;
     };
+    trayHidden: boolean;
     stored: boolean;
   };
   const post = async (action: string, args: unknown): Promise<Doc> => {
@@ -218,6 +271,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(initial.stored).toBe(false);
     expect(initial.spots.dock).toBeNull();
     expect(initial.basket).toEqual([]);
+    expect(initial.trayHidden).toBe(false);
 
     // Save a move + a basket that tries to hide the chat chip.
     const saved = await post("saveChipArrangement", {
@@ -303,6 +357,25 @@ test("the chip arrangement round-trips through the running server", async () => 
       inputBar: { spot: null, color: null },
     });
     expect(barCleared.inputBar).toEqual({ spot: null, color: null });
+
+    // Hiding the tray is its own field: it persists, keeps the basket and
+    // every other field, and can be restored independently.
+    const trayHidden = await post("saveChipArrangement", {
+      trayHidden: true,
+    });
+    expect(trayHidden.trayHidden).toBe(true);
+    expect(trayHidden.basket).toEqual(["terminal"]);
+    expect(trayHidden.preview.chat).toEqual({ x: 33, y: 44 });
+    const trayStays = await post("saveChipArrangement", {
+      spots: { dock: null },
+    });
+    expect(trayStays.trayHidden).toBe(true);
+    expect(trayStays.basket).toEqual(["terminal"]);
+    const trayShown = await post("saveChipArrangement", {
+      trayHidden: false,
+    });
+    expect(trayShown.trayHidden).toBe(false);
+    expect(trayShown.basket).toEqual(["terminal"]);
   } finally {
     try {
       proc.kill("SIGTERM");

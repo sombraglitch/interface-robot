@@ -2048,6 +2048,9 @@ export const FIELDS = {
       "color": {
         "name": "color"
       }
+    },
+    "trayHidden": {
+      "name": "trayHidden"
     }
   },
   "getShellLayout": {},

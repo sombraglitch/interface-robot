@@ -156,6 +156,12 @@ spokenTrackNumber,
 type OrbVoiceSource,
 } from "./settings";
 import {
+CHIP_BASKET_IDS,
+PROTECTED_CHIP,
+putChipsInBasket,
+takeChipsFromBasket,
+} from "./chip-basket";
+import {
 DEFAULT_CANVAS_WALLPAPER,
 DEFAULT_INTRO_WALLPAPER,
 WallpaperLayer,
@@ -690,6 +696,9 @@ export function App() {
   const [chipBasket, setChipBasket] = useState<ChipId[]>([]);
   const chipBasketRef = useRef(chipBasket);
   chipBasketRef.current = chipBasket;
+  const [chipBasketTrayHidden, setChipBasketTrayHiddenState] = useState(false);
+  const chipBasketTrayHiddenRef = useRef(chipBasketTrayHidden);
+  chipBasketTrayHiddenRef.current = chipBasketTrayHidden;
   const [chipColors, setChipColors] = useState<Partial<Record<ChipId, string>>>(
     {},
   );
@@ -716,11 +725,16 @@ export function App() {
         spot?: { x: number; y: number } | null;
         color?: "default" | "green" | "amber" | "pink" | "blue" | null;
       };
+      trayHidden?: boolean;
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
     },
     onError: () => {
+      setNotice({
+        kind: "err",
+        text: "The chip arrangement didn't save — it may come back the way it was next time you open the app. Try again.",
+      });
       void queryClient.invalidateQueries({ queryKey: ["chip-arrangement"] });
     },
   });
@@ -738,6 +752,35 @@ export function App() {
     },
     [],
   );
+  const persistBasketTrayHidden = useCallback((hidden: boolean) => {
+    chipBasketTrayHiddenRef.current = hidden;
+    setChipBasketTrayHiddenState(hidden);
+    saveChipArrangementMutateRef.current({ trayHidden: hidden });
+  }, []);
+  const applyBasket = useCallback(
+    (next: ChipId[]) => {
+      chipBasketRef.current = next;
+      setChipBasket(next);
+      persistChipArrangement(chipSpotsRef.current, next);
+    },
+    [persistChipArrangement],
+  );
+  const putBasketTargets = useCallback(
+    (targets: ChipId[]) => {
+      const next = putChipsInBasket(chipBasketRef.current, targets);
+      if (next.length === chipBasketRef.current.length) return;
+      applyBasket(next);
+    },
+    [applyBasket],
+  );
+  const takeBasketTargets = useCallback(
+    (targets: ChipId[]) => {
+      const next = takeChipsFromBasket(chipBasketRef.current, targets);
+      if (next.length === chipBasketRef.current.length) return;
+      applyBasket(next);
+    },
+    [applyBasket],
+  );
   const chipDocAppliedRef = useRef(false);
   useEffect(() => {
     if (chipDocAppliedRef.current || !chipArrangementQuery.data) return;
@@ -750,6 +793,7 @@ export function App() {
       const basket = (doc.basket as ChipId[]).filter((id) => id !== "chat");
       chipBasketRef.current = basket;
       setChipBasket(basket);
+      setChipBasketTrayHiddenState(!!doc.trayHidden);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
       if (doc.preview?.camera) setCameraPreviewSpot(doc.preview.camera);
@@ -760,6 +804,7 @@ export function App() {
       saveChipArrangementMutateRef.current({
         spots: chipSpotsRef.current,
         basket: [],
+        trayHidden: false,
       });
     }
   }, [chipArrangementQuery.data]);
@@ -851,23 +896,20 @@ export function App() {
         });
       } else if (detail.op === "basket") {
         // The chat chip is protected: it can be moved, never hidden away.
+        // Basket commands work whether or not the tray is currently hidden.
         if (detail.value === "put") {
-          const next = [
-            ...new Set([
-              ...chipBasketRef.current,
-              ...targets.filter((t) => t !== "chat"),
-            ]),
-          ];
-          chipBasketRef.current = next;
-          setChipBasket(next);
-          persistChipArrangement(chipSpotsRef.current, next);
+          putBasketTargets(targets);
+          if (
+            targets.length === 1 &&
+            targets[0] === PROTECTED_CHIP
+          ) {
+            setNotice({
+              kind: "err",
+              text: "The chat chip can't be hidden — it's the way back to chat.",
+            });
+          }
         } else if (detail.value === "take") {
-          const next = chipBasketRef.current.filter(
-            (c) => !targets.includes(c),
-          );
-          chipBasketRef.current = next;
-          setChipBasket(next);
-          persistChipArrangement(chipSpotsRef.current, next);
+          takeBasketTargets(targets);
         }
       }
     };
@@ -8174,7 +8216,13 @@ export function App() {
     saveChipSpots(home);
     chipBasketRef.current = [];
     setChipBasket([]);
-    persistChipArrangement(home, []);
+    chipBasketTrayHiddenRef.current = false;
+    setChipBasketTrayHiddenState(false);
+    saveChipArrangementMutateRef.current({
+      spots: home,
+      basket: [],
+      trayHidden: false,
+    });
     setDockMode("windows");
     applyWallpaperResult({ wallpaper: { intro: "default", canvas: "default" } });
     setResetArmed(false);
@@ -9244,6 +9292,83 @@ export function App() {
           </div>
         );
       }
+      case "chip-basket": {
+        return (
+          <div className="px-3 py-2.5">
+            <p className="text-sm font-medium leading-snug">{def.label}</p>
+            <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+              Hide stage chips from the stage and retrieve them here or from
+              the tray · {saved}
+            </p>
+            <div className="mt-2 flex flex-col gap-1.5">
+              {CHIP_BASKET_IDS.map((id) => {
+                const hidden = chipBasket.includes(id);
+                const isProtected = id === PROTECTED_CHIP;
+                return (
+                  <div key={id} className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="w-5 text-center font-mono text-xs text-[var(--accent)]"
+                    >
+                      {CHIP_GLYPHS[id]}
+                    </span>
+                    <span className="min-w-0 flex-1 text-xs capitalize">
+                      {id}
+                    </span>
+                    {isProtected ? (
+                      <span className="font-mono text-[10px] text-[var(--dim)]">
+                        always visible
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={
+                          hidden
+                            ? `Retrieve the ${id} chip from the basket`
+                            : `Hide the ${id} chip in the basket`
+                        }
+                        aria-pressed={hidden}
+                        onClick={() =>
+                          hidden
+                            ? takeBasketTargets([id])
+                            : putBasketTargets([id])
+                        }
+                        className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium ${
+                          hidden
+                            ? "border-[var(--accent)] text-[var(--accent)]"
+                            : "border-[var(--border)] bg-[var(--bg)]"
+                        }`}
+                      >
+                        {hidden ? "Retrieve" : "Hide"}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={
+                  chipBasketTrayHidden
+                    ? "Show basket tray from the menu"
+                    : "Hide basket tray from the menu"
+                }
+                onClick={() =>
+                  persistBasketTrayHidden(!chipBasketTrayHidden)
+                }
+                className="rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-xs font-medium"
+              >
+                {chipBasketTrayHidden ? "Show tray" : "Hide tray"}
+              </button>
+              <span className="font-mono text-[10px] text-[var(--dim)]">
+                {chipBasket.length} in basket
+                {chipBasketTrayHidden ? " · tray hidden" : ""}
+              </span>
+            </div>
+          </div>
+        );
+      }
       case "chip-positions-reset": {
         const moved = hasShellPositionsToReset({
           spots: chipSpots,
@@ -9254,6 +9379,7 @@ export function App() {
             camera: cameraPreviewSpot,
           },
           inputBar: { spot: inputBarSpot, color: inputBarColor },
+          trayHidden: chipBasketTrayHidden,
         });
         return (
           <MenuActionRow
@@ -9277,11 +9403,14 @@ export function App() {
               setCameraPreviewSpot(null);
               setInputBarSpot(null);
               setInputBarColor(null);
+              chipBasketTrayHiddenRef.current = false;
+              setChipBasketTrayHiddenState(false);
               saveChipArrangementMutateRef.current({
                 spots: home,
                 basket: [],
                 preview: { terminal: null, chat: null, camera: null },
                 inputBar: { spot: null, color: null },
+                trayHidden: false,
               });
               setNotice({
                 kind: "ok",
@@ -10891,32 +11020,47 @@ export function App() {
             merges at all: the robot performs it in place (the
             perform prop below) and the reply's held work lands
             as the performance ends. */}
-        {/* The chip basket: whatever the orb put away sits here as a
-            glyph; a tap takes it back out to its own spot. Nothing is
-            destroyed, so every basket action is reversible. */}
-        {chipBasket.length > 0 && (
+        {/* The chip basket: whatever the orb or the menu put away sits here as
+            a glyph; a tap takes it back out to its own spot. Nothing is
+            destroyed, so every basket action is reversible. The tray can be
+            hidden (persisted) and brought back from its pill or the menu. */}
+        {chipBasket.length > 0 && !chipBasketTrayHidden && (
           <div
             role="group"
             aria-label="Chip basket"
             className="fixed bottom-20 left-3 z-[36] flex flex-col gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-1.5 shadow-lg"
           >
+            <button
+              type="button"
+              aria-label="Hide chip basket tray"
+              onClick={() => persistBasketTrayHidden(true)}
+              className="flex h-6 items-center justify-center rounded-full border border-[var(--border)] font-mono text-[10px] text-[var(--dim)]"
+            >
+              ⌄
+            </button>
             {chipBasket.map((id) => (
               <button
                 key={id}
                 type="button"
                 aria-label={`Take the ${id} chip out of the basket`}
-                onClick={() => {
-                  const next = chipBasketRef.current.filter((c) => c !== id);
-                  chipBasketRef.current = next;
-                  setChipBasket(next);
-                  persistChipArrangement(chipSpotsRef.current, next);
-                }}
+                onClick={() => takeBasketTargets([id])}
                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] font-mono text-xs text-[var(--accent)]"
               >
                 {CHIP_GLYPHS[id]}
               </button>
             ))}
           </div>
+        )}
+        {chipBasket.length > 0 && chipBasketTrayHidden && (
+          <button
+            type="button"
+            aria-label="Show chip basket tray"
+            onClick={() => persistBasketTrayHidden(false)}
+            className="fixed bottom-20 left-3 z-[36] flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-2.5 py-1 font-mono text-[10px] text-[var(--accent)] shadow-lg"
+          >
+            <span aria-hidden>▤</span>
+            <span>{chipBasket.length}</span>
+          </button>
         )}
         {!introDone && (
           <RobotIntro

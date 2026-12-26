@@ -697,17 +697,18 @@ response = { version: 1, tabs: Record<group, string[]> }
 The stage chips' and floating shell pieces' stored arrangement: per chip
 (`dock`, `camera`, `chat`, `terminal`, `canvas`, `avatar`) its spot — the
 chip's center as percents of the stage, or null for its fixed home — plus the
-basket (chips put away in the tray), each preview card's persisted spot
-(`preview.terminal`, `preview.chat`, `preview.camera`; left/top as percents of
-the viewport, or null for its default anchor), and the input bar's persisted
-spot (center percents) and tint color. The chat chip is protected: it can be
-dragged anywhere but is always stripped from the basket, so the way back to
-chat can never be hidden away (on the chat page the tray itself is covered).
-The client keeps its localStorage spots as an instant-paint cache; a device
-with local spots and no stored document migrates them up on first read
+basket (chips put away in the tray), whether the basket tray itself is hidden
+(`trayHidden`; the basket contents stay intact), each preview card's persisted
+spot (`preview.terminal`, `preview.chat`, `preview.camera`; left/top as
+percents of the viewport, or null for its default anchor), and the input bar's
+persisted spot (center percents) and tint color. The chat chip is protected:
+it can be dragged anywhere but is always stripped from the basket, so the way
+back to chat can never be hidden away (on the chat page the tray itself is
+covered). The client keeps its localStorage spots as an instant-paint cache; a
+device with local spots and no stored document migrates them up on first read
 (`stored: false`).
 
-### `getChipArrangement` → `{ version, spots, basket, preview, inputBar, stored }`
+### `getChipArrangement` → `{ version, spots, basket, preview, inputBar, trayHidden, stored }`
 
 ```ts
 request = {}
@@ -724,6 +725,7 @@ response = {
     spot: {x,y} | null,
     color: "default"|"green"|"amber"|"pink"|"blue" | null,
   },
+  trayHidden: boolean,
   stored: boolean,
 }
 ```
@@ -731,11 +733,12 @@ response = {
 ### `saveChipArrangement` → same · persists to `chip_arrangement`
 
 Partial: unmentioned chips keep their spot; an explicit null sends that chip
-home; `basket` replaces the put-away list. Preview spots and input-bar fields
-are partial the same way: an unmentioned preview/input-bar field keeps its
-stored value, and an explicit null returns that preview to its default anchor
-or that input-bar field to its default. Coordinates clamp to 0–100, unknown
-ids are dropped.
+home; `basket` replaces the put-away list; `trayHidden` hides or restores the
+basket tray without changing the basket contents. Preview spots and input-bar
+fields are partial the same way: an unmentioned preview/input-bar field keeps
+its stored value, and an explicit null returns that preview to its default
+anchor or that input-bar field to its default. Coordinates clamp to 0–100,
+unknown ids are dropped.
 
 ```ts
 request = {
@@ -751,6 +754,7 @@ request = {
     spot?: { x: number, y: number } | null,
     color?: "default"|"green"|"amber"|"pink"|"blue" | null,
   },
+  trayHidden?: boolean,
 }
 ```
 

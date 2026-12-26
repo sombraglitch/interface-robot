@@ -74,9 +74,10 @@ piece takes the other's lock.
 - **Supervisor-status projection** (`getSupervisorStatus`): the Settings
   tab renders the typed report (piece states incl. `asleep`/`unhealthy`
   come from the report, not from marker files). No lifecycle writes.
-- **Chip arrangement** (`chip_arrangement`): spots + basket in one
-  document, localStorage kept as the instant-paint cache; the chat chip
-  can be dragged anywhere but is always stripped from the basket.
+- **Chip arrangement** (`chip_arrangement`): chip spots, basket contents,
+  basket-tray visibility, preview-card spots, and input-bar spot/tint in one
+  document, localStorage kept as the instant-paint cache; the chat chip can
+  be dragged anywhere but is always stripped from the basket.
 - **Shell layout** (`shell_layout`, `getShellLayout`/`saveShellLayout`):
   page, transcript/canvas visibility, terminal mode/font/cwd, the
   detached pages' keys (`terminalPage` mode/return-chip,

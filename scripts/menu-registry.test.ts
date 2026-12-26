@@ -52,6 +52,7 @@ test("registry pins the shell controls and their persistence metadata", () => {
       "avatar-mute",
       "avatar-skin",
       "camera-chip",
+      "chip-basket",
       "canvas-app",
       "canvas-chip",
       "canvas-memory",

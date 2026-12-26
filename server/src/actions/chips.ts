@@ -71,6 +71,10 @@ export const chipArrangementRequest = z.object({
       color: z.enum(INPUT_BAR_COLORS).nullable().optional(),
     })
     .optional(),
+  // Whether the floating basket tray is hidden on the stage. The restore
+  // pill and the menu's Chip basket row bring it back; the basket contents
+  // stay intact while the tray is hidden.
+  trayHidden: z.boolean().optional(),
 });
 
 export const chipArrangementDoc = z.object({
@@ -89,6 +93,7 @@ export const chipArrangementDoc = z.object({
     spot: spotSchema.nullable(),
     color: z.enum(INPUT_BAR_COLORS).nullable(),
   }),
+  trayHidden: z.boolean(),
 });
 
 export const chipArrangementResponse = chipArrangementDoc.extend({
@@ -168,6 +173,7 @@ export function normalizeChipArrangement(raw: unknown): ChipArrangementDoc {
       spot: parsed.success ? cleanSpot(parsed.data.inputBar?.spot) : null,
       color: inputBarColor,
     },
+    trayHidden: parsed.success ? (parsed.data.trayHidden ?? false) : false,
   };
 }
 
@@ -193,7 +199,7 @@ export async function loadChipArrangement(
 export const chipActions = {
   getChipArrangement: defineAction({
     description:
-      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray) and the preview cards' spots (terminal, chat, and camera; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
+      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray), whether the basket tray itself is hidden (`trayHidden`), the preview cards' spots (terminal, chat, and camera; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots. The chat chip is protected: it is never in the basket, so the way back to chat can never be hidden away.",
     request: z.object({}),
     response: chipArrangementResponse,
     async handler(ctx): Promise<ChipArrangementDoc & { stored: boolean }> {
@@ -203,7 +209,7 @@ export const chipActions = {
 
   saveChipArrangement: defineAction({
     description:
-      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, and `preview.terminal`/`preview.chat`/`preview.camera` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
+      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, `trayHidden` hides or restores the basket tray without changing the basket contents, `preview.terminal`/`preview.chat`/`preview.camera` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped, coordinates clamp to 0-100, and the chat chip is protected: it is always stripped from the basket, so the way back to chat can never be hidden. Returns the normalized document that was stored.",
     request: chipArrangementRequest,
     response: chipArrangementResponse,
     async handler(
@@ -264,6 +270,10 @@ export const chipActions = {
           camera: previewCamera,
         },
         inputBar: { spot: inputBarSpot, color: inputBarColor },
+        trayHidden:
+          parsed.success && parsed.data.trayHidden !== undefined
+            ? parsed.data.trayHidden
+            : current.trayHidden,
       };
       const now = new Date();
       await db

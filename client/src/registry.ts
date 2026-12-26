@@ -479,6 +479,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     shortcuts: [],
   },
   {
+    id: "chip-basket",
+    label: "Chip basket",
+    tab: "settings",
+    kind: "action",
+    availability: "always",
+    shortcuts: ["Orb chips.basket put/take", "Tray at the stage's bottom-left"],
+    persisted: true,
+  },
+  {
     id: "chip-positions-reset",
     label: "Reset chip positions",
     tab: "settings",
