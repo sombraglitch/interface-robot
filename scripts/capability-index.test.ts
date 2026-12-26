@@ -50,6 +50,10 @@ test("shell catalogs are relevance-gated by the user's ask or on-screen state", 
   expect(menuRelevant("move the tracker to the top")).toBe(true);
   expect(menuRelevant("move the input bar to top-left")).toBe(false);
   expect(menuRelevant("put a yellow star on my head")).toBe(false);
+  expect(menuRelevant("put the live AI toggle on the canvas")).toBe(true);
+  expect(menuRelevant("remove the transcript toggle from the canvas")).toBe(
+    true,
+  );
   expect(dockRelevant("save this to the dock")).toBe(true);
   expect(dockRelevant("put a yellow star on my head")).toBe(false);
   expect(libraryRelevant("open the calculator", "")).toBe(true);

@@ -29,6 +29,10 @@ const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
  *  a hex accent; label overrides the descriptor label when non-empty. */
 export const capabilityPlacementSchema = z.object({
   capabilityId: z.string().trim().min(1).max(80),
+  // "canvas" placements belong to the freeform canvas layer (they hide/show
+  // with canvasHidden); "stage" is reserved for future always-on stage UI.
+  // Existing placements default to canvas.
+  surface: z.enum(["canvas", "stage"]).default("canvas"),
   x: z.number().finite(),
   y: z.number().finite(),
   size: z.number().finite(),
@@ -39,6 +43,7 @@ export const capabilityPlacementSchema = z.object({
 export const DEFAULT_CAPABILITY_PLACEMENTS = [
   {
     capabilityId: "transcript.toggle",
+    surface: "canvas",
     x: 6,
     y: 18,
     size: 44,
@@ -46,6 +51,21 @@ export const DEFAULT_CAPABILITY_PLACEMENTS = [
     label: "Transcript",
   },
 ] as const;
+
+/** A pass's order to place or remove capability controls on the freeform
+ *  canvas. Only instructed passes may carry one; automatic passes drop it
+ *  (like menu/layout/wallpaper orders). */
+export const capabilityPlacementOp = z.object({
+  op: z.enum(["place", "remove"]),
+  capabilityId: z.string().trim().min(1).max(80),
+  surface: z.enum(["canvas", "stage"]).optional(),
+  x: z.number().finite().optional(),
+  y: z.number().finite().optional(),
+  size: z.number().finite().optional(),
+  color: z.string().max(32).optional(),
+  label: z.string().max(80).optional(),
+});
+export const capabilityPlacementOrder = z.array(capabilityPlacementOp).max(10);
 
 export const shellLayoutRequest = z.object({
   version: z.literal(1).optional(),
@@ -216,6 +236,7 @@ const PLACEMENT_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 
 function cleanPlacement(p: {
   capabilityId: string;
+  surface?: string;
   x: number;
   y: number;
   size: number;
@@ -225,6 +246,7 @@ function cleanPlacement(p: {
   const clamp = (n: number) => Math.min(100, Math.max(0, n));
   return {
     capabilityId: p.capabilityId.trim().slice(0, 80),
+    surface: p.surface === "stage" ? ("stage" as const) : ("canvas" as const),
     x: Math.round(clamp(p.x) * 10) / 10,
     y: Math.round(clamp(p.y) * 10) / 10,
     size: Math.min(80, Math.max(24, Math.round(p.size))),

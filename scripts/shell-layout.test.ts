@@ -72,6 +72,7 @@ test("capability placements normalize the {capabilityId,x,y,size,color,label} co
   expect(SHELL_LAYOUT_DEFAULTS.capabilities.placements).toEqual([
     {
       capabilityId: "transcript.toggle",
+      surface: "canvas",
       x: 6,
       y: 18,
       size: 44,
@@ -90,17 +91,36 @@ test("capability placements normalize the {capabilityId,x,y,size,color,label} co
           color: "not-a-color",
           label: " Transcript ",
         },
+        {
+          capabilityId: "transcript.toggle",
+          surface: "stage",
+          x: 30,
+          y: 40,
+          size: 44,
+          color: "#ff6bd6",
+          label: "Stage",
+        },
       ],
     },
   });
   expect(doc.capabilities.placements).toEqual([
     {
       capabilityId: "transcript.toggle",
+      surface: "canvas",
       x: 100,
       y: 0,
       size: 80,
       color: "#3dff73",
       label: "Transcript",
+    },
+    {
+      capabilityId: "transcript.toggle",
+      surface: "stage",
+      x: 30,
+      y: 40,
+      size: 44,
+      color: "#ff6bd6",
+      label: "Stage",
     },
   ]);
   expect(
@@ -300,6 +320,7 @@ test("the shell layout round-trips through the running server", async () => {
         placements: [
           {
             capabilityId: "transcript.toggle",
+            surface: "canvas",
             x: 20,
             y: 30,
             size: 52,
@@ -312,6 +333,7 @@ test("the shell layout round-trips through the running server", async () => {
     expect(placed.capabilities.placements).toEqual([
       {
         capabilityId: "transcript.toggle",
+        surface: "canvas",
         x: 20,
         y: 30,
         size: 52,
@@ -328,6 +350,23 @@ test("the shell layout round-trips through the running server", async () => {
     expect((await post("getShellLayout", {})).capabilities.placements).toEqual(
       placed.capabilities.placements,
     );
+
+    // Removing ALL placements persists an explicit []: the default transcript
+    // placement must not come back on read or after an unrelated partial save.
+    const emptied = await post("saveShellLayout", {
+      capabilities: { placements: [] },
+    });
+    expect(emptied.capabilities.placements).toEqual([]);
+    expect(
+      (await post("getShellLayout", {})).capabilities.placements,
+    ).toEqual([]);
+    const afterEmptyPartial = await post("saveShellLayout", {
+      canvas: { hidden: true },
+    });
+    expect(afterEmptyPartial.capabilities.placements).toEqual([]);
+    expect(
+      (await post("getShellLayout", {})).capabilities.placements,
+    ).toEqual([]);
   } finally {
     try {
       proc.kill("SIGTERM");

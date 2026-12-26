@@ -86,9 +86,9 @@ test("menu rearrangement hands the Robot the current order before it returns an 
     join(repoRoot, "server/src/actions/canvas.ts"),
     "utf8",
   );
+  expect(canvas.match(/menuArrangementLines\(/g)?.length).toBe(2);
   expect(
-    canvas.match(/menuArrangementLines\(await loadMenuArrangement\(ctx\)\)/g)
-      ?.length,
+    canvas.match(/loadShellLayout\(ctx\)\)\.capabilities\.placements/g)?.length,
   ).toBe(2);
   expect(canvas.match(/\.\.\.menuLines/g)?.length).toBe(2);
 });

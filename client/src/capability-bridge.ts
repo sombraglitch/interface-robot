@@ -49,11 +49,79 @@ export interface CapabilityState {
  *  shell_layout document under `capabilities.placements`. */
 export interface CapabilityPlacement {
   capabilityId: string;
+  /** "canvas" (default) belongs to the freeform canvas layer and hides/shows
+   *  with canvasHidden; "stage" is reserved for always-on stage UI. */
+  surface?: "canvas" | "stage";
   x: number;
   y: number;
   size: number;
   color: string;
   label: string;
+}
+
+/** Placements visible right now: canvas placements hide with the canvas;
+ *  stage placements stay. Missing surface defaults to canvas. */
+export function visibleCapabilityPlacements(
+  placements: readonly CapabilityPlacement[],
+  canvasHidden: boolean,
+): CapabilityPlacement[] {
+  return placements.filter(
+    (placement) => placement.surface === "stage" || !canvasHidden,
+  );
+}
+
+/** One capability placement order returned by a pass. Only instructed passes
+ *  may carry these (the server gates the field to the user's ask). */
+export interface CapabilityPlacementOp {
+  op: "place" | "remove";
+  capabilityId: string;
+  surface?: "canvas" | "stage";
+  x?: number;
+  y?: number;
+  size?: number;
+  color?: string;
+  label?: string;
+}
+
+const PLACEMENT_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+/** Apply Robot placement ops to the placement ledger without losing existing
+ *  controls. Unknown capability ids (no label resolver) are ignored. */
+export function applyCapabilityPlacementOrder(
+  current: readonly CapabilityPlacement[],
+  ops: readonly CapabilityPlacementOp[],
+  resolveLabel: (id: string) => string | undefined,
+): CapabilityPlacement[] {
+  let next = [...current];
+  for (const op of ops) {
+    next = next.filter((p) => p.capabilityId !== op.capabilityId);
+    if (op.op !== "place") continue;
+    const resolvedLabel = resolveLabel(op.capabilityId);
+    if (resolvedLabel === undefined) continue;
+    const clamp = (n: number) => Math.min(100, Math.max(0, n));
+    const x = typeof op.x === "number" && Number.isFinite(op.x) ? op.x : 20;
+    const y = typeof op.y === "number" && Number.isFinite(op.y) ? op.y : 40;
+    const size =
+      typeof op.size === "number" && Number.isFinite(op.size) ? op.size : 44;
+    const color =
+      typeof op.color === "string" && PLACEMENT_HEX_RE.test(op.color)
+        ? op.color.toLowerCase()
+        : "#3dff73";
+    const label =
+      typeof op.label === "string" && op.label.trim()
+        ? op.label.trim().slice(0, 80)
+        : resolvedLabel.slice(0, 80);
+    next.push({
+      capabilityId: op.capabilityId,
+      surface: op.surface === "stage" ? "stage" : "canvas",
+      x: Math.round(clamp(x) * 10) / 10,
+      y: Math.round(clamp(y) * 10) / 10,
+      size: Math.min(80, Math.max(24, Math.round(size))),
+      color,
+      label,
+    });
+  }
+  return next.slice(0, 30);
 }
 
 export type CapabilityErrorCode =

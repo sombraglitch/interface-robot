@@ -54,6 +54,7 @@ export function CapabilityPlacementControl({
   return (
     <div
       data-capability-placement={placement.capabilityId}
+      data-capability-surface={placement.surface ?? "canvas"}
       data-capability-active={active ? "true" : "false"}
       style={{
         left: `${placement.x}%`,

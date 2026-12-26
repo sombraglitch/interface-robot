@@ -76,7 +76,12 @@ import {
   menuArrangementLines,
   menuArrangementRequest,
 } from "./menu";
-import { cleanLayoutOrder, layoutOrder } from "./shell";
+import {
+  capabilityPlacementOrder,
+  cleanLayoutOrder,
+  layoutOrder,
+  loadShellLayout,
+} from "./shell";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -229,6 +234,10 @@ export const drawResponse = z.object({
   // The order schema deliberately has no avatar.muted: the mute is
   // the user's switch alone, never a pass's to flip.
   layout: layoutOrder.nullable(),
+  // Generic capability controls placed on the freeform canvas / removed from
+  // it, returned ONLY when the user asked for that placement or removal.
+  // Null on every other pass; the client applies it to shell_layout.
+  capabilityPlacements: capabilityPlacementOrder.nullable(),
   // The template fill that actually landed (see templates.ts):
   // the agent may select a proven shape from the template
   // library and fill its fields instead of hand-writing slot
@@ -589,7 +598,10 @@ export const canvasActions = {
         slotsHtml: args.slots.html,
       });
       const menuLines = capabilityIds.has("ins-menu")
-        ? menuArrangementLines(await loadMenuArrangement(ctx))
+        ? menuArrangementLines(
+            await loadMenuArrangement(ctx),
+            (await loadShellLayout(ctx)).capabilities.placements,
+          )
         : [];
       const lines = [
         "The attached image is a COMPOSITE snapshot of the live camera feed: the camera frame with everything on screen composited on top of it exactly as it renders — the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. You can see your own work in it. You are the drawing layer of the app's one tracking mode. The app's tracker already boxes things it finds (an on-device object detector names the ones it knows; an edge detector catches the rest), but YOU decide what in the scene is worth marking: you choose what gets marked, how many marks to draw (usually 2-7, never more than 10), what shape each mark takes, and what color it is. Your marks are drawn live over the feed and you re-decide them each pass.",
@@ -704,6 +716,7 @@ export const canvasActions = {
             wallpaper: wallpaperOrder.nullable().optional(),
             menu: menuArrangementRequest.nullable().optional(),
             layout: layoutOrder.nullable().optional(),
+            capabilityPlacements: capabilityPlacementOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             annotations: z
               .array(
@@ -903,6 +916,9 @@ export const canvasActions = {
         // The menu arrangement changes ONLY at the user's ask, same
         // rule as the wallpapers.
         menu: args.instruction ? (result.menu ?? null) : null,
+        capabilityPlacements: args.instruction
+          ? (result.capabilityPlacements ?? null)
+          : null,
         // The shell layout order: same rule, cleaned so no mute flip
         // can ride along.
         layout: args.instruction ? cleanLayoutOrder(result.layout) : null,
@@ -1061,7 +1077,10 @@ export const canvasActions = {
         slotsHtml: args.slots.html,
       });
       const menuLines = capabilityIds.has("ins-menu")
-        ? menuArrangementLines(await loadMenuArrangement(ctx))
+        ? menuArrangementLines(
+            await loadMenuArrangement(ctx),
+            (await loadShellLayout(ctx)).capabilities.placements,
+          )
         : [];
       const lines = [
         args.look
@@ -1214,6 +1233,7 @@ export const canvasActions = {
             wallpaper: wallpaperOrder.nullable().optional(),
             menu: menuArrangementRequest.nullable().optional(),
             layout: layoutOrder.nullable().optional(),
+            capabilityPlacements: capabilityPlacementOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
@@ -1490,6 +1510,10 @@ export const canvasActions = {
           (result.intro && !args.chainStep) || result.failed
             ? null
             : (result.menu ?? null),
+        capabilityPlacements:
+          (result.intro && !args.chainStep) || result.failed
+            ? null
+            : (result.capabilityPlacements ?? null),
         // The shell layout order: same gating as the menu, cleaned so
         // no mute flip can ride along.
         layout:

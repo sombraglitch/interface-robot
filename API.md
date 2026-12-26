@@ -798,15 +798,18 @@ its chip's `chipPos`, owned by that page and migrated up the same way;
 the main stage's `canvas.hidden` above is a separate key.
 
 `capabilities.placements` is the generic capability placement ledger on the
-freeform canvas. Each entry is `{ capabilityId, x, y, size, color, label }`:
-`capabilityId` names a registered descriptor in the client capability bridge;
+freeform canvas. Each entry is `{ capabilityId, surface, x, y, size, color,
+label }`: `capabilityId` names a registered descriptor in the client capability
+bridge; `surface` is `"canvas"` (default; belongs to the canvas layer and
+hides/shows with `canvas.hidden`) or `"stage"` (reserved for always-on stage UI);
 `x`/`y` are percents of the freeform stage (0–100), `size` is the control
 height in px (clamped 24–80), `color` is a hex accent (invalid values fall
 back to `#3dff73`), and `label` overrides the descriptor label when non-empty.
-The default placement is the real `transcript.toggle` control. The generic
-renderer looks the descriptor up by id, reads `descriptor.current()`, and
-invokes the same capability id on tap — there is no per-capability renderer
-branch. Entries with an unknown capability id render nothing.
+The default placement is the real `transcript.toggle` control on the `canvas`
+surface. The generic renderer looks the descriptor up by id, reads
+`descriptor.current()`, and invokes the same capability id on tap — there is no
+per-capability renderer branch. Entries with an unknown capability id render
+nothing.
 
 ```ts
 request = {}
@@ -822,6 +825,7 @@ response = {
   capabilities: {
     placements: Array<{
       capabilityId: string,
+      surface: "canvas" | "stage",
       x: number,
       y: number,
       size: number,

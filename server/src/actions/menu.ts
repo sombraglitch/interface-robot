@@ -106,7 +106,14 @@ const MENU_TAB_GROUPS = ["controls", "camera", "windows", "settings"] as const;
  *  visible tab in render order, with each control's id and label. Lets the
  *  agent resolve "move the live AI toggle to the bottom" and return the
  *  COMPLETE affected tab order(s). */
-export function menuArrangementLines(doc: MenuArrangementDoc): string[] {
+export function menuArrangementLines(
+  doc: MenuArrangementDoc,
+  placements: readonly {
+    capabilityId: string;
+    surface?: string;
+    label?: string;
+  }[] = [],
+): string[] {
   const byId = new Map(CONTROL_REGISTRY.map((def) => [def.id, def] as const));
   return [
     "THE MENU AS IT STANDS RIGHT NOW (the stored menu_arrangement; each tab is one category of the menu sheet, in render order; each entry is id · label):",
@@ -117,6 +124,8 @@ export function menuArrangementLines(doc: MenuArrangementDoc): string[] {
         .join(" | ")}`;
     }),
     "To move a toggle/control, return the COMPLETE id list for every tab you change in its final order; tabs you do not name keep their stored order.",
+    "MENU CONTROLS ON THE FREE CANVAS: when (and ONLY when) the user asks to put a menu control on the canvas or remove one, return `capabilityPlacements` as ops: {op:'place', capabilityId:'<control id from the list above or a current placement>', surface?:'canvas'|'stage', x?:0-100, y?:0-100, size?:24-80, color?:'#rrggbb', label?:'...'} or {op:'remove', capabilityId:'<id>'}. Never place one unasked; ordinary asks carry no placement order.",
+    `CURRENT CAPABILITY PLACEMENTS: ${placements.length ? placements.map((p) => `${p.capabilityId} · ${p.label || p.capabilityId} · surface=${p.surface ?? "canvas"}`).join(" | ") : "(none)"}`,
   ];
 }
 

@@ -160,7 +160,9 @@ test("App registers transcript.show/hide through the existing handler and real m
   // placed canvas control and the agent event.
   expect(app).toContain('runChatCommandRef.current("transcript.toggle")');
   expect(app).not.toContain("onToggle={() => setTranscriptHidden((h) => !h)}");
-  expect(app).toContain("capabilityPlacements.map((placement, i) => (");
+  expect(app).toContain(
+    "visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(",
+  );
   expect(app).toContain("<CapabilityPlacementControl");
   // Host context exposes the current state to the model.
   expect(app).toContain(

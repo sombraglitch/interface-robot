@@ -64,6 +64,7 @@ import { DockApp } from "./dock-app";
 import { emitObservation, setObservationMuted } from "./observation-feed";
 import { summarizeCardText } from "./card-text";
 import {
+CONTROL_REGISTRY,
 type ControlDef,
 MENU_TABS,
 type MenuTabId,
@@ -212,12 +213,16 @@ import {
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
+  applyCapabilityPlacementOrder,
+  getCapabilityDescriptor,
   invokeCapability,
   isRegisteredCapability,
   registerCapability,
   unregisterCapability,
+  visibleCapabilityPlacements,
   type CapabilityDescriptor,
   type CapabilityPlacement,
+  type CapabilityPlacementOp,
   type CapabilityResult,
 } from "./capability-bridge";
 import { CapabilityPlacementControl } from "./capability-placement";
@@ -1267,7 +1272,9 @@ export function App() {
   const supervisorStatusQuery = useQuery({
     queryKey: ["supervisor-status"],
     queryFn: () => api.getSupervisorStatus({}),
-    enabled: menuOpen && menuTab === "settings",
+    enabled:
+      (menuOpen && menuTab === "settings") ||
+      capabilityPlacements.some((p) => p.capabilityId === "supervisor-status"),
   });
   const introWallpaper =
     wallpaperQuery.data?.intro ?? DEFAULT_INTRO_WALLPAPER;
@@ -1345,6 +1352,35 @@ export function App() {
       const order = data.menu;
       if (!order) return;
       saveMenuMutateRef.current(order);
+    },
+    [],
+  );
+  /** Carry out a pass's capability placement ops (place/remove menu controls
+   *  on the freeform canvas). Unknown ids never place. Persistence rides the
+   *  normal capabilityPlacements -> shell_layout save effect. */
+  const applyCapabilityPlacementResult = useCallback(
+    (data: { capabilityPlacements?: CapabilityPlacementOp[] | null }) => {
+      const ops = data.capabilityPlacements;
+      if (!ops || ops.length === 0) return;
+      const resolveLabel = (id: string): string | undefined =>
+        getCapabilityDescriptor(id)?.label ??
+        CONTROL_REGISTRY.find(
+          (def) => def.id === id && def.tab !== "stage",
+        )?.label;
+      setCapabilityPlacements((prev) =>
+        applyCapabilityPlacementOrder(prev, ops, resolveLabel),
+      );
+      const last = ops[ops.length - 1];
+      const lastLabel = last ? resolveLabel(last.capabilityId) : undefined;
+      if (last && (last.op === "remove" || lastLabel)) {
+        setNotice({
+          kind: "ok",
+          text:
+            last.op === "remove"
+              ? `Removed ${lastLabel ?? last.capabilityId} from the canvas.`
+              : `Placed ${lastLabel} on the canvas.`,
+        });
+      }
     },
     [],
   );
@@ -6185,6 +6221,7 @@ export function App() {
     applyWallpaperResult,
     applyMenuResult,
     applyLayoutResult,
+    applyCapabilityPlacementResult,
   });
 
 
@@ -11949,16 +11986,67 @@ export function App() {
             />
           )}
         {/* Capability placements: generic controls placed on the freeform
-            canvas from the capability placement ledger. The renderer looks up
-            each descriptor by capabilityId and reads/invokes through the host
+            canvas from the capability placement ledger. Canvas-surface
+            placements hide/show with canvasHidden without touching the
+            ledger or their capability state; the renderer looks up each
+            descriptor by capabilityId and reads/invokes through the host
             bridge — no per-capability branches here. */}
-        {capabilityPlacements.map((placement, i) => (
-          <CapabilityPlacementControl
-            key={`${placement.capabilityId}-${i}`}
-            placement={placement}
-            onError={(message) => setNotice({ kind: "err", text: message })}
-          />
-        ))}
+        {visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(
+          (placement, i) => {
+            const key = `${placement.capabilityId}-${i}`;
+            if (getCapabilityDescriptor(placement.capabilityId)) {
+              return (
+                <CapabilityPlacementControl
+                  key={key}
+                  placement={placement}
+                  onError={(message) =>
+                    setNotice({ kind: "err", text: message })
+                  }
+                />
+              );
+            }
+            // Real menu controls placed by their CONTROL_REGISTRY id render
+            // the same live row component the sheet uses (one generic path
+            // for every non-stage control, no per-control renderer).
+            const def = CONTROL_REGISTRY.find(
+              (item) =>
+                item.tab !== "stage" && item.id === placement.capabilityId,
+            );
+            if (!def) return null;
+            const color = /^#[0-9a-fA-F]{3,8}$/.test(placement.color)
+              ? placement.color
+              : "#3dff73";
+            const stageW = stageSize.w || window.innerWidth;
+            const stageH = stageSize.h || window.innerHeight;
+            const maxLeft = Math.max(8, stageW - Math.min(360, stageW * 0.92) - 8);
+            const maxTop = Math.max(8, stageH - 88);
+            const left = Math.min(
+              Math.max(8, (placement.x / 100) * stageW),
+              maxLeft,
+            );
+            const top = Math.min(
+              Math.max(8, (placement.y / 100) * stageH),
+              maxTop,
+            );
+            return (
+              <div
+                key={key}
+                data-capability-placement={placement.capabilityId}
+                data-capability-surface={placement.surface ?? "canvas"}
+                aria-label={placement.label || def.label}
+                style={{
+                  left,
+                  top,
+                  minHeight: placement.size,
+                  borderColor: color,
+                }}
+                className="absolute z-[19] w-[min(360px,92vw)] overflow-hidden rounded-2xl border bg-[var(--surface)]/95 shadow-lg backdrop-blur-sm"
+              >
+                {renderMenuControl(def)}
+              </div>
+            );
+          },
+        )}
         {/* Takeovers render only in the separated avatar widget
             (always mounted above): it shows the same takeover from
             the bridge directive and reports completion back

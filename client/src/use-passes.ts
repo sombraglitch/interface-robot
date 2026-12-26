@@ -84,6 +84,7 @@ stampLookPhoto,
 type TrackerId,
 withAskTimeout,
 } from "./app-shared";
+import type { CapabilityPlacementOp } from "./capability-bridge";
 import { type BodyPose } from "./bodypose";
 import { applySlotEdits } from "./dock";
 import { type LibraryAction } from "./library";
@@ -307,6 +308,11 @@ export interface UsePassesDeps {
   applyMenuResult: (data: {
     menu?: { version?: 1; tabs?: Record<string, string[]> } | null;
   }) => void;
+  /** A capability placement order: place/remove controls on the freeform
+   *  canvas, persisted in shell_layout.capabilities.placements. */
+  applyCapabilityPlacementResult: (data: {
+    capabilityPlacements?: CapabilityPlacementOp[] | null;
+  }) => void;
   /** A shell layout order: applied to the live shell, then persisted. */
   applyLayoutResult: (data: {
     layout?: {
@@ -406,6 +412,7 @@ export function usePasses(deps: UsePassesDeps) {
     applyWallpaperResult,
     applyMenuResult,
     applyLayoutResult,
+    applyCapabilityPlacementResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
    *  means the agent left the system exactly as it stands. An
@@ -1178,6 +1185,7 @@ export function usePasses(deps: UsePassesDeps) {
       // And a menu reorder, under the same rule.
       applyMenuResult(data);
       applyLayoutResult(data);
+      applyCapabilityPlacementResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -1634,6 +1642,7 @@ export function usePasses(deps: UsePassesDeps) {
         // And a menu reorder, under the same rule.
         applyMenuResult(data);
         applyLayoutResult(data);
+        applyCapabilityPlacementResult(data);
         // The closing beat: the avatar responds once more —
         // the completing pass's closing, performed in place
         // by the perch robot as the build sits on screen, its

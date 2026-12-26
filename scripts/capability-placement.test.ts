@@ -1,0 +1,187 @@
+// Capability placement surface + Robot placement order:
+// - canvas placements hide/show with canvasHidden without touching the ledger;
+// - stage placements (reserved) stay visible;
+// - placement orders clamp/validate and ignore unknown ids;
+// - menu controls placed from the ledger render through the real
+//   renderMenuControl(def) fallback; descriptor controls through current/invoke.
+
+import { expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  applyCapabilityPlacementOrder,
+  visibleCapabilityPlacements,
+  type CapabilityPlacement,
+} from "../client/src/capability-bridge";
+import { CONTROL_REGISTRY } from "../client/src/registry";
+import {
+  menuArrangementLines,
+  normalizeMenuArrangement,
+} from "../server/src/actions/menu";
+
+const repoRoot = join(import.meta.dir, "..");
+
+const base: CapabilityPlacement = {
+  capabilityId: "transcript.toggle",
+  surface: "canvas",
+  x: 6,
+  y: 18,
+  size: 44,
+  color: "#3dff73",
+  label: "Transcript",
+};
+
+test("visibleCapabilityPlacements hides canvas placements with canvasHidden and keeps stage placements", () => {
+  const placements: CapabilityPlacement[] = [
+    base,
+    { ...base, capabilityId: "stage.control", surface: "stage" },
+    { ...base, capabilityId: "legacy.canvas", surface: undefined },
+  ];
+  expect(
+    visibleCapabilityPlacements(placements, false).map((p) => p.capabilityId),
+  ).toEqual(["transcript.toggle", "stage.control", "legacy.canvas"]);
+  expect(
+    visibleCapabilityPlacements(placements, true).map((p) => p.capabilityId),
+  ).toEqual(["stage.control"]);
+});
+
+test("applyCapabilityPlacementOrder places/removes, clamps, and drops unknown ids", () => {
+  const current: CapabilityPlacement[] = [base];
+  const resolve = (id: string) =>
+    id === "live-ai"
+      ? "Live AI"
+      : id === "panels"
+        ? "Panels"
+        : id === "transcript.toggle"
+          ? "Transcript"
+          : undefined;
+
+  const placed = applyCapabilityPlacementOrder(
+    current,
+    [
+      {
+        op: "place",
+        capabilityId: "live-ai",
+        x: 150,
+        y: -5,
+        size: 999,
+        color: "not-a-color",
+        label: "",
+      },
+      {
+        op: "place",
+        capabilityId: "unknown.control",
+        x: 10,
+        y: 10,
+      },
+    ],
+    resolve,
+  );
+  expect(placed).toEqual([
+    base,
+    {
+      capabilityId: "live-ai",
+      surface: "canvas",
+      x: 100,
+      y: 0,
+      size: 80,
+      color: "#3dff73",
+      label: "Live AI",
+    },
+  ]);
+
+  const removed = applyCapabilityPlacementOrder(
+    placed,
+    [
+      { op: "remove", capabilityId: "transcript.toggle" },
+      { op: "place", capabilityId: "panels", surface: "stage", x: 20, y: 30 },
+    ],
+    resolve,
+  );
+  expect(removed.map((p) => p.capabilityId)).toEqual(["live-ai", "panels"]);
+  expect(removed[1]?.surface).toBe("stage");
+  expect(removed[1]?.label).toBe("Panels");
+
+  // Removing the last placement yields an explicit [] (not null/default).
+  expect(
+    applyCapabilityPlacementOrder(
+      [base],
+      [{ op: "remove", capabilityId: "transcript.toggle" }],
+      resolve,
+    ),
+  ).toEqual([]);
+  expect(visibleCapabilityPlacements([], false)).toEqual([]);
+  expect(visibleCapabilityPlacements([], true)).toEqual([]);
+});
+
+test("App renders canvas placements through descriptor or real menu-control fallback", async () => {
+  const app = await readFile(
+    join(repoRoot, "client/src/App.tsx"),
+    "utf8",
+  );
+  expect(app).toContain(
+    "visibleCapabilityPlacements(capabilityPlacements, canvasHidden).map(",
+  );
+  expect(app).toContain(
+    "if (getCapabilityDescriptor(placement.capabilityId)) {",
+  );
+  expect(app).toContain('item.tab !== "stage" && item.id === placement.capabilityId');
+  expect(app).toContain("{renderMenuControl(def)}");
+  // Every non-stage menu control is eligible for the generic fallback.
+  expect(CONTROL_REGISTRY.filter((d) => d.tab !== "stage").length).toBe(46);
+  // The pass response applies placement ops on both draw and place landings.
+  const passes = await readFile(
+    join(repoRoot, "client/src/use-passes.ts"),
+    "utf8",
+  );
+  expect(passes.match(/applyCapabilityPlacementResult\(data\)/g)?.length).toBe(
+    2,
+  );
+  expect(app).toContain("applyCapabilityPlacementResult,");
+  // Empty stored placements are applied literally (no default fallback).
+  expect(app).toContain("setCapabilityPlacements(doc.capabilities.placements)");
+  expect(app).not.toContain(
+    "setCapabilityPlacements(\n        doc.capabilities.placements.length",
+  );
+});
+
+test("menuArrangementLines tells the Robot the control ids and current placements", () => {
+  const doc = normalizeMenuArrangement(null);
+  const text = menuArrangementLines(doc, [
+    {
+      capabilityId: "transcript.toggle",
+      surface: "canvas",
+      label: "Transcript",
+    },
+  ]).join("\n");
+  expect(text).toContain("MENU CONTROLS ON THE FREE CANVAS");
+  expect(text).toContain("capabilityPlacements");
+  expect(text).toContain("op:'place'");
+  expect(text).toContain("op:'remove'");
+  expect(text).toContain("- controls: live-ai · Live AI | tracker · Tracker | panels · Panels | transcript · Transcript");
+  expect(text).toContain(
+    "CURRENT CAPABILITY PLACEMENTS: transcript.toggle · Transcript · surface=canvas",
+  );
+  expect(menuArrangementLines(doc).join("\n")).toContain(
+    "CURRENT CAPABILITY PLACEMENTS: (none)",
+  );
+});
+
+test("canvas passes carry capabilityPlacements only on a user ask", async () => {
+  const canvas = await readFile(
+    join(repoRoot, "server/src/actions/canvas.ts"),
+    "utf8",
+  );
+  expect(canvas).toContain(
+    "capabilityPlacements: capabilityPlacementOrder.nullable(),",
+  );
+  expect(canvas).toContain(
+    "capabilityPlacements: capabilityPlacementOrder.nullable().optional(),",
+  );
+  expect(canvas).toContain(
+    "capabilityPlacements: args.instruction\n          ? (result.capabilityPlacements ?? null)\n          : null,",
+  );
+  expect(canvas).toContain(
+    "capabilityPlacements:\n          (result.intro && !args.chainStep) || result.failed\n            ? null\n            : (result.capabilityPlacements ?? null),",
+  );
+});

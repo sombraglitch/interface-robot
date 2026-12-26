@@ -2162,6 +2162,9 @@ export const FIELDS = {
           "minLength": 1,
           "maxLength": 80
         },
+        "surface": {
+          "name": "surface"
+        },
         "x": {
           "name": "x",
           "type": "number",
