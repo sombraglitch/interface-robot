@@ -201,6 +201,7 @@ import {
   inputBarAccentStyle,
   inputBarPositionFromSpot,
   inputBarWidthFor,
+  previewSpotForLabel,
   type PreviewPosition,
   type PreviewSpot,
 } from "./preview-drag";
@@ -1918,9 +1919,13 @@ export function App() {
     label: string | undefined,
     persist: (spot: PreviewSpot | null) => void,
   ) => {
-    const preset = label ? CHIP_SPOT_PRESETS[label] : undefined;
-    if (preset === undefined) return;
-    persist(preset);
+    const next = previewSpotForLabel(
+      label ?? "",
+      window.innerWidth,
+      window.innerHeight,
+    );
+    if (next === undefined) return;
+    persist(next);
   };
   // One handler per registry id (the dock shape): a preview command
   // row without a handler here is a compile error. Move carries a named

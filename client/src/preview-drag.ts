@@ -97,9 +97,45 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
   "chat",
   "camera",
 ];
+export const PREVIEW_CARD_MAX_WIDTH = 320;
+export const PREVIEW_CARD_WIDTH_FRACTION = 0.72;
+export const PREVIEW_CARD_FALLBACK_HEIGHT = 191;
 export const PREVIEW_DEFAULT_LEFT = 120;
 export const PREVIEW_DEFAULT_BOTTOM = 56;
 export const PREVIEW_DEFAULT_GAP = 8;
+
+/** The preview card's CSS width for a viewport: `min(320px, 72vw)`. */
+export function previewCardWidthFor(viewportW: number): number {
+  return Math.min(
+    PREVIEW_CARD_MAX_WIDTH,
+    viewportW * PREVIEW_CARD_WIDTH_FRACTION,
+  );
+}
+
+/** The persisted left/top-percent spot for a named preview move label:
+ *  home -> null (default anchor), corners -> their edge anchors (clamped on
+ *  render to the 8px margin), center -> the spot that puts the card's CENTRE
+ *  at the viewport's centre. Unknown labels -> undefined. */
+export function previewSpotForLabel(
+  label: string,
+  viewportW: number,
+  viewportH: number,
+  cardW = previewCardWidthFor(viewportW),
+  cardH = PREVIEW_CARD_FALLBACK_HEIGHT,
+): PreviewSpot | null | undefined {
+  if (label === "home") return null;
+  if (label === "top-left") return { x: 0, y: 0 };
+  if (label === "top-right") return { x: 100, y: 0 };
+  if (label === "bottom-left") return { x: 0, y: 100 };
+  if (label === "bottom-right") return { x: 100, y: 100 };
+  if (label === "center") {
+    return {
+      x: toPercent((viewportW - cardW) / 2, viewportW),
+      y: toPercent((viewportH - cardH) / 2, viewportH),
+    };
+  }
+  return undefined;
+}
 
 /** Default anchor for a preview card when it has no saved spot: the
  *  terminal keeps the original bottom-left spot beside the perch orb,

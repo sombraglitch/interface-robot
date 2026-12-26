@@ -13,6 +13,8 @@ import {
 } from "./preview-commands";
 import {
   dragPreviewPosition,
+  PREVIEW_CARD_FALLBACK_HEIGHT,
+  previewCardWidthFor,
   previewDefaultPosition,
   previewPositionFromSpot,
   previewSpotFromPosition,
@@ -80,8 +82,8 @@ export function PreviewShell({
         kind,
         viewport.w,
         viewport.h,
-        rect.width || Math.min(320, viewport.w * 0.72),
-        rect.height || 191,
+        rect.width || previewCardWidthFor(viewport.w),
+        rect.height || PREVIEW_CARD_FALLBACK_HEIGHT,
       );
       setPos((prev) =>
         prev && prev.left === next.left && prev.top === next.top

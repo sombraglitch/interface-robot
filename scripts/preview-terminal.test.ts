@@ -446,3 +446,77 @@ test("PreviewShell computes default anchors through previewDefaultPosition", asy
   );
   expect(shell).toContain("previewDefaultPosition(");
 });
+
+// Regression: preview spots are left/top percents, so the chip-sized centre
+// presets cannot be used directly as preview spots. "center" must place the
+// card's CENTRE at the viewport centre, and corners must clamp to the 8px
+// margins.
+test("named preview move labels are converted to card-size-aware spots", async () => {
+  const {
+    PREVIEW_CARD_FALLBACK_HEIGHT,
+    previewCardWidthFor,
+    previewPositionFromSpot,
+    previewSpotForLabel,
+  } = await import("../client/src/preview-drag");
+  expect(previewSpotForLabel("home", 390, 844)).toBeNull();
+  expect(previewSpotForLabel("nope", 390, 844)).toBeUndefined();
+  expect(previewSpotForLabel("center", 390, 844)).toEqual({
+    x: 14,
+    y: 38.7,
+  });
+  expect(previewSpotForLabel("center", 1280, 800)).toEqual({
+    x: 37.5,
+    y: 38.1,
+  });
+
+  for (const [w, h] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    const cardW = previewCardWidthFor(w);
+    const cardH = PREVIEW_CARD_FALLBACK_HEIGHT;
+    const centerSpot = previewSpotForLabel("center", w, h, cardW, cardH);
+    expect(centerSpot).not.toBeNull();
+    expect(centerSpot).not.toBeUndefined();
+    const centerPos = previewPositionFromSpot(
+      centerSpot!,
+      w,
+      h,
+      cardW,
+      cardH,
+    );
+    expect(Math.abs(centerPos.left + cardW / 2 - w / 2)).toBeLessThan(1);
+    expect(Math.abs(centerPos.top + cardH / 2 - h / 2)).toBeLessThan(1);
+
+    for (const [label, want] of [
+      ["top-left", { x: 8, y: 8 }],
+      ["top-right", { x: w - cardW - 8, y: 8 }],
+      ["bottom-left", { x: 8, y: h - cardH - 8 }],
+      [
+        "bottom-right",
+        { x: w - cardW - 8, y: h - cardH - 8 },
+      ],
+    ] as const) {
+      const pos = previewPositionFromSpot(
+        previewSpotForLabel(label, w, h, cardW, cardH)!,
+        w,
+        h,
+        cardW,
+        cardH,
+      );
+      expect(pos.left).toBeCloseTo(want.x, 5);
+      expect(pos.top).toBeCloseTo(want.y, 5);
+    }
+  }
+});
+
+test("App routes named preview moves through previewSpotForLabel, not chip presets", async () => {
+  const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const start = app.indexOf("const applyPreviewSpotLabel");
+  const end = app.indexOf("// One handler per registry id", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const slice = app.slice(start, end);
+  expect(slice).toContain("previewSpotForLabel(");
+  expect(slice).not.toContain("CHIP_SPOT_PRESETS");
+});
