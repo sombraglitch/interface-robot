@@ -47,10 +47,11 @@ export interface AvatarEffects {
   runCameraCommand: (command: string) => void;
   /** Switch chat page / transcript visibility by command id (host applies it). */
   runChatCommand: (command: string) => void;
-  /** Open/close/expand a preview (terminal or chat) beside the orb —
-   *  explicit asks only (host applies it; previews are views, distinct
-   *  from the surfaces' own show/putAway/page commands). */
-  runPreviewCommand: (command: string) => void;
+  /** Open/close/expand/move a preview (terminal, chat, or camera)
+   *  beside the orb — explicit asks only (host applies it; previews are
+   *  views, distinct from the surfaces' own show/putAway/page commands).
+   *  `value` is the spot label for move. */
+  runPreviewCommand: (command: string, value?: string) => void;
   /** Show/hide/move/recolor the actual input bar — explicit asks only
    *  (host applies it; `value` is the spot label for move, the color
    *  name for recolor, undefined for hide/show). */
@@ -188,7 +189,10 @@ export function executeCommand(
     case "preview.command": {
       const id = command.params?.previewCommand;
       if (!id) return false;
-      effects.runPreviewCommand(id);
+      const value =
+        id.endsWith(".move") ? command.params?.spot : undefined;
+      if (id.endsWith(".move") && !value) return false;
+      effects.runPreviewCommand(id, value);
       return true;
     }
     case "inputbar.command": {

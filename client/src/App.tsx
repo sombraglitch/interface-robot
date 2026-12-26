@@ -175,6 +175,7 @@ import { type DockTabsApi, useDock } from "./use-dock";
 import { DOCK_COMMAND_EVENT, type DockCommandId } from "./dock-commands";
 import {
   PREVIEW_COMMAND_EVENT,
+  previewCommandId,
   previewCommandMeta,
   type PreviewCommandId,
 } from "./preview-commands";
@@ -1487,7 +1488,7 @@ export function App() {
     y: number;
   } | null>(null);
   const persistTerminalPreviewSpot = useCallback(
-    (spot: { x: number; y: number }) => {
+    (spot: PreviewSpot | null) => {
       setTerminalPreviewSpot(spot);
       saveChipArrangementMutateRef.current({ preview: { terminal: spot } });
     },
@@ -1502,7 +1503,7 @@ export function App() {
     y: number;
   } | null>(null);
   const persistChatPreviewSpot = useCallback(
-    (spot: { x: number; y: number }) => {
+    (spot: PreviewSpot | null) => {
       setChatPreviewSpot(spot);
       saveChipArrangementMutateRef.current({ preview: { chat: spot } });
     },
@@ -1520,7 +1521,7 @@ export function App() {
     y: number;
   } | null>(null);
   const persistCameraPreviewSpot = useCallback(
-    (spot: { x: number; y: number }) => {
+    (spot: PreviewSpot | null) => {
       setCameraPreviewSpot(spot);
       saveChipArrangementMutateRef.current({ preview: { camera: spot } });
     },
@@ -1913,27 +1914,58 @@ export function App() {
       }),
     );
   }, []);
+  const applyPreviewSpotLabel = (
+    label: string | undefined,
+    persist: (spot: PreviewSpot | null) => void,
+  ) => {
+    const preset = label ? CHIP_SPOT_PRESETS[label] : undefined;
+    if (preset === undefined) return;
+    persist(preset);
+  };
   // One handler per registry id (the dock shape): a preview command
-  // row without a handler here is a compile error.
-  const previewCommandHandlers: Record<PreviewCommandId, () => void> = {
+  // row without a handler here is a compile error. Move carries a named
+  // spot in the command's value (home/top-left/.../center).
+  const previewCommandHandlers: Record<
+    PreviewCommandId,
+    (value?: string) => void
+  > = {
     "preview.terminal.open": () => setTerminalPreviewOpen(true),
     "preview.terminal.close": () => setTerminalPreviewOpen(false),
     "preview.terminal.fullscreen": expandTerminalPreview,
+    "preview.terminal.move": (label) =>
+      applyPreviewSpotLabel(label, persistTerminalPreviewSpot),
     "preview.chat.open": () => setChatPreviewOpen(true),
     "preview.chat.close": () => setChatPreviewOpen(false),
     "preview.chat.fullscreen": expandChatPreview,
+    "preview.chat.move": (label) =>
+      applyPreviewSpotLabel(label, persistChatPreviewSpot),
     "preview.camera.open": () => setCameraPreviewOpen(true),
     "preview.camera.close": () => setCameraPreviewOpen(false),
     "preview.camera.fullscreen": expandCameraPreview,
+    "preview.camera.move": (label) =>
+      applyPreviewSpotLabel(label, persistCameraPreviewSpot),
   };
-  const runPreviewCommandRef = useRef<(id: PreviewCommandId) => void>(() => {});
-  runPreviewCommandRef.current = (id) => previewCommandHandlers[id]();
+  const runPreviewCommandRef = useRef<
+    (id: PreviewCommandId, value?: string) => void
+  >(() => {});
+  runPreviewCommandRef.current = (id, value) =>
+    previewCommandHandlers[id](value);
+  const dispatchPreviewCommand = useCallback(
+    (id: PreviewCommandId, value?: string) =>
+      runPreviewCommandRef.current(id, value),
+    [],
+  );
   useEffect(() => {
     const onPreviewCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      const detail = (
+        event as CustomEvent<{ command?: unknown; value?: unknown }>
+      ).detail;
       if (typeof detail?.command !== "string") return;
       if (!previewCommandMeta(detail.command)) return;
-      runPreviewCommandRef.current(detail.command as PreviewCommandId);
+      runPreviewCommandRef.current(
+        detail.command as PreviewCommandId,
+        typeof detail.value === "string" ? detail.value : undefined,
+      );
     };
     window.addEventListener(PREVIEW_COMMAND_EVENT, onPreviewCommand);
     return () =>
@@ -6892,10 +6924,32 @@ export function App() {
       }
     }
 
-    // Terminal preview beside the orb: open / close / expand the live
+    // Terminal preview beside the orb: open / close / expand / move the live
     // view into the session. Checked BEFORE the generic terminal-open
     // phrases below, whose "open ... terminal" would otherwise claim
     // "open the terminal preview" for the full window.
+    if (
+      /\b(move|send|put)\b[^.]*\bpreview\b/.test(t) ||
+      /\bpreview\b[^.]*\b(move|send|put)\b/.test(t)
+    ) {
+      const spotWord = t.match(
+        /\b(top left|top right|bottom left|bottom right|center|home)\b/,
+      )?.[1];
+      if (spotWord) {
+        const kind = /\bcamera\b/.test(t)
+          ? "camera"
+          : /\bchat\b/.test(t)
+            ? "chat"
+            : "terminal";
+        const spot = spotWord.replace(" ", "-");
+        runPreviewCommandRef.current(previewCommandId(kind, "move"), spot);
+        setNotice({
+          kind: "ok",
+          text: `${kind[0]!.toUpperCase()}${kind.slice(1)} preview moved to ${spot}.`,
+        });
+        return;
+      }
+    }
     if (/\b(close|hide|dismiss)\b[^.]*\bpreview\b/.test(t)) {
       if (/\bcamera\b/.test(t)) {
         runPreviewCommandRef.current("preview.camera.close");
@@ -11332,8 +11386,7 @@ export function App() {
               rows={previewSession?.rows}
               spot={terminalPreviewSpot}
               onSpotChange={persistTerminalPreviewSpot}
-              onClose={() => setTerminalPreviewOpen(false)}
-              onExpand={expandTerminalPreview}
+              onCommand={dispatchPreviewCommand}
             />
           )}
         {chatPreviewOpen &&
@@ -11349,8 +11402,7 @@ export function App() {
               entries={pageChat}
               spot={chatPreviewSpot}
               onSpotChange={persistChatPreviewSpot}
-              onClose={() => setChatPreviewOpen(false)}
-              onExpand={expandChatPreview}
+              onCommand={dispatchPreviewCommand}
             />
           )}
         {cameraPreviewOpen &&
@@ -11370,8 +11422,7 @@ export function App() {
               getStream={getFeedStream}
               spot={cameraPreviewSpot}
               onSpotChange={persistCameraPreviewSpot}
-              onClose={() => setCameraPreviewOpen(false)}
-              onExpand={expandCameraPreview}
+              onCommand={dispatchPreviewCommand}
             />
           )}
         {/* Takeovers render only in the separated avatar widget

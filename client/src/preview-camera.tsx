@@ -10,6 +10,7 @@
 // while hidden, matching the stage's own privacy behavior).
 import { useEffect, useRef } from "react";
 import { PreviewShell } from "./preview-shell";
+import type { PreviewCommandId } from "./preview-commands";
 import {
   cameraPreviewStatus,
   type CameraPreviewSource,
@@ -24,8 +25,7 @@ export function CameraPreviewCard({
   getStream,
   spot,
   onSpotChange,
-  onClose,
-  onExpand,
+  onCommand,
 }: {
   source: CameraPreviewSource;
   /** Mirror mode: the stage hides the feed, so the preview is blank
@@ -37,8 +37,8 @@ export function CameraPreviewCard({
   getStream: () => MediaStream | null;
   spot?: PreviewSpot | null;
   onSpotChange?: (spot: PreviewSpot) => void;
-  onClose: () => void;
-  onExpand: () => void;
+  /** Runs a preview command by id (close / fullscreen / move). */
+  onCommand: (id: PreviewCommandId, value?: string) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const shown = cameraPreviewStatus(source, feedHidden);
@@ -67,14 +67,9 @@ export function CameraPreviewCard({
       kind="camera"
       title="Camera"
       statusText={statusText}
-      expandAria="Expand the camera preview"
-      closeAria="Close the camera preview"
-      bodyAria="Expand the camera preview to the canvas page"
-      moveAria="Move camera preview"
       spot={spot}
       onSpotChange={onSpotChange}
-      onClose={onClose}
-      onExpand={onExpand}
+      onCommand={onCommand}
     >
       {shown === "blank" ? (
         <div className="flex h-full items-center justify-center">

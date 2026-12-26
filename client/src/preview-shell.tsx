@@ -7,6 +7,11 @@
 // lives in preview-drag.ts.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  previewCommandId,
+  previewCommandMeta,
+  type PreviewCommandId,
+} from "./preview-commands";
+import {
   dragPreviewPosition,
   previewDefaultPosition,
   previewPositionFromSpot,
@@ -20,29 +25,20 @@ export function PreviewShell({
   kind,
   title,
   statusText,
-  expandAria,
-  closeAria,
-  bodyAria,
-  moveAria,
   spot,
   onSpotChange,
-  onClose,
-  onExpand,
+  onCommand,
   children,
 }: {
   kind: PreviewKind;
   title: string;
   statusText: string;
-  expandAria: string;
-  closeAria: string;
-  bodyAria: string;
-  moveAria: string;
   /** Persisted spot (left/top percents); null = default anchor. */
   spot?: PreviewSpot | null;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
-  onClose: () => void;
-  onExpand: () => void;
+  /** Runs a preview command by its registry id (close / fullscreen / move). */
+  onCommand: (id: PreviewCommandId, value?: string) => void;
   children: ReactNode;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -69,19 +65,17 @@ export function PreviewShell({
 
   // Apply the persisted spot when it arrives (converted with the card's
   // measured size, clamped on screen); with no spot, place the card at
-  // its kind's distinct, clamped default anchor. A new spot that arrives
-  // after the user has dragged this session does not move the card
-  // again — the live drag wins until reopen. Clearing the spot (the reset
-  // action) returns the open card to its default anchor.
+  // its kind's distinct, clamped default anchor. A new named spot (the
+  // move command or another device's save) moves the open card; a drag's
+  // own persisted spot matches what is already on screen. Clearing the
+  // spot (the reset action) returns the open card to its default anchor.
   const appliedSpotRef = useRef<string | null>(null);
-  const userDraggedRef = useRef(false);
   useEffect(() => {
     const card = cardRef.current;
     if (!card) return;
     const rect = card.getBoundingClientRect();
     if (!spot) {
       appliedSpotRef.current = null;
-      userDraggedRef.current = false;
       const next = previewDefaultPosition(
         kind,
         viewport.w,
@@ -96,7 +90,6 @@ export function PreviewShell({
       );
       return;
     }
-    if (userDraggedRef.current) return;
     const key = `${spot.x},${spot.y}`;
     if (appliedSpotRef.current === key) return;
     appliedSpotRef.current = key;
@@ -133,7 +126,6 @@ export function PreviewShell({
   const onHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    userDraggedRef.current = true;
     setPos(
       dragPreviewPosition(
         drag.startPos,
@@ -152,26 +144,37 @@ export function PreviewShell({
       dragRef.current = null;
       // Persist the resting spot (percent form) — the chip-arrangement
       // doc owns it from here; this session keeps the pixel position.
-      onSpotChange?.(
-        previewSpotFromPosition(
-          dragPreviewPosition(
-            drag.startPos,
-            e.clientX - drag.startX,
-            e.clientY - drag.startY,
-            window.innerWidth,
-            window.innerHeight,
-            drag.cardW,
-            drag.cardH,
-          ),
+      const finalSpot = previewSpotFromPosition(
+        dragPreviewPosition(
+          drag.startPos,
+          e.clientX - drag.startX,
+          e.clientY - drag.startY,
           window.innerWidth,
           window.innerHeight,
+          drag.cardW,
+          drag.cardH,
         ),
+        window.innerWidth,
+        window.innerHeight,
       );
+      appliedSpotRef.current = `${finalSpot.x},${finalSpot.y}`;
+      onSpotChange?.(finalSpot);
     }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
   };
+
+  const expandId = previewCommandId(kind, "fullscreen");
+  const closeId = previewCommandId(kind, "close");
+  const moveId = previewCommandId(kind, "move");
+  const expandMeta = previewCommandMeta(expandId);
+  const closeMeta = previewCommandMeta(closeId);
+  const moveMeta = previewCommandMeta(moveId);
+  const expandAria = expandMeta?.aria ?? `Expand the ${kind} preview`;
+  const bodyAria = expandMeta?.bodyAria ?? expandAria;
+  const closeAria = closeMeta?.aria ?? `Close the ${kind} preview`;
+  const moveAria = moveMeta?.aria ?? `Move ${kind} preview`;
 
   return (
     <div
@@ -189,16 +192,18 @@ export function PreviewShell({
         </span>
         <button
           type="button"
+          data-preview-command={expandId}
           aria-label={expandAria}
-          onClick={onExpand}
+          onClick={() => onCommand(expandId)}
           className="shrink-0 rounded-full px-1.5 font-mono text-xs text-[var(--accent)]"
         >
           ⤢
         </button>
         <button
           type="button"
+          data-preview-command={closeId}
           aria-label={closeAria}
-          onClick={onClose}
+          onClick={() => onCommand(closeId)}
           className="shrink-0 rounded-full px-1.5 font-mono text-xs text-[var(--dim)]"
         >
           ×
@@ -206,16 +211,20 @@ export function PreviewShell({
       </div>
       <button
         type="button"
+        data-preview-command={expandId}
         aria-label={bodyAria}
-        onClick={onExpand}
+        onClick={() => onCommand(expandId)}
         className="block h-36 w-full overflow-hidden px-3 py-2 text-left"
       >
         {children}
       </button>
       {/* Corner grab point: the ONLY drag surface — header buttons and
-          the body tap-to-expand are untouched by dragging. */}
+          the body tap-to-expand are untouched by dragging. Freeform drag
+          saves the spot directly; named-spot moves run through the
+          preview.<kind>.move registry command. */}
       <button
         type="button"
+        data-preview-command={moveId}
         aria-label={moveAria}
         onPointerDown={onHandlePointerDown}
         onPointerMove={onHandlePointerMove}

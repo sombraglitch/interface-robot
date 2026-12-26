@@ -6,6 +6,7 @@
 // spot persistence, and card chrome come from the shared preview
 // shell (preview-shell.tsx), same chip-arrangement doc.
 import { PreviewShell } from "./preview-shell";
+import type { PreviewCommandId } from "./preview-commands";
 import type { PreviewSpot } from "./preview-drag";
 
 export interface ChatPreviewEntry {
@@ -19,16 +20,15 @@ export function ChatPreviewCard({
   entries,
   spot,
   onSpotChange,
-  onClose,
-  onExpand,
+  onCommand,
 }: {
   entries: readonly ChatPreviewEntry[];
   /** Persisted spot (left/top percents); null = default anchor. */
   spot?: PreviewSpot | null;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
-  onClose: () => void;
-  onExpand: () => void;
+  /** Runs a preview command by id (close / fullscreen / move). */
+  onCommand: (id: PreviewCommandId, value?: string) => void;
 }) {
   const tail = entries.slice(-3);
 
@@ -41,14 +41,9 @@ export function ChatPreviewCard({
           ? "empty"
           : `${entries.length} exchange${entries.length === 1 ? "" : "s"}`
       }
-      expandAria="Expand the chat preview"
-      closeAria="Close the chat preview"
-      bodyAria="Expand the chat preview to the chat page"
-      moveAria="Move chat preview"
       spot={spot}
       onSpotChange={onSpotChange}
-      onClose={onClose}
-      onExpand={onExpand}
+      onCommand={onCommand}
     >
       {tail.length === 0 ? (
         <p className="font-mono text-[10px] leading-tight text-[var(--dim)]">

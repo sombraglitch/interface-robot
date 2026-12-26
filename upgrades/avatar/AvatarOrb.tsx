@@ -944,13 +944,13 @@ export function AvatarOrb({
         );
       } catch {}
     },
-    // Terminal preview open/close/expand (explicit asks only, enforced
-    // server-side): the host page owns the preview card beside the orb.
-    runPreviewCommand: (command) => {
+    // Terminal/chat/camera preview open/close/expand/move (explicit asks
+    // only, enforced server-side): the host page owns the preview cards.
+    runPreviewCommand: (command, value) => {
       try {
         window.dispatchEvent(
           new CustomEvent(PREVIEW_COMMAND_EVENT, {
-            detail: { command },
+            detail: { command, value },
           }),
         );
       } catch {}

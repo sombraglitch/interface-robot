@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { SIDECAR } from "./cartridge-mount";
 import { TerminalScreen } from "./preview-text";
 import { PreviewShell } from "./preview-shell";
+import type { PreviewCommandId } from "./preview-commands";
 import type { PreviewSpot } from "./preview-drag";
 
 type PreviewStatus = "connecting" | "live" | "exited" | "gone" | "refused";
@@ -21,8 +22,7 @@ export function TerminalPreviewCard({
   rows,
   spot,
   onSpotChange,
-  onClose,
-  onExpand,
+  onCommand,
 }: {
   sessionId: string | null;
   title: string;
@@ -35,8 +35,8 @@ export function TerminalPreviewCard({
   spot?: PreviewSpot | null;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
-  onClose: () => void;
-  onExpand: () => void;
+  /** Runs a preview command by id (close / fullscreen / move). */
+  onCommand: (id: PreviewCommandId, value?: string) => void;
 }) {
   const [text, setText] = useState("");
   const [status, setStatus] = useState<PreviewStatus>("connecting");
@@ -149,14 +149,9 @@ export function TerminalPreviewCard({
       kind="terminal"
       title={title}
       statusText={statusText}
-      expandAria="Expand the terminal preview"
-      closeAria="Close the terminal preview"
-      bodyAria="Expand the terminal preview to the full window"
-      moveAria="Move terminal preview"
       spot={spot}
       onSpotChange={onSpotChange}
-      onClose={onClose}
-      onExpand={onExpand}
+      onCommand={onCommand}
     >
       <pre className="h-full overflow-hidden whitespace-pre-wrap break-all font-mono text-[10px] leading-tight text-[var(--text)]">
         {sessionId

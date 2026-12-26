@@ -9,6 +9,7 @@ import { join } from "node:path";
 import {
   PREVIEW_COMMANDS,
   PREVIEW_COMMAND_EVENT,
+  previewCommandId,
   previewCommandMeta,
 } from "../client/src/preview-commands";
 import { TerminalScreen } from "../client/src/preview-text";
@@ -30,6 +31,27 @@ test("preview command ids are unique with labels and arias", () => {
   expect(PREVIEW_COMMAND_EVENT).toBe("interface-robot:preview-command");
 });
 
+test("every preview kind has open/close/fullscreen/move meta and shell copy", () => {
+  for (const kind of ["terminal", "chat", "camera"] as const) {
+    for (const action of ["open", "close", "fullscreen", "move"] as const) {
+      const id = previewCommandId(kind, action);
+      expect(previewCommandMeta(id)?.id).toBe(id);
+    }
+  }
+  expect(previewCommandMeta("preview.terminal.fullscreen")?.bodyAria).toBe(
+    "Expand the terminal preview to the full window",
+  );
+  expect(previewCommandMeta("preview.chat.fullscreen")?.bodyAria).toBe(
+    "Expand the chat preview to the chat page",
+  );
+  expect(previewCommandMeta("preview.camera.fullscreen")?.bodyAria).toBe(
+    "Expand the camera preview to the canvas page",
+  );
+  expect(previewCommandMeta("preview.terminal.move")?.aria).toBe(
+    "Move terminal preview",
+  );
+});
+
 // Pin (menu-registry style): every registry row has exactly one handler
 // in App's preview handler record, and vice versa.
 test("every registry id has exactly one App handler (and vice versa)", async () => {
@@ -45,6 +67,16 @@ test("every registry id has exactly one App handler (and vice versa)", async () 
   expect([...handlerIds].sort()).toEqual(PREVIEW_COMMANDS.map((c) => c.id).sort());
   // The seam gates on the registry meta before dispatching.
   expect(src).toContain("previewCommandMeta(detail.command)");
+  // Buttons and named-spot moves route through the same handler record.
+  expect(src).toContain("onCommand={dispatchPreviewCommand}");
+  expect(src).toContain(
+    "applyPreviewSpotLabel(label, persistTerminalPreviewSpot)",
+  );
+  expect(src).toContain("applyPreviewSpotLabel(label, persistChatPreviewSpot)");
+  expect(src).toContain(
+    "applyPreviewSpotLabel(label, persistCameraPreviewSpot)",
+  );
+  expect(src).toContain("previewCommandId(kind, \"move\")");
 });
 
 const ESC = String.fromCharCode(27);
@@ -150,15 +182,19 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
     "preview.terminal.open",
     "preview.terminal.close",
     "preview.terminal.fullscreen",
+    "preview.terminal.move",
     "preview.chat.open",
     "preview.chat.close",
     "preview.chat.fullscreen",
+    "preview.chat.move",
     "preview.camera.open",
     "preview.camera.close",
     "preview.camera.fullscreen",
+    "preview.camera.move",
   ]);
   const descriptor = ACTION_LIBRARY.find((a) => a.id === "preview.command");
   expect(descriptor?.params?.previewCommand).toEqual(AVATAR_PREVIEW_COMMANDS);
+  expect(descriptor?.params?.spot).toBeDefined();
   // Every orb-invocable preview id is a real preview command.
   for (const id of AVATAR_PREVIEW_COMMANDS) {
     expect(previewCommandMeta(id)?.id).toBe(id);
@@ -167,24 +203,38 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
   const prompt = buildRespondPrompt({ transcript: "preview the terminal" });
   expect(prompt).toContain("Preview caution");
   expect(prompt).toContain("terminal.command show/putAway remains the full terminal window itself");
+  expect(prompt).toContain("preview.*.move sends it to spot");
 
-  const cmd = (previewCommand: string) =>
-    ({ command: "preview.command", params: { previewCommand } }) as never;
+  const cmd = (previewCommand: string, extra: Record<string, string> = {}) =>
+    ({
+      command: "preview.command",
+      params: { previewCommand, ...extra },
+    }) as never;
   // Explicit ask (direct talk): each passes (one per reply — the
-  // sanitizer caps a reply at 3 commands including the face line).
+  // sanitizer caps a reply at 3 commands including the face line). Move
+  // requires its spot value.
   for (const id of AVATAR_PREVIEW_COMMANDS) {
-    const asked = sanitizeCommands([cmd(id)], { explicitAsk: true });
-    expect(asked.filter((a) => a.command === "preview.command").map((a) => a.params?.previewCommand))
+    const asked = sanitizeCommands([
+      cmd(id, id.endsWith(".move") ? { spot: "top-left" } : {}),
+    ], { explicitAsk: true });
+    const kept = asked.filter((a) => a.command === "preview.command");
+    expect(kept.map((a) => a.params?.previewCommand))
       .toEqual([id]);
+    if (id.endsWith(".move")) expect(kept[0]?.params?.spot).toBe("top-left");
   }
+  // Move without a spot drops (no invented default).
+  expect(
+    sanitizeCommands([cmd("preview.terminal.move")], { explicitAsk: true })
+      .filter((a) => a.command === "preview.command"),
+  ).toEqual([]);
   // No explicit ask: stripped. Observer: stripped. Bare/invalid: stripped.
   expect(sanitizeCommands([cmd("preview.terminal.open")]).filter((a) => a.command === "preview.command")).toEqual([]);
   expect(sanitizeCommands([cmd("preview.terminal.open")], { observer: true }).filter((a) => a.command === "preview.command")).toEqual([]);
   expect(sanitizeCommands([cmd("preview.terminal.explode")], { explicitAsk: true }).filter((a) => a.command === "preview.command")).toEqual([]);
   expect(sanitizeCommands([{ command: "preview.command" }], { explicitAsk: true }).filter((a) => a.command === "preview.command")).toEqual([]);
 
-  // Executor routes by id and drops bare commands (no invented default).
-  const seen: string[] = [];
+  // Executor routes by id and value and drops missing values for move.
+  const seen: Array<[string, string | undefined]> = [];
   const noop = () => {};
   const effects = {
     setEmotion: noop, look: noop, spin: noop, bounce: noop, squish: noop,
@@ -192,11 +242,21 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
     moveTo: noop, setSkin: noop, moveChip: noop, recolorChip: noop,
     basketChip: noop, runBasketCommand: noop, runTerminalCommand: noop, runDockCommand: noop,
     runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop,
-    runPreviewCommand: (id: string) => seen.push(id),
+    runPreviewCommand: (id: string, value?: string) => seen.push([id, value]),
   };
   expect(executeCommand(cmd("preview.terminal.fullscreen") as never, effects as never)).toBe(true);
+  expect(
+    executeCommand(
+      cmd("preview.terminal.move", { spot: "center" }) as never,
+      effects as never,
+    ),
+  ).toBe(true);
+  expect(executeCommand(cmd("preview.terminal.move") as never, effects as never)).toBe(false);
   expect(executeCommand({ command: "preview.command" } as never, effects as never)).toBe(false);
-  expect(seen).toEqual(["preview.terminal.fullscreen"]);
+  expect(seen).toEqual([
+    ["preview.terminal.fullscreen", undefined],
+    ["preview.terminal.move", "center"],
+  ]);
 });
 
 // Drag handle: pure position math (clamped to the viewport) and the
@@ -233,7 +293,7 @@ test("dragPreviewPosition clamps at every viewport edge", async () => {
   ).toEqual({ left: 8, top: 8 });
 });
 
-test("both cards share the shell's corner drag handle", async () => {
+test("all three cards use the registry-driven shell and corner drag handle", async () => {
   const shell = await readFile(
     join(repoRoot, "client/src/preview-shell.tsx"),
     "utf8",
@@ -241,24 +301,32 @@ test("both cards share the shell's corner drag handle", async () => {
   expect(shell).toContain("onPointerDown={onHandlePointerDown}");
   expect(shell).toContain("aria-label={moveAria}");
   expect(shell).toContain("dragPreviewPosition");
-  // Each card renders the shell with its own move label; neither card
-  // carries drag wiring of its own any more.
-  const term = await readFile(
-    join(repoRoot, "client/src/preview-terminal.tsx"),
-    "utf8",
-  );
-  expect(term).toContain("<PreviewShell");
-  expect(term).toContain('moveAria="Move terminal preview"');
-  expect(term).not.toContain("onHandlePointerDown");
-  expect(term).toContain("Expand the terminal preview to the full window");
-  const chat = await readFile(
-    join(repoRoot, "client/src/preview-chat.tsx"),
-    "utf8",
-  );
-  expect(chat).toContain("<PreviewShell");
-  expect(chat).toContain('moveAria="Move chat preview"');
-  expect(chat).not.toContain("onHandlePointerDown");
-  expect(chat).toContain("Expand the chat preview to the chat page");
+  // The shell derives its buttons and copy from preview-commands rather
+  // than per-card aria props.
+  expect(shell).toContain("previewCommandId(kind, \"fullscreen\")");
+  expect(shell).toContain("previewCommandId(kind, \"close\")");
+  expect(shell).toContain("previewCommandId(kind, \"move\")");
+  expect(shell).toContain("previewCommandMeta(expandId)");
+  expect(shell).toContain("onClick={() => onCommand(expandId)}");
+  expect(shell).toContain("onClick={() => onCommand(closeId)}");
+  expect(shell).toContain("data-preview-command={expandId}");
+  expect(shell).not.toContain("expandAria:");
+  // Each card passes only its kind/content/spot and the command callback;
+  // no card carries hardcoded preview copy or drag wiring.
+  for (const file of [
+    "client/src/preview-terminal.tsx",
+    "client/src/preview-chat.tsx",
+    "client/src/preview-camera.tsx",
+  ]) {
+    const src = await readFile(join(repoRoot, file), "utf8");
+    expect(src).toContain("<PreviewShell");
+    expect(src).toContain("onCommand={onCommand}");
+    expect(src).not.toContain("onHandlePointerDown");
+    expect(src).not.toContain("expandAria=");
+    expect(src).not.toContain("closeAria=");
+    expect(src).not.toContain("bodyAria=");
+    expect(src).not.toContain("moveAria=");
+  }
 });
 
 // Persisted spot conversions: pixel positions round-trip through

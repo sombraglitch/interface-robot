@@ -69,7 +69,7 @@ at 390×844 and 1280×800. Nothing live was touched.
 | Chip wrangler (`chips.*`) | `App.tsx` + orb | `App.tsx` 801–874 on `interface-robot:chip-command`; orb dispatches at `AvatarOrb.tsx` 833 | 1 listener; colors are session-only (App 689–691, 877–880) |
 | Chip spots + basket + preview spots + input-bar spot/tint | Server document `chip_arrangement` (UI Manager) | Schema `server/src/actions/chips.ts` 51–92; normalize 117–172; actions 193–279; client cache `App.tsx` 698–761 | 1 server row; localStorage only for chip spots (`settings.ts` 32–75) |
 | Chip arrangement client state | `App.tsx` | `chipSpots`, `chipBasket`, `chipColors` 655–691; persistence funnel 728–736 | 1 per main document |
-| Preview command table | `client/src/preview-commands.ts` | 9 ids, event `interface-robot:preview-command` (13–27) | 1 table; App handler record 1640–1650; orb duplicates the allowed subset in `upgrades/avatar/action-library.ts` 338–348 |
+| Preview command table | `client/src/preview-commands.ts` | 12 ids (open/close/fullscreen/move per kind), event `interface-robot:preview-command`; drives both shell buttons and external commands | 1 table; App handler record; orb duplicates the allowed subset in `upgrades/avatar/action-library.ts` |
 | Preview card shell | `client/src/preview-shell.tsx` | chrome, corner grip, spot apply 17–193; pure drag math `preview-drag.ts` | 1 shared component, rendered by 3 cards |
 | Terminal preview | `client/src/preview-terminal.tsx` | WS second attach 65–134; `/sidecar/terminal/:id` 67–68; ping only 73–77 | 1 WebSocket per open preview |
 | Chat preview | `client/src/preview-chat.tsx` | last 3 entries of `pageChat` 33–76 | read-only view of `useChat` |
