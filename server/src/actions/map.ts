@@ -644,9 +644,40 @@ function addUiManagerPieces(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 11, nodes, edges };
 }
 
+/** Old built-in Menu guide sentence (v10 seed, before the natural-phrase and
+ *  complete-tab-order contract) vs the current one. Stored maps carry their
+ *  own text copy, so an upgrade must replace the outdated default without
+ *  discarding user edits around it. Version 12 marks it done. */
+export const LEGACY_MENU_ORDER_SENTENCE =
+  "When the user asks to reorder, group, or tidy the menu ('move the tracker to the top', 'put transcript first'), return the `menu` order: { tabs: { <group>: [controlId, ...] } } naming only the groups you change, ids in the order they asked for; ids you leave out keep their place after the named ones.";
+export const CURRENT_MENU_ORDER_SENTENCE =
+  "The sheet's groups are its four tabs — controls, camera, windows, settings — and people call the controls 'toggles', 'buttons', 'switches', 'items', or 'rows': a phrase like 'move the toggles up/down in each category' means reorder the registry control ids inside each named tab (e.g. tabs: { controls: [...], camera: [...] }). When the user asks to reorder, group, or tidy the menu ('move the tracker to the top', 'put transcript first', 'move the toggles up/down in each category'), return the `menu` order: { tabs: { <group>: [controlId, ...] } }. For EVERY group you touch, return that group's COMPLETE list of control ids in the final order — copy the current stored order, move the requested ids, and include every id in that tab; never return a partial list or only the moved ids. (The server places named ids first and leaves any ids you leave out in their current stored relative order, so a partial list moves only the named toggle, not the whole category.) Leave groups you did not touch out entirely — unnamed groups keep their stored order.";
+
+function refreshMenuGuideText(map: RobotMapDoc): RobotMapDoc {
+  return {
+    ...map,
+    version: 12,
+    nodes: map.nodes.map((n) =>
+      n.id === "ins-menu" &&
+      typeof n.text === "string" &&
+      n.text.includes(LEGACY_MENU_ORDER_SENTENCE)
+        ? {
+            ...n,
+            text: n.text.replace(
+              LEGACY_MENU_ORDER_SENTENCE,
+              CURRENT_MENU_ORDER_SENTENCE,
+            ),
+          }
+        : n,
+    ),
+  };
+}
+
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 11) return map;
-  return addUiManagerPieces(addMenuPieces(upgradeToV9(map)));
+  if (map.version >= 12) return map;
+  return refreshMenuGuideText(
+    map.version >= 11 ? map : addUiManagerPieces(addMenuPieces(upgradeToV9(map))),
+  );
 }
 
 /** The pre-v10 chain, unchanged: reconciles any stored document to

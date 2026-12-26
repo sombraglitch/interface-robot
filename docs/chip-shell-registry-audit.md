@@ -56,7 +56,7 @@ at 390×844 and 1280×800. Nothing live was touched.
 - **The wiring map and API.md drifted from the registry documents (fixed
   2026-12-25, §6.7).** The seed map now carries `menu_arrangement`,
   `chip_arrangement`, `shell_layout`, the preview shell, and the input-bar
-  piece (72 nodes / 115 edges, version 11, with a v11 upgrade for stored
+  piece (72 nodes / 115 edges, version 12, with v11/v12 upgrades for stored
   maps), and `API.md`'s chip-arrangement contract documents the preview spots
   and input-bar fields.
 
@@ -363,11 +363,12 @@ documents `preview.{terminal,chat,camera}`, `inputBar.{spot,color}`, partial
 merge semantics, and the full request/response shapes.
 `server/src/robotMapSeed.ts` now carries `store-menu`, `store-chips`,
 `store-shell`, `found-preview`, and `found-inputbar` (72 nodes / 115 edges,
-version 11), updates `ins-menu` to name the shell layout, and
-`server/src/actions/map.ts` upgrades stored v10 maps to those pieces once.
-README/ARCHITECTURE/HARNESS counts are synced. `scripts/map-seed-docs.test.ts`
-pins the new nodes, edges, version, v11 upgrade idempotence, API.md fields,
-and the matching schema tables. The original audit record follows.
+version 12), updates `ins-menu` to name the shell layout, and
+`server/src/actions/map.ts` upgrades stored v10 maps to those pieces once
+(v11) and refreshes the stored legacy `ins-menu` text to the current guide
+(v12). README/ARCHITECTURE/HARNESS counts are synced.
+`scripts/map-seed-docs.test.ts` pins the new nodes, edges, current version,
+the upgrades' idempotence, API.md fields, and the matching schema tables. The original audit record follows.
 
 - `API.md` 693–728 documents `getChipArrangement` / `saveChipArrangement` as
   `{ version, spots, basket, stored }` only. The real schema (`chips.ts`

@@ -259,5 +259,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 11, nodes, edges: SEED_EDGES };
+  return { version: 12, nodes, edges: SEED_EDGES };
 }
