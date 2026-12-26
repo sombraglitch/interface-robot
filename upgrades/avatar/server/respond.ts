@@ -23,6 +23,7 @@ import {
   AVATAR_CANVAS_COMMANDS,
   AVATAR_CHAT_COMMANDS,
   AVATAR_DOCK_COMMANDS,
+  AVATAR_MENU_COMMANDS,
   AVATAR_PREVIEW_COMMANDS,
   AVATAR_INPUTBAR_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
@@ -130,10 +131,11 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               canvasCommand: { type: ["string", "null"], enum: [...AVATAR_CANVAS_COMMANDS, null] },
               cameraCommand: { type: ["string", "null"], enum: [...AVATAR_CAMERA_COMMANDS, null] },
               chatCommand: { type: ["string", "null"], enum: [...AVATAR_CHAT_COMMANDS, null] },
+              menuCommand: { type: ["string", "null"], enum: [...AVATAR_MENU_COMMANDS, null] },
               previewCommand: { type: ["string", "null"], enum: [...AVATAR_PREVIEW_COMMANDS, null] },
               inputBarCommand: { type: ["string", "null"], enum: [...AVATAR_INPUTBAR_COMMANDS, null] },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "basketCommand", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand", "chatCommand", "previewCommand", "inputBarCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "basketCommand", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand", "chatCommand", "menuCommand", "previewCommand", "inputBarCommand"],
             additionalProperties: false,
           },
         },
@@ -195,7 +197,9 @@ export function buildRespondPrompt(
         .map((turn) => `${turn.role === "user" ? "User" : "You"}: ${turn.text}`)
         .join("\n")}\nUse it to resolve follow-ups ("what about that", "make it bigger", "who was that") against what was already said. Anything the user asked you to remember is a standing fact for the rest of this conversation: recall it when it matters, even if they don't repeat it. Do not recite the history.\n\n`
     : "";
-  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (one line each — id, what it does, and its allowed param values):\n${actionLibraryLines()}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (one line each — id, what it does, and its allowed param values):\n${actionLibraryLines()}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
+
+Menu caution: menu.command (menu.open / menu.close / menu.toggle) only when they explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
 
 /** The self-expression commands an OBSERVER comment may fire:
@@ -320,6 +324,12 @@ export function sanitizeCommands(
         cleanParams.chatCommand = p.chatCommand as NonNullable<AvatarActionCommand["params"]>["chatCommand"];
       }
       if (
+        typeof p.menuCommand === "string" &&
+        (AVATAR_MENU_COMMANDS as readonly string[]).includes(p.menuCommand)
+      ) {
+        cleanParams.menuCommand = p.menuCommand as NonNullable<AvatarActionCommand["params"]>["menuCommand"];
+      }
+      if (
         typeof p.previewCommand === "string" &&
         (AVATAR_PREVIEW_COMMANDS as readonly string[]).includes(p.previewCommand)
       ) {
@@ -345,6 +355,8 @@ export function sanitizeCommands(
     if (command === "camera.command" && (!cleanParams.cameraCommand || !opts?.explicitAsk)) continue;
     // Same rule for chat.command: only the view-only navigation ids.
     if (command === "chat.command" && !cleanParams.chatCommand) continue;
+    // Menu open/close/toggle is explicit-ask only, like the other shell controls.
+    if (command === "menu.command" && (!cleanParams.menuCommand || !opts?.explicitAsk)) continue;
     // Preview is explicit-ask only, like the camera: observer comments
     // (and unasked direct talk) never open/close/expand/move a preview.
     // Move cannot run without its spot — never invent a default.

@@ -535,7 +535,7 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     tab: "stage",
     kind: "navigation",
     availability: "always",
-    shortcuts: [],
+    shortcuts: ["Orb menu.command open/close/toggle"],
     protected: true,
   },
   {

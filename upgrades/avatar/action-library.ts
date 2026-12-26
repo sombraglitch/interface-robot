@@ -338,6 +338,16 @@ export const AVATAR_CHAT_COMMANDS = [
 ] as const;
 export type AvatarChatCommand = (typeof AVATAR_CHAT_COMMANDS)[number];
 
+/** The app menu sheet commands the avatar may run, and only on an explicit
+ *  ask (the same rule as preview/camera/inputbar/basket): open, close, or
+ *  toggle the hamburger menu. Never on its own initiative. */
+export const AVATAR_MENU_COMMANDS = [
+  "menu.open",
+  "menu.close",
+  "menu.toggle",
+] as const;
+export type AvatarMenuCommand = (typeof AVATAR_MENU_COMMANDS)[number];
+
 /** The preview commands the avatar may run, and only on an explicit
  *  ask (direct talk — see sanitizeCommands' explicitAsk gate, the
  *  same rule as camera.command): open/close/expand/move to a named
@@ -513,6 +523,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     params: { chatCommand: AVATAR_CHAT_COMMANDS },
   },
   {
+    id: "menu.command",
+    group: "menu",
+    description:
+      "Open, close, or toggle the app's hamburger menu sheet by command id (menu.open, menu.close, menu.toggle). ONLY when the user explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments.",
+    params: { menuCommand: AVATAR_MENU_COMMANDS },
+  },
+  {
     id: "preview.command",
     group: "preview",
     description:
@@ -557,6 +574,7 @@ export interface AvatarActionCommand {
     canvasCommand?: AvatarCanvasCommand;
     cameraCommand?: AvatarCameraCommand;
     chatCommand?: AvatarChatCommand;
+    menuCommand?: AvatarMenuCommand;
     previewCommand?: AvatarPreviewCommand;
     inputBarCommand?: AvatarInputBarCommand;
   };

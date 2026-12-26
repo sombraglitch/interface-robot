@@ -209,7 +209,7 @@ test("orb input-bar subset is explicit-ask only and value-checked", async () => 
     glitch: noop, hearts: noop, ripple: noop, glowPulse: noop, setSize: noop,
     moveTo: noop, setSkin: noop, moveChip: noop, recolorChip: noop,
     basketChip: noop, runBasketCommand: noop, runTerminalCommand: noop, runDockCommand: noop,
-    runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop,
+    runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: (id: string, value?: string) => seen.push([id, value]),
   };

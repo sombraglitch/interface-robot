@@ -189,7 +189,7 @@ test("orb basket tray subset is explicit-ask only and value-checked", async () =
     runDockCommand: noop,
     runCanvasCommand: noop,
     runCameraCommand: noop,
-    runChatCommand: noop,
+    runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
   };

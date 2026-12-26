@@ -47,6 +47,8 @@ export interface AvatarEffects {
   runCameraCommand: (command: string) => void;
   /** Switch chat page / transcript visibility by command id (host applies it). */
   runChatCommand: (command: string) => void;
+  /** Open, close, or toggle the app menu by command id (host applies it). */
+  runMenuCommand: (command: string) => void;
   /** Open/close/expand/move a preview (terminal, chat, or camera)
    *  beside the orb — explicit asks only (host applies it; previews are
    *  views, distinct from the surfaces' own show/putAway/page commands).
@@ -184,6 +186,12 @@ export function executeCommand(
       const id = command.params?.chatCommand;
       if (!id) return false;
       effects.runChatCommand(id);
+      return true;
+    }
+    case "menu.command": {
+      const id = command.params?.menuCommand;
+      if (!id) return false;
+      effects.runMenuCommand(id);
       return true;
     }
     case "preview.command": {

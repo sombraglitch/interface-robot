@@ -193,6 +193,11 @@ import {
   type BasketCommandId,
 } from "./basket-commands";
 import {
+  MENU_COMMAND_EVENT,
+  menuCommandMeta,
+  type MenuCommandId,
+} from "./menu-commands";
+import {
   centerPositionFromSpot,
   centerSpotFromRect,
   dragPreviewPosition,
@@ -1662,6 +1667,25 @@ export function App() {
     window.addEventListener(BASKET_COMMAND_EVENT, onBasketCommand);
     return () =>
       window.removeEventListener(BASKET_COMMAND_EVENT, onBasketCommand);
+  }, []);
+  // The menu sheet's command seam: open/close/toggle the hamburger sheet.
+  // The orb's explicit-ask subset dispatches the same ids.
+  const menuCommandHandlers: Record<MenuCommandId, () => void> = {
+    "menu.open": () => setMenuOpen(true),
+    "menu.close": () => setMenuOpen(false),
+    "menu.toggle": () => setMenuOpen((open) => !open),
+  };
+  const runMenuCommandRef = useRef<(id: MenuCommandId) => void>(() => {});
+  runMenuCommandRef.current = (id) => menuCommandHandlers[id]();
+  useEffect(() => {
+    const onMenuCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!menuCommandMeta(detail.command)) return;
+      runMenuCommandRef.current(detail.command as MenuCommandId);
+    };
+    window.addEventListener(MENU_COMMAND_EVENT, onMenuCommand);
+    return () => window.removeEventListener(MENU_COMMAND_EVENT, onMenuCommand);
   }, []);
   const onInputBarGripDown = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -12497,7 +12521,7 @@ export function App() {
             type="button"
             aria-label={menuOpen ? "Close menu" : "Open menu"}
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((o) => !o)}
+            onClick={() => runMenuCommandRef.current("menu.toggle")}
             className={
               menuOpen
                 ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[var(--accent)] bg-[var(--surface-raised)] text-[var(--accent)]"

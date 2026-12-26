@@ -54,6 +54,7 @@ import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
 import { CHAT_COMMAND_EVENT } from "../../client/src/chat-commands";
 import { PREVIEW_COMMAND_EVENT } from "../../client/src/preview-commands";
 import { BASKET_COMMAND_EVENT } from "../../client/src/basket-commands";
+import { MENU_COMMAND_EVENT } from "../../client/src/menu-commands";
 import { INPUTBAR_COMMAND_EVENT } from "../../client/src/inputbar-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
@@ -939,6 +940,16 @@ export function AvatarOrb({
       try {
         window.dispatchEvent(
           new CustomEvent(CHAT_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
+    // Menu open/close/toggle: the host page owns the hamburger sheet.
+    runMenuCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(MENU_COMMAND_EVENT, {
             detail: { command },
           }),
         );

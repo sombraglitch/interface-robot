@@ -207,7 +207,7 @@ test("the executor routes dock.command to the host effect by id", () => {
     runDockCommand: (id) => seen.push(id),
     runCanvasCommand: noop,
     runCameraCommand: noop,
-    runChatCommand: noop,
+    runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
   };

@@ -97,7 +97,7 @@ test("the executor routes canvas.command to the host effect by id", () => {
     runDockCommand: noop,
     runCanvasCommand: (id) => seen.push(id),
     runCameraCommand: noop,
-    runChatCommand: noop,
+    runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
   };

@@ -143,7 +143,7 @@ test("the executor routes camera.command and drops bare ones", () => {
     runDockCommand: noop,
     runCanvasCommand: noop,
     runCameraCommand: (id) => seen.push(id),
-    runChatCommand: noop,
+    runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
   };

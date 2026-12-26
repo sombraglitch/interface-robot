@@ -40,7 +40,7 @@ function effects(capture: (kind: string, value: string) => void): AvatarEffects 
     runDockCommand: noop,
     runCanvasCommand: noop,
     runCameraCommand: noop,
-    runChatCommand: noop,
+    runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
   };
