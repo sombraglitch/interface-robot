@@ -75,6 +75,8 @@ export const chipArrangementRequest = z.object({
   // spots: unmentioned keeps the stored spot, explicit null returns it to
   // its default bottom-left anchor.
   basketTray: spotSchema.nullable().optional(),
+  // The basket tray / restore pill tint (same palette as the input bar).
+  basketTrayColor: z.enum(INPUT_BAR_COLORS).nullable().optional(),
 });
 
 export const chipArrangementDoc = z.object({
@@ -95,6 +97,7 @@ export const chipArrangementDoc = z.object({
   }),
   trayHidden: z.boolean(),
   basketTray: spotSchema.nullable(),
+  basketTrayColor: z.enum(INPUT_BAR_COLORS).nullable(),
 });
 
 export const chipArrangementResponse = chipArrangementDoc.extend({
@@ -175,6 +178,14 @@ export function normalizeChipArrangement(raw: unknown): ChipArrangementDoc {
     },
     trayHidden: parsed.success ? (parsed.data.trayHidden ?? false) : false,
     basketTray: parsed.success ? cleanSpot(parsed.data.basketTray) : null,
+    basketTrayColor:
+      parsed.success &&
+      parsed.data.basketTrayColor &&
+      (INPUT_BAR_COLORS as readonly string[]).includes(
+        parsed.data.basketTrayColor,
+      )
+        ? parsed.data.basketTrayColor
+        : null,
   };
 }
 
@@ -200,7 +211,7 @@ export async function loadChipArrangement(
 export const chipActions = {
   getChipArrangement: defineAction({
     description:
-      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray), whether the basket tray itself is hidden (`trayHidden`), the basket tray / restore pill's persisted spot (`basketTray`, center percents or null for the default bottom-left anchor), the preview cards' spots (terminal, chat, and camera; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots.",
+      "Returns the stage chips' stored arrangement: per chip (dock, camera, chat, terminal, canvas, avatar) its spot - the chip's center as percents of the stage, or null for its fixed home - plus the basket (the chips put away in the tray), whether the basket tray itself is hidden (`trayHidden`), the basket tray / restore pill's persisted spot (`basketTray`, center percents or null for the default bottom-left anchor) and tint (`basketTrayColor`), the preview cards' spots (terminal, chat, and camera; each left/top as percents of the viewport, or null for its default anchor beside the orb) and the input bar's persisted spot (center percents) plus tint color name. `stored` is false while nothing has been saved yet, so the client keeps its local spots.",
     request: z.object({}),
     response: chipArrangementResponse,
     async handler(ctx): Promise<ChipArrangementDoc & { stored: boolean }> {
@@ -210,7 +221,7 @@ export const chipActions = {
 
   saveChipArrangement: defineAction({
     description:
-      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, `trayHidden` hides or restores the basket tray without changing the basket contents, `basketTray` names the basket tray / restore pill's center-percent spot (explicit null returns it to the default bottom-left anchor), `preview.terminal`/`preview.chat`/`preview.camera` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped and coordinates clamp to 0-100. Returns the normalized document that was stored.",
+      "Persists the stage chips' arrangement: a partial document - `spots` names chips whose center moves (an explicit null sends that chip home; unmentioned chips keep their spot), `basket` replaces the put-away list, `trayHidden` hides or restores the basket tray without changing the basket contents, `basketTray` names the basket tray / restore pill's center-percent spot (explicit null returns it to the default bottom-left anchor), `basketTrayColor` names its tint (default|green|amber|pink|blue, explicit null restores default), `preview.terminal`/`preview.chat`/`preview.camera` name the preview cards' spots (left/top percents; explicit null returns a card to its anchor; unmentioned keeps its spot), and `inputBar` names the input bar piece's spot and/or tint (explicit null returns that field to its default; unmentioned keeps it). Unknown chip ids are dropped and coordinates clamp to 0-100. Returns the normalized document that was stored.",
     request: chipArrangementRequest,
     response: chipArrangementResponse,
     async handler(
@@ -279,6 +290,12 @@ export const chipActions = {
           parsed.success && parsed.data.basketTray !== undefined
             ? cleanSpot(parsed.data.basketTray)
             : current.basketTray,
+        basketTrayColor:
+          parsed.success && parsed.data.basketTrayColor !== undefined
+            ? normalizeChipArrangement({
+                basketTrayColor: parsed.data.basketTrayColor,
+              }).basketTrayColor
+            : current.basketTrayColor,
       };
       const now = new Date();
       await db

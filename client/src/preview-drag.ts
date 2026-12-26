@@ -163,6 +163,7 @@ export interface ShellPositionState {
   inputBar: { spot: PreviewSpot | null; color: string | null };
   trayHidden?: boolean;
   basketTray?: PreviewSpot | null;
+  basketTrayColor?: string | null;
 }
 
 /** True when any chip, saved basket entry, preview card, input bar, or the
@@ -178,7 +179,8 @@ export function hasShellPositionsToReset(input: ShellPositionState): boolean {
     input.inputBar.spot != null ||
     input.inputBar.color != null ||
     input.trayHidden === true ||
-    input.basketTray != null
+    input.basketTray != null ||
+    input.basketTrayColor != null
   );
 }
 

@@ -700,7 +700,8 @@ chip's center as percents of the stage, or null for its fixed home — plus the
 basket (chips put away in the tray; every stage chip including chat may be
 basketed), whether the basket tray itself is hidden (`trayHidden`; the basket
 contents stay intact), the basket tray / restore pill's persisted spot
-(`basketTray`; center percents, or null for the default bottom-left anchor),
+(`basketTray`; center percents, or null for the default bottom-left anchor)
+and tint (`basketTrayColor`; default/green/amber/pink/blue, null = default),
 each preview card's persisted spot (`preview.terminal`, `preview.chat`,
 `preview.camera`; left/top as percents of the viewport, or null for its default
 anchor), and the input bar's persisted spot (center percents) and tint color.
@@ -727,6 +728,7 @@ response = {
   },
   trayHidden: boolean,
   basketTray: {x,y} | null,
+  basketTrayColor: "default"|"green"|"amber"|"pink"|"blue" | null,
   stored: boolean,
 }
 ```
@@ -737,7 +739,9 @@ Partial: unmentioned chips keep their spot; an explicit null sends that chip
 home; `basket` replaces the put-away list; `trayHidden` hides or restores the
 basket tray without changing the basket contents; `basketTray` moves the tray /
 restore pill (center percents) or returns it to its default anchor with an
-explicit null. Preview spots and input-bar fields are partial the same way: an
+explicit null; `basketTrayColor` tints the tray / restore pill (explicit null
+returns it to default). Preview spots and input-bar fields are partial the same
+way: an
 unmentioned preview/input-bar field keeps its stored value, and an explicit
 null returns that preview to its default anchor or that input-bar field to its
 default. Coordinates clamp to 0–100, unknown ids are dropped.
@@ -758,6 +762,7 @@ request = {
   },
   trayHidden?: boolean,
   basketTray?: { x: number, y: number } | null,
+  basketTrayColor?: "default"|"green"|"amber"|"pink"|"blue" | null,
 }
 ```
 

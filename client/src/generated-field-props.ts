@@ -2063,6 +2063,9 @@ export const FIELDS = {
         "type": "number",
         "step": "any"
       }
+    },
+    "basketTrayColor": {
+      "name": "basketTrayColor"
     }
   },
   "getShellLayout": {},

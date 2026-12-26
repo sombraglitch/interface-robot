@@ -881,13 +881,13 @@ export function AvatarOrb({
     moveChip: (chip, spot) => wrangleChip("move", chip, spot),
     recolorChip: (chip, color) => wrangleChip("recolor", chip, color),
     basketChip: (chip, action) => wrangleChip("basket", chip, action),
-    // Hide/show the floating basket tray through the host's basket seam;
-    // contents stay in the basket while hidden.
-    runBasketCommand: (command) => {
+    // Hide/show/move/recolor the floating basket tray through the host's
+    // basket seam; contents stay in the basket while hidden.
+    runBasketCommand: (command, value) => {
       try {
         window.dispatchEvent(
           new CustomEvent(BASKET_COMMAND_EVENT, {
-            detail: { command },
+            detail: { command, value },
           }),
         );
       } catch {}

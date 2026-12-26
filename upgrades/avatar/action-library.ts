@@ -276,12 +276,14 @@ export type ChipColor = (typeof CHIP_COLORS)[number];
 export const CHIP_BASKET_ACTIONS = ["put", "take"] as const;
 export type ChipBasketAction = (typeof CHIP_BASKET_ACTIONS)[number];
 
-/** The basket tray's hide/show commands the avatar may run, and only on
- *  an explicit ask (the same rule as preview/camera/inputbar). Hiding the
- *  tray never changes the basket contents. */
+/** The basket tray commands the avatar may run, and only on an explicit ask
+ *  (the same rule as preview/camera/inputbar): hide/show, move to a named
+ *  spot, or recolor. None of them change the basket contents. */
 export const AVATAR_BASKET_COMMANDS = [
   "basket.tray.hide",
   "basket.tray.show",
+  "basket.tray.move",
+  "basket.tray.recolor",
 ] as const;
 export type AvatarBasketCommand = (typeof AVATAR_BASKET_COMMANDS)[number];
 
@@ -465,8 +467,12 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     id: "basket.command",
     group: "basket",
     description:
-      "Hide or restore the chip basket tray by command id (basket.tray.hide hides the floating tray and leaves a small restore pill; basket.tray.show brings it back). ONLY when the user explicitly asked you to hide or show the basket tray — never on your own initiative, and never in observer comments. The basket contents stay saved while the tray is hidden, and chips.basket put/take still works while it is hidden.",
-    params: { basketCommand: AVATAR_BASKET_COMMANDS },
+      "Control the chip basket tray by command id: basket.tray.hide hides the floating tray and leaves a small restore pill; basket.tray.show brings it back; basket.tray.move sends the tray and restore pill to a named spot (spot param required: home/top-left/top-right/bottom-left/bottom-right/center); basket.tray.recolor tints the tray and restore pill (color param required: default/green/amber/pink/blue). ONLY when the user explicitly asked you to hide, show, move, or recolor the basket tray — never on your own initiative, and never in observer comments. The basket contents stay saved while the tray is hidden, and chips.basket put/take still works while it is hidden.",
+    params: {
+      basketCommand: AVATAR_BASKET_COMMANDS,
+      spot: CHIP_SPOT_LABELS,
+      color: CHIP_COLORS,
+    },
   },
   {
     id: "terminal.command",

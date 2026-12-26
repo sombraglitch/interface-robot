@@ -711,6 +711,7 @@ export function App() {
   const [basketTraySpot, setBasketTraySpot] = useState<PreviewSpot | null>(
     null,
   );
+  const [basketTrayColor, setBasketTrayColor] = useState<string | null>(null);
   const [basketTrayDragPos, setBasketTrayDragPos] =
     useState<PreviewPosition | null>(null);
   const [basketTraySize, setBasketTraySize] = useState({ w: 0, h: 0 });
@@ -742,6 +743,13 @@ export function App() {
       };
       trayHidden?: boolean;
       basketTray?: { x: number; y: number } | null;
+      basketTrayColor?:
+        | "default"
+        | "green"
+        | "amber"
+        | "pink"
+        | "blue"
+        | null;
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
@@ -777,6 +785,13 @@ export function App() {
     setBasketTraySpot(spot);
     saveChipArrangementMutateRef.current({ basketTray: spot });
   }, []);
+  const persistBasketTrayColor = useCallback(
+    (color: "default" | "green" | "amber" | "pink" | "blue" | null) => {
+      setBasketTrayColor(color);
+      saveChipArrangementMutateRef.current({ basketTrayColor: color });
+    },
+    [],
+  );
   const applyBasket = useCallback(
     (next: ChipId[]) => {
       chipBasketRef.current = next;
@@ -815,6 +830,7 @@ export function App() {
       setChipBasket(basket);
       setChipBasketTrayHiddenState(!!doc.trayHidden);
       setBasketTraySpot(doc.basketTray ?? null);
+      setBasketTrayColor(doc.basketTrayColor ?? null);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
       if (doc.preview?.camera) setCameraPreviewSpot(doc.preview.camera);
@@ -1603,20 +1619,42 @@ export function App() {
     return () =>
       window.removeEventListener(INPUTBAR_COMMAND_EVENT, onInputBarCommand);
   }, []);
-  // The basket-tray command seam: hide/show the tray without changing its
-  // contents. The orb dispatches its explicit-ask subset through this event.
-  const basketCommandHandlers: Record<BasketCommandId, () => void> = {
+  // The basket-tray command seam: hide/show/move/recolor the tray without
+  // changing its contents. The orb dispatches its explicit-ask subset through
+  // this event; move/recolor carry the spot label / color name as value.
+  const basketCommandHandlers: Record<
+    BasketCommandId,
+    (value?: string) => void
+  > = {
     "basket.tray.hide": () => persistBasketTrayHidden(true),
     "basket.tray.show": () => persistBasketTrayHidden(false),
+    "basket.tray.move": (label) => {
+      const preset = label ? CHIP_SPOT_PRESETS[label] : undefined;
+      if (preset === undefined) return;
+      persistBasketTraySpot(preset);
+    },
+    "basket.tray.recolor": (color) => {
+      if (!color || !(color in CHIP_COLOR_HEX)) return;
+      const name = color as "default" | "green" | "amber" | "pink" | "blue";
+      persistBasketTrayColor(name === "default" ? null : name);
+    },
   };
-  const runBasketCommandRef = useRef<(id: BasketCommandId) => void>(() => {});
-  runBasketCommandRef.current = (id) => basketCommandHandlers[id]();
+  const runBasketCommandRef = useRef<
+    (id: BasketCommandId, value?: string) => void
+  >(() => {});
+  runBasketCommandRef.current = (id, value) =>
+    basketCommandHandlers[id](value);
   useEffect(() => {
     const onBasketCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      const detail = (
+        event as CustomEvent<{ command?: unknown; value?: unknown }>
+      ).detail;
       if (typeof detail?.command !== "string") return;
       if (!basketCommandMeta(detail.command)) return;
-      runBasketCommandRef.current(detail.command as BasketCommandId);
+      runBasketCommandRef.current(
+        detail.command as BasketCommandId,
+        typeof detail.value === "string" ? detail.value : undefined,
+      );
     };
     window.addEventListener(BASKET_COMMAND_EVENT, onBasketCommand);
     return () =>
@@ -1836,12 +1874,20 @@ export function App() {
         basketTrayHeight,
       )
     : null;
+  const basketTrayColorHex = basketTrayColor
+    ? (CHIP_COLOR_HEX[basketTrayColor] ?? null)
+    : null;
+  const basketTrayColorStyle: CSSProperties | undefined = basketTrayColorHex
+    ? { backgroundColor: basketTrayColorHex }
+    : undefined;
+  const basketTrayPositioned = basketTrayDragPos != null || basketTrayClamped != null;
   const basketTrayFloatingStyle: CSSProperties | undefined = basketTrayDragPos
     ? {
         position: "fixed",
         left: basketTrayDragPos.left,
         top: basketTrayDragPos.top,
         zIndex: 50,
+        ...(basketTrayColorStyle ?? {}),
       }
     : basketTrayClamped
       ? {
@@ -1849,9 +1895,10 @@ export function App() {
           left: basketTrayClamped.left,
           top: basketTrayClamped.top,
           zIndex: 50,
+          ...(basketTrayColorStyle ?? {}),
         }
-      : undefined;
-  const basketTrayDefaultClass = basketTrayFloatingStyle
+      : basketTrayColorStyle;
+  const basketTrayDefaultClass = basketTrayPositioned
     ? ""
     : "bottom-20 left-3";
   const previewSession =
@@ -8382,11 +8429,13 @@ export function App() {
     chipBasketTrayHiddenRef.current = false;
     setChipBasketTrayHiddenState(false);
     setBasketTraySpot(null);
+    setBasketTrayColor(null);
     saveChipArrangementMutateRef.current({
       spots: home,
       basket: [],
       trayHidden: false,
       basketTray: null,
+      basketTrayColor: null,
     });
     setDockMode("windows");
     applyWallpaperResult({ wallpaper: { intro: "default", canvas: "default" } });
@@ -9539,6 +9588,7 @@ export function App() {
           inputBar: { spot: inputBarSpot, color: inputBarColor },
           trayHidden: chipBasketTrayHidden,
           basketTray: basketTraySpot,
+          basketTrayColor,
         });
         return (
           <MenuActionRow
@@ -9565,6 +9615,7 @@ export function App() {
               chipBasketTrayHiddenRef.current = false;
               setChipBasketTrayHiddenState(false);
               setBasketTraySpot(null);
+              setBasketTrayColor(null);
               saveChipArrangementMutateRef.current({
                 spots: home,
                 basket: [],
@@ -9572,6 +9623,7 @@ export function App() {
                 inputBar: { spot: null, color: null },
                 trayHidden: false,
                 basketTray: null,
+                basketTrayColor: null,
               });
               setNotice({
                 kind: "ok",
@@ -10089,6 +10141,19 @@ export function App() {
                   title: s.title,
                   state: s.state,
                 })),
+              },
+              basket: {
+                note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
+                chips: chipBasket,
+                count: chipBasket.length,
+                trayHidden: chipBasketTrayHidden,
+                traySpot: basketTraySpot
+                  ? {
+                      x: Math.round(basketTraySpot.x),
+                      y: Math.round(basketTraySpot.y),
+                    }
+                  : "home",
+                trayColor: basketTrayColor ?? "default",
               },
             })}
             onUnmute={() => {

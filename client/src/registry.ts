@@ -485,7 +485,7 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     kind: "action",
     availability: "always",
     shortcuts: [
-      "Orb chips.basket put/take · basket.command hide/show",
+      "Orb chips.basket put/take · basket.command hide/show/move/recolor",
       "Draggable tray and restore pill",
     ],
     persisted: true,

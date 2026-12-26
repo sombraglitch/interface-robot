@@ -260,7 +260,7 @@ the `approval_gate_state` table; 0014 adds the `terminal_registry` table;
 | `map_doc` | The wiring-map / instruction-ledger document: single row, the JSON the chat-mode diagram edits — instruction texts and wires included |
 | `approval_gate_state` | Single row (id=1): the approval-gates toggle, read by capability routing (`loadApprovalGates`) |
 | `menu_arrangement` | Single row (id=1): the UI Manager's menu arrangement JSON (per-group control order; protected entries enforced) |
-| `chip_arrangement` | Single row (id=1): the stage chips' spots, basket (any chip, including chat), tray visibility/spot, preview spots, and input-bar spot/tint |
+| `chip_arrangement` | Single row (id=1): the stage chips' spots, basket (any chip, including chat), tray visibility/spot/tint, preview spots, and input-bar spot/tint |
 | `shell_layout` | Single row (id=1): the shell composition JSON (page, visibility, terminal mode/font/cwd, detached terminal page `terminalPage` mode/chipPos, detached canvas page `canvasPage` mode/chipPos, dock mode, avatar skin/scale/mute) |
 
 Images live in blob storage; only `image_blob_key` is stored in SQL.

@@ -1,5 +1,6 @@
-// Basket tray commands: the hide/show table, App's typed handler record, the
-// avatar's explicit-ask subset, and the sanitizer/executor routing.
+// Basket tray commands: the hide/show/move/recolor table, App's typed
+// handler record, the avatar's explicit-ask subset, sanitizer/executor
+// routing, and the awareness context.
 
 import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
@@ -12,6 +13,8 @@ import {
 import {
   ACTION_LIBRARY,
   AVATAR_BASKET_COMMANDS,
+  CHIP_COLORS,
+  CHIP_SPOT_LABELS,
 } from "../upgrades/avatar/action-library";
 import {
   executeCommand,
@@ -28,7 +31,7 @@ test("basket tray command ids are unique with labels and arias", () => {
   const ids = BASKET_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
   for (const c of BASKET_COMMANDS) {
-    expect(c.id).toMatch(/^basket\.tray\.(hide|show)$/);
+    expect(c.id).toMatch(/^basket\.tray\.(hide|show|move|recolor)$/);
     expect(c.label.length).toBeGreaterThan(0);
     expect(c.aria.length).toBeGreaterThan(0);
   }
@@ -51,44 +54,95 @@ test("every registry id has exactly one App handler (and vice versa)", async () 
   expect(src).toContain("basketCommandMeta(detail.command)");
   expect(src).toContain("persistBasketTrayHidden(true)");
   expect(src).toContain("persistBasketTrayHidden(false)");
+  expect(src).toContain("persistBasketTraySpot(preset)");
+  expect(src).toContain('name === "default" ? null : name');
   expect(src).toContain("BASKET_COMMAND_EVENT");
+  // Awareness: the orb's host context carries the basket/tray state.
+  expect(src).toContain("chips: chipBasket,");
+  expect(src).toContain("trayHidden: chipBasketTrayHidden,");
+  expect(src).toContain("trayColor: basketTrayColor ?? \"default\"");
 });
 
-test("AvatarOrb routes basket commands through the same event seam", async () => {
+test("AvatarOrb routes basket commands and values through the event seam", async () => {
   const orb = await readFile(
     join(repoRoot, "upgrades/avatar/AvatarOrb.tsx"),
     "utf8",
   );
   expect(orb).toContain("BASKET_COMMAND_EVENT");
   expect(orb).toContain("runBasketCommand:");
+  expect(orb).toContain("detail: { command, value }");
 });
 
 test("orb basket tray subset is explicit-ask only and value-checked", async () => {
   expect(AVATAR_BASKET_COMMANDS).toEqual([
     "basket.tray.hide",
     "basket.tray.show",
+    "basket.tray.move",
+    "basket.tray.recolor",
   ]);
   const descriptor = ACTION_LIBRARY.find((a) => a.id === "basket.command");
   expect(descriptor?.params?.basketCommand).toEqual(AVATAR_BASKET_COMMANDS);
+  expect(descriptor?.params?.spot).toEqual(CHIP_SPOT_LABELS);
+  expect(descriptor?.params?.color).toEqual(CHIP_COLORS);
   for (const id of AVATAR_BASKET_COMMANDS) {
     expect(basketCommandMeta(id)?.id).toBe(id);
   }
   const prompt = buildRespondPrompt({ transcript: "hide the basket tray" });
   expect(prompt).toContain("Basket-tray caution");
   expect(prompt).toContain("basket.tray.hide");
+  expect(prompt).toContain("basket.tray.move requires spot");
+  expect(prompt).toContain("basket.tray.recolor requires color");
   expect(prompt).toContain(
     "chips.basket put/take still works while the tray is hidden",
   );
+  const aware = buildRespondPrompt({
+    transcript: "where is the basket tray?",
+    hostContext: { basket: { trayHidden: true, trayColor: "pink" } },
+  });
+  expect(aware).toContain("For basket, chips lists the basketed chips in order");
 
-  const cmd = (basketCommand: string) =>
-    ({ command: "basket.command", params: { basketCommand } }) as never;
-  // Explicit ask (direct talk): both pass.
-  for (const id of AVATAR_BASKET_COMMANDS) {
-    const cleaned = sanitizeCommands([cmd(id)], { explicitAsk: true }).filter(
+  const cmd = (basketCommand: string, extra: Record<string, string> = {}) =>
+    ({
+      command: "basket.command",
+      params: { basketCommand, ...extra },
+    }) as never;
+  // Explicit ask (direct talk): hide/show need no value; move/recolor
+  // require their value.
+  expect(
+    sanitizeCommands([cmd("basket.tray.hide")], { explicitAsk: true })
+      .filter((a) => a.command === "basket.command")
+      .map((a) => a.params?.basketCommand),
+  ).toEqual(["basket.tray.hide"]);
+  expect(
+    sanitizeCommands([cmd("basket.tray.show")], { explicitAsk: true })
+      .filter((a) => a.command === "basket.command")
+      .map((a) => a.params?.basketCommand),
+  ).toEqual(["basket.tray.show"]);
+  expect(
+    sanitizeCommands([cmd("basket.tray.move", { spot: "top-left" })], {
+      explicitAsk: true,
+    })
+      .filter((a) => a.command === "basket.command")
+      .map((a) => [a.params?.basketCommand, a.params?.spot]),
+  ).toEqual([["basket.tray.move", "top-left"]]);
+  expect(
+    sanitizeCommands([cmd("basket.tray.recolor", { color: "pink" })], {
+      explicitAsk: true,
+    })
+      .filter((a) => a.command === "basket.command")
+      .map((a) => [a.params?.basketCommand, a.params?.color]),
+  ).toEqual([["basket.tray.recolor", "pink"]]);
+  // Missing values drop; no invented defaults.
+  expect(
+    sanitizeCommands([cmd("basket.tray.move")], { explicitAsk: true }).filter(
       (a) => a.command === "basket.command",
-    );
-    expect(cleaned.map((a) => a.params?.basketCommand)).toEqual([id]);
-  }
+    ),
+  ).toEqual([]);
+  expect(
+    sanitizeCommands([cmd("basket.tray.recolor")], { explicitAsk: true }).filter(
+      (a) => a.command === "basket.command",
+    ),
+  ).toEqual([]);
   // Without explicit ask / observer / invalid / bare: stripped.
   expect(
     sanitizeCommands([cmd("basket.tray.hide")]).filter(
@@ -111,8 +165,8 @@ test("orb basket tray subset is explicit-ask only and value-checked", async () =
     ),
   ).toEqual([]);
 
-  // Executor routes by id and drops bare commands.
-  const seen: string[] = [];
+  // Executor routes by id and value; move/recolor without a value drop.
+  const seen: Array<[string, string | undefined]> = [];
   const noop = () => {};
   const effects: AvatarEffects = {
     setEmotion: noop,
@@ -130,7 +184,7 @@ test("orb basket tray subset is explicit-ask only and value-checked", async () =
     moveChip: noop,
     recolorChip: noop,
     basketChip: noop,
-    runBasketCommand: (id) => seen.push(id),
+    runBasketCommand: (id, value) => seen.push([id, value]),
     runTerminalCommand: noop,
     runDockCommand: noop,
     runCanvasCommand: noop,
@@ -140,8 +194,28 @@ test("orb basket tray subset is explicit-ask only and value-checked", async () =
     runInputBarCommand: noop,
   };
   expect(executeCommand(cmd("basket.tray.hide") as never, effects)).toBe(true);
+  expect(
+    executeCommand(
+      cmd("basket.tray.move", { spot: "center" }) as never,
+      effects,
+    ),
+  ).toBe(true);
+  expect(
+    executeCommand(
+      cmd("basket.tray.recolor", { color: "blue" }) as never,
+      effects,
+    ),
+  ).toBe(true);
+  expect(executeCommand(cmd("basket.tray.move") as never, effects)).toBe(false);
+  expect(executeCommand(cmd("basket.tray.recolor") as never, effects)).toBe(
+    false,
+  );
   expect(executeCommand({ command: "basket.command" } as never, effects)).toBe(
     false,
   );
-  expect(seen).toEqual(["basket.tray.hide"]);
+  expect(seen).toEqual([
+    ["basket.tray.hide", undefined],
+    ["basket.tray.move", "center"],
+    ["basket.tray.recolor", "blue"],
+  ]);
 });

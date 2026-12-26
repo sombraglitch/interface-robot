@@ -34,8 +34,9 @@ export interface AvatarEffects {
   recolorChip: (chip: string, color: string) => void;
   /** Put a stage chip into the basket, or take it back out. */
   basketChip: (chip: string, action: string) => void;
-  /** Hide or restore the floating basket tray by command id. */
-  runBasketCommand: (command: string) => void;
+  /** Hide/show/move/recolor the floating basket tray by command id;
+   *  `value` is the spot label for move, the color name for recolor. */
+  runBasketCommand: (command: string, value?: string) => void;
   /** Run one view-only terminal-window command by id (host applies it). */
   runTerminalCommand: (command: string) => void;
   /** Raise or put away the dock by command id (host applies it). */
@@ -139,7 +140,19 @@ export function executeCommand(
     case "basket.command": {
       const id = command.params?.basketCommand;
       if (!id) return false;
-      effects.runBasketCommand(id);
+      const value =
+        id === "basket.tray.move"
+          ? command.params?.spot
+          : id === "basket.tray.recolor"
+            ? command.params?.color
+            : undefined;
+      if (
+        (id === "basket.tray.move" || id === "basket.tray.recolor") &&
+        !value
+      ) {
+        return false;
+      }
+      effects.runBasketCommand(id, value);
       return true;
     }
     case "terminal.command": {

@@ -42,10 +42,14 @@ test("normalization clamps spots, drops unknowns, and allows chat in the basket"
   expect(base.basket).toEqual([]);
   expect(base.trayHidden).toBe(false);
   expect(base.basketTray).toBeNull();
+  expect(base.basketTrayColor).toBeNull();
   expect(normalizeChipArrangement({ trayHidden: true }).trayHidden).toBe(true);
   expect(
     normalizeChipArrangement({ basketTray: { x: 150, y: -5 } }).basketTray,
   ).toEqual({ x: 100, y: 0 });
+  expect(
+    normalizeChipArrangement({ basketTrayColor: "pink" }).basketTrayColor,
+  ).toBe("pink");
 
   const doc = normalizeChipArrangement({
     version: 1,
@@ -160,6 +164,9 @@ test("reset chip positions sees every chip, basket entry, preview card, and the 
       basketTray: { x: 20, y: 30 },
     }),
   ).toBe(true);
+  expect(
+    hasShellPositionsToReset({ ...empty, basketTrayColor: "pink" }),
+  ).toBe(true);
 });
 
 test("basket helpers allow chat, dedupe, preserve order, and restore ids", () => {
@@ -211,6 +218,7 @@ test("the reset action clears every chip, preview card, and the input bar", asyn
   );
   expect(src).toContain("inputBar: { spot: null, color: null }");
   expect(src).toContain("basketTray: null");
+  expect(src).toContain("basketTrayColor: null");
 });
 
 test("the basket has a visible registry control, a hideable/draggable tray, and avatar put/take", async () => {
@@ -295,6 +303,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     };
     trayHidden: boolean;
     basketTray: { x: number; y: number } | null;
+    basketTrayColor: string | null;
     stored: boolean;
   };
   const post = async (action: string, args: unknown): Promise<Doc> => {
@@ -319,6 +328,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(initial.basket).toEqual([]);
     expect(initial.trayHidden).toBe(false);
     expect(initial.basketTray).toBeNull();
+    expect(initial.basketTrayColor).toBeNull();
 
     // Save a move + a basket that includes the chat chip (now allowed).
     const saved = await post("saveChipArrangement", {
@@ -438,6 +448,21 @@ test("the chip arrangement round-trips through the running server", async () => 
       basketTray: null,
     });
     expect(traySpotCleared.basketTray).toBeNull();
+
+    // The tray tint merges independently and clears with null.
+    const trayColored = await post("saveChipArrangement", {
+      basketTrayColor: "pink",
+    });
+    expect(trayColored.basketTrayColor).toBe("pink");
+    expect(trayColored.basket).toEqual(["terminal", "chat"]);
+    const trayColorKept = await post("saveChipArrangement", {
+      trayHidden: false,
+    });
+    expect(trayColorKept.basketTrayColor).toBe("pink");
+    const trayColorCleared = await post("saveChipArrangement", {
+      basketTrayColor: null,
+    });
+    expect(trayColorCleared.basketTrayColor).toBeNull();
   } finally {
     try {
       proc.kill("SIGTERM");

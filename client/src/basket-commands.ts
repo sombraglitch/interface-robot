@@ -11,6 +11,8 @@
 export const BASKET_COMMANDS = [
   { id: "basket.tray.hide", label: "Hide basket tray", aria: "Hide the chip basket tray" },
   { id: "basket.tray.show", label: "Show basket tray", aria: "Show the chip basket tray" },
+  { id: "basket.tray.move", label: "Move basket tray", aria: "Move the chip basket tray to a named spot" },
+  { id: "basket.tray.recolor", label: "Recolor basket tray", aria: "Recolor the chip basket tray" },
 ] as const;
 
 export type BasketCommandId = (typeof BASKET_COMMANDS)[number]["id"];
