@@ -7,7 +7,12 @@
 import { defineAction, z } from "../sdk-shim";
 import { privileged } from "../privileged";
 import { introSpec } from "./avatar";
-import { guideSetFromMap, loadGuides, robotMapForChat, robotMapLines } from "./map";
+import {
+  guideSetFromMap,
+  loadGuides,
+  robotMapForChat,
+  robotMapLinesForMessage,
+} from "./map";
 import { cappedString, conversationLines, conversationTurn } from "./shared";
 
 export const speechResponse = z.object({
@@ -100,7 +105,7 @@ export const chatActions = {
         [
           ...guides.line("pass-chat", "ins-chat"),
           ...guides.extras("pass-chat", ["ins-chat"]),
-          ...robotMapLines(map),
+          ...robotMapLinesForMessage(map, args.message),
           ...conversationLines(args.history),
           `The user says: "${args.message}"`,
         ].join("\n"),

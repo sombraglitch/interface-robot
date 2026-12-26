@@ -202,6 +202,78 @@ export function robotMapLines(map: RobotMapDoc): string[] {
   ];
 }
 
+// ---- Chat-mode map payload relevance ----
+// Ordinary chat does not need all 72 node details and 115 edges; it gets a
+// compact index (ids, labels, kinds) so mapFocus ids stay real. Full details
+// and wires load only when the question is about how the app works or names a
+// piece/category.
+
+const MAP_WORKINGS_RE =
+  /\b(how (?:do|does|did) (?:you|this|the app|interface robot|it) work|how .{0,40} works?|what can (?:you|this app|interface robot) do|what (?:do|does) (?:you|this app|interface robot) do|what is (?:this app|interface robot|the app)|architecture|under the hood|internals?|wiring|diagram|map|capabilities|built from|made of|how are you built|show(?: me)? (?:the |your )?map)\b/i;
+
+const MAP_CATEGORY_RE =
+  /\b(instruction sets?|instructions?|guides?|brain passes?|pass|passes|senses?|tools?|tool library|foundation|storage|tables?|database|schema|registry|wiring|map|diagram|pieces?|nodes?|edges?|wires?|actions?|endpoints?|modules?|components?|terminal|camera|tracker|tracking|targeting|avatar|dock|library|menu|templates?|wallpapers?|preview|input bar|chips?|chat|voice|speak|captures?|canvas)\b/i;
+
+const MAP_SYSTEM_CONTEXT_RE =
+  /\b(piece|node|part|component|module|registry|map|diagram|wiring|instruction|guide|pass|sense|foundation|storage|table|database|schema|action|endpoint|interface robot|the app|this app|robot)\b/i;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Whether a chat question should receive the FULL wiring map (node details
+ *  + edges + lighting instructions) or only the compact index. Full is for
+ *  questions about how the app works, the map/wiring itself, a category, or
+ *  a specific piece. Ordinary chat stays compact. */
+export function robotMapDetailsRelevant(
+  message: string,
+  map: RobotMapDoc,
+): boolean {
+  const text = message.toLowerCase();
+  if (MAP_WORKINGS_RE.test(text) || MAP_CATEGORY_RE.test(text)) return true;
+  const systemContext = MAP_SYSTEM_CONTEXT_RE.test(text);
+  for (const node of map.nodes) {
+    if (text.includes(node.id.toLowerCase())) return true;
+    const label = node.label.toLowerCase();
+    if (label.length < 3) continue;
+    const mentionsLabel = new RegExp(
+      `\\b${escapeRegExp(label)}\\b`,
+      "i",
+    ).test(text);
+    if (
+      mentionsLabel &&
+      (systemContext ||
+        label.includes(" ") ||
+        label.includes("-") ||
+        label.includes("("))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Compact wiring-map index for ordinary chat: ids, labels, and kinds only.
+ *  No piece details, no edge list, no write access to the map. */
+export function robotMapCompactLines(map: RobotMapDoc): string[] {
+  return [
+    `YOUR WIRING MAP — compact index only (this question is not about how you work, so piece details and wires are omitted). It has ${map.nodes.length} pieces and ${map.edges.length} wires, in six kinds: instruction sets, brain passes, senses, tools, foundation, storage. Pieces, as id | label | kind:`,
+    ...map.nodes.map((n) => `${n.id} | ${n.label} | ${n.kind}`),
+    "LIGHTING THE MAP: keep showMap false and mapFocus empty for this ordinary message. If the user asks how you work, about a piece, or how pieces connect, full details and wires load on that turn and the diagram lights the pieces your answer is about.",
+  ];
+}
+
+/** Chat-mode map payload: full details only when the question is about the
+ *  robot's workings or names a piece/category; otherwise the compact index. */
+export function robotMapLinesForMessage(
+  map: RobotMapDoc,
+  message: string,
+): string[] {
+  return robotMapDetailsRelevant(message, map)
+    ? robotMapLines(map)
+    : robotMapCompactLines(map);
+}
+
 // ---- The instruction sets live in the map ----
 // The wiring map is not a picture of the robot; it IS the
 // robot's instruction ledger. Every instruction piece — and
