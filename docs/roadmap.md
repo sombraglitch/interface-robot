@@ -548,10 +548,11 @@ works, the piece is not finished), **planned** (decided, not built).
   basket, the preview cards' spots (`preview.terminal` /
   `preview.chat` / `preview.camera`), and the input bar piece's
   spot+tint in one document (localStorage kept as the instant-paint
-  cache, migrating up on first read), with the chat chip protected -
-  it can be dragged anywhere but is always stripped from the basket,
-  so the way back to chat can never be hidden away. Chip colors stay
-  session-only (preview spots and the input bar's spot/tint persist).
+  cache, migrating up on first read). Every stage chip (chat included)
+  may be basketed; the tray/restore pill is hideable, draggable with a
+  persisted spot, and floats above the chat page so a hidden chat chip
+  stays retrievable there. Chip colors stay session-only (preview spots
+  and the input bar's spot/tint persist).
   Fourth: the shell layout (`shell_layout`, `getShellLayout` /
   `saveShellLayout`) - one document over the surfaces' composition
   state (page, transcript/canvas visibility, terminal mode/font/cwd,

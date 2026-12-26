@@ -75,9 +75,10 @@ piece takes the other's lock.
   tab renders the typed report (piece states incl. `asleep`/`unhealthy`
   come from the report, not from marker files). No lifecycle writes.
 - **Chip arrangement** (`chip_arrangement`): chip spots, basket contents,
-  basket-tray visibility, preview-card spots, and input-bar spot/tint in one
-  document, localStorage kept as the instant-paint cache; the chat chip can
-  be dragged anywhere but is always stripped from the basket.
+  basket-tray visibility and persisted spot, preview-card spots, and input-bar
+  spot/tint in one document, localStorage kept as the instant-paint cache.
+  Every stage chip (chat included) may be basketed; the tray floats above the
+  chat page so a hidden chat chip stays retrievable there.
 - **Shell layout** (`shell_layout`, `getShellLayout`/`saveShellLayout`):
   page, transcript/canvas visibility, terminal mode/font/cwd, the
   detached pages' keys (`terminalPage` mode/return-chip,

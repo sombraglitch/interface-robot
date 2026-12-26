@@ -1,14 +1,17 @@
-// Chip arrangement: normalization protects the chat chip, and the document
-// round-trips through a throwaway server with a temp SQLite DB. Nothing live.
+// Chip arrangement: normalization (including the basket and tray spot) and
+// the document round-trips through a throwaway server with a temp SQLite DB.
+// Nothing live.
 
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { CHIP_IDS, normalizeChipArrangement } from "../server/src/actions/chips";
-import { hasShellPositionsToReset } from "../client/src/preview-drag";
+import {
+  centerPositionFromSpot,
+  hasShellPositionsToReset,
+} from "../client/src/preview-drag";
 import {
   CHIP_BASKET_IDS,
-  PROTECTED_CHIP,
   putChipsInBasket,
   takeChipsFromBasket,
 } from "../client/src/chip-basket";
@@ -33,12 +36,16 @@ async function healthy(url: string): Promise<boolean> {
   }
 }
 
-test("normalization clamps spots, drops unknowns, and never baskets chat", () => {
+test("normalization clamps spots, drops unknowns, and allows chat in the basket", () => {
   const base = normalizeChipArrangement(null);
   for (const id of CHIP_IDS) expect(base.spots[id]).toBeNull();
   expect(base.basket).toEqual([]);
   expect(base.trayHidden).toBe(false);
+  expect(base.basketTray).toBeNull();
   expect(normalizeChipArrangement({ trayHidden: true }).trayHidden).toBe(true);
+  expect(
+    normalizeChipArrangement({ basketTray: { x: 150, y: -5 } }).basketTray,
+  ).toEqual({ x: 100, y: 0 });
 
   const doc = normalizeChipArrangement({
     version: 1,
@@ -54,8 +61,8 @@ test("normalization clamps spots, drops unknowns, and never baskets chat", () =>
   expect(doc.spots.camera).toBeNull();
   expect(doc.spots.chat).toEqual({ x: 50, y: 50 });
   expect(doc.spots.terminal).toBeNull();
-  // Deduped, unknown dropped, chat (protected) always stripped.
-  expect(doc.basket).toEqual(["terminal", "dock"]);
+  // Deduped, unknown dropped; every stage chip (including chat) is allowed.
+  expect(doc.basket).toEqual(["terminal", "chat", "dock"]);
 
   // Malformed input normalizes to defaults, never throws.
   expect(normalizeChipArrangement("garbage")).toEqual(base);
@@ -147,13 +154,19 @@ test("reset chip positions sees every chip, basket entry, preview card, and the 
     }),
   ).toBe(true);
   expect(hasShellPositionsToReset({ ...empty, trayHidden: true })).toBe(true);
+  expect(
+    hasShellPositionsToReset({
+      ...empty,
+      basketTray: { x: 20, y: 30 },
+    }),
+  ).toBe(true);
 });
 
-test("basket helpers protect chat, dedupe, preserve order, and restore ids", () => {
+test("basket helpers allow chat, dedupe, preserve order, and restore ids", () => {
   expect([...CHIP_BASKET_IDS].sort()).toEqual([...CHIP_IDS].sort());
-  expect(PROTECTED_CHIP).toBe("chat");
   expect(putChipsInBasket([], ["terminal", "chat", "dock", "terminal"])).toEqual([
     "terminal",
+    "chat",
     "dock",
   ]);
   expect(putChipsInBasket(["terminal"], ["dock", "terminal"])).toEqual([
@@ -164,7 +177,24 @@ test("basket helpers protect chat, dedupe, preserve order, and restore ids", () 
     "terminal",
     "canvas",
   ]);
-  expect(takeChipsFromBasket(["terminal"], ["chat"])).toEqual(["terminal"]);
+  expect(takeChipsFromBasket(["terminal", "chat"], ["chat"])).toEqual([
+    "terminal",
+  ]);
+});
+
+test("basket tray position clamps to the viewport on restore", () => {
+  expect(centerPositionFromSpot({ x: 0, y: 0 }, 390, 844, 72, 40)).toEqual({
+    left: 8,
+    top: 8,
+  });
+  expect(centerPositionFromSpot({ x: 100, y: 100 }, 390, 844, 72, 40)).toEqual({
+    left: 310,
+    top: 796,
+  });
+  expect(centerPositionFromSpot({ x: 50, y: 50 }, 1280, 800, 72, 40)).toEqual({
+    left: 604,
+    top: 380,
+  });
 });
 
 test("the reset action clears every chip, preview card, and the input bar", async () => {
@@ -180,22 +210,37 @@ test("the reset action clears every chip, preview card, and the input bar", asyn
     "preview: { terminal: null, chat: null, camera: null }",
   );
   expect(src).toContain("inputBar: { spot: null, color: null }");
+  expect(src).toContain("basketTray: null");
 });
 
-test("the basket has a visible registry control, a hideable tray, and avatar put/take", async () => {
+test("the basket has a visible registry control, a hideable/draggable tray, and avatar put/take", async () => {
   const { readFile } = await import("node:fs/promises");
   const src = await readFile(join(import.meta.dir, "..", "client/src/App.tsx"), "utf8");
   const registry = await readFile(
     join(import.meta.dir, "..", "client/src/registry.ts"),
     "utf8",
   );
+  const serverChips = await readFile(
+    join(import.meta.dir, "..", "server/src/actions/chips.ts"),
+    "utf8",
+  );
   expect(registry).toContain('id: "chip-basket"');
   expect(src).toContain('case "chip-basket":');
   expect(src).toContain('aria-label="Hide chip basket tray"');
   expect(src).toContain('aria-label="Show chip basket tray"');
+  expect(src).toContain('aria-label="Move chip basket tray"');
+  expect(src).toContain("onPointerDown={startBasketTrayDrag}");
   expect(src).toContain("persistBasketTrayHidden");
+  expect(src).toContain("persistBasketTraySpot");
   expect(src).toContain("putBasketTargets(targets)");
   expect(src).toContain("takeBasketTargets(targets)");
+  // Every chip, chat included, can be basketed and retrieved now.
+  expect(src).not.toContain('id !== "chat"');
+  expect(serverChips).not.toContain("PROTECTED_CHIP");
+  expect(src).not.toContain("always visible");
+  // The tray renders above the chat page so a basketed chat chip is
+  // retrievable there too.
+  expect(src).toContain('z-[50] flex flex-col');
   // Avatar basket commands are not gated on the tray being visible.
   const start = src.indexOf('detail.op === "basket"');
   const end = src.indexOf(
@@ -249,6 +294,7 @@ test("the chip arrangement round-trips through the running server", async () => 
       color: string | null;
     };
     trayHidden: boolean;
+    basketTray: { x: number; y: number } | null;
     stored: boolean;
   };
   const post = async (action: string, args: unknown): Promise<Doc> => {
@@ -272,8 +318,9 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(initial.spots.dock).toBeNull();
     expect(initial.basket).toEqual([]);
     expect(initial.trayHidden).toBe(false);
+    expect(initial.basketTray).toBeNull();
 
-    // Save a move + a basket that tries to hide the chat chip.
+    // Save a move + a basket that includes the chat chip (now allowed).
     const saved = await post("saveChipArrangement", {
       spots: { dock: { x: 10, y: 12 }, chat: { x: 90, y: 50 } },
       basket: ["terminal", "chat"],
@@ -281,7 +328,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     expect(saved.stored).toBe(true);
     expect(saved.spots.dock).toEqual({ x: 10, y: 12 });
     expect(saved.spots.chat).toEqual({ x: 90, y: 50 });
-    expect(saved.basket).toEqual(["terminal"]);
+    expect(saved.basket).toEqual(["terminal", "chat"]);
     expect(await post("getChipArrangement", {})).toEqual(saved);
 
     // Partial saves merge: moving one chip home keeps the rest.
@@ -290,7 +337,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     });
     expect(merged.spots.dock).toBeNull();
     expect(merged.spots.chat).toEqual({ x: 90, y: 50 });
-    expect(merged.basket).toEqual(["terminal"]);
+    expect(merged.basket).toEqual(["terminal", "chat"]);
     expect(merged.preview).toEqual({ terminal: null, chat: null, camera: null });
 
     // The preview spot merges the same way in both directions: saving
@@ -300,7 +347,7 @@ test("the chip arrangement round-trips through the running server", async () => 
     });
     expect(withPreview.preview.terminal).toEqual({ x: 25, y: 40 });
     expect(withPreview.spots.chat).toEqual({ x: 90, y: 50 });
-    expect(withPreview.basket).toEqual(["terminal"]);
+    expect(withPreview.basket).toEqual(["terminal", "chat"]);
     const afterPreview = await post("saveChipArrangement", {
       spots: { dock: { x: 5, y: 5 } },
     });
@@ -364,18 +411,33 @@ test("the chip arrangement round-trips through the running server", async () => 
       trayHidden: true,
     });
     expect(trayHidden.trayHidden).toBe(true);
-    expect(trayHidden.basket).toEqual(["terminal"]);
+    expect(trayHidden.basket).toEqual(["terminal", "chat"]);
     expect(trayHidden.preview.chat).toEqual({ x: 33, y: 44 });
     const trayStays = await post("saveChipArrangement", {
       spots: { dock: null },
     });
     expect(trayStays.trayHidden).toBe(true);
-    expect(trayStays.basket).toEqual(["terminal"]);
+    expect(trayStays.basket).toEqual(["terminal", "chat"]);
     const trayShown = await post("saveChipArrangement", {
       trayHidden: false,
     });
     expect(trayShown.trayHidden).toBe(false);
-    expect(trayShown.basket).toEqual(["terminal"]);
+    expect(trayShown.basket).toEqual(["terminal", "chat"]);
+
+    // The tray's persisted spot merges the same way and can be cleared.
+    const withTraySpot = await post("saveChipArrangement", {
+      basketTray: { x: 50, y: 60 },
+    });
+    expect(withTraySpot.basketTray).toEqual({ x: 50, y: 60 });
+    expect(withTraySpot.basket).toEqual(["terminal", "chat"]);
+    const afterTraySpot = await post("saveChipArrangement", {
+      trayHidden: true,
+    });
+    expect(afterTraySpot.basketTray).toEqual({ x: 50, y: 60 });
+    const traySpotCleared = await post("saveChipArrangement", {
+      basketTray: null,
+    });
+    expect(traySpotCleared.basketTray).toBeNull();
   } finally {
     try {
       proc.kill("SIGTERM");

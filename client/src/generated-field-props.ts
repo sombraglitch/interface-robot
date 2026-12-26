@@ -2051,6 +2051,18 @@ export const FIELDS = {
     },
     "trayHidden": {
       "name": "trayHidden"
+    },
+    "basketTray": {
+      "x": {
+        "name": "x",
+        "type": "number",
+        "step": "any"
+      },
+      "y": {
+        "name": "y",
+        "type": "number",
+        "step": "any"
+      }
     }
   },
   "getShellLayout": {},

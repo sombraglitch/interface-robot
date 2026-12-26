@@ -93,7 +93,7 @@ page renders the stage chips or preview cards.
 | Surface | Reads | Writes / dispatch | Notes |
 | --- | --- | --- | --- |
 | Stage chips | `chipSpots`, `chipBasket`, `chipColors`, `chipDragging` | Drag saves spots (App 964–982); tap toggles its own surface; chat chip calls `chat.toggle` (1002–1016) | All six chips are stage children; terminal chip is `TerminalChip`, the rest are inline buttons |
-| Chip basket tray | `chipBasket` | Tap takes one out (10858–10881) | Hidden behind chat page because chat page is z-40 over stage; chat chip is stripped from basket client- and server-side |
+| Chip basket tray | `chipBasket` | Tap takes one out; tray/restore pill draggable with persisted `basketTray` (2026-12-25) | Floats above the chat page (z-50) so a basketed chat chip stays retrievable; every chip including chat can be basketed |
 | Terminal preview | `previewSession` = first running session, else first session (App 1626–1629); `terminalSessionsQuery` | `previewCommandHandlers` → local open/close or `terminal.show` (1630–1650) | Never sends resize/input, only `ping` every 25 s |
 | Chat preview | `pageChat` from `useChat` | `preview.chat.fullscreen` closes preview and dispatches `chat.show` (1436–1439) | Not the stage `chatLog`; it is the chat page's conversation |
 | Camera preview | `source`, `feedHiddenActive`, `mirrored`, `photoUrl`, `videoRef.current.srcObject` | `preview.camera.fullscreen` closes preview and dispatches `chat.hide` (1454–1457) | Blank card whenever stage is blank/hidden, including mirror mode |
@@ -141,11 +141,11 @@ page renders the stage chips or preview cards.
 
 ## 4. Invariants and seams
 
-- **The chat chip can never be hidden.** Server normalization strips `"chat"`
-  from `basket` whatever the request says (`chips.ts` 125–128); client filters
-  it on load and before every save (App 732, 746, 854); the menu-registry test
-  pins the protected set (`menu-registry.test.ts` 15–22). Verified live: the
-  chat chip is never basketed.
+- **Basket retrieval is always available across pages (2026-12-25):** every
+  stage chip, including the chat chip, may be basketed; the tray/restore pill
+  floats above the chat page (z-50) and is draggable with a persisted
+  `chip_arrangement.basketTray` spot clamped to the viewport. Chat-chip menu
+  protection still keeps the chat chip at its menu arrangement slot.
 - **Protected menu controls keep their registry position.** `menu.ts` 52–58
   rebuilds each group with protected entries in their original index;
   `menu-registry.test.ts` pins exactly `chat-chip`, `menu-button`, `camera-power`.
@@ -436,9 +436,10 @@ product/architecture decisions, not seam fixes.
 
 ## 8. What must not change
 
-- The chat chip can never be basketed or hidden; the chat page always has a
-  way back. The protected menu controls (`chat-chip`, `menu-button`,
-  `camera-power`) stay at their registry positions whatever a stored document
+- A basketed chat chip stays retrievable from the tray/restore pill on both pages
+  (2026-12-25 change; previously the chat chip was basket-protected). The
+  protected menu controls (`chat-chip`, `menu-button`, `camera-power`) stay at
+  their registry positions in the menu arrangement whatever a stored document
   says.
 - The preview contracts: terminal is a read-only second attach (no input or
   resize frames to the shared PTY), chat sends nothing, camera never wakes or

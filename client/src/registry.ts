@@ -17,12 +17,12 @@
 // rule against the app's state and words the reason.
 //
 // Protected entries are the guardrail the future JSON
-// arrangement layer must honor: the chat chip (always a way
-// back to chat, the control room), the menu button, and camera
-// off can never be hidden or moved away. They are tracked here
-// even though they live on the stage ("stage" tab — the sheet
-// renders only the four menu tabs), so the registry is the
-// whole inventory, not just the sheet's slice of it.
+// arrangement layer must honor: the chat chip, the menu button,
+// and camera off keep their registry slots in the menu arrangement
+// and can never be removed from it. They are tracked here even
+// though they live on the stage ("stage" tab — the sheet renders
+// only the four menu tabs), so the registry is the whole inventory,
+// not just the sheet's slice of it.
 //
 // This file is deliberately plain data with no imports: it is
 // the clean default arrangement the JSON layer rearranges
@@ -77,8 +77,8 @@ export type ControlDef = {
    *  the camera dropdown, gestures, voice. Shortcuts, never
    *  the only home. */
   shortcuts: string[];
-  /** Never hideable or movable by any arrangement: the chat
-   *  chip, the menu button, camera off. */
+  /** Never removed or reordered in the menu arrangement: the
+   *  chat chip, the menu button, camera off. */
   protected?: boolean;
   /** Behind the Windows tab's Advanced collapsible. */
   advanced?: boolean;
@@ -486,7 +486,7 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     availability: "always",
     shortcuts: [
       "Orb chips.basket put/take · basket.command hide/show",
-      "Tray at the stage's bottom-left",
+      "Draggable tray and restore pill",
     ],
     persisted: true,
   },
@@ -525,7 +525,7 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     tab: "stage",
     kind: "navigation",
     availability: "always",
-    shortcuts: ["Drag to move it"],
+    shortcuts: ["Drag to move it", "Menu → Settings → Chip basket"],
     protected: true,
     persisted: true,
   },

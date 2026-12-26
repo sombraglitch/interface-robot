@@ -162,10 +162,11 @@ export interface ShellPositionState {
   };
   inputBar: { spot: PreviewSpot | null; color: string | null };
   trayHidden?: boolean;
+  basketTray?: PreviewSpot | null;
 }
 
-/** True when any chip, saved basket entry, preview card, or the input bar
- *  has moved or been tinted away from its default (or the basket tray is
+/** True when any chip, saved basket entry, preview card, input bar, or the
+ *  basket tray has moved/been tinted away from its default (or the tray is
  *  hidden). */
 export function hasShellPositionsToReset(input: ShellPositionState): boolean {
   return (
@@ -176,7 +177,8 @@ export function hasShellPositionsToReset(input: ShellPositionState): boolean {
     input.preview.camera != null ||
     input.inputBar.spot != null ||
     input.inputBar.color != null ||
-    input.trayHidden === true
+    input.trayHidden === true ||
+    input.basketTray != null
   );
 }
 
@@ -187,6 +189,30 @@ export const INPUT_BAR_FALLBACK_HEIGHT = 58;
 /** The input bar's fixed width for a viewport: `min(560px, 92vw)`. */
 export function inputBarWidthFor(viewportW: number): number {
   return Math.min(INPUT_BAR_MAX_WIDTH, viewportW * INPUT_BAR_WIDTH_FRACTION);
+}
+
+/** Clamp a centre-percent spot so the whole piece stays on screen with
+ *  `margin` to spare. Shared by the input bar and the basket tray/restore
+ *  pill; the returned value is the clamped top-left pixel position. */
+export function centerPositionFromSpot(
+  spot: PreviewSpot,
+  viewportW: number,
+  viewportH: number,
+  width: number,
+  height: number,
+  margin = 8,
+): PreviewPosition {
+  return clampPreviewPosition(
+    {
+      left: (spot.x / 100) * viewportW - width / 2,
+      top: (spot.y / 100) * viewportH - height / 2,
+    },
+    viewportW,
+    viewportH,
+    width,
+    height,
+    margin,
+  );
 }
 
 /** Clamp an input-bar center spot so the whole bar stays on screen with
@@ -200,11 +226,8 @@ export function inputBarPositionFromSpot(
   barH: number,
   margin = 8,
 ): PreviewPosition {
-  return clampPreviewPosition(
-    {
-      left: (spot.x / 100) * viewportW - barW / 2,
-      top: (spot.y / 100) * viewportH - barH / 2,
-    },
+  return centerPositionFromSpot(
+    spot,
     viewportW,
     viewportH,
     barW,

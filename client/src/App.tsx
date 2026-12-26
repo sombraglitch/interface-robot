@@ -157,7 +157,6 @@ type OrbVoiceSource,
 } from "./settings";
 import {
 CHIP_BASKET_IDS,
-PROTECTED_CHIP,
 putChipsInBasket,
 takeChipsFromBasket,
 } from "./chip-basket";
@@ -193,6 +192,7 @@ import {
   type BasketCommandId,
 } from "./basket-commands";
 import {
+  centerPositionFromSpot,
   centerSpotFromRect,
   dragPreviewPosition,
   hasShellPositionsToReset,
@@ -200,6 +200,7 @@ import {
   inputBarPositionFromSpot,
   inputBarWidthFor,
   type PreviewPosition,
+  type PreviewSpot,
 } from "./preview-drag";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -704,6 +705,16 @@ export function App() {
   const [chipBasketTrayHidden, setChipBasketTrayHiddenState] = useState(false);
   const chipBasketTrayHiddenRef = useRef(chipBasketTrayHidden);
   chipBasketTrayHiddenRef.current = chipBasketTrayHidden;
+  // The shared spot (center percents) for the basket tray and its restore
+  // pill. null = the original bottom-left anchor. Persisted as
+  // chip_arrangement.basketTray; clamped against the viewport on render.
+  const [basketTraySpot, setBasketTraySpot] = useState<PreviewSpot | null>(
+    null,
+  );
+  const [basketTrayDragPos, setBasketTrayDragPos] =
+    useState<PreviewPosition | null>(null);
+  const [basketTraySize, setBasketTraySize] = useState({ w: 0, h: 0 });
+  const basketTrayRef = useRef<HTMLElement | null>(null);
   const [chipColors, setChipColors] = useState<Partial<Record<ChipId, string>>>(
     {},
   );
@@ -711,8 +722,7 @@ export function App() {
   // Spots were localStorage-only and the basket was session memory; both now
   // live in the server document. localStorage stays the instant-paint cache:
   // the server document overwrites the state once it lands, and a device with
-  // local spots but no stored document migrates them up. The chat chip is
-  // protected: it can be dragged anywhere but never basketed/hidden.
+  // local spots but no stored document migrates them up.
   const chipArrangementQuery = useQuery({
     queryKey: ["chip-arrangement"],
     queryFn: () => api.getChipArrangement({}),
@@ -731,6 +741,7 @@ export function App() {
         color?: "default" | "green" | "amber" | "pink" | "blue" | null;
       };
       trayHidden?: boolean;
+      basketTray?: { x: number; y: number } | null;
     }) => api.saveChipArrangement(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["chip-arrangement"], data);
@@ -752,7 +763,7 @@ export function App() {
     (spots: ChipSpots, basket: ChipId[]) => {
       saveChipArrangementMutateRef.current({
         spots,
-        basket: basket.filter((id) => id !== "chat"),
+        basket,
       });
     },
     [],
@@ -761,6 +772,10 @@ export function App() {
     chipBasketTrayHiddenRef.current = hidden;
     setChipBasketTrayHiddenState(hidden);
     saveChipArrangementMutateRef.current({ trayHidden: hidden });
+  }, []);
+  const persistBasketTraySpot = useCallback((spot: PreviewSpot | null) => {
+    setBasketTraySpot(spot);
+    saveChipArrangementMutateRef.current({ basketTray: spot });
   }, []);
   const applyBasket = useCallback(
     (next: ChipId[]) => {
@@ -795,10 +810,11 @@ export function App() {
       chipSpotsRef.current = doc.spots;
       setChipSpots(doc.spots);
       saveChipSpots(doc.spots);
-      const basket = (doc.basket as ChipId[]).filter((id) => id !== "chat");
+      const basket = doc.basket as ChipId[];
       chipBasketRef.current = basket;
       setChipBasket(basket);
       setChipBasketTrayHiddenState(!!doc.trayHidden);
+      setBasketTraySpot(doc.basketTray ?? null);
       if (doc.preview?.terminal) setTerminalPreviewSpot(doc.preview.terminal);
       if (doc.preview?.chat) setChatPreviewSpot(doc.preview.chat);
       if (doc.preview?.camera) setCameraPreviewSpot(doc.preview.camera);
@@ -900,19 +916,10 @@ export function App() {
           return next;
         });
       } else if (detail.op === "basket") {
-        // The chat chip is protected: it can be moved, never hidden away.
-        // Basket commands work whether or not the tray is currently hidden.
+        // Basket commands work whether or not the tray is currently hidden,
+        // and every stage chip (including chat) can be put in or taken out.
         if (detail.value === "put") {
           putBasketTargets(targets);
-          if (
-            targets.length === 1 &&
-            targets[0] === PROTECTED_CHIP
-          ) {
-            setNotice({
-              kind: "err",
-              text: "The chat chip can't be hidden — it's the way back to chat.",
-            });
-          }
         } else if (detail.value === "take") {
           takeBasketTargets(targets);
         }
@@ -1715,6 +1722,138 @@ export function App() {
       : inputBarColorHex
         ? { backgroundColor: inputBarColorHex }
         : undefined;
+  // The basket tray and its restore pill share one draggable spot (saved in
+  // chip_arrangement.basketTray as centre percents). The tray is rendered at
+  // the root, above the chat page, so a basketed chat chip can always be
+  // retrieved on either page.
+  const basketTrayDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startPos: PreviewPosition;
+    w: number;
+    h: number;
+    moved: boolean;
+  } | null>(null);
+  const basketTrayClickGuardRef = useRef(false);
+  const setBasketTrayNode = useCallback((el: HTMLElement | null) => {
+    basketTrayRef.current = el;
+  }, []);
+  const startBasketTrayDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const el = basketTrayRef.current;
+    if (!el) return;
+    e.stopPropagation();
+    basketTrayClickGuardRef.current = false;
+    const rect = el.getBoundingClientRect();
+    basketTrayDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startPos: { left: rect.left, top: rect.top },
+      w: rect.width,
+      h: rect.height,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+  const moveBasketTrayDrag = (e: React.PointerEvent<HTMLElement>) => {
+    const drag = basketTrayDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    if (
+      !drag.moved &&
+      Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4
+    ) {
+      drag.moved = true;
+    }
+    if (!drag.moved) return;
+    setBasketTrayDragPos(
+      dragPreviewPosition(
+        drag.startPos,
+        e.clientX - drag.startX,
+        e.clientY - drag.startY,
+        window.innerWidth,
+        window.innerHeight,
+        drag.w,
+        drag.h,
+      ),
+    );
+  };
+  const endBasketTrayDrag = (
+    e: React.PointerEvent<HTMLElement>,
+    cancelled: boolean,
+  ) => {
+    const drag = basketTrayDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    basketTrayDragRef.current = null;
+    if (drag.moved && !cancelled) {
+      const final = dragPreviewPosition(
+        drag.startPos,
+        e.clientX - drag.startX,
+        e.clientY - drag.startY,
+        window.innerWidth,
+        window.innerHeight,
+        drag.w,
+        drag.h,
+      );
+      persistBasketTraySpot(
+        centerSpotFromRect(
+          { left: final.left, top: final.top, width: drag.w, height: drag.h },
+          window.innerWidth,
+          window.innerHeight,
+        ),
+      );
+      basketTrayClickGuardRef.current = true;
+    }
+    setBasketTrayDragPos(null);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+  };
+  useEffect(() => {
+    const el = basketTrayRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (
+      Math.abs(r.width - basketTraySize.w) > 0.5 ||
+      Math.abs(r.height - basketTraySize.h) > 0.5
+    ) {
+      setBasketTraySize({ w: r.width, h: r.height });
+    }
+  });
+  const basketTrayWidth =
+    basketTraySize.w || (chipBasketTrayHidden ? 64 : 72);
+  const basketTrayHeight =
+    basketTraySize.h ||
+    (chipBasketTrayHidden ? 28 : 40 + chipBasket.length * 36);
+  const basketTrayClamped = basketTraySpot
+    ? centerPositionFromSpot(
+        basketTraySpot,
+        inputBarViewport.w,
+        inputBarViewport.h,
+        basketTrayWidth,
+        basketTrayHeight,
+      )
+    : null;
+  const basketTrayFloatingStyle: CSSProperties | undefined = basketTrayDragPos
+    ? {
+        position: "fixed",
+        left: basketTrayDragPos.left,
+        top: basketTrayDragPos.top,
+        zIndex: 50,
+      }
+    : basketTrayClamped
+      ? {
+          position: "fixed",
+          left: basketTrayClamped.left,
+          top: basketTrayClamped.top,
+          zIndex: 50,
+        }
+      : undefined;
+  const basketTrayDefaultClass = basketTrayFloatingStyle
+    ? ""
+    : "bottom-20 left-3";
   const previewSession =
     terminalSessions.find((s) => s.state === "running") ??
     terminalSessions[0] ??
@@ -8242,10 +8381,12 @@ export function App() {
     setChipBasket([]);
     chipBasketTrayHiddenRef.current = false;
     setChipBasketTrayHiddenState(false);
+    setBasketTraySpot(null);
     saveChipArrangementMutateRef.current({
       spots: home,
       basket: [],
       trayHidden: false,
+      basketTray: null,
     });
     setDockMode("windows");
     applyWallpaperResult({ wallpaper: { intro: "default", canvas: "default" } });
@@ -9327,7 +9468,6 @@ export function App() {
             <div className="mt-2 flex flex-col gap-1.5">
               {CHIP_BASKET_IDS.map((id) => {
                 const hidden = chipBasket.includes(id);
-                const isProtected = id === PROTECTED_CHIP;
                 return (
                   <div key={id} className="flex items-center gap-2">
                     <span
@@ -9339,33 +9479,27 @@ export function App() {
                     <span className="min-w-0 flex-1 text-xs capitalize">
                       {id}
                     </span>
-                    {isProtected ? (
-                      <span className="font-mono text-[10px] text-[var(--dim)]">
-                        always visible
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={
-                          hidden
-                            ? `Retrieve the ${id} chip from the basket`
-                            : `Hide the ${id} chip in the basket`
-                        }
-                        aria-pressed={hidden}
-                        onClick={() =>
-                          hidden
-                            ? takeBasketTargets([id])
-                            : putBasketTargets([id])
-                        }
-                        className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium ${
-                          hidden
-                            ? "border-[var(--accent)] text-[var(--accent)]"
-                            : "border-[var(--border)] bg-[var(--bg)]"
-                        }`}
-                      >
-                        {hidden ? "Retrieve" : "Hide"}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      aria-label={
+                        hidden
+                          ? `Retrieve the ${id} chip from the basket`
+                          : `Hide the ${id} chip in the basket`
+                      }
+                      aria-pressed={hidden}
+                      onClick={() =>
+                        hidden
+                          ? takeBasketTargets([id])
+                          : putBasketTargets([id])
+                      }
+                      className={`shrink-0 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-medium ${
+                        hidden
+                          ? "border-[var(--accent)] text-[var(--accent)]"
+                          : "border-[var(--border)] bg-[var(--bg)]"
+                      }`}
+                    >
+                      {hidden ? "Retrieve" : "Hide"}
+                    </button>
                   </div>
                 );
               })}
@@ -9404,6 +9538,7 @@ export function App() {
           },
           inputBar: { spot: inputBarSpot, color: inputBarColor },
           trayHidden: chipBasketTrayHidden,
+          basketTray: basketTraySpot,
         });
         return (
           <MenuActionRow
@@ -9429,12 +9564,14 @@ export function App() {
               setInputBarColor(null);
               chipBasketTrayHiddenRef.current = false;
               setChipBasketTrayHiddenState(false);
+              setBasketTraySpot(null);
               saveChipArrangementMutateRef.current({
                 spots: home,
                 basket: [],
                 preview: { terminal: null, chat: null, camera: null },
                 inputBar: { spot: null, color: null },
                 trayHidden: false,
+                basketTray: null,
               });
               setNotice({
                 kind: "ok",
@@ -9498,10 +9635,10 @@ export function App() {
                 </p>
                 <p>
                   <span className="font-semibold text-[var(--text)]">Stage:</span>{" "}
-                  tap the robot to talk; drag the dock, camera, and chat
-                  chips anywhere; pinch to zoom the overlay (never the
-                  feed). The chat chip always brings you back to chat —
-                  the wiring map lives there.
+                  tap the robot to talk; drag any chip, preview card, or the
+                  input bar anywhere; pinch to zoom the overlay (never the
+                  feed). The chat chip brings you back to chat (if you basket
+                  it, retrieve it from the tray) — the wiring map lives there.
                 </p>
                 <p>
                   <span className="font-semibold text-[var(--text)]">Live AI:</span>{" "}
@@ -11044,48 +11181,6 @@ export function App() {
             merges at all: the robot performs it in place (the
             perform prop below) and the reply's held work lands
             as the performance ends. */}
-        {/* The chip basket: whatever the orb or the menu put away sits here as
-            a glyph; a tap takes it back out to its own spot. Nothing is
-            destroyed, so every basket action is reversible. The tray can be
-            hidden (persisted) and brought back from its pill or the menu. */}
-        {chipBasket.length > 0 && !chipBasketTrayHidden && (
-          <div
-            role="group"
-            aria-label="Chip basket"
-            className="fixed bottom-20 left-3 z-[36] flex flex-col gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-1.5 shadow-lg"
-          >
-            <button
-              type="button"
-              aria-label="Hide chip basket tray"
-              onClick={() => persistBasketTrayHidden(true)}
-              className="flex h-6 items-center justify-center rounded-full border border-[var(--border)] font-mono text-[10px] text-[var(--dim)]"
-            >
-              ⌄
-            </button>
-            {chipBasket.map((id) => (
-              <button
-                key={id}
-                type="button"
-                aria-label={`Take the ${id} chip out of the basket`}
-                onClick={() => takeBasketTargets([id])}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] font-mono text-xs text-[var(--accent)]"
-              >
-                {CHIP_GLYPHS[id]}
-              </button>
-            ))}
-          </div>
-        )}
-        {chipBasket.length > 0 && chipBasketTrayHidden && (
-          <button
-            type="button"
-            aria-label="Show chip basket tray"
-            onClick={() => persistBasketTrayHidden(false)}
-            className="fixed bottom-20 left-3 z-[36] flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-2.5 py-1 font-mono text-[10px] text-[var(--accent)] shadow-lg"
-          >
-            <span aria-hidden>▤</span>
-            <span>{chipBasket.length}</span>
-          </button>
-        )}
         {!introDone && (
           <RobotIntro
             onDone={dismissIntro}
@@ -12857,6 +12952,77 @@ export function App() {
           </div>
           {renderChatChip()}
         </div>
+      )}
+      {/* The chip basket floats above the chat page too, so a basketed chat
+          chip (or any hidden chip) can be retrieved on either page. Both the
+          tray and the restore pill are draggable; their shared spot persists
+          in chip_arrangement.basketTray. */}
+      {chipBasket.length > 0 && !chipBasketTrayHidden && (
+        <div
+          ref={setBasketTrayNode}
+          role="group"
+          aria-label="Chip basket"
+          style={basketTrayFloatingStyle}
+          className={`fixed ${basketTrayDefaultClass} z-[50] flex flex-col gap-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 p-1.5 shadow-lg`}
+        >
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Move chip basket tray"
+              title="Drag to move the basket tray"
+              onPointerDown={startBasketTrayDrag}
+              onPointerMove={moveBasketTrayDrag}
+              onPointerUp={(e) => endBasketTrayDrag(e, false)}
+              onPointerCancel={(e) => endBasketTrayDrag(e, true)}
+              className="flex h-6 flex-1 cursor-grab touch-none items-center justify-center rounded-full border border-[var(--border)] font-mono text-[10px] text-[var(--dim)] active:cursor-grabbing"
+            >
+              ⠿
+            </button>
+            <button
+              type="button"
+              aria-label="Hide chip basket tray"
+              onClick={() => persistBasketTrayHidden(true)}
+              className="flex h-6 w-7 items-center justify-center rounded-full border border-[var(--border)] font-mono text-[10px] text-[var(--dim)]"
+            >
+              ⌄
+            </button>
+          </div>
+          {chipBasket.map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={`Take the ${id} chip out of the basket`}
+              onClick={() => takeBasketTargets([id])}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border)] font-mono text-xs text-[var(--accent)]"
+            >
+              {CHIP_GLYPHS[id]}
+            </button>
+          ))}
+        </div>
+      )}
+      {chipBasket.length > 0 && chipBasketTrayHidden && (
+        <button
+          ref={setBasketTrayNode}
+          type="button"
+          aria-label="Show chip basket tray"
+          title="Tap to show · drag to move the basket tray"
+          style={basketTrayFloatingStyle}
+          onPointerDown={startBasketTrayDrag}
+          onPointerMove={moveBasketTrayDrag}
+          onPointerUp={(e) => endBasketTrayDrag(e, false)}
+          onPointerCancel={(e) => endBasketTrayDrag(e, true)}
+          onClick={() => {
+            if (basketTrayClickGuardRef.current) {
+              basketTrayClickGuardRef.current = false;
+              return;
+            }
+            persistBasketTrayHidden(false);
+          }}
+          className={`fixed ${basketTrayDefaultClass} z-[50] flex touch-none items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/95 px-2.5 py-1 font-mono text-[10px] text-[var(--accent)] shadow-lg`}
+        >
+          <span aria-hidden>▤</span>
+          <span>{chipBasket.length}</span>
+        </button>
       )}
     </div>
   );
