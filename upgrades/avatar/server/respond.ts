@@ -169,17 +169,81 @@ function neutralSelfState(mood: Emotion): AvatarSelfState {
   };
 }
 
-/** The action library as compact prompt lines — one line per command (id,
- *  what it does, allowed param values), generated from the registry so every
- *  skill stays discoverable every turn without dumping the whole JSON
- *  schema into the context. */
+function actionLine(a: (typeof ACTION_LIBRARY)[number]): string {
+  const params = Object.entries(a.params ?? {})
+    .map(([key, values]) => `${key}: ${(values as readonly string[]).join("|")}`)
+    .join(", ");
+  return `- ${a.id} — ${a.description}${params ? ` (params: ${params})` : ""}`;
+}
+
+/** The full action library as compact prompt lines — one line per command
+ *  (id, what it does, allowed param values). */
 export function actionLibraryLines(): string {
-  return ACTION_LIBRARY.map((a) => {
-    const params = Object.entries(a.params ?? {})
-      .map(([key, values]) => `${key}: ${(values as readonly string[]).join("|")}`)
-      .join(", ");
-    return `- ${a.id} — ${a.description}${params ? ` (params: ${params})` : ""}`;
-  }).join("\n");
+  return ACTION_LIBRARY.map(actionLine).join("\n");
+}
+
+/** Groups that are pure self-expression (the observer-fence subset's groups)
+ *  and always get full descriptors on ordinary orb talk. */
+export const SELF_EXPRESSION_GROUPS: readonly string[] = [
+  "face",
+  "body",
+  "fx",
+];
+
+/** Extra full-descriptor groups when the user's words name that capability.
+ *  Explicit-ask groups (camera, preview, inputbar, basket) keep their
+ *  sanitizer gates; this only decides what the prompt describes. */
+const ACTION_GROUP_HINTS: Record<string, RegExp> = {
+  skin: /\b(skin|format|orb|retro|pixel|3d|three\.?js|appearance)\b/i,
+  chips: /\b(chips?|stage)\b/i,
+  basket: /\b(basket|tray|restore pill)\b/i,
+  terminal: /\b(terminal|opencode|shell|bash|command prompt|pty)\b/i,
+  dock: /\b(dock|slot machine|saved windows?|tool library|save (?:this|it) to the tools)\b/i,
+  canvas: /\b(canvas|overlay|creation)\b/i,
+  camera: /\b(camera|selfie|rear lens|flashlight|torch|flash|feed|mirror)\b/i,
+  chat: /\b(chat|transcript)\b/i,
+  menu: /\b(menu|hamburger|sheet|settings)\b/i,
+  preview: /\bpreview\b/i,
+  inputbar: /\b(input bar|ask bar|message bar|text bar)\b/i,
+};
+
+/** The action groups whose FULL descriptors belong in this turn's prompt:
+ *  self-expression groups always, plus any capability group the transcript
+ *  names. */
+export function actionGroupsForTranscript(transcript: string): Set<string> {
+  const text = transcript.toLowerCase();
+  const groups = new Set<string>(SELF_EXPRESSION_GROUPS);
+  for (const [group, re] of Object.entries(ACTION_GROUP_HINTS)) {
+    if (re.test(text)) groups.add(group);
+  }
+  return groups;
+}
+
+/** Relevance-gated action library: full descriptors for self-expression and
+ *  relevant groups, plus a compact index of every other group (with its
+ *  action ids) so the orb still knows what exists without paying for every
+ *  descriptor every turn. Every ACTION_LIBRARY id appears either in a full
+ *  descriptor or in the compact index. */
+export function actionLibraryLinesFor(transcript: string): string {
+  const groups = actionGroupsForTranscript(transcript);
+  const full = ACTION_LIBRARY.filter((a) => groups.has(a.group));
+  const compact = new Map<string, string[]>();
+  for (const a of ACTION_LIBRARY) {
+    if (groups.has(a.group)) continue;
+    const ids = compact.get(a.group) ?? [];
+    ids.push(a.id);
+    compact.set(a.group, ids);
+  }
+  const lines = full.map(actionLine);
+  if (compact.size > 0) {
+    lines.push(
+      "Other capability groups (compact index — ask for one by name to load its full controls):",
+    );
+    for (const [group, ids] of compact) {
+      lines.push(`- ${group}: ${ids.join(", ")}`);
+    }
+  }
+  return lines.join("\n");
 }
 
 /** The exact prompt the prototype sends: transcript + self-awareness + library. */
@@ -197,7 +261,7 @@ export function buildRespondPrompt(
         .map((turn) => `${turn.role === "user" ? "User" : "You"}: ${turn.text}`)
         .join("\n")}\nUse it to resolve follow-ups ("what about that", "make it bigger", "who was that") against what was already said. Anything the user asked you to remember is a standing fact for the rest of this conversation: recall it when it matters, even if they don't repeat it. Do not recite the history.\n\n`
     : "";
-  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (one line each — id, what it does, and its allowed param values):\n${actionLibraryLines()}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
+  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (full descriptors for self-expression and relevant groups; the rest are a compact group index — ask for a group by name to load its full controls):\n${actionLibraryLinesFor(request.transcript)}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
 
 Menu caution: menu.command (menu.open / menu.close / menu.toggle) only when they explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
 }
