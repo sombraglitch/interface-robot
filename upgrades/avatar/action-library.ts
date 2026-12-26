@@ -526,7 +526,7 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     id: "menu.command",
     group: "menu",
     description:
-      "Open, close, or toggle the app's hamburger menu sheet by command id (menu.open, menu.close, menu.toggle). ONLY when the user explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments.",
+      "Open, close, or toggle the app's hamburger menu sheet by command id (menu.open, menu.close, menu.toggle). ONLY when the user explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments. You cannot rearrange, reorder, add, or remove menu controls; if asked to move toggles or controls around, say plainly that the Interface Robot in the input bar handles menu arrangements, and never claim you did it.",
     params: { menuCommand: AVATAR_MENU_COMMANDS },
   },
   {

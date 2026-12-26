@@ -11,6 +11,7 @@
 
 import { LIBRARY_CATALOG, openLibraryAppId } from "./dock";
 import { offeredTemplates } from "./templates";
+import { CONTROL_REGISTRY } from "../../../client/src/registry";
 
 export type CapabilityCategory =
   | "canvas-core"
@@ -32,13 +33,42 @@ export interface CapabilityEntry {
   when: (ctx: CapabilityContext) => boolean;
 }
 
-const MENU_RE = /\b(menu|hamburger|sheet|rearrange|reorder|tidy)\b/i;
+const MENU_WORD_RE = /\b(menu|hamburger|sheet)\b/i;
+const MENU_REORDER_RE = /\b(rearrange|reorder|reorganize|tidy|sort)\b/i;
+const MENU_ORDER_RE =
+  /\b(move|put|shift|send|bring|place|push|order|group|first|last|top|bottom|up|down|above|below|higher|lower)\b/i;
+const MENU_NOUN_RE =
+  /\b(toggle|toggles|control|controls|button|buttons|item|items|entry|entries|option|options|setting|settings|category|categories|tab|tabs|section|sections|row|rows|group|groups|menu|list)\b/i;
+const OTHER_SHELL_RE =
+  /\b(preview|input bar|basket|tray|chip|chips|canvas|dock|wallpaper|skin)\b/i;
+const MENU_CONTROL_TERMS = CONTROL_REGISTRY.filter(
+  (def) => def.tab !== "stage",
+).flatMap((def) => [def.id.toLowerCase(), def.label.toLowerCase()]);
 const DOCK_RE =
   /\b(dock|slot machine|saved windows?|tool library|save (?:this|the|it)|put (?:this|it) away)\b/i;
 
-/** Menu guide is only relevant when the ask is about the menu/shell order. */
+function mentionsMenuControl(text: string): boolean {
+  const lower = text.toLowerCase();
+  return MENU_CONTROL_TERMS.some(
+    (term) =>
+      term.length >= 3 &&
+      new RegExp(`\\b${escapeRegExp(term)}\\b`, "i").test(lower),
+  );
+}
+
+/** Menu guide is relevant when the ask is about the menu/shell order.
+ *  Natural phrasing counts too: “move the toggles up/down in each category”
+ *  has no word “menu” but is clearly an ordering ask about the menu's groups
+ *  and controls. */
 export function menuRelevant(instruction?: string | null): boolean {
-  return !!instruction && MENU_RE.test(instruction);
+  if (!instruction) return false;
+  if (MENU_WORD_RE.test(instruction)) return true;
+  if (MENU_REORDER_RE.test(instruction)) return true;
+  if (!MENU_ORDER_RE.test(instruction)) return false;
+  if (MENU_NOUN_RE.test(instruction)) return true;
+  return (
+    !OTHER_SHELL_RE.test(instruction) && mentionsMenuControl(instruction)
+  );
 }
 
 /** Dock guide is only relevant when the ask touches the dock's jobs. */

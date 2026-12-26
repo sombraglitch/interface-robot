@@ -79,6 +79,28 @@ test("orb menu subset is explicit-ask only and value-checked", async () => {
   const prompt = buildRespondPrompt({ transcript: "open the menu" });
   expect(prompt).toContain("Menu caution");
   expect(prompt).toContain("menu.open / menu.close / menu.toggle");
+  expect(prompt).toContain("cannot rearrange, reorder, add, or remove menu controls");
+  expect(
+    ACTION_LIBRARY.find((a) => a.id === "menu.command")?.description,
+  ).toContain("cannot rearrange");
+
+  // Natural rearrange phrasing selects the menu group and states the limit:
+  // the orb must not claim it can rearrange the menu.
+  const rearrangePrompt = buildRespondPrompt({
+    transcript: "move the toggles up/down in each category",
+  });
+  const { actionGroupsForTranscript } = await import(
+    "../upgrades/avatar/server/respond"
+  );
+  expect(
+    actionGroupsForTranscript("move the toggles up/down in each category").has(
+      "menu",
+    ),
+  ).toBe(true);
+  expect(rearrangePrompt).toContain("- menu.command — ");
+  expect(rearrangePrompt).toContain("cannot rearrange");
+  expect(rearrangePrompt).toContain("Interface Robot in the input bar");
+  expect(rearrangePrompt).not.toContain("You can rearrange the menu");
 
   const cmd = (menuCommand: string) =>
     ({ command: "menu.command", params: { menuCommand } }) as never;

@@ -45,6 +45,10 @@ test("CAPABILITY_INDEX only names real instruction node ids", () => {
 
 test("shell catalogs are relevance-gated by the user's ask or on-screen state", () => {
   expect(menuRelevant("rearrange the menu")).toBe(true);
+  expect(menuRelevant("move the toggles up/down in each category")).toBe(true);
+  expect(menuRelevant("put transcript first")).toBe(true);
+  expect(menuRelevant("move the tracker to the top")).toBe(true);
+  expect(menuRelevant("move the input bar to top-left")).toBe(false);
   expect(menuRelevant("put a yellow star on my head")).toBe(false);
   expect(dockRelevant("save this to the dock")).toBe(true);
   expect(dockRelevant("put a yellow star on my head")).toBe(false);
@@ -206,6 +210,19 @@ test("prompt-size regression: ordinary draw/place carry no shell catalogs and st
   expect(effectiveText("pass-place", "rearrange the menu")).toContain(
     "THE MENU IS REAL",
   );
+  // Natural menu-rearrangement wording retrieves the menu guide too.
+  const togglePhrase = "move the toggles up/down in each category";
+  expect(
+    relevantCapabilityGuideIds({
+      passId: "pass-place",
+      instruction: togglePhrase,
+      slotsHtml: "",
+    }).has("ins-menu"),
+  ).toBe(true);
+  expect(effectiveText("pass-place", togglePhrase)).toContain(
+    "THE MENU IS REAL",
+  );
+  expect(effectiveChars("pass-place", togglePhrase)).toBe(62_689);
   expect(effectiveText("pass-draw")).toContain("SLOT");
   expect(effectiveText("pass-place")).toContain("THE SHOW");
 });
