@@ -276,6 +276,15 @@ export type ChipColor = (typeof CHIP_COLORS)[number];
 export const CHIP_BASKET_ACTIONS = ["put", "take"] as const;
 export type ChipBasketAction = (typeof CHIP_BASKET_ACTIONS)[number];
 
+/** The basket tray's hide/show commands the avatar may run, and only on
+ *  an explicit ask (the same rule as preview/camera/inputbar). Hiding the
+ *  tray never changes the basket contents. */
+export const AVATAR_BASKET_COMMANDS = [
+  "basket.tray.hide",
+  "basket.tray.show",
+] as const;
+export type AvatarBasketCommand = (typeof AVATAR_BASKET_COMMANDS)[number];
+
 /** The view-only subset of the terminal window's command table
  *  (client/src/terminal-commands.ts) the avatar may invoke: it can tidy
  *  the window's chrome, never work in it. Keystroke-sending commands
@@ -453,6 +462,13 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
     params: { chip: CHIP_TARGETS, basket: CHIP_BASKET_ACTIONS },
   },
   {
+    id: "basket.command",
+    group: "basket",
+    description:
+      "Hide or restore the chip basket tray by command id (basket.tray.hide hides the floating tray and leaves a small restore pill; basket.tray.show brings it back). ONLY when the user explicitly asked you to hide or show the basket tray — never on your own initiative, and never in observer comments. The basket contents stay saved while the tray is hidden, and chips.basket put/take still works while it is hidden.",
+    params: { basketCommand: AVATAR_BASKET_COMMANDS },
+  },
+  {
     id: "terminal.command",
     group: "terminal",
     description:
@@ -523,6 +539,7 @@ export interface AvatarActionCommand {
     spot?: ChipSpotLabel;
     color?: ChipColor;
     basket?: ChipBasketAction;
+    basketCommand?: AvatarBasketCommand;
     terminalCommand?: AvatarTerminalCommand;
     dockCommand?: AvatarDockCommand;
     canvasCommand?: AvatarCanvasCommand;

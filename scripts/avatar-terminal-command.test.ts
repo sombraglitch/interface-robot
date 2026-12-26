@@ -98,7 +98,7 @@ test("the executor routes terminal.command to the host effect by id", () => {
     setSkin: noop,
     moveChip: noop,
     recolorChip: noop,
-    basketChip: noop,
+    basketChip: noop, runBasketCommand: noop,
     runTerminalCommand: (id) => seen.push(id),
     runDockCommand: noop,
     runCanvasCommand: noop,

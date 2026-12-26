@@ -484,7 +484,10 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     tab: "settings",
     kind: "action",
     availability: "always",
-    shortcuts: ["Orb chips.basket put/take", "Tray at the stage's bottom-left"],
+    shortcuts: [
+      "Orb chips.basket put/take · basket.command hide/show",
+      "Tray at the stage's bottom-left",
+    ],
     persisted: true,
   },
   {

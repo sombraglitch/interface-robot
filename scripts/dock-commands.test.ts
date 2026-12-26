@@ -202,7 +202,7 @@ test("the executor routes dock.command to the host effect by id", () => {
     setSkin: noop,
     moveChip: noop,
     recolorChip: noop,
-    basketChip: noop,
+    basketChip: noop, runBasketCommand: noop,
     runTerminalCommand: noop,
     runDockCommand: (id) => seen.push(id),
     runCanvasCommand: noop,

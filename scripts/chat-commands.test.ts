@@ -105,7 +105,7 @@ test("the executor routes chat.command and drops bare ones", () => {
     setSkin: noop,
     moveChip: noop,
     recolorChip: noop,
-    basketChip: noop,
+    basketChip: noop, runBasketCommand: noop,
     runTerminalCommand: noop,
     runDockCommand: noop,
     runCanvasCommand: noop,

@@ -53,6 +53,7 @@ import { CANVAS_COMMAND_EVENT } from "../../client/src/canvas-commands";
 import { CAMERA_COMMAND_EVENT } from "../../client/src/camera-commands";
 import { CHAT_COMMAND_EVENT } from "../../client/src/chat-commands";
 import { PREVIEW_COMMAND_EVENT } from "../../client/src/preview-commands";
+import { BASKET_COMMAND_EVENT } from "../../client/src/basket-commands";
 import { INPUTBAR_COMMAND_EVENT } from "../../client/src/inputbar-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
@@ -880,6 +881,17 @@ export function AvatarOrb({
     moveChip: (chip, spot) => wrangleChip("move", chip, spot),
     recolorChip: (chip, color) => wrangleChip("recolor", chip, color),
     basketChip: (chip, action) => wrangleChip("basket", chip, action),
+    // Hide/show the floating basket tray through the host's basket seam;
+    // contents stay in the basket while hidden.
+    runBasketCommand: (command) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(BASKET_COMMAND_EVENT, {
+            detail: { command },
+          }),
+        );
+      } catch {}
+    },
     // View-only terminal commands leave the orb the same way chip
     // commands do: the host page owns the window and applies them.
     runTerminalCommand: (command) => {

@@ -188,6 +188,11 @@ import {
   type InputBarCommandId,
 } from "./inputbar-commands";
 import {
+  BASKET_COMMAND_EVENT,
+  basketCommandMeta,
+  type BasketCommandId,
+} from "./basket-commands";
+import {
   centerSpotFromRect,
   dragPreviewPosition,
   hasShellPositionsToReset,
@@ -1590,6 +1595,25 @@ export function App() {
     window.addEventListener(INPUTBAR_COMMAND_EVENT, onInputBarCommand);
     return () =>
       window.removeEventListener(INPUTBAR_COMMAND_EVENT, onInputBarCommand);
+  }, []);
+  // The basket-tray command seam: hide/show the tray without changing its
+  // contents. The orb dispatches its explicit-ask subset through this event.
+  const basketCommandHandlers: Record<BasketCommandId, () => void> = {
+    "basket.tray.hide": () => persistBasketTrayHidden(true),
+    "basket.tray.show": () => persistBasketTrayHidden(false),
+  };
+  const runBasketCommandRef = useRef<(id: BasketCommandId) => void>(() => {});
+  runBasketCommandRef.current = (id) => basketCommandHandlers[id]();
+  useEffect(() => {
+    const onBasketCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!basketCommandMeta(detail.command)) return;
+      runBasketCommandRef.current(detail.command as BasketCommandId);
+    };
+    window.addEventListener(BASKET_COMMAND_EVENT, onBasketCommand);
+    return () =>
+      window.removeEventListener(BASKET_COMMAND_EVENT, onBasketCommand);
   }, []);
   const onInputBarGripDown = (
     e: React.PointerEvent<HTMLButtonElement>,

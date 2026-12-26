@@ -190,7 +190,7 @@ test("orb preview subset is explicit-ask only, distinct from terminal show", asy
     setEmotion: noop, look: noop, spin: noop, bounce: noop, squish: noop,
     glitch: noop, hearts: noop, ripple: noop, glowPulse: noop, setSize: noop,
     moveTo: noop, setSkin: noop, moveChip: noop, recolorChip: noop,
-    basketChip: noop, runTerminalCommand: noop, runDockCommand: noop,
+    basketChip: noop, runBasketCommand: noop, runTerminalCommand: noop, runDockCommand: noop,
     runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop,
     runPreviewCommand: (id: string) => seen.push(id),
   };

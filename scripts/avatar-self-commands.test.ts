@@ -35,7 +35,7 @@ function effects(capture: (kind: string, value: string) => void): AvatarEffects 
     setSkin: (skin) => capture("skin", skin),
     moveChip: noop,
     recolorChip: noop,
-    basketChip: noop,
+    basketChip: noop, runBasketCommand: noop,
     runTerminalCommand: noop,
     runDockCommand: noop,
     runCanvasCommand: noop,

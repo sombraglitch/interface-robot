@@ -34,6 +34,8 @@ export interface AvatarEffects {
   recolorChip: (chip: string, color: string) => void;
   /** Put a stage chip into the basket, or take it back out. */
   basketChip: (chip: string, action: string) => void;
+  /** Hide or restore the floating basket tray by command id. */
+  runBasketCommand: (command: string) => void;
   /** Run one view-only terminal-window command by id (host applies it). */
   runTerminalCommand: (command: string) => void;
   /** Raise or put away the dock by command id (host applies it). */
@@ -132,6 +134,12 @@ export function executeCommand(
       const { chip, basket } = command.params ?? {};
       if (!chip || !basket) return false;
       effects.basketChip(chip, basket);
+      return true;
+    }
+    case "basket.command": {
+      const id = command.params?.basketCommand;
+      if (!id) return false;
+      effects.runBasketCommand(id);
       return true;
     }
     case "terminal.command": {
