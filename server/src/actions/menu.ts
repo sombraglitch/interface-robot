@@ -100,6 +100,26 @@ export async function loadMenuArrangement(
   }
 }
 
+const MENU_TAB_GROUPS = ["controls", "camera", "windows", "settings"] as const;
+
+/** Prompt lines handing a pass the current stored menu arrangement: every
+ *  visible tab in render order, with each control's id and label. Lets the
+ *  agent resolve "move the live AI toggle to the bottom" and return the
+ *  COMPLETE affected tab order(s). */
+export function menuArrangementLines(doc: MenuArrangementDoc): string[] {
+  const byId = new Map(CONTROL_REGISTRY.map((def) => [def.id, def] as const));
+  return [
+    "THE MENU AS IT STANDS RIGHT NOW (the stored menu_arrangement; each tab is one category of the menu sheet, in render order; each entry is id · label):",
+    ...MENU_TAB_GROUPS.map((group) => {
+      const ids = doc.tabs[group] ?? [];
+      return `- ${group}: ${ids
+        .map((id) => `${id} · ${byId.get(id)?.label ?? id}`)
+        .join(" | ")}`;
+    }),
+    "To move a toggle/control, return the COMPLETE id list for every tab you change in its final order; tabs you do not name keep their stored order.",
+  ];
+}
+
 export const menuActions = {
   getMenuArrangement: defineAction({
     description:

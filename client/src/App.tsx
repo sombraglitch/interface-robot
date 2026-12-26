@@ -210,7 +210,7 @@ import {
   type PreviewPosition,
   type PreviewSpot,
 } from "./preview-drag";
-import { moveMenuItem } from "./menu-order";
+import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -6631,7 +6631,7 @@ export function App() {
   });
 
   const askAbout = (track: Track, q: string, viaVoice: boolean) => {
-    if (askBusyRef.current) {
+    if (askBusyRef.current || placeBusyRef.current) {
       // Never drop the message silently: say so, and flag it so
       // the chat form keeps the typed text for a resend.
       chatBusyRef.current = true;
@@ -6713,7 +6713,7 @@ export function App() {
   });
 
   const askScene = (q: string, viaVoice: boolean) => {
-    if (askBusyRef.current) {
+    if (askBusyRef.current || placeBusyRef.current) {
       // Same no-silent-drop rule as askAbout.
       chatBusyRef.current = true;
       setNotice({
@@ -6765,7 +6765,7 @@ export function App() {
     // A feed-less chat exchange retries through the agent pass,
     // under its own busy flag — not the ask path.
     if (retry.kind === "agent") {
-      if (placeBusyRef.current) {
+      if (placeBusyRef.current || askBusyRef.current) {
         setNotice({
           kind: "err",
           text: "Still working on the last one — give it a moment, then send that again.",
@@ -6782,7 +6782,7 @@ export function App() {
       });
       return;
     }
-    if (askBusyRef.current) {
+    if (askBusyRef.current || placeBusyRef.current) {
       setNotice({
         kind: "err",
         text: "Still working on the last question — give it a moment, then send that again.",
@@ -6910,6 +6910,16 @@ export function App() {
     if (!text) return;
     const t = text.toLowerCase();
     setAskError(null);
+
+    // Menu rearrangement is a placement-pass job even when phrased as a
+    // question or naming a control ("can you move the live AI toggle to the
+    // bottom"). Route it before the local shell-command branches (the live-AI
+    // toggle below would otherwise swallow the message) and regardless of
+    // whether the camera is on.
+    if (isMenuRearrangeRequest(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
 
     // Media feed on/off — before the camera switching below,
     // so "switch back to the live camera" is not read as a lens
@@ -7672,13 +7682,17 @@ export function App() {
     // gate: "on" opens the gate (the tracker starts and the loop
     // watches with it), "off" puts the whole watching layer
     // away. With no feed, "on" just arms it — the loop starts by
-    // itself the moment a feed returns.
-    if (
-      /\blive ai\b/.test(t) ||
-      /\bstart watching\b/.test(t) ||
-      /\bstop watching\b/.test(t)
-    ) {
-      const off = /\boff\b|\bstop\b/.test(t);
+    // itself the moment a feed returns. Only an explicit on/off
+    // command matches: a sentence that merely names the live AI
+    // toggle (e.g. a menu rearrangement ask) is not a toggle flip.
+    const liveAiCommand =
+      /^(please\s+)?(can you\s+)?(the\s+)?live\s*ai(\s+(on|off))?[.!]?$/.test(t) ||
+      /^(please\s+)?(turn|switch)\s+(on|off)\s+(the\s+)?live\s*ai[.!]?$/.test(t) ||
+      /^(please\s+)?(turn|switch)\s+(the\s+)?live\s*ai\s+(on|off)[.!]?$/.test(t) ||
+      /^(please\s+)?(enable|disable|arm)\s+(the\s+)?live\s*ai[.!]?$/.test(t) ||
+      /^(please\s+)?(start|stop)\s+watching[.!]?$/.test(t);
+    if (liveAiCommand) {
+      const off = /\boff\b|\bstop\b|\bdisable\b/.test(t);
       applyTrackingOrder(off ? "off" : "on");
       setNotice({
         kind: "ok",
@@ -8249,8 +8263,9 @@ export function App() {
           else interim += alt.transcript;
         }
         if (finalText.trim()) {
-          setQuestion("");
+          chatBusyRef.current = false;
           runCommand(finalText, true);
+          if (!chatBusyRef.current) setQuestion("");
         } else if (interim) {
           setQuestion(interim);
         }

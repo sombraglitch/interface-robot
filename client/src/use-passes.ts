@@ -1265,7 +1265,8 @@ export function usePasses(deps: UsePassesDeps) {
       const libraryResult = takeLibraryResult?.() ?? null;
       const sentSlots = mapSlotsPayload();
       sentSlotsRef.current = sentSlots;
-      return api.placeOverlay({
+      return withAskTimeout(
+        api.placeOverlay({
         ...(base64
           ? { imageBase64: base64, mimeType: "image/jpeg" }
           : { mimeType: "image/jpeg" }),
@@ -1306,7 +1307,8 @@ export function usePasses(deps: UsePassesDeps) {
               ...(vars.chainStep.introOpened ? { chainIntro: true } : {}),
             }
           : {}),
-      });
+        }),
+      );
     },
     onSuccess: (data, vars) => {
       drawFailRef.current = 0;
@@ -1954,28 +1956,30 @@ export function usePasses(deps: UsePassesDeps) {
       const libraryResult = takeLibraryResult?.() ?? null;
       const sentSlots = mapSlotsPayload();
       sentSlotsRef.current = sentSlots;
-      const data = await api.placeOverlay({
-        ...(base64
-          ? { imageBase64: base64, mimeType: "image/jpeg" }
-          : { mimeType: "image/jpeg" }),
-        tracks: buildTracksPayload(),
-        targeting: buildTargetingPayload(),
-        trackingOn: trackingOnRef.current,
-        activeTracker: activeTrackerRef.current,
-        terminalOpen: terminalOpenRef.current,
-        annotations: mapDrawingsPayload(),
-        slots: sentSlots,
-        memory: buildMemoryPayload(),
-        history: conversationHistory(),
-        cameraState: buildCameraState(),
-        stage: buildStagePayload(),
-        focusTrackId: zoomIdRef.current ?? selectedIdRef.current ?? null,
-        bodyParts: buildBodyPayload(),
-        facing:
-          sourceRef.current === "camera" ? facingRef.current : undefined,
-        ...(libraryResult ? { libraryResult } : {}),
-        instruction: vars.instruction.slice(0, 1000),
-      });
+      const data = await withAskTimeout(
+        api.placeOverlay({
+          ...(base64
+            ? { imageBase64: base64, mimeType: "image/jpeg" }
+            : { mimeType: "image/jpeg" }),
+          tracks: buildTracksPayload(),
+          targeting: buildTargetingPayload(),
+          trackingOn: trackingOnRef.current,
+          activeTracker: activeTrackerRef.current,
+          terminalOpen: terminalOpenRef.current,
+          annotations: mapDrawingsPayload(),
+          slots: sentSlots,
+          memory: buildMemoryPayload(),
+          history: conversationHistory(),
+          cameraState: buildCameraState(),
+          stage: buildStagePayload(),
+          focusTrackId: zoomIdRef.current ?? selectedIdRef.current ?? null,
+          bodyParts: buildBodyPayload(),
+          facing:
+            sourceRef.current === "camera" ? facingRef.current : undefined,
+          ...(libraryResult ? { libraryResult } : {}),
+          instruction: vars.instruction.slice(0, 1000),
+        }),
+      );
       const prevSlots = slotsRef.current;
       const appliedRemove = applySlotEdits(prevSlots, data.slots);
       const nextSlots = appliedRemove.slots;
@@ -2204,7 +2208,7 @@ export function usePasses(deps: UsePassesDeps) {
   /** Ask the agent to put something on the screen, in its words. */
   const placeOverlay = useCallback(
     (instruction: string, viaVoice: boolean) => {
-      if (placeBusyRef.current) {
+      if (placeBusyRef.current || askBusyRef.current) {
         // Never drop the message silently: say so, and flag it so
         // the chat form keeps the typed text for a resend.
         chatBusyRef.current = true;
@@ -2250,7 +2254,7 @@ export function usePasses(deps: UsePassesDeps) {
    *  over each other, and a refused send keeps its text. */
   const removeOverlayPiece = useCallback(
     (instruction: string, viaVoice: boolean) => {
-      if (placeBusyRef.current) {
+      if (placeBusyRef.current || askBusyRef.current) {
         chatBusyRef.current = true;
         setNotice({
           kind: "err",
