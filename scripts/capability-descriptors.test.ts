@@ -357,7 +357,7 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one tested, not live-proven", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one live-proven", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -378,8 +378,14 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one te
     "input-bar",
   ]) {
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
+  // Live proof is representative, not exhaustive: accessible panel
+  // buttons were tapped live and paired states flip correctly, but
+  // some opposite buttons are inaccessible when the panel/page hides.
+  expect(doc).toContain("representative panel proof");
+  expect(doc).toContain("not every id was directly tapped");
+  expect(doc).not.toContain("all 8 authored panel buttons pressed");
   // Every catalog id must be present in the checklist (no descriptor drift).
   for (const id of BUILTIN_CAPABILITY_IDS) {
     expect(doc, id).toContain(id);
