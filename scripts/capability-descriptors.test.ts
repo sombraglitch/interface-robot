@@ -478,7 +478,7 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket live-proven, dock tested", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket/dock-open-close live-proven, dock list tested", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -502,8 +502,9 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
     expect(rowFor(id), id).toContain("live-proven");
   }
   // Batch two preview + basket rows were live-tested on the
-  // deployment (visible rows, all work) and are live-proven; the
-  // dock rows remain descriptor + tested only, not yet live-proven.
+  // deployment (visible rows, all work) and are live-proven; dock
+  // open/close passed the robot-tester full run and are live-proven,
+  // while the fenced dock list ids stay not canvas-proven.
   for (const id of [
     "preview-terminal",
     "preview-chat",
@@ -514,16 +515,27 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).toContain("live-proven");
   }
-  for (const id of ["window-dock", "tool-library"]) {
-    expect(rowFor(id), id).toContain("descriptor");
-    expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
-  }
+  expect(rowFor("window-dock")).toContain("descriptor");
+  expect(rowFor("window-dock")).toContain("tested");
+  expect(rowFor("window-dock")).toContain("live-proven");
+  expect(rowFor("window-dock")).toContain("not canvas-proven");
+  expect(rowFor("tool-library")).toContain("descriptor");
+  expect(rowFor("tool-library")).toContain("tested");
+  expect(rowFor("tool-library")).not.toContain("live-proven");
+  expect(rowFor("tool-library")).toContain("not canvas-proven");
   // Proof-process rules: a fresh isolated editable Lab window per
   // batch (never grow the old proven list), and a functional
   // scrollbar on any long panel.
   expect(doc).toContain("fresh isolated editable Lab window");
   expect(doc).toContain("functional scrollbar");
+  // Robot-tester pattern: one press walks the buttons, hovers the
+  // activated control, flips it on/off; fenced list ids stay
+  // not canvas-proven unless separately tested.
+  expect(doc).toContain("Robot-tester pattern");
+  expect(doc).toContain("one press walks the buttons");
+  expect(doc).toContain("hovers the activated control");
+  expect(doc).toContain("flips it on/off");
+  expect(doc).toContain("not canvas-proven unless separately tested");
   // Live proof is representative, not exhaustive: accessible panel
   // buttons were tapped live and paired states flip correctly, but
   // some opposite buttons are inaccessible when the panel/page hides.
