@@ -87,8 +87,9 @@ test("menu rearrangement hands the Robot the current order before it returns an 
     "utf8",
   );
   expect(canvas.match(/menuArrangementLines\(/g)?.length).toBe(2);
+  expect(canvas.match(/loadShellLayout\(ctx\)/g)?.length).toBe(2);
   expect(
-    canvas.match(/loadShellLayout\(ctx\)\)\.capabilities\.placements/g)?.length,
+    canvas.match(/shellLayoutDoc\.capabilities\.placements/g)?.length,
   ).toBe(2);
   expect(canvas.match(/\.\.\.menuLines/g)?.length).toBe(2);
 });

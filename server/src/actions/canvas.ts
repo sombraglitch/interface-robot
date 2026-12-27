@@ -20,6 +20,8 @@ import {
 } from "./dock";
 import {
   CAPABILITY_GUIDE_IDS,
+  capabilityAuthoringRelevant,
+  capabilityStateLines,
   relevantCapabilityGuideIds,
 } from "./capability-index";
 import { loadGuides } from "./map";
@@ -600,12 +602,22 @@ export const canvasActions = {
         instruction: args.instruction,
         slotsHtml: args.slots.html,
       });
-      const menuLines = capabilityIds.has("ins-menu")
-        ? menuArrangementLines(
-            await loadMenuArrangement(ctx),
-            (await loadShellLayout(ctx)).capabilities.placements,
-          )
-        : [];
+      const capabilityAuthoring = capabilityAuthoringRelevant(args.instruction);
+      const shellLayoutDoc =
+        capabilityIds.has("ins-menu") || capabilityAuthoring
+          ? await loadShellLayout(ctx)
+          : null;
+      const menuLines =
+        capabilityIds.has("ins-menu") && shellLayoutDoc
+          ? menuArrangementLines(
+              await loadMenuArrangement(ctx),
+              shellLayoutDoc.capabilities.placements,
+            )
+          : [];
+      const capabilityStatePrompt =
+        capabilityAuthoring && shellLayoutDoc
+          ? capabilityStateLines(shellLayoutDoc.chat.transcriptHidden)
+          : [];
       const lines = [
         "The attached image is a COMPOSITE snapshot of the live camera feed: the camera frame with everything on screen composited on top of it exactly as it renders — the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. You can see your own work in it. You are the drawing layer of the app's one tracking mode. The app's tracker already boxes things it finds (an on-device object detector names the ones it knows; an edge detector catches the rest), but YOU decide what in the scene is worth marking: you choose what gets marked, how many marks to draw (usually 2-7, never more than 10), what shape each mark takes, and what color it is. Your marks are drawn live over the feed and you re-decide them each pass.",
         "Your canvas is the WHOLE frame: a mark does not need a tracked rectangle. Leave anchorTrackIds empty and bodyPart null and the mark's 0-1000 grid covers the whole frame, so you can draw anywhere on screen — corners, open space, the scene as a whole (a caption tag, a frame around everything, an arrow crossing the screen). The user does not have to pick a rectangle first.",
@@ -617,6 +629,7 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep it, replace it whole, or patch one exact snippet:",
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
+        ...capabilityStatePrompt,
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-draw", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -1080,12 +1093,23 @@ export const canvasActions = {
         instruction: args.instruction ?? args.chainOriginal,
         slotsHtml: args.slots.html,
       });
-      const menuLines = capabilityIds.has("ins-menu")
-        ? menuArrangementLines(
-            await loadMenuArrangement(ctx),
-            (await loadShellLayout(ctx)).capabilities.placements,
-          )
-        : [];
+      const instructionText = args.instruction ?? args.chainOriginal;
+      const capabilityAuthoring = capabilityAuthoringRelevant(instructionText);
+      const shellLayoutDoc =
+        capabilityIds.has("ins-menu") || capabilityAuthoring
+          ? await loadShellLayout(ctx)
+          : null;
+      const menuLines =
+        capabilityIds.has("ins-menu") && shellLayoutDoc
+          ? menuArrangementLines(
+              await loadMenuArrangement(ctx),
+              shellLayoutDoc.capabilities.placements,
+            )
+          : [];
+      const capabilityStatePrompt =
+        capabilityAuthoring && shellLayoutDoc
+          ? capabilityStateLines(shellLayoutDoc.chat.transcriptHidden)
+          : [];
       const lines = [
         args.look
           ? "The attached image is the still you just snapped on a LOOK: the raw camera frame exactly as the lens saw it, with nothing composited on top — no tracking boxes, no overlay, and the user never saw this picture. Your current canvas is described in the slot code below; judge the scene from the still and your work from the code."
@@ -1127,6 +1151,7 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep the slots the request doesn't touch; patch or replace the ones it does:",
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
+        ...capabilityStatePrompt,
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-place", {
           includeGuide: capabilityIds.has("ins-dock"),

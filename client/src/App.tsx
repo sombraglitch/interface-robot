@@ -225,10 +225,8 @@ import {
   type CapabilityPlacementOp,
   type CapabilityResult,
 } from "./capability-bridge";
-import {
-  CapabilityPlacementControl,
-  updateCapabilityElement,
-} from "./capability-placement";
+import { CapabilityPlacementControl } from "./capability-placement";
+import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
 import { useCamera } from "./use-camera";
@@ -3210,7 +3208,7 @@ export function App() {
       return {
         ok: true,
         changed: false,
-        state: { transcriptHidden: hidden },
+        state: { active: !hidden, transcriptHidden: hidden },
         ledger: {
           table: "shell_layout",
           key: "chat.transcriptHidden",
@@ -3237,7 +3235,7 @@ export function App() {
       return {
         ok: true,
         changed: true,
-        state: { transcriptHidden: hidden },
+        state: { active: !hidden, transcriptHidden: hidden },
         ledger: {
           table: "shell_layout",
           key: "chat.transcriptHidden",
@@ -10862,7 +10860,10 @@ export function App() {
                 })),
               },
               capabilities: {
-                transcript: { hidden: transcriptHidden },
+                transcript: {
+                  active: !transcriptHidden,
+                  hidden: transcriptHidden,
+                },
               },
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",

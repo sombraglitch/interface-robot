@@ -33,7 +33,7 @@ import {
 } from "./placed-avatar";
 import { introBotHTML } from "./avatar-takeover";
 import { invokeCapability as invokeHostCapability } from "./capability-bridge";
-import { syncCapabilityElements } from "./capability-placement";
+import { syncCapabilityElements } from "./capability-dom";
 
 // ---- One open tab's overlay, mounted and running ----
 // Every open tab renders one of these for as long as the tab

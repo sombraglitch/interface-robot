@@ -10,60 +10,7 @@ import {
   getCapabilityDescriptor,
   invokeCapability,
   type CapabilityPlacement,
-  type CapabilityResult,
-  type CapabilityState,
 } from "./capability-bridge";
-
-/** Push a capability's current state onto one authored DOM element
- *  (`<button data-capability="…">`) so its CSS/JS can redraw it. Sets
- *  data-capability-active + aria-pressed and fires the capability-state event
- *  when the state changed (or when forced after an invoke). */
-export function updateCapabilityElement(
-  el: HTMLElement,
-  id: string,
-  result?: CapabilityResult,
-  opts?: { force?: boolean },
-): void {
-  const descriptor = getCapabilityDescriptor(id);
-  const fromResult =
-    result &&
-    result.ok &&
-    result.state &&
-    typeof result.state === "object"
-      ? (result.state as CapabilityState)
-      : null;
-  const state = fromResult ?? descriptor?.current() ?? null;
-  const active = state?.active === true;
-  const next = active ? "true" : "false";
-  const changed =
-    el.getAttribute("data-capability-active") !== next ||
-    el.getAttribute("aria-pressed") !== next;
-  el.setAttribute("data-capability-active", next);
-  el.setAttribute("aria-pressed", next);
-  if (changed || opts?.force) {
-    el.dispatchEvent(
-      new CustomEvent("interface-robot:capability-state", {
-        detail: {
-          capabilityId: id,
-          active,
-          state,
-          result: result ?? null,
-        },
-      }),
-    );
-  }
-}
-
-/** Sync every authored [data-capability] element under a scope to its
- *  descriptor's current state (used after slot render and on host redraws). */
-export function syncCapabilityElements(scope: ParentNode): void {
-  scope
-    .querySelectorAll<HTMLElement>("[data-capability]")
-    .forEach((el) => {
-      const id = (el.getAttribute("data-capability") ?? "").trim();
-      if (id) updateCapabilityElement(el, id);
-    });
-}
 
 export function CapabilityPlacementControl({
   placement,

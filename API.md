@@ -828,11 +828,15 @@ the bridge as caller `"canvas"`: only descriptor-backed ids work, the caller is
 subject to the descriptor's subset and explicit-ask gates, and the host writes
 `aria-pressed` / `data-capability-active` back and fires
 `interface-robot:capability-state`. Today the registered descriptor ids are
-`transcript.show`, `transcript.hide`, and `transcript.toggle`. A non-descriptor
-id (including a menu-control placement id such as `panels` or `approval-gates`)
-fails with `Unknown capability "<id>".` and changes nothing; those ids work
-only through the placement ledger's real menu-row renderer until a descriptor
-is registered.
+`transcript.show`, `transcript.hide`, and `transcript.toggle`. For
+`transcript.toggle`, `active=true` means transcript shown/ON and `active=false`
+means hidden/OFF. Authored CSS should derive its ON/OFF label and animation
+only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the
+`interface-robot:capability-state` event), never from a locally guessed state
+variable. A non-descriptor id (including a menu-control placement id such as
+`panels` or `approval-gates`) fails with `Unknown capability "<id>".` and
+changes nothing; those ids work only through the placement ledger's real
+menu-row renderer until a descriptor is registered.
 
 ```ts
 request = {}

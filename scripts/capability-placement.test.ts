@@ -245,15 +245,20 @@ test("authored [data-capability] buttons and api.invokeCapability share the host
     join(repoRoot, "client/src/capability-placement.tsx"),
     "utf8",
   );
+  const dom = await readFile(
+    join(repoRoot, "client/src/capability-dom.ts"),
+    "utf8",
+  );
   expect(app).toContain('closest<HTMLElement>(\n        "[data-capability]",');
   expect(app).toContain("invokeCapability(id, params, { caller: \"canvas\" })");
   expect(app).toContain("updateCapabilityElement(el, id, result, { force: true })");
   expect(overlay).toContain("invokeCapability: (id: unknown, params?: unknown) =>");
   expect(overlay).toContain("invokeHostCapability(capabilityId, p, { caller: \"canvas\" })");
   expect(overlay).toContain("syncCapabilityElements(root)");
-  expect(placement).toContain('el.setAttribute("data-capability-active", next)');
-  expect(placement).toContain('el.setAttribute("aria-pressed", next)');
-  expect(placement).toContain('"interface-robot:capability-state"');
+  expect(placement).toContain("invokeCapability(");
+  expect(dom).toContain('el.setAttribute("data-capability-active", next)');
+  expect(dom).toContain('el.setAttribute("aria-pressed", next)');
+  expect(dom).toContain('"interface-robot:capability-state"');
   const canvas = await readFile(
     join(repoRoot, "server/src/actions/canvas.ts"),
     "utf8",
@@ -262,6 +267,9 @@ test("authored [data-capability] buttons and api.invokeCapability share the host
   expect(canvas).toContain("api.invokeCapability(id, params)");
   expect(canvas).toContain("Descriptor-backed ids are ONLY transcript.show, transcript.hide, and transcript.toggle");
   expect(canvas).toContain("returns Unknown capability");
+  expect(canvas).toContain("capabilityAuthoringRelevant(args.instruction)");
+  expect(canvas).toContain("capabilityStateLines(shellLayoutDoc.chat.transcriptHidden)");
+  expect(canvas.match(/\.\.\.capabilityStatePrompt/g)?.length).toBe(2);
 });
 
 test("canvas passes carry capabilityPlacements only on a user ask", async () => {

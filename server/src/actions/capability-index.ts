@@ -36,6 +36,40 @@ export interface CapabilityEntry {
 const DOCK_RE =
   /\b(dock|slot machine|saved windows?|tool library|save (?:this|the|it)|put (?:this|it) away)\b/i;
 
+const CAPABILITY_AUTHORING_RE =
+  /\b(button|buttons|toggle|toggles|switch|switches|control|controls|capability|capabilities|data-capability|clickable|interactive|transcript)\b/i;
+
+/** Whether this ask is about authoring or wiring a capability control in
+ *  the canvas / HTML slots (so the prompt should carry descriptor state and
+ *  the copyable attribute-driven CSS pattern). */
+export function capabilityAuthoringRelevant(
+  instruction?: string | null,
+): boolean {
+  return !!instruction && CAPABILITY_AUTHORING_RE.test(instruction);
+}
+
+/** Exact descriptor state plus the copyable CSS pattern for authored
+ *  [data-capability] buttons. The host owns the state; the button only
+ *  renders data-capability-active / aria-pressed written by the host. */
+export function capabilityStateLines(transcriptHidden: boolean): string[] {
+  const active = !transcriptHidden;
+  return [
+    `CURRENT DESCRIPTOR STATE (host truth from descriptor.current(), never assume a local on/off variable). Exact semantics: transcript.toggle active=true means transcript shown/ON; false means hidden/OFF. Current: active=${active}, chat.transcriptHidden=${transcriptHidden}. transcript.show sets it shown/ON; transcript.hide sets it hidden/OFF; transcript.toggle flips it.`,
+    "COPYABLE CSS PATTERN for an authored button — derive the ON/OFF label and animation ONLY from the host-written data-capability-active / aria-pressed attributes (never local guessed state):",
+    "```css",
+    '.cap-btn[data-capability-active="true"], .cap-btn[aria-pressed="true"] { border-color: #3dff73; }',
+    '.cap-btn[data-capability-active="false"], .cap-btn[aria-pressed="false"] { border-color: #1e2b20; }',
+    '.cap-btn .cap-label::after { content: " OFF"; color: #8a9a8e; }',
+    '.cap-btn[data-capability-active="true"] .cap-label::after, .cap-btn[aria-pressed="true"] .cap-label::after { content: " ON"; color: #3dff73; }',
+    '.cap-btn .cap-dot { display: inline-block; width: 10px; height: 10px; border-radius: 999px; background: #8a9a8e; transform: translateX(0); animation: none; opacity: 0.45; }',
+    '.cap-btn[data-capability-active="true"] .cap-dot, .cap-btn[aria-pressed="true"] .cap-dot { background: #3dff73; transform: translateX(18px); opacity: 1; animation: cap-glow 1.2s ease-in-out infinite; }',
+    '.cap-btn[data-capability-active="false"] .cap-dot, .cap-btn[aria-pressed="false"] .cap-dot { animation: none; }',
+    '@keyframes cap-glow { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 6px rgba(255,255,255,0.25); } }',
+    "```",
+    'HTML example: `<button class="cap-btn" data-capability="transcript.toggle"><span class="cap-label">Transcript</span><span class="cap-dot"></span></button>`. The host writes data-capability-active and aria-pressed on initial render, tap, agent invoke, and reload, and fires interface-robot:capability-state; CSS/JS must read those attributes or that event, never a local `let isOn = true` guess.',
+  ];
+}
+
 /** Menu guide is relevant when the ask is about the menu/shell order
  *  (shared predicate with the client's command router). */
 export function menuRelevant(instruction?: string | null): boolean {

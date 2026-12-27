@@ -18,6 +18,11 @@ import {
   AVATAR_OBSERVER_COMMANDS,
   sanitizeCommands,
 } from "../upgrades/avatar/server/respond";
+import {
+  capabilityAuthoringRelevant,
+  capabilityStateLines,
+} from "../server/src/actions/capability-index";
+import { updateCapabilityElement } from "../client/src/capability-dom";
 
 const repoRoot = join(import.meta.dir, "..");
 
@@ -225,7 +230,7 @@ test("App registers transcript.show/hide through the existing handler and real m
   expect(app).toContain("<CapabilityPlacementControl");
   // Host context exposes the current state to the model.
   expect(app).toContain(
-    "capabilities: {\n                transcript: { hidden: transcriptHidden },\n              },",
+    "capabilities: {\n                transcript: {\n                  active: !transcriptHidden,\n                  hidden: transcriptHidden,\n                },\n              },",
   );
   // Truthful save-failure ack + local notice.
   expect(app).toContain('code: "save-failed"');
@@ -254,6 +259,75 @@ test("the canvas placement renderer is generic over descriptors and uses every p
   expect(renderer).not.toContain('capabilityId === "transcript');
   expect(renderer).not.toContain('"transcript.toggle"');
   expect(renderer).not.toContain('"transcript.show"');
+});
+
+test("updateCapabilityElement prefers a descriptor's real active state over a state-less result", async () => {
+  let active = true;
+  const descriptor: CapabilityDescriptor = {
+    id: "test.state",
+    label: "State probe",
+    params: {},
+    permission: {
+      explicitAsk: false,
+      observer: false,
+      avatarSubset: true,
+      robotPasses: [],
+    },
+    current: () => ({ active }),
+    invoke: async () => ({ ok: true, changed: true }),
+  };
+  registerCapability(descriptor);
+  try {
+    const attrs = new Map<string, string>();
+    const events: Array<{ type: string; detail: unknown }> = [];
+    const el = {
+      getAttribute: (key: string) => attrs.get(key) ?? null,
+      setAttribute: (key: string, value: string) => {
+        attrs.set(key, value);
+      },
+      dispatchEvent: (event: Event) => {
+        events.push({
+          type: event.type,
+          detail: (event as CustomEvent).detail,
+        });
+        return true;
+      },
+    } as unknown as HTMLElement;
+    updateCapabilityElement(
+      el,
+      descriptor.id,
+      { ok: true, changed: true, state: { transcriptHidden: false } },
+      { force: true },
+    );
+    expect(attrs.get("data-capability-active")).toBe("true");
+    expect(attrs.get("aria-pressed")).toBe("true");
+    expect(events[0]?.type).toBe("interface-robot:capability-state");
+    expect((events[0]?.detail as { active?: boolean })?.active).toBe(true);
+  } finally {
+    unregisterCapability(descriptor);
+  }
+});
+
+test("capability authoring prompt states exact transcript.toggle semantics and CSS pattern", () => {
+  expect(
+    capabilityAuthoringRelevant("make a button that toggles the transcript"),
+  ).toBe(true);
+  expect(capabilityAuthoringRelevant("add an interactive control")).toBe(true);
+  expect(capabilityAuthoringRelevant("put a yellow star on my head")).toBe(
+    false,
+  );
+  const shown = capabilityStateLines(false).join("\n");
+  expect(shown).toContain(
+    "transcript.toggle active=true means transcript shown/ON; false means hidden/OFF",
+  );
+  expect(shown).toContain("Current: active=true, chat.transcriptHidden=false");
+  expect(shown).toContain('[data-capability-active="true"]');
+  expect(shown).toContain('[data-capability-active="false"]');
+  expect(shown).toContain("aria-pressed");
+  expect(shown).toContain("interface-robot:capability-state");
+  expect(shown).toContain("never a local");
+  const hidden = capabilityStateLines(true).join("\n");
+  expect(hidden).toContain("Current: active=false, chat.transcriptHidden=true");
 });
 
 test("observer and orb subset fences remain intact", () => {
