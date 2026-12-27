@@ -475,6 +475,8 @@ export function App() {
   const [capabilityPlacements, setCapabilityPlacements] = useState<
     CapabilityPlacement[]
   >([]);
+  const capabilityPlacementsLoadedRef = useRef(false);
+  const lastSavedPlacementsRef = useRef("");
   const applyTranscriptHiddenRef = useRef<
     (hidden: boolean) => Promise<CapabilityResult>
   >(async () => ({ ok: true, changed: false }));
@@ -1356,9 +1358,9 @@ export function App() {
     },
     [],
   );
-  /** Carry out a pass's capability placement ops (place/remove menu controls
-   *  on the freeform canvas). Unknown ids never place. Persistence rides the
-   *  normal capabilityPlacements -> shell_layout save effect. */
+  /** Carry out a pass's capability placement ops (place/update/remove menu
+   *  controls on the freeform canvas). Unknown ids never place. Persistence
+   *  rides the dedicated capabilityPlacements -> shell_layout save effect. */
   const applyCapabilityPlacementResult = useCallback(
     (data: { capabilityPlacements?: CapabilityPlacementOp[] | null }) => {
       const ops = data.capabilityPlacements;
@@ -3359,7 +3361,6 @@ export function App() {
         scale: lsNum("interface-robot-avatar-scale") ?? 1,
         muted: avatarMuted,
       },
-      capabilities: { placements: capabilityPlacements },
     };
   }, [
     page,
@@ -3370,7 +3371,6 @@ export function App() {
     dockMode,
     avatarSkin,
     avatarMuted,
-    capabilityPlacements,
   ]);
   useEffect(() => {
     const doc = shellLayoutQuery.data;
@@ -3379,6 +3379,10 @@ export function App() {
     if (!doc.stored) {
       // Nothing stored yet: migrate this device's current values up.
       setCapabilityPlacements(doc.capabilities.placements);
+      lastSavedPlacementsRef.current = JSON.stringify(
+        doc.capabilities.placements,
+      );
+      capabilityPlacementsLoadedRef.current = true;
       saveShellLayoutMutateRef.current({
         ...assembleShellLayout(),
         capabilities: { placements: doc.capabilities.placements },
@@ -3389,6 +3393,10 @@ export function App() {
     else showCanvasPage();
     setTranscriptHidden(doc.chat.transcriptHidden);
     setCapabilityPlacements(doc.capabilities.placements);
+    lastSavedPlacementsRef.current = JSON.stringify(
+      doc.capabilities.placements,
+    );
+    capabilityPlacementsLoadedRef.current = true;
     setCanvasHidden(doc.canvas.hidden);
     setTerminalFullscreen(doc.terminal.fullscreen);
     setTerminalTermux(doc.terminal.termux);
@@ -3442,8 +3450,19 @@ export function App() {
     dockMode,
     avatarSkin,
     avatarMuted,
-    capabilityPlacements,
   ]);
+  // Capability placements persist on their own path: a generic shell save
+  // (transcript, canvas, terminal, dock, avatar) never rewrites placements,
+  // so a stale tab cannot resurrect a placement that another client removed.
+  useEffect(() => {
+    if (!capabilityPlacementsLoadedRef.current) return;
+    const serialized = JSON.stringify(capabilityPlacements);
+    if (serialized === lastSavedPlacementsRef.current) return;
+    lastSavedPlacementsRef.current = serialized;
+    saveShellLayoutMutateRef.current({
+      capabilities: { placements: capabilityPlacements },
+    });
+  }, [capabilityPlacements]);
 
   /** The one way app-side code raises, switches, or puts away the
    *  dock: the dispatch seam (dock-commands) useDock listens on.

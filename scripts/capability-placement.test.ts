@@ -207,6 +207,21 @@ test("App renders canvas placements through descriptor or real menu-control fall
   );
 });
 
+test("generic shell auto-save never rewrites capability placements", async () => {
+  const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const assembleStart = app.indexOf("const assembleShellLayout");
+  const assembleEnd = app.indexOf("const doc = shellLayoutQuery.data", assembleStart);
+  expect(assembleStart).toBeGreaterThan(-1);
+  expect(assembleEnd).toBeGreaterThan(assembleStart);
+  const assemble = app.slice(assembleStart, assembleEnd);
+  expect(assemble).not.toContain("capabilities");
+  expect(app).toContain("const capabilityPlacementsLoadedRef = useRef(false)");
+  expect(app).toContain("const lastSavedPlacementsRef = useRef(\"\")");
+  expect(app).toContain(
+    "saveShellLayoutMutateRef.current({\n      capabilities: { placements: capabilityPlacements },\n    });",
+  );
+});
+
 test("menuArrangementLines tells the Robot the control ids and current placements", () => {
   const doc = normalizeMenuArrangement(null);
   const text = menuArrangementLines(doc, [
