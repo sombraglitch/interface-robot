@@ -153,6 +153,21 @@ export function memoryLines(memory: string[]): string[] {
 const DELEGATION_TASK_ID = /^[A-Za-z0-9_-]{1,60}$/;
 
 /**
+ * A real delegation folder the watcher/finder may import. Backup
+ * snapshots (`backup-<ts>`, written by the importer itself before
+ * an overwrite) are NEVER delegations: treating one as a task
+ * re-imports it, which writes another backup, which is imported
+ * in turn — an unbounded backup loop that filled delegations/
+ * with thousands of folders and exhausted inotify watches
+ * (2026-12-26 incident). Every enumeration of delegations
+ * (server poll, fs.watch, terminal-exec finder, the importer
+ * itself) must go through this predicate.
+ */
+export function isDelegationTaskDir(name: string): boolean {
+  return DELEGATION_TASK_ID.test(name) && !name.startsWith("backup-");
+}
+
+/**
  * Strip layout-breaking declarations from #ov-root rules: the
  * root is positioned/sized by the app, so a delegated sheet that
  * sets position/inset/width/height/top/right/bottom/left there
@@ -199,7 +214,7 @@ export async function importDelegationSlots(
    *  shelf (the same id as the task), or null when skipped. */
   cartridgeId: string | null;
 }> {
-  if (!DELEGATION_TASK_ID.test(taskId)) {
+  if (!isDelegationTaskDir(taskId)) {
     throw new Error(`Invalid delegation task id "${taskId}".`);
   }
   const root = resolve(process.cwd(), "delegations");
@@ -271,10 +286,11 @@ export async function importDelegationSlots(
     // canvas — the HTML/CSS still land.
   }
   // Backup before overwrite: the current canvas slots are saved
-  // as a restorable pseudo-delegation (delegations/backup-<ts>/
-  // slots.* + DONE) so any import can be undone by importing the
-  // backup task id instead. Best-effort: a backup failure never
-  // blocks the import itself.
+  // as a snapshot folder (delegations/backup-<ts>/slots.* + DONE)
+  // kept for inspection/manual restore only — backup-* folders
+  // are never imported as delegations (isDelegationTaskDir), so a
+  // backup can never recursively trigger another backup. Best-
+  // effort: a backup failure never blocks the import itself.
   const previousSlots = (await loadCanvasMemory(ctx)).slots ?? {
     html: "",
     css: "",
@@ -580,8 +596,10 @@ export const canvasStateActions = {
         .regex(/^[A-Za-z0-9_-]{1,60}$/),
     }),
     response: canvasMemoryResponse.extend({
-      // The previous canvas, saved as delegations/<backupTaskId>/
-      // before the overwrite (null when there was nothing to save).
+      // The previous canvas, saved as a delegations/<backupTaskId>/
+      // snapshot before the overwrite (null when there was nothing
+      // to save). Snapshot only: backup-* folders are never
+      // imported as delegations.
       backupTaskId: z.string().nullable(),
       // The cartridge folder the same build landed as on the
       // sidecar shelf (same id as the task), pinned into the dock.

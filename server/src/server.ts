@@ -13,7 +13,10 @@ import {
 } from "./browser-guard";
 import { hopFreeHeaders } from "./proxy-headers";
 import { subscribeCanvasChanges } from "./canvas-events";
-import { importDelegationSlots } from "./actions/canvas-state";
+import {
+  importDelegationSlots,
+  isDelegationTaskDir,
+} from "./actions/canvas-state";
 import { Actions } from "./actions";
 import { terminalHost } from "./actions/terminal-host";
 import { getBlobStore } from "./blobs";
@@ -563,7 +566,10 @@ try {
   };
   const SLOT_FILES = ["slots.html", "slots.css", "slots.js", "DONE"] as const;
   const seen = new Map<string, Map<string, string>>();
-  const TASK_DIR = /^[A-Za-z0-9_-]{1,60}$/;
+  // Delegation folders only — backup-* snapshots are excluded by
+  // isDelegationTaskDir so the importer's own backups can never
+  // be re-imported (the backup loop behind the 2026-12-26
+  // incident: thousands of backup folders, inotify ENOSPC).
   const scanDelegations = async (seedOnly: boolean) => {
     let entries;
     try {
@@ -572,7 +578,7 @@ try {
       return;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || !TASK_DIR.test(entry.name)) continue;
+      if (!entry.isDirectory() || !isDelegationTaskDir(entry.name)) continue;
       const cur = new Map<string, string>();
       for (const file of SLOT_FILES) {
         try {
@@ -614,6 +620,7 @@ try {
     if (parts.length < 2) return;
     const [taskId, file] = parts;
     if (!taskId || !file) return;
+    if (!isDelegationTaskDir(taskId)) return;
     if (
       file !== "slots.html" &&
       file !== "slots.css" &&

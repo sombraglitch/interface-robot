@@ -90,7 +90,7 @@ import { withRegistryLock } from "../registry-lock";
 import { loadApprovalGates } from "./settings";
 import type { GuideSet } from "./map";
 import { createCtx } from "../ctx";
-import { importDelegationSlots } from "./canvas-state";
+import { importDelegationSlots, isDelegationTaskDir } from "./canvas-state";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -610,7 +610,9 @@ async function tryImportDelegation(
     let newest: { taskId: string; mtime: number } | null = null;
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (!/^[A-Za-z0-9_-]{1,60}$/.test(entry.name)) continue;
+      // Backup snapshots are never delegations (see
+      // isDelegationTaskDir) — never pick one as the newest build.
+      if (!isDelegationTaskDir(entry.name)) continue;
       try {
         const st = await stat(join(root, entry.name, "DONE"));
         if (
@@ -629,7 +631,7 @@ async function tryImportDelegation(
         `Delegated slots imported from delegations/${newest.taskId} ` +
         `(html ${imported.slots.html.length}, css ${imported.slots.css.length}, js ${imported.slots.js.length} chars) — the canvas now shows the coding agent's build.` +
         (imported.backupTaskId
-          ? ` The previous canvas was backed up at delegations/${imported.backupTaskId}/ — importing that task id restores it.`
+          ? ` The previous canvas was snapshot at delegations/${imported.backupTaskId}/ (backups are inspection snapshots, never imported as delegations).`
           : "") +
         (imported.cartridgeId
           ? ` It is also a cartridge now (“${imported.cartridgeId}”) pinned in the dock — tap its card there to mount it again any time.`
