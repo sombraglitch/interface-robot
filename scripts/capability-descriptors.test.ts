@@ -386,6 +386,14 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one li
   expect(doc).toContain("representative panel proof");
   expect(doc).toContain("not every id was directly tapped");
   expect(doc).not.toContain("all 8 authored panel buttons pressed");
+  // The proof process cites the inspected saved-dock Capability Lab
+  // panel: attribute-driven state, no cached local on/off, and the
+  // TOGGLE / 3× timer triggers re-reading host state per invocation.
+  expect(doc).toContain("CAPABILITY LAB / Visibility toggles");
+  expect(doc).toContain("dataset.capabilityActive");
+  expect(doc).toContain("no cached local on/off variable");
+  expect(doc).toContain("api.invokeCapability(id)");
+  expect(doc).toContain("api.after(3000");
   // Every catalog id must be present in the checklist (no descriptor drift).
   for (const id of BUILTIN_CAPABILITY_IDS) {
     expect(doc, id).toContain(id);
