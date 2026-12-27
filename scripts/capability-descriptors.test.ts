@@ -499,7 +499,7 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket/dock-open-close live-proven, batch three + dock list tested", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one through batch-three live proof, dock list tested", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -544,12 +544,15 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
   expect(rowFor("tool-library")).toContain("tested");
   expect(rowFor("tool-library")).not.toContain("live-proven");
   expect(rowFor("tool-library")).toContain("not canvas-proven");
-  // Batch three is descriptor + tested (fresh isolated panel built);
-  // no live tap record for the terminal pair yet.
+  // Batch three is now live-proven from an owner-reported 3×
+  // both-sides run.
+  // The run proves the host pair and Robot-authored toggles, but
+  // the checklist also records an earlier inconsistent recreation
+  // and a fresh successful cross-capability tester run.
   for (const id of ["terminal", "terminal-chip"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
   // Batch-three audit classifications are recorded in the checklist,
   // including the supervisor-owned terminal lifecycle fence.
@@ -584,6 +587,13 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
   expect(doc).toContain("no cached local on/off variable");
   expect(doc).toContain("api.invokeCapability(id)");
   expect(doc).toContain("api.after(3000");
+  expect(doc).toContain("owner-reported");
+  expect(doc).toContain("3× both-sides run");
+  expect(doc).toContain("Robot-authored toggles worked");
+  expect(doc).toContain("fresh automated robot-tester run across capabilities also worked");
+  expect(doc).toContain("earlier automated robot-tester recreation was inconsistent");
+  expect(doc).toContain("reusable tester template");
+  expect(doc).toContain("lucky generation");
   // Every catalog id must be present in the checklist (no descriptor drift).
   for (const id of BUILTIN_CAPABILITY_IDS) {
     expect(doc, id).toContain(id);
