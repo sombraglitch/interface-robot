@@ -214,17 +214,24 @@ import {
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
   applyCapabilityPlacementOrder,
+  defineCapability,
   getCapabilityDescriptor,
   invokeCapability,
   isRegisteredCapability,
   placementsForSurface,
   registerCapability,
   unregisterCapability,
-  type CapabilityDescriptor,
   type CapabilityPlacement,
   type CapabilityPlacementOp,
   type CapabilityResult,
+  type CapabilityState,
 } from "./capability-bridge";
+import {
+  BUILTIN_CAPABILITY_SPECS,
+  capabilityActive,
+  capabilityHostContext,
+  type BuiltinHostState,
+} from "./capability-catalog";
 import { CapabilityPlacementControl } from "./capability-placement";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
@@ -478,7 +485,7 @@ export function App() {
   const capabilityPlacementsLoadedRef = useRef(false);
   const lastSavedPlacementsRef = useRef("");
   const applyTranscriptHiddenRef = useRef<
-    (hidden: boolean) => Promise<CapabilityResult>
+    (hidden: boolean, activeAfter?: boolean) => Promise<CapabilityResult>
   >(async () => ({ ok: true, changed: false }));
   const chatSeqRef = useRef(0);
   const chatLogRef = useRef<HTMLDivElement | null>(null);
@@ -562,6 +569,8 @@ export function App() {
   // again — canvas + chat bar only. The open tab is remembered
   // for the session, so the sheet reopens where it was left.
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuOpenRef = useRef(menuOpen);
+  menuOpenRef.current = menuOpen;
   const [menuTab, setMenuTab] = useState<MenuTabId>("controls");
   // The Windows tab's Advanced collapsible (code slots, canvas
   // memory, targeting JSON) and the Settings reset's two-tap
@@ -664,6 +673,8 @@ export function App() {
     showChatPage,
     showCanvasPage,
   } = useChat();
+  const pageRef = useRef(page);
+  pageRef.current = page;
 
   // ---- The chat command dispatch (one path for chip, voice, and seam) ----
   const runChatCommandRef = useRef<
@@ -684,10 +695,12 @@ export function App() {
     "chat.show": () => showChatPage(),
     "chat.hide": () => showCanvasPage(),
     "chat.toggle": () => togglePage(),
-    "transcript.show": () => applyTranscriptHiddenRef.current(false),
-    "transcript.hide": () => applyTranscriptHiddenRef.current(true),
-    "transcript.toggle": () =>
-      applyTranscriptHiddenRef.current(!transcriptHiddenRef.current),
+    "transcript.show": () => applyTranscriptHiddenRef.current(false, true),
+    "transcript.hide": () => applyTranscriptHiddenRef.current(true, true),
+    "transcript.toggle": () => {
+      const next = !transcriptHiddenRef.current;
+      return applyTranscriptHiddenRef.current(next, !next);
+    },
   };
   runChatCommandRef.current = (id, params) => {
     if (isRegisteredCapability(id)) {
@@ -1707,6 +1720,8 @@ export function App() {
   // (mounted outside App, in main.tsx) follows the same flag through a
   // window event.
   const [canvasHidden, setCanvasHidden] = useState(false);
+  const canvasHiddenRef = useRef(canvasHidden);
+  canvasHiddenRef.current = canvasHidden;
   const terminalMode = false;
   useEffect(() => {
     setVoiceMuted(avatarMuted);
@@ -1857,6 +1872,8 @@ export function App() {
   // doc; hiding is session-only (the restore pill stays reachable).
   // There is deliberately no preview copy of the bar.
   const [inputBarHidden, setInputBarHidden] = useState(false);
+  const inputBarHiddenRef = useRef(inputBarHidden);
+  inputBarHiddenRef.current = inputBarHidden;
   const [inputBarSpot, setInputBarSpot] = useState<{
     x: number;
     y: number;
@@ -3201,130 +3218,240 @@ export function App() {
   // A capability-driven write saves explicitly and awaits the result, so the
   // generic state-change effect must skip that one render (no duplicate write).
   const skipShellAutoSaveRef = useRef(false);
-  const transcriptInvokeBusyRef = useRef(false);
-  const applyTranscriptHidden = async (
-    hidden: boolean,
-  ): Promise<CapabilityResult> => {
-    const prev = transcriptHiddenRef.current;
-    if (prev === hidden) {
+  const shellCapabilityBusyRef = useRef(false);
+  const runCanvasCommandRef = useRef<(id: CanvasCommandId) => void>(() => {});
+
+  /** Apply one boolean shell state locally (through the existing handler),
+   *  await its shell_layout save, and return a truthful ack or roll back on
+   *  save failure. */
+  const commitShellBoolean = async (opts: {
+    prev: boolean;
+    next: boolean;
+    label: string;
+    ledgerKey: string;
+    apply: (next: boolean) => void;
+    patch: (next: boolean) => {
+      chat?: { page?: "canvas" | "chat"; transcriptHidden?: boolean };
+      canvas?: { hidden?: boolean };
+    };
+    state: (next: boolean) => CapabilityState;
+  }): Promise<CapabilityResult> => {
+    if (opts.prev === opts.next) {
       return {
         ok: true,
         changed: false,
-        state: { active: !hidden, transcriptHidden: hidden },
+        state: opts.state(opts.next),
         ledger: {
           table: "shell_layout",
-          key: "chat.transcriptHidden",
+          key: opts.ledgerKey,
           persisted: true,
         },
       };
     }
-    if (transcriptInvokeBusyRef.current) {
+    if (shellCapabilityBusyRef.current) {
       return {
         ok: false,
         error: {
           code: "busy",
-          message: "Still saving the transcript setting — try again.",
+          message: "Still saving the last change — try again.",
         },
       };
     }
-    transcriptInvokeBusyRef.current = true;
+    shellCapabilityBusyRef.current = true;
     skipShellAutoSaveRef.current = true;
-    setTranscriptHidden(hidden);
+    opts.apply(opts.next);
     try {
-      await saveShellLayoutMutation.mutateAsync({
-        chat: { transcriptHidden: hidden },
-      });
+      await saveShellLayoutMutation.mutateAsync(opts.patch(opts.next));
       return {
         ok: true,
         changed: true,
-        state: { active: !hidden, transcriptHidden: hidden },
+        state: opts.state(opts.next),
         ledger: {
           table: "shell_layout",
-          key: "chat.transcriptHidden",
+          key: opts.ledgerKey,
           persisted: true,
         },
       };
     } catch (err) {
       skipShellAutoSaveRef.current = true;
-      setTranscriptHidden(prev);
+      opts.apply(opts.prev);
       const message =
         err instanceof Error ? err.message : "Couldn't save the shell layout.";
       setNotice({
         kind: "err",
-        text: `The transcript didn't change — saving failed: ${message}`,
+        text: `The ${opts.label} didn't change — saving failed: ${message}`,
       });
       return {
         ok: false,
         error: { code: "save-failed", message },
       };
     } finally {
-      transcriptInvokeBusyRef.current = false;
+      shellCapabilityBusyRef.current = false;
     }
   };
+
+  const applyTranscriptHidden = async (
+    hidden: boolean,
+    activeAfter = !hidden,
+  ): Promise<CapabilityResult> =>
+    commitShellBoolean({
+      prev: transcriptHiddenRef.current,
+      next: hidden,
+      label: "transcript",
+      ledgerKey: "chat.transcriptHidden",
+      apply: (next) => setTranscriptHidden(next),
+      patch: (next) => ({ chat: { transcriptHidden: next } }),
+      state: (next) => ({ active: activeAfter, transcriptHidden: next }),
+    });
   applyTranscriptHiddenRef.current = applyTranscriptHidden;
+
+  const applyChatPage = async (
+    show: boolean,
+    activeAfter = show,
+  ): Promise<CapabilityResult> =>
+    commitShellBoolean({
+      prev: pageRef.current === "chat",
+      next: show,
+      label: "chat page",
+      ledgerKey: "chat.page",
+      apply: (next) =>
+        chatCommandHandlers[next ? "chat.show" : "chat.hide"](),
+      patch: (next) => ({ chat: { page: next ? "chat" : "canvas" } }),
+      state: (next) => ({
+        active: activeAfter,
+        page: next ? "chat" : "canvas",
+      }),
+    });
+
+  const applyCanvasHidden = async (
+    hidden: boolean,
+    activeAfter = !hidden,
+  ): Promise<CapabilityResult> =>
+    commitShellBoolean({
+      prev: canvasHiddenRef.current,
+      next: hidden,
+      label: "canvas visibility",
+      ledgerKey: "canvas.hidden",
+      apply: (next) =>
+        runCanvasCommandRef.current(next ? "canvas.hide" : "canvas.show"),
+      patch: (next) => ({ canvas: { hidden: next } }),
+      state: (next) => ({ active: activeAfter, hidden: next }),
+    });
+
+  const runSessionCapability = (
+    prev: boolean,
+    next: boolean,
+    apply: () => void,
+    ledgerKey: string,
+  ): CapabilityResult => {
+    if (prev !== next) apply();
+    return {
+      ok: true,
+      changed: prev !== next,
+      state: { active: true, value: next },
+      ledger: { table: "session", key: ledgerKey, persisted: false },
+    };
+  };
+
   useEffect(() => {
-    const show = chatCommandMeta("transcript.show");
-    const hide = chatCommandMeta("transcript.hide");
-    const toggle = chatCommandMeta("transcript.toggle");
-    const descriptors: CapabilityDescriptor[] = [
-      {
-        id: "transcript.show",
-        label: show?.label ?? "Show transcript",
-        params: {},
-        permission: {
-          explicitAsk: false,
-          observer: false,
-          avatarSubset: true,
-          robotPasses: [],
+    const handlers: Record<
+      string,
+      () => CapabilityResult | Promise<CapabilityResult>
+    > = {
+      "transcript.show": async () =>
+        (await chatCommandHandlers["transcript.show"]()) ?? {
+          ok: true,
+          changed: false,
         },
-        current: () => ({
-          active: !transcriptHiddenRef.current,
-          transcriptHidden: transcriptHiddenRef.current,
-        }),
+      "transcript.hide": async () =>
+        (await chatCommandHandlers["transcript.hide"]()) ?? {
+          ok: true,
+          changed: false,
+        },
+      "transcript.toggle": async () =>
+        (await chatCommandHandlers["transcript.toggle"]()) ?? {
+          ok: true,
+          changed: false,
+        },
+      "chat.show": () => applyChatPage(true, true),
+      "chat.hide": () => applyChatPage(false, true),
+      "canvas.show": () => applyCanvasHidden(false, true),
+      "canvas.hide": () => applyCanvasHidden(true, true),
+      "menu.open": () =>
+        runSessionCapability(
+          menuOpenRef.current,
+          true,
+          () => menuCommandHandlers["menu.open"](),
+          "menuOpen",
+        ),
+      "menu.close": () =>
+        runSessionCapability(
+          menuOpenRef.current,
+          false,
+          () => menuCommandHandlers["menu.close"](),
+          "menuOpen",
+        ),
+      "inputbar.hide": () =>
+        runSessionCapability(
+          inputBarHiddenRef.current,
+          true,
+          () => inputBarCommandHandlers["inputbar.hide"](),
+          "inputBarHidden",
+        ),
+      "inputbar.show": () =>
+        runSessionCapability(
+          inputBarHiddenRef.current,
+          false,
+          () => inputBarCommandHandlers["inputbar.show"](),
+          "inputBarHidden",
+        ),
+    };
+    const currentState = (): BuiltinHostState => ({
+      transcriptHidden: transcriptHiddenRef.current,
+      page: pageRef.current,
+      canvasHidden: canvasHiddenRef.current,
+      menuOpen: menuOpenRef.current,
+      inputBarHidden: inputBarHiddenRef.current,
+    });
+    const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
+      defineCapability({
+        id: spec.id,
+        label: spec.label,
+        params: spec.params,
+        permission: spec.permission,
+        stateSemantics: spec.stateSemantics,
+        persistence: spec.ledger,
+        ack: spec.ack,
+        current: (): CapabilityState => {
+          const snapshot = currentState();
+          return {
+            active: capabilityActive(spec, snapshot),
+            ...(spec.family === "transcript"
+              ? { transcriptHidden: snapshot.transcriptHidden }
+              : spec.family === "chat"
+                ? { page: snapshot.page }
+                : spec.family === "canvas"
+                  ? { hidden: snapshot.canvasHidden }
+                  : spec.family === "menu"
+                    ? { menuOpen: snapshot.menuOpen }
+                    : { hidden: snapshot.inputBarHidden }),
+          };
+        },
         invoke: async () => {
-          const result = await chatCommandHandlers["transcript.show"]();
-          return result ?? { ok: true, changed: false };
+          const handler = handlers[spec.id];
+          if (!handler) {
+            return {
+              ok: false,
+              error: {
+                code: "no-handler",
+                message: `No host handler for ${spec.id}.`,
+              },
+            };
+          }
+          return await handler();
         },
-      },
-      {
-        id: "transcript.hide",
-        label: hide?.label ?? "Hide transcript",
-        params: {},
-        permission: {
-          explicitAsk: false,
-          observer: false,
-          avatarSubset: true,
-          robotPasses: [],
-        },
-        current: () => ({
-          active: !transcriptHiddenRef.current,
-          transcriptHidden: transcriptHiddenRef.current,
-        }),
-        invoke: async () => {
-          const result = await chatCommandHandlers["transcript.hide"]();
-          return result ?? { ok: true, changed: false };
-        },
-      },
-      {
-        id: "transcript.toggle",
-        label: toggle?.label ?? "Toggle transcript",
-        params: {},
-        permission: {
-          explicitAsk: false,
-          observer: false,
-          avatarSubset: true,
-          robotPasses: [],
-        },
-        current: () => ({
-          active: !transcriptHiddenRef.current,
-          transcriptHidden: transcriptHiddenRef.current,
-        }),
-        invoke: async () => {
-          const result = await chatCommandHandlers["transcript.toggle"]();
-          return result ?? { ok: true, changed: false };
-        },
-      },
-    ];
+      }),
+    );
     for (const descriptor of descriptors) registerCapability(descriptor);
     return () => {
       for (const descriptor of descriptors) unregisterCapability(descriptor);
@@ -4395,27 +4522,27 @@ export function App() {
 
   // The canvas dispatch seam: show/hide/toggle/clear by command id, the
   // same CustomEvent shape the terminal and dock seams use. The App owns
-  // the hidden flag, so this listener lives here, always mounted.
+  // the hidden flag, so this handler record lives here, always mounted.
+  // One handler per registry id (CanvasCommandId derives from
+  // CANVAS_COMMANDS): a registry row without a handler here is a compile
+  // error, not a silent no-op behind the meta gate.
+  const canvasCommandHandlers: Record<CanvasCommandId, () => void> = {
+    "canvas.show": () => setCanvasHidden(false),
+    "canvas.hide": () => setCanvasHidden(true),
+    "canvas.toggle": () => setCanvasHidden((v) => !v),
+    "canvas.clear": () => clearOverlay(),
+  };
+  runCanvasCommandRef.current = (id) => canvasCommandHandlers[id]();
   useEffect(() => {
     const onCanvasCommand = (event: Event) => {
       const detail = (event as CustomEvent<{ command?: unknown }>).detail;
       if (typeof detail?.command !== "string") return;
       if (!canvasCommandMeta(detail.command)) return;
-      const id = detail.command as CanvasCommandId;
-      // One handler per registry id (CanvasCommandId derives from
-      // CANVAS_COMMANDS): a registry row without a handler here is a
-      // compile error, not a silent no-op behind the meta gate.
-      const canvasCommandHandlers: Record<CanvasCommandId, () => void> = {
-        "canvas.show": () => setCanvasHidden(false),
-        "canvas.hide": () => setCanvasHidden(true),
-        "canvas.toggle": () => setCanvasHidden((v) => !v),
-        "canvas.clear": () => clearOverlay(),
-      };
-      canvasCommandHandlers[id]();
+      runCanvasCommandRef.current(detail.command as CanvasCommandId);
     };
     window.addEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);
     return () => window.removeEventListener(CANVAS_COMMAND_EVENT, onCanvasCommand);
-  }, [clearOverlay]);
+  }, []);
 
   /** Close one tab from its × in the strip. Closing a
    *  background tab just removes it — the canvas never
@@ -10878,12 +11005,13 @@ export function App() {
                   state: s.state,
                 })),
               },
-              capabilities: {
-                transcript: {
-                  active: !transcriptHidden,
-                  hidden: transcriptHidden,
-                },
-              },
+              capabilities: capabilityHostContext({
+                transcriptHidden,
+                page,
+                canvasHidden,
+                menuOpen,
+                inputBarHidden,
+              }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
                 chips: chipBasket,

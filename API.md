@@ -828,9 +828,11 @@ the bridge as caller `"canvas"`: only descriptor-backed ids work, the caller is
 subject to the descriptor's subset and explicit-ask gates, and the host writes
 `aria-pressed` / `data-capability-active` back and fires
 `interface-robot:capability-state`. Today the registered descriptor ids are
-`transcript.show`, `transcript.hide`, and `transcript.toggle`. For
-`transcript.toggle`, `active=true` means transcript shown/ON and `active=false`
-means hidden/OFF. Authored CSS should derive its ON/OFF label and animation
+`transcript.show`, `transcript.hide`, `transcript.toggle`, `chat.show`,
+`chat.hide`, `canvas.show`, `canvas.hide`, `menu.open`, `menu.close`,
+`inputbar.hide`, and `inputbar.show`. For `transcript.toggle`, `active=true`
+means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
+should derive its ON/OFF label and animation
 only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the
 `interface-robot:capability-state` event), never from a locally guessed state
 variable. A non-descriptor id (including a menu-control placement id such as

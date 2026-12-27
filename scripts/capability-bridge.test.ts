@@ -26,6 +26,16 @@ import { updateCapabilityElement } from "../client/src/capability-dom";
 
 const repoRoot = join(import.meta.dir, "..");
 
+const TEST_META = {
+  stateSemantics: { activeMeans: "on", inactiveMeans: "off" },
+  persistence: { table: "session", key: "test", persisted: false },
+  ack: {
+    includesState: true,
+    includesChanged: true,
+    errorCodes: ["invalid-params", "forbidden", "failed"] as const,
+  },
+};
+
 test("invokeCapability validates id, params, and caller permission with truthful results", async () => {
   let hidden = true;
   const descriptor: CapabilityDescriptor = {
@@ -40,6 +50,7 @@ test("invokeCapability validates id, params, and caller permission with truthful
       avatarSubset: false,
       robotPasses: [],
     },
+    ...TEST_META,
     current: () => ({ active: !hidden, hidden }),
     invoke: async (params) => {
       if (params.mode === "on") hidden = false;
@@ -121,6 +132,7 @@ test("explicit-ask descriptors refuse non-user calls without an explicit ask", a
       avatarSubset: true,
       robotPasses: [],
     },
+    ...TEST_META,
     current: () => ({ active: false }),
     invoke: async () => ({ ok: true, changed: false }),
   };
@@ -179,6 +191,7 @@ test("canvas caller obeys subset and observer fences", async () => {
       avatarSubset: false,
       robotPasses: [],
     },
+    ...TEST_META,
     current: () => ({ active: false }),
     invoke: async () => ({ ok: true, changed: false }),
   };
@@ -209,15 +222,18 @@ test("canvas caller obeys subset and observer fences", async () => {
 
 test("App registers transcript.show/hide through the existing handler and real menu row", async () => {
   const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const catalog = await readFile(
+    join(repoRoot, "client/src/capability-catalog.ts"),
+    "utf8",
+  );
   expect(app).toContain('from "./capability-bridge"');
-  expect(app).toContain('id: "transcript.show"');
-  expect(app).toContain('id: "transcript.hide"');
-  expect(app).toContain('id: "transcript.toggle"');
-  expect(app).toContain('label: show?.label ?? "Show transcript"');
-  expect(app).toContain('label: hide?.label ?? "Hide transcript"');
-  expect(app).toContain('label: toggle?.label ?? "Toggle transcript"');
-  expect(app).toContain('observer: false');
-  expect(app).toContain('avatarSubset: true');
+  expect(app).toContain("BUILTIN_CAPABILITY_SPECS.map((spec) =>");
+  expect(app).toContain("defineCapability({");
+  expect(catalog).toContain('id: "transcript.show"');
+  expect(catalog).toContain('id: "transcript.hide"');
+  expect(catalog).toContain('id: "transcript.toggle"');
+  expect(catalog).toContain('observer: false');
+  expect(catalog).toContain('avatarSubset: true');
   expect(app).toContain('chatCommandHandlers["transcript.show"]');
   expect(app).toContain('chatCommandHandlers["transcript.hide"]');
   expect(app).toContain('chatCommandHandlers["transcript.toggle"]');
@@ -228,15 +244,15 @@ test("App registers transcript.show/hide through the existing handler and real m
   expect(app).toContain("stageCapabilityPlacements.map(renderPlacementControl)");
   expect(app).toContain("capabilityLayer={canvasCapabilityPlacements.map(");
   expect(app).toContain("<CapabilityPlacementControl");
-  // Host context exposes the current state to the model.
+  // Host context exposes each descriptor's own active state to the model.
   expect(app).toContain(
-    "capabilities: {\n                transcript: {\n                  active: !transcriptHidden,\n                  hidden: transcriptHidden,\n                },\n              },",
+    "capabilities: capabilityHostContext({\n                transcriptHidden,\n                page,\n                canvasHidden,\n                menuOpen,\n                inputBarHidden,\n              }),",
   );
   // Truthful save-failure ack + local notice.
   expect(app).toContain('code: "save-failed"');
-  expect(app).toContain("The transcript didn't change — saving failed:");
-  expect(app).toContain('table: "shell_layout"');
-  expect(app).toContain('key: "chat.transcriptHidden"');
+  expect(app).toContain("didn't change — saving failed:");
+  expect(app).toContain('label: "transcript"');
+  expect(app).toContain('ledgerKey: "chat.transcriptHidden"');
   expect(app).toContain("skipShellAutoSaveRef.current = true");
 });
 
@@ -273,6 +289,7 @@ test("updateCapabilityElement prefers a descriptor's real active state over a st
       avatarSubset: true,
       robotPasses: [],
     },
+    ...TEST_META,
     current: () => ({ active }),
     invoke: async () => ({ ok: true, changed: true }),
   };
@@ -316,18 +333,32 @@ test("capability authoring prompt states exact transcript.toggle semantics and C
   expect(capabilityAuthoringRelevant("put a yellow star on my head")).toBe(
     false,
   );
-  const shown = capabilityStateLines(false).join("\n");
+  const shown = capabilityStateLines({
+    transcriptHidden: false,
+    page: "canvas",
+    canvasHidden: false,
+  }).join("\n");
   expect(shown).toContain(
     "transcript.toggle active=true means transcript shown/ON; false means hidden/OFF",
   );
   expect(shown).toContain("Current: active=true, chat.transcriptHidden=false");
+  expect(shown).toContain("transcript.show active=true (transcript shown)");
+  expect(shown).toContain("transcript.hide active=false (transcript hidden)");
+  expect(shown).toContain("canvas.show active=true (canvas visible)");
+  expect(shown).toContain("canvas.hide active=false (canvas hidden)");
   expect(shown).toContain('[data-capability-active="true"]');
   expect(shown).toContain('[data-capability-active="false"]');
   expect(shown).toContain("aria-pressed");
   expect(shown).toContain("interface-robot:capability-state");
   expect(shown).toContain("never a local");
-  const hidden = capabilityStateLines(true).join("\n");
+  const hidden = capabilityStateLines({
+    transcriptHidden: true,
+    page: "chat",
+    canvasHidden: true,
+  }).join("\n");
   expect(hidden).toContain("Current: active=false, chat.transcriptHidden=true");
+  expect(hidden).toContain("chat.hide active=false (canvas page active)");
+  expect(hidden).toContain("canvas.hide active=true (canvas hidden)");
 });
 
 test("observer and orb subset fences remain intact", () => {

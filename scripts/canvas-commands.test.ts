@@ -60,12 +60,9 @@ test("sanitize keeps show/hide/toggle and drops clear and bare commands", () => 
 // handler key with no registry row behind it.
 test("every registry id has exactly one App handler (and vice versa)", async () => {
   const src = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
-  const start = src.indexOf("const onCanvasCommand");
+  const start = src.indexOf("const canvasCommandHandlers");
   expect(start).toBeGreaterThan(-1);
-  const end = src.indexOf(
-    "window.removeEventListener(CANVAS_COMMAND_EVENT",
-    start,
-  );
+  const end = src.indexOf("\n  };", start);
   expect(end).toBeGreaterThan(start);
   const handlerIds = [
     ...src.slice(start, end).matchAll(/"(canvas\.[a-z]+)":/g),

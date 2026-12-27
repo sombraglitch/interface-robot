@@ -191,6 +191,27 @@ export type CapabilityErrorCode =
   | "save-failed"
   | "failed";
 
+export const CAPABILITY_ERROR_CODES: readonly CapabilityErrorCode[] = [
+  "invalid-params",
+  "forbidden",
+  "busy",
+  "not-found",
+  "no-handler",
+  "save-failed",
+  "failed",
+];
+
+export interface CapabilityStateSemantics {
+  activeMeans: string;
+  inactiveMeans: string;
+}
+
+export interface CapabilityAckContract {
+  includesState: boolean;
+  includesChanged: boolean;
+  errorCodes: readonly CapabilityErrorCode[];
+}
+
 export type CapabilityResult =
   | {
       ok: true;
@@ -211,15 +232,110 @@ export interface CapabilityDescriptor {
   label: string;
   params: Record<string, CapabilityParamSpec>;
   permission: CapabilityPermission;
+  /** Plain-language meaning of current().active true and false. */
+  stateSemantics: CapabilityStateSemantics;
+  /** Which ledger owns this descriptor's state and whether it persists. */
+  persistence: CapabilityLedger;
+  /** What a successful ack and an error result guarantee. */
+  ack: CapabilityAckContract;
   /** Read-only current state for the host context / menu row / placement. */
   current: () => CapabilityState;
   /** Runs the existing host handler and resolves with its truthful result. */
   invoke: (params: Record<string, unknown>) => Promise<CapabilityResult>;
 }
 
+/** The descriptor checklist every registered capability must satisfy. */
+export const CAPABILITY_DESCRIPTOR_CHECKLIST = [
+  "id",
+  "label",
+  "params",
+  "permission.explicitAsk",
+  "permission.observer",
+  "permission.avatarSubset",
+  "permission.robotPasses",
+  "stateSemantics.activeMeans",
+  "stateSemantics.inactiveMeans",
+  "persistence.table",
+  "persistence.persisted",
+  "ack.includesState",
+  "ack.includesChanged",
+  "ack.errorCodes",
+  "current",
+  "invoke",
+] as const;
+
+/** Create and validate one capability descriptor. Rejects a descriptor missing
+ *  any checklist item instead of silently registering a half-wired control. */
+export function defineCapability(
+  spec: CapabilityDescriptor,
+): CapabilityDescriptor {
+  if (typeof spec.id !== "string" || !spec.id.trim()) {
+    throw new Error("Capability descriptor needs a non-empty id.");
+  }
+  if (typeof spec.label !== "string" || !spec.label.trim()) {
+    throw new Error(`Capability ${spec.id} needs a non-empty label.`);
+  }
+  if (spec.params == null || typeof spec.params !== "object") {
+    throw new Error(`Capability ${spec.id} needs a params object.`);
+  }
+  for (const flag of ["explicitAsk", "observer", "avatarSubset"] as const) {
+    if (typeof spec.permission?.[flag] !== "boolean") {
+      throw new Error(`Capability ${spec.id} needs permission.${flag} boolean.`);
+    }
+  }
+  if (!Array.isArray(spec.permission.robotPasses)) {
+    throw new Error(`Capability ${spec.id} needs permission.robotPasses array.`);
+  }
+  if (
+    typeof spec.stateSemantics?.activeMeans !== "string" ||
+    !spec.stateSemantics.activeMeans.trim() ||
+    typeof spec.stateSemantics?.inactiveMeans !== "string" ||
+    !spec.stateSemantics.inactiveMeans.trim()
+  ) {
+    throw new Error(
+      `Capability ${spec.id} needs non-empty stateSemantics.activeMeans and stateSemantics.inactiveMeans.`,
+    );
+  }
+  if (
+    !spec.persistence ||
+    typeof spec.persistence.table !== "string" ||
+    !spec.persistence.table.trim() ||
+    typeof spec.persistence.persisted !== "boolean"
+  ) {
+    throw new Error(
+      `Capability ${spec.id} needs persistence.table and persistence.persisted.`,
+    );
+  }
+  if (
+    !spec.ack ||
+    spec.ack.includesState !== true ||
+    spec.ack.includesChanged !== true ||
+    !Array.isArray(spec.ack.errorCodes) ||
+    spec.ack.errorCodes.length === 0 ||
+    spec.ack.errorCodes.some(
+      (code) => !CAPABILITY_ERROR_CODES.includes(code),
+    )
+  ) {
+    throw new Error(
+      `Capability ${spec.id} needs ack.includesState/includesChanged true and valid ack.errorCodes.`,
+    );
+  }
+  if (typeof spec.current !== "function") {
+    throw new Error(`Capability ${spec.id} needs a current() function.`);
+  }
+  if (typeof spec.invoke !== "function") {
+    throw new Error(`Capability ${spec.id} needs an invoke() function.`);
+  }
+  return { ...spec };
+}
+
 const registry = new Map<string, CapabilityDescriptor>();
 
 export function registerCapability(descriptor: CapabilityDescriptor): void {
+  const existing = registry.get(descriptor.id);
+  if (existing && existing !== descriptor) {
+    throw new Error(`Capability "${descriptor.id}" is already registered.`);
+  }
   registry.set(descriptor.id, descriptor);
 }
 

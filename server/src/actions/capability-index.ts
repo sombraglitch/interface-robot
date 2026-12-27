@@ -51,10 +51,17 @@ export function capabilityAuthoringRelevant(
 /** Exact descriptor state plus the copyable CSS pattern for authored
  *  [data-capability] buttons. The host owns the state; the button only
  *  renders data-capability-active / aria-pressed written by the host. */
-export function capabilityStateLines(transcriptHidden: boolean): string[] {
-  const active = !transcriptHidden;
+export function capabilityStateLines(state: {
+  transcriptHidden: boolean;
+  page?: "canvas" | "chat";
+  canvasHidden?: boolean;
+}): string[] {
+  const shown = !state.transcriptHidden;
+  const page = state.page ?? "canvas";
+  const canvasHidden = state.canvasHidden ?? false;
   return [
-    `CURRENT DESCRIPTOR STATE (host truth from descriptor.current(), never assume a local on/off variable). Exact semantics: transcript.toggle active=true means transcript shown/ON; false means hidden/OFF. Current: active=${active}, chat.transcriptHidden=${transcriptHidden}. transcript.show sets it shown/ON; transcript.hide sets it hidden/OFF; transcript.toggle flips it.`,
+    `CURRENT DESCRIPTOR STATE (host truth from descriptor.current(), never assume a local on/off variable). Exact semantics: transcript.toggle active=true means transcript shown/ON; false means hidden/OFF. Current: active=${shown}, chat.transcriptHidden=${state.transcriptHidden}. transcript.show sets it shown/ON; transcript.hide sets it hidden/OFF; transcript.toggle flips it.`,
+    `PAIRED DESCRIPTOR SEMANTICS (active=true only when that descriptor's own target state is true): transcript.show active=${shown} (transcript shown); transcript.hide active=${!shown} (transcript hidden); chat.show active=${page === "chat"} (chat page open); chat.hide active=${page !== "chat"} (canvas page active); canvas.show active=${!canvasHidden} (canvas visible); canvas.hide active=${canvasHidden} (canvas hidden); menu.open active=menu open; menu.close active=menu closed; inputbar.show active=input bar visible; inputbar.hide active=input bar hidden. Current page=${page}; canvasHidden=${canvasHidden}.`,
     "COPYABLE CSS PATTERN for an authored button — derive the ON/OFF label and animation ONLY from the host-written data-capability-active / aria-pressed attributes (never local guessed state):",
     "```css",
     '.cap-btn[data-capability-active="true"], .cap-btn[aria-pressed="true"] { border-color: #3dff73; }',

@@ -86,7 +86,7 @@ import {
 } from "./shell";
 
 const CONNECTED_SLOT_BUTTONS_LINE =
-  "CONNECTED SLOT BUTTONS: a <button data-capability=\"<id>\">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids are ONLY transcript.show, transcript.hide, and transcript.toggle today; any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.";
+  "CONNECTED SLOT BUTTONS: a <button data-capability=\"<id>\">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show. Any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -616,7 +616,11 @@ export const canvasActions = {
           : [];
       const capabilityStatePrompt =
         capabilityAuthoring && shellLayoutDoc
-          ? capabilityStateLines(shellLayoutDoc.chat.transcriptHidden)
+          ? capabilityStateLines({
+              transcriptHidden: shellLayoutDoc.chat.transcriptHidden,
+              page: shellLayoutDoc.chat.page,
+              canvasHidden: shellLayoutDoc.canvas.hidden,
+            })
           : [];
       const lines = [
         "The attached image is a COMPOSITE snapshot of the live camera feed: the camera frame with everything on screen composited on top of it exactly as it renders — the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. You can see your own work in it. You are the drawing layer of the app's one tracking mode. The app's tracker already boxes things it finds (an on-device object detector names the ones it knows; an edge detector catches the rest), but YOU decide what in the scene is worth marking: you choose what gets marked, how many marks to draw (usually 2-7, never more than 10), what shape each mark takes, and what color it is. Your marks are drawn live over the feed and you re-decide them each pass.",
@@ -1108,7 +1112,11 @@ export const canvasActions = {
           : [];
       const capabilityStatePrompt =
         capabilityAuthoring && shellLayoutDoc
-          ? capabilityStateLines(shellLayoutDoc.chat.transcriptHidden)
+          ? capabilityStateLines({
+              transcriptHidden: shellLayoutDoc.chat.transcriptHidden,
+              page: shellLayoutDoc.chat.page,
+              canvasHidden: shellLayoutDoc.canvas.hidden,
+            })
           : [];
       const lines = [
         args.look
