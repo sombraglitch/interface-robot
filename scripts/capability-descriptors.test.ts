@@ -478,7 +478,7 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one live-proven, batch two tested", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket live-proven, dock tested", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -501,20 +501,29 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one li
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).toContain("live-proven");
   }
-  // Batch two is descriptor + tested (shared table + authored panel),
-  // not yet live-proven: no live tap record exists for these rows.
+  // Batch two preview + basket rows were live-tested on the
+  // deployment (visible rows, all work) and are live-proven; the
+  // dock rows remain descriptor + tested only, not yet live-proven.
   for (const id of [
     "preview-terminal",
     "preview-chat",
     "preview-camera",
     "chip-basket",
-    "window-dock",
-    "tool-library",
   ]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).toContain("live-proven");
+  }
+  for (const id of ["window-dock", "tool-library"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).not.toContain("live-proven");
   }
+  // Proof-process rules: a fresh isolated editable Lab window per
+  // batch (never grow the old proven list), and a functional
+  // scrollbar on any long panel.
+  expect(doc).toContain("fresh isolated editable Lab window");
+  expect(doc).toContain("functional scrollbar");
   // Live proof is representative, not exhaustive: accessible panel
   // buttons were tapped live and paired states flip correctly, but
   // some opposite buttons are inaccessible when the panel/page hides.
