@@ -30,6 +30,7 @@ import {
   AVATAR_INPUTBAR_COMMANDS,
   AVATAR_MENU_COMMANDS,
   AVATAR_PREVIEW_COMMANDS,
+  AVATAR_TERMINAL_COMMANDS,
 } from "../upgrades/avatar/action-library";
 import { AVATAR_OBSERVER_COMMANDS } from "../upgrades/avatar/server/respond";
 
@@ -59,6 +60,8 @@ const EXPECTED_IDS = [
   "dock.close",
   "dock.library",
   "dock.windows",
+  "terminal.show",
+  "terminal.putAway",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -128,6 +131,16 @@ test("built-in catalog covers the transcript proof + chat/canvas/menu/input batc
   ]);
   // List switching stays off the orb subset (user/robot surfaces only).
   expect(AVATAR_DOCK_COMMANDS).toEqual(["dock.open", "dock.close"]);
+  // Only the view pair is descriptor-backed; keystrokes and session
+  // openers stay off the orb subset (and off the descriptor surface).
+  expect(AVATAR_TERMINAL_COMMANDS).toEqual([
+    "terminal.show",
+    "terminal.putAway",
+    "terminal.search",
+    "terminal.fontSmaller",
+    "terminal.fontLarger",
+    "terminal.clip",
+  ]);
   expect(AVATAR_OBSERVER_COMMANDS).toEqual([
     "face.set_emotion",
     "eyes.look",
@@ -168,6 +181,7 @@ const stateForFamily = (
       : spec.family === "dock-windows"
         ? "windows"
         : "windows",
+  terminalOpen: spec.family === "terminal-window" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -183,6 +197,7 @@ test("paired descriptors are active only when their own target state is true", (
     trayHidden: false,
     dockOpen: false,
     dockMode: "windows",
+    terminalOpen: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -197,6 +212,7 @@ test("paired descriptors are active only when their own target state is true", (
     trayHidden: true,
     dockOpen: true,
     dockMode: "library",
+    terminalOpen: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -222,6 +238,8 @@ test("paired descriptors are active only when their own target state is true", (
     "dock.close": true,
     "dock.library": false,
     "dock.windows": false,
+    "terminal.show": false,
+    "terminal.putAway": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -471,6 +489,9 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain('dispatchDockCommand("dock.close")');
   expect(app).toContain('dispatchDockCommand("dock.library")');
   expect(app).toContain('dispatchDockCommand("dock.windows")');
+  expect(app).toContain("apply: () => openTerminalSurface()");
+  expect(app).toContain("apply: () => putTerminalAway()");
+  expect(app).toContain("terminalOpen: terminalOpenRef.current");
   expect(app).toContain("runTargetedCapability({");
   expect(app).toContain('table: "session"');
   expect(app).toContain('table: "chip_arrangement"');
@@ -478,7 +499,7 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket/dock-open-close live-proven, dock list tested", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + batch-two preview/basket/dock-open-close live-proven, batch three + dock list tested", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -523,6 +544,19 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
   expect(rowFor("tool-library")).toContain("tested");
   expect(rowFor("tool-library")).not.toContain("live-proven");
   expect(rowFor("tool-library")).toContain("not canvas-proven");
+  // Batch three is descriptor + tested (fresh isolated panel built);
+  // no live tap record for the terminal pair yet.
+  for (const id of ["terminal", "terminal-chip"]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
+  }
+  // Batch-three audit classifications are recorded in the checklist,
+  // including the supervisor-owned terminal lifecycle fence.
+  expect(doc).toContain("Batch-three audit");
+  expect(doc).toContain("kill/shutdown/restart/sleep");
+  expect(doc).toContain("approval-gated");
+  expect(doc).toContain("never direct");
   // Proof-process rules: a fresh isolated editable Lab window per
   // batch (never grow the old proven list), and a functional
   // scrollbar on any long panel.
@@ -567,6 +601,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one + 
     dock: "window-dock",
     "dock-library": "tool-library",
     "dock-windows": "window-dock",
+    "terminal-window": "terminal",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

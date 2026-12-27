@@ -833,8 +833,9 @@ subject to the descriptor's subset and explicit-ask gates, and the host writes
 `inputbar.hide`, `inputbar.show`, `preview.terminal.open`,
 `preview.terminal.close`, `preview.chat.open`, `preview.chat.close`,
 `preview.camera.open`, `preview.camera.close`, `basket.tray.hide`,
-`basket.tray.show`, `dock.open`, `dock.close`, `dock.library`, and
-`dock.windows`. For `transcript.toggle`, `active=true`
+`basket.tray.show`, `dock.open`, `dock.close`, `dock.library`,
+`dock.windows`, `terminal.show`, and `terminal.putAway`. For
+`transcript.toggle`, `active=true`
 means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
 should derive its ON/OFF label and animation
 only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the

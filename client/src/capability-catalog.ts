@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one and two).
+// The built-in capability catalog (Slice A batches one, two, and three).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -17,6 +17,7 @@ import { inputbarCommandMeta } from "./inputbar-commands";
 import { previewCommandMeta } from "./preview-commands";
 import { basketCommandMeta } from "./basket-commands";
 import { dockCommandMeta } from "./dock-commands";
+import { terminalCommandMeta } from "./terminal-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -30,7 +31,8 @@ export type BuiltinCapabilityFamily =
   | "basket"
   | "dock"
   | "dock-library"
-  | "dock-windows";
+  | "dock-windows"
+  | "terminal-window";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -91,6 +93,7 @@ export interface BuiltinHostState {
   trayHidden: boolean;
   dockOpen: boolean;
   dockMode: "windows" | "library";
+  terminalOpen: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -120,6 +123,8 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.dockOpen && state.dockMode === "library";
     case "dock-windows":
       return state.dockOpen && state.dockMode === "windows";
+    case "terminal-window":
+      return state.terminalOpen;
   }
 }
 
@@ -175,6 +180,7 @@ const labelFor = (id: string): string =>
   previewCommandMeta(id)?.label ??
   basketCommandMeta(id)?.label ??
   dockCommandMeta(id)?.label ??
+  terminalCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -539,6 +545,41 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: USER_ONLY_PERMISSION,
     ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch three (audit-narrowed): the terminal window's own
+  // show/put-away view pair only. Keystrokes, session spawn, and
+  // every other terminal-window command stay off the descriptor
+  // surface (see the checklist's batch-three audit notes); the
+  // terminal service's kill/shutdown/restart/sleep lifecycle is
+  // supervisor-owned and approval-gated at the host boundary,
+  // never a capability. ----
+  {
+    id: "terminal.show",
+    label: labelFor("terminal.show"),
+    family: "terminal-window",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "terminal window open (showing)",
+      inactiveMeans: "terminal window put away",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "terminalOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "terminal.putAway",
+    label: labelFor("terminal.putAway"),
+    family: "terminal-window",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "terminal window put away",
+      inactiveMeans: "terminal window open (showing)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "terminalOpen", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

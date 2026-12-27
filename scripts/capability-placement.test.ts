@@ -280,7 +280,7 @@ test("authored [data-capability] buttons and api.invokeCapability share the host
   );
   expect(canvas).toContain('data-capability=\\"<id>\\"');
   expect(canvas).toContain("api.invokeCapability(id, params)");
-  expect(canvas).toContain("Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show, preview.terminal.open, preview.terminal.close, preview.chat.open, preview.chat.close, preview.camera.open, preview.camera.close, basket.tray.hide, basket.tray.show, dock.open, dock.close, dock.library, dock.windows");
+  expect(canvas).toContain("Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show, preview.terminal.open, preview.terminal.close, preview.chat.open, preview.chat.close, preview.camera.open, preview.camera.close, basket.tray.hide, basket.tray.show, dock.open, dock.close, dock.library, dock.windows, terminal.show, terminal.putAway");
   expect(canvas).toContain("returns Unknown capability");
   expect(canvas).toContain("capabilityAuthoringRelevant(args.instruction)");
   expect(canvas).toContain("capabilityStateLines({");

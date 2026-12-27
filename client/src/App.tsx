@@ -3554,6 +3554,20 @@ export function App() {
           state: { active: true, dockOpen: true, mode: "windows" },
           ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
         }),
+      "terminal.show": () =>
+        runTargetedCapability({
+          prevActive: terminalOpenRef.current,
+          apply: () => openTerminalSurface(),
+          state: { active: true, windowOpen: true },
+          ledger: { table: "session", key: "terminalOpen", persisted: false },
+        }),
+      "terminal.putAway": () =>
+        runTargetedCapability({
+          prevActive: !terminalOpenRef.current,
+          apply: () => putTerminalAway(),
+          state: { active: true, windowOpen: false },
+          ledger: { table: "session", key: "terminalOpen", persisted: false },
+        }),
     };
     const currentState = (): BuiltinHostState => ({
       transcriptHidden: transcriptHiddenRef.current,
@@ -3567,6 +3581,7 @@ export function App() {
       trayHidden: chipBasketTrayHiddenRef.current,
       dockOpen: dockOpenRef.current,
       dockMode: dockModeRef.current,
+      terminalOpen: terminalOpenRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -3604,7 +3619,9 @@ export function App() {
                                   dockOpen: snapshot.dockOpen,
                                   mode: snapshot.dockMode,
                                 }
-                              : { hidden: snapshot.inputBarHidden }),
+                              : spec.family === "terminal-window"
+                                ? { windowOpen: snapshot.terminalOpen }
+                                : { hidden: snapshot.inputBarHidden }),
           };
         },
         invoke: async () => {
@@ -11187,6 +11204,7 @@ export function App() {
                 trayHidden: chipBasketTrayHidden,
                 dockOpen,
                 dockMode,
+                terminalOpen,
               }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
