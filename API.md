@@ -830,7 +830,11 @@ subject to the descriptor's subset and explicit-ask gates, and the host writes
 `interface-robot:capability-state`. Today the registered descriptor ids are
 `transcript.show`, `transcript.hide`, `transcript.toggle`, `chat.show`,
 `chat.hide`, `canvas.show`, `canvas.hide`, `menu.open`, `menu.close`,
-`inputbar.hide`, and `inputbar.show`. For `transcript.toggle`, `active=true`
+`inputbar.hide`, `inputbar.show`, `preview.terminal.open`,
+`preview.terminal.close`, `preview.chat.open`, `preview.chat.close`,
+`preview.camera.open`, `preview.camera.close`, `basket.tray.hide`,
+`basket.tray.show`, `dock.open`, `dock.close`, `dock.library`, and
+`dock.windows`. For `transcript.toggle`, `active=true`
 means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
 should derive its ON/OFF label and animation
 only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the

@@ -1842,6 +1842,12 @@ export function App() {
   // Canvas preview: the feed miniature. Expanding returns to the
   // canvas page (the stage itself), distinct from chat page switches.
   const [cameraPreviewOpen, setCameraPreviewOpen] = useState(false);
+  const terminalPreviewOpenRef = useRef(terminalPreviewOpen);
+  terminalPreviewOpenRef.current = terminalPreviewOpen;
+  const chatPreviewOpenRef = useRef(chatPreviewOpen);
+  chatPreviewOpenRef.current = chatPreviewOpen;
+  const cameraPreviewOpenRef = useRef(cameraPreviewOpen);
+  cameraPreviewOpenRef.current = cameraPreviewOpen;
   const [cameraPreviewSpot, setCameraPreviewSpot] = useState<{
     x: number;
     y: number;
@@ -3179,6 +3185,10 @@ export function App() {
     restoreDockWindow,
     applyDockResult,
   } = dockApi;
+  const dockOpenRef = useRef(dockOpen);
+  dockOpenRef.current = dockOpen;
+  const dockModeRef = useRef(dockMode);
+  dockModeRef.current = dockMode;
 
   // ---- The shell layout document (the UI Manager's composition) ----
   // One stored document over the surfaces' layout state: page, transcript
@@ -3353,6 +3363,27 @@ export function App() {
     };
   };
 
+  /** Batch-two targeted invoke: the descriptor's own target is always
+   *  achieved by its existing handler, so `changed` is whether that
+   *  target was already active, and the ack state is the post-invoke
+   *  host truth (active true by construction, plus the family fields).
+   *  Persistence stays with the existing handler/effect path; the
+   *  ledger here only classifies it truthfully. */
+  const runTargetedCapability = (opts: {
+    prevActive: boolean;
+    apply: () => void;
+    state: CapabilityState;
+    ledger: { table: string; key?: string; persisted: boolean };
+  }): CapabilityResult => {
+    if (!opts.prevActive) opts.apply();
+    return {
+      ok: true,
+      changed: !opts.prevActive,
+      state: opts.state,
+      ledger: opts.ledger,
+    };
+  };
+
   useEffect(() => {
     const handlers: Record<
       string,
@@ -3405,6 +3436,124 @@ export function App() {
           () => inputBarCommandHandlers["inputbar.show"](),
           "inputBarHidden",
         ),
+      "preview.terminal.open": () =>
+        runTargetedCapability({
+          prevActive: terminalPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.terminal.open"](),
+          state: { active: true, open: true },
+          ledger: {
+            table: "session",
+            key: "terminalPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "preview.terminal.close": () =>
+        runTargetedCapability({
+          prevActive: !terminalPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.terminal.close"](),
+          state: { active: true, open: false },
+          ledger: {
+            table: "session",
+            key: "terminalPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "preview.chat.open": () =>
+        runTargetedCapability({
+          prevActive: chatPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.chat.open"](),
+          state: { active: true, open: true },
+          ledger: {
+            table: "session",
+            key: "chatPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "preview.chat.close": () =>
+        runTargetedCapability({
+          prevActive: !chatPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.chat.close"](),
+          state: { active: true, open: false },
+          ledger: {
+            table: "session",
+            key: "chatPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "preview.camera.open": () =>
+        runTargetedCapability({
+          prevActive: cameraPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.camera.open"](),
+          state: { active: true, open: true },
+          ledger: {
+            table: "session",
+            key: "cameraPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "preview.camera.close": () =>
+        runTargetedCapability({
+          prevActive: !cameraPreviewOpenRef.current,
+          apply: () => previewCommandHandlers["preview.camera.close"](),
+          state: { active: true, open: false },
+          ledger: {
+            table: "session",
+            key: "cameraPreviewOpen",
+            persisted: false,
+          },
+        }),
+      "basket.tray.hide": () =>
+        runTargetedCapability({
+          prevActive: chipBasketTrayHiddenRef.current,
+          apply: () => basketCommandHandlers["basket.tray.hide"](),
+          state: { active: true, trayHidden: true },
+          ledger: {
+            table: "chip_arrangement",
+            key: "trayHidden",
+            persisted: true,
+          },
+        }),
+      "basket.tray.show": () =>
+        runTargetedCapability({
+          prevActive: !chipBasketTrayHiddenRef.current,
+          apply: () => basketCommandHandlers["basket.tray.show"](),
+          state: { active: true, trayHidden: false },
+          ledger: {
+            table: "chip_arrangement",
+            key: "trayHidden",
+            persisted: true,
+          },
+        }),
+      "dock.open": () =>
+        runTargetedCapability({
+          prevActive: dockOpenRef.current,
+          apply: () => dispatchDockCommand("dock.open"),
+          state: { active: true, dockOpen: true, mode: dockModeRef.current },
+          ledger: { table: "session", key: "dockOpen", persisted: false },
+        }),
+      "dock.close": () =>
+        runTargetedCapability({
+          prevActive: !dockOpenRef.current,
+          apply: () => dispatchDockCommand("dock.close"),
+          state: { active: true, dockOpen: false, mode: dockModeRef.current },
+          ledger: { table: "session", key: "dockOpen", persisted: false },
+        }),
+      "dock.library": () =>
+        runTargetedCapability({
+          prevActive:
+            dockOpenRef.current && dockModeRef.current === "library",
+          apply: () => dispatchDockCommand("dock.library"),
+          state: { active: true, dockOpen: true, mode: "library" },
+          ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
+        }),
+      "dock.windows": () =>
+        runTargetedCapability({
+          prevActive:
+            dockOpenRef.current && dockModeRef.current === "windows",
+          apply: () => dispatchDockCommand("dock.windows"),
+          state: { active: true, dockOpen: true, mode: "windows" },
+          ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
+        }),
     };
     const currentState = (): BuiltinHostState => ({
       transcriptHidden: transcriptHiddenRef.current,
@@ -3412,6 +3561,12 @@ export function App() {
       canvasHidden: canvasHiddenRef.current,
       menuOpen: menuOpenRef.current,
       inputBarHidden: inputBarHiddenRef.current,
+      previewTerminalOpen: terminalPreviewOpenRef.current,
+      previewChatOpen: chatPreviewOpenRef.current,
+      previewCameraOpen: cameraPreviewOpenRef.current,
+      trayHidden: chipBasketTrayHiddenRef.current,
+      dockOpen: dockOpenRef.current,
+      dockMode: dockModeRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -3434,7 +3589,22 @@ export function App() {
                   ? { hidden: snapshot.canvasHidden }
                   : spec.family === "menu"
                     ? { menuOpen: snapshot.menuOpen }
-                    : { hidden: snapshot.inputBarHidden }),
+                    : spec.family === "preview-terminal"
+                      ? { open: snapshot.previewTerminalOpen }
+                      : spec.family === "preview-chat"
+                        ? { open: snapshot.previewChatOpen }
+                        : spec.family === "preview-camera"
+                          ? { open: snapshot.previewCameraOpen }
+                          : spec.family === "basket"
+                            ? { trayHidden: snapshot.trayHidden }
+                            : spec.family === "dock" ||
+                                spec.family === "dock-library" ||
+                                spec.family === "dock-windows"
+                              ? {
+                                  dockOpen: snapshot.dockOpen,
+                                  mode: snapshot.dockMode,
+                                }
+                              : { hidden: snapshot.inputBarHidden }),
           };
         },
         invoke: async () => {
@@ -11011,6 +11181,12 @@ export function App() {
                 canvasHidden,
                 menuOpen,
                 inputBarHidden,
+                previewTerminalOpen: terminalPreviewOpenRef.current,
+                previewChatOpen: chatPreviewOpenRef.current,
+                previewCameraOpen: cameraPreviewOpenRef.current,
+                trayHidden: chipBasketTrayHidden,
+                dockOpen,
+                dockMode,
               }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",

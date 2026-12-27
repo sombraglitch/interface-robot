@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batch one).
+// The built-in capability catalog (Slice A batches one and two).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -14,13 +14,23 @@ import { chatCommandMeta } from "./chat-commands";
 import { menuCommandMeta } from "./menu-commands";
 import { canvasCommandMeta } from "./canvas-commands";
 import { inputbarCommandMeta } from "./inputbar-commands";
+import { previewCommandMeta } from "./preview-commands";
+import { basketCommandMeta } from "./basket-commands";
+import { dockCommandMeta } from "./dock-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
   | "chat"
   | "canvas"
   | "menu"
-  | "inputbar";
+  | "inputbar"
+  | "preview-terminal"
+  | "preview-chat"
+  | "preview-camera"
+  | "basket"
+  | "dock"
+  | "dock-library"
+  | "dock-windows";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -75,6 +85,12 @@ export interface BuiltinHostState {
   canvasHidden: boolean;
   menuOpen: boolean;
   inputBarHidden: boolean;
+  previewTerminalOpen: boolean;
+  previewChatOpen: boolean;
+  previewCameraOpen: boolean;
+  trayHidden: boolean;
+  dockOpen: boolean;
+  dockMode: "windows" | "library";
 }
 
 /** The family's normal "on" state. */
@@ -90,6 +106,20 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.menuOpen;
     case "inputbar":
       return !state.inputBarHidden;
+    case "preview-terminal":
+      return state.previewTerminalOpen;
+    case "preview-chat":
+      return state.previewChatOpen;
+    case "preview-camera":
+      return state.previewCameraOpen;
+    case "basket":
+      return !state.trayHidden;
+    case "dock":
+      return state.dockOpen;
+    case "dock-library":
+      return state.dockOpen && state.dockMode === "library";
+    case "dock-windows":
+      return state.dockOpen && state.dockMode === "windows";
   }
 }
 
@@ -126,11 +156,25 @@ const SAFE_UI_PERMISSION: CapabilityPermission = {
   robotPasses: [],
 };
 
+/** User/stage-surface only: not in the orb's direct-talk subset
+ *  (AVATAR_DOCK_COMMANDS is dock.open/close only — switching lists
+ *  stays with the user/robot surfaces), so agent and canvas callers
+ *  are refused by the bridge; stage placements invoke as "user". */
+const USER_ONLY_PERMISSION: CapabilityPermission = {
+  explicitAsk: false,
+  observer: false,
+  avatarSubset: false,
+  robotPasses: [],
+};
+
 const labelFor = (id: string): string =>
   chatCommandMeta(id)?.label ??
   menuCommandMeta(id)?.label ??
   canvasCommandMeta(id)?.label ??
   inputbarCommandMeta(id)?.label ??
+  previewCommandMeta(id)?.label ??
+  basketCommandMeta(id)?.label ??
+  dockCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -298,6 +342,203 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "inputBarHidden", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch two: preview open/close families (view cards beside the
+  // orb, never the surfaces themselves; fullscreen/move stay on the
+  // preview command table only). Permission follows batch one: the
+  // descriptor carries explicitAsk false while the orb sanitizer's
+  // preview.command branch keeps requiring an explicit ask. ----
+  {
+    id: "preview.terminal.open",
+    label: labelFor("preview.terminal.open"),
+    family: "preview-terminal",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "terminal preview open beside the orb",
+      inactiveMeans: "terminal preview closed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "terminalPreviewOpen",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "preview.terminal.close",
+    label: labelFor("preview.terminal.close"),
+    family: "preview-terminal",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "terminal preview closed",
+      inactiveMeans: "terminal preview open beside the orb",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "terminalPreviewOpen",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "preview.chat.open",
+    label: labelFor("preview.chat.open"),
+    family: "preview-chat",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "chat preview open beside the orb",
+      inactiveMeans: "chat preview closed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "chatPreviewOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "preview.chat.close",
+    label: labelFor("preview.chat.close"),
+    family: "preview-chat",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "chat preview closed",
+      inactiveMeans: "chat preview open beside the orb",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "chatPreviewOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "preview.camera.open",
+    label: labelFor("preview.camera.open"),
+    family: "preview-camera",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "camera preview open beside the orb",
+      inactiveMeans: "camera preview closed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "cameraPreviewOpen",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "preview.camera.close",
+    label: labelFor("preview.camera.close"),
+    family: "preview-camera",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "camera preview closed",
+      inactiveMeans: "camera preview open beside the orb",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "cameraPreviewOpen",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch two: basket tray hide/retrieve (contents untouched;
+  // move/recolor stay on the basket command table only). Same
+  // explicit-ask pattern as preview: the basket.command sanitizer
+  // branch stays authoritative for orb calls. ----
+  {
+    id: "basket.tray.hide",
+    label: labelFor("basket.tray.hide"),
+    family: "basket",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "basket tray hidden (restore pill showing)",
+      inactiveMeans: "basket tray visible",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "chip_arrangement", key: "trayHidden", persisted: true },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "basket.tray.show",
+    label: labelFor("basket.tray.show"),
+    family: "basket",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "basket tray visible",
+      inactiveMeans: "basket tray hidden (restore pill showing)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "chip_arrangement", key: "trayHidden", persisted: true },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch two: dock visibility. open/close are the orb's
+  // view-only subset; library/windows switch the raised dock's list
+  // (active only while the dock is open on that list) and stay
+  // user/robot-surface only. ----
+  {
+    id: "dock.open",
+    label: labelFor("dock.open"),
+    family: "dock",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "dock open (raised)",
+      inactiveMeans: "dock closed (put away)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "dockOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "dock.close",
+    label: labelFor("dock.close"),
+    family: "dock",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "dock closed (put away)",
+      inactiveMeans: "dock open (raised)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "dockOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "dock.library",
+    label: labelFor("dock.library"),
+    family: "dock-library",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "dock open on the tool library list",
+      inactiveMeans: "dock closed or showing saved windows",
+    },
+    params: {},
+    permission: USER_ONLY_PERMISSION,
+    ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "dock.windows",
+    label: labelFor("dock.windows"),
+    family: "dock-windows",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "dock open on the saved windows list",
+      inactiveMeans: "dock closed or showing the tool library",
+    },
+    params: {},
+    permission: USER_ONLY_PERMISSION,
+    ledger: { table: "shell_layout", key: "dock.mode", persisted: true },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

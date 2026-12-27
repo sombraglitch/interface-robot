@@ -23,10 +23,13 @@ import {
 } from "../client/src/capability-catalog";
 import { CONTROL_REGISTRY } from "../client/src/registry";
 import {
+  AVATAR_BASKET_COMMANDS,
   AVATAR_CANVAS_COMMANDS,
   AVATAR_CHAT_COMMANDS,
+  AVATAR_DOCK_COMMANDS,
   AVATAR_INPUTBAR_COMMANDS,
   AVATAR_MENU_COMMANDS,
+  AVATAR_PREVIEW_COMMANDS,
 } from "../upgrades/avatar/action-library";
 import { AVATAR_OBSERVER_COMMANDS } from "../upgrades/avatar/server/respond";
 
@@ -44,6 +47,18 @@ const EXPECTED_IDS = [
   "menu.close",
   "inputbar.hide",
   "inputbar.show",
+  "preview.terminal.open",
+  "preview.terminal.close",
+  "preview.chat.open",
+  "preview.chat.close",
+  "preview.camera.open",
+  "preview.camera.close",
+  "basket.tray.hide",
+  "basket.tray.show",
+  "dock.open",
+  "dock.close",
+  "dock.library",
+  "dock.windows",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -52,13 +67,21 @@ test("built-in catalog covers the transcript proof + chat/canvas/menu/input batc
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(spec.label.length).toBeGreaterThan(0);
     expect(spec.params).toEqual({});
+    // Every descriptor is observer-fenced and carries the batch-one
+    // explicitAsk convention (the orb sanitizer's explicit-ask
+    // branches for preview/basket stay authoritative); avatarSubset
+    // mirrors AVATAR_* membership exactly — dock list switching
+    // (dock.library/dock.windows) is deliberately NOT in the subset.
     expect(spec.permission).toEqual({
       explicitAsk: false,
       observer: false,
-      avatarSubset: true,
+      avatarSubset:
+        spec.id !== "dock.library" && spec.id !== "dock.windows",
       robotPasses: [],
     });
-    expect(["shell_layout", "session"]).toContain(spec.ledger.table);
+    expect(["shell_layout", "session", "chip_arrangement"]).toContain(
+      spec.ledger.table,
+    );
     expect(AVATAR_OBSERVER_COMMANDS).not.toContain(spec.id);
   }
   expect(AVATAR_CHAT_COMMANDS).toEqual([
@@ -83,6 +106,28 @@ test("built-in catalog covers the transcript proof + chat/canvas/menu/input batc
     "inputbar.move",
     "inputbar.recolor",
   ]);
+  expect(AVATAR_PREVIEW_COMMANDS).toEqual([
+    "preview.terminal.open",
+    "preview.terminal.close",
+    "preview.terminal.fullscreen",
+    "preview.terminal.move",
+    "preview.chat.open",
+    "preview.chat.close",
+    "preview.chat.fullscreen",
+    "preview.chat.move",
+    "preview.camera.open",
+    "preview.camera.close",
+    "preview.camera.fullscreen",
+    "preview.camera.move",
+  ]);
+  expect(AVATAR_BASKET_COMMANDS).toEqual([
+    "basket.tray.hide",
+    "basket.tray.show",
+    "basket.tray.move",
+    "basket.tray.recolor",
+  ]);
+  // List switching stays off the orb subset (user/robot surfaces only).
+  expect(AVATAR_DOCK_COMMANDS).toEqual(["dock.open", "dock.close"]);
   expect(AVATAR_OBSERVER_COMMANDS).toEqual([
     "face.set_emotion",
     "eyes.look",
@@ -105,6 +150,24 @@ const stateForFamily = (
   canvasHidden: spec.family === "canvas" ? !familyOn : false,
   menuOpen: spec.family === "menu" ? familyOn : false,
   inputBarHidden: spec.family === "inputbar" ? !familyOn : false,
+  previewTerminalOpen:
+    spec.family === "preview-terminal" ? familyOn : false,
+  previewChatOpen: spec.family === "preview-chat" ? familyOn : false,
+  previewCameraOpen:
+    spec.family === "preview-camera" ? familyOn : false,
+  trayHidden: spec.family === "basket" ? !familyOn : false,
+  dockOpen:
+    spec.family === "dock" ||
+    spec.family === "dock-library" ||
+    spec.family === "dock-windows"
+      ? familyOn
+      : false,
+  dockMode:
+    spec.family === "dock-library"
+      ? "library"
+      : spec.family === "dock-windows"
+        ? "windows"
+        : "windows",
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -114,13 +177,26 @@ test("paired descriptors are active only when their own target state is true", (
     canvasHidden: false,
     menuOpen: false,
     inputBarHidden: false,
+    previewTerminalOpen: false,
+    previewChatOpen: false,
+    previewCameraOpen: false,
+    trayHidden: false,
+    dockOpen: false,
+    dockMode: "windows",
   };
   const onState: BuiltinHostState = {
+    ...offState,
     transcriptHidden: false,
     page: "chat",
     canvasHidden: true,
     menuOpen: true,
     inputBarHidden: true,
+    previewTerminalOpen: true,
+    previewChatOpen: true,
+    previewCameraOpen: true,
+    trayHidden: true,
+    dockOpen: true,
+    dockMode: "library",
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -134,17 +210,34 @@ test("paired descriptors are active only when their own target state is true", (
     "menu.close": true,
     "inputbar.hide": false,
     "inputbar.show": true,
+    "preview.terminal.open": false,
+    "preview.terminal.close": true,
+    "preview.chat.open": false,
+    "preview.chat.close": true,
+    "preview.camera.open": false,
+    "preview.camera.close": true,
+    "basket.tray.hide": false,
+    "basket.tray.show": true,
+    "dock.open": false,
+    "dock.close": true,
+    "dock.library": false,
+    "dock.windows": false,
+  };
+  // Explicit per-state expectations (not a blanket negation):
+  // onState has every family on AND the dock open on the library
+  // list, so dock.windows is inactive there while dock.library is.
+  const expectedOn: Record<string, boolean> = {
+    ...Object.fromEntries(
+      Object.entries(expectedOff).map(([id, active]) => [id, !active]),
+    ),
+    "dock.windows": false,
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(capabilityActive(spec, offState), spec.id).toBe(expectedOff[spec.id]!);
-    expect(capabilityActive(spec, onState), spec.id).toBe(!expectedOff[spec.id]!);
+    expect(capabilityActive(spec, onState), spec.id).toBe(expectedOn[spec.id]!);
   }
   expect(capabilityHostContext(offState).active).toEqual(expectedOff);
-  expect(capabilityHostContext(onState).active).toEqual(
-    Object.fromEntries(
-      Object.entries(expectedOff).map(([id, active]) => [id, !active]),
-    ),
-  );
+  expect(capabilityHostContext(onState).active).toEqual(expectedOn);
   // The active state is target-specific, not a shared family flag.
   expect(expectedOff["canvas.show"]).toBe(true);
   expect(expectedOff["canvas.hide"]).toBe(false);
@@ -152,6 +245,10 @@ test("paired descriptors are active only when their own target state is true", (
   expect(expectedOff["menu.close"]).toBe(true);
   expect(expectedOff["inputbar.hide"]).toBe(false);
   expect(expectedOff["inputbar.show"]).toBe(true);
+  expect(expectedOff["preview.terminal.close"]).toBe(true);
+  expect(expectedOff["basket.tray.show"]).toBe(true);
+  expect(expectedOn["dock.library"]).toBe(true);
+  expect(expectedOn["dock.windows"]).toBe(false);
 });
 
 test("every catalog entry passes the shared descriptor contract table", async () => {
@@ -216,13 +313,23 @@ test("every catalog entry passes the shared descriptor contract table", async ()
           message: `${spec.label} cannot run from an observer comment.`,
         },
       });
-      // Agent/canvas callers are allowed for this safe subset.
-      expect(
-        await invokeCapability(spec.id, {}, { caller: "agent" }),
-      ).toMatchObject({ ok: true });
-      expect(
-        await invokeCapability(spec.id, {}, { caller: "canvas" }),
-      ).toMatchObject({ ok: true });
+      // Agent/canvas callers are allowed only inside the orb subset;
+      // user-only descriptors (dock list switching) refuse both.
+      if (spec.permission.avatarSubset) {
+        expect(
+          await invokeCapability(spec.id, {}, { caller: "agent" }),
+        ).toMatchObject({ ok: true });
+        expect(
+          await invokeCapability(spec.id, {}, { caller: "canvas" }),
+        ).toMatchObject({ ok: true });
+      } else {
+        expect(
+          await invokeCapability(spec.id, {}, { caller: "agent" }),
+        ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+        expect(
+          await invokeCapability(spec.id, {}, { caller: "canvas" }),
+        ).toMatchObject({ ok: false, error: { code: "forbidden" } });
+      }
     } finally {
       unregisterCapability(descriptor);
     }
@@ -352,12 +459,26 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain('menuCommandHandlers["menu.close"]()');
   expect(app).toContain('inputBarCommandHandlers["inputbar.hide"]()');
   expect(app).toContain('inputBarCommandHandlers["inputbar.show"]()');
+  expect(app).toContain('previewCommandHandlers["preview.terminal.open"]()');
+  expect(app).toContain('previewCommandHandlers["preview.terminal.close"]()');
+  expect(app).toContain('previewCommandHandlers["preview.chat.open"]()');
+  expect(app).toContain('previewCommandHandlers["preview.chat.close"]()');
+  expect(app).toContain('previewCommandHandlers["preview.camera.open"]()');
+  expect(app).toContain('previewCommandHandlers["preview.camera.close"]()');
+  expect(app).toContain('basketCommandHandlers["basket.tray.hide"]()');
+  expect(app).toContain('basketCommandHandlers["basket.tray.show"]()');
+  expect(app).toContain('dispatchDockCommand("dock.open")');
+  expect(app).toContain('dispatchDockCommand("dock.close")');
+  expect(app).toContain('dispatchDockCommand("dock.library")');
+  expect(app).toContain('dispatchDockCommand("dock.windows")');
+  expect(app).toContain("runTargetedCapability({");
   expect(app).toContain('table: "session"');
+  expect(app).toContain('table: "chip_arrangement"');
   expect(app).toContain("capabilityActive(spec, snapshot)");
   expect(app).toContain("capabilityHostContext({");
 });
 
-test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one live-proven", async () => {
+test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one live-proven, batch two tested", async () => {
   const doc = await readFile(
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
@@ -379,6 +500,20 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one li
   ]) {
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).toContain("live-proven");
+  }
+  // Batch two is descriptor + tested (shared table + authored panel),
+  // not yet live-proven: no live tap record exists for these rows.
+  for (const id of [
+    "preview-terminal",
+    "preview-chat",
+    "preview-camera",
+    "chip-basket",
+    "window-dock",
+    "tool-library",
+  ]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
   }
   // Live proof is representative, not exhaustive: accessible panel
   // buttons were tapped live and paired states flip correctly, but
@@ -404,6 +539,13 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one li
     canvas: "canvas-chip",
     menu: "menu-button",
     inputbar: "input-bar",
+    "preview-terminal": "preview-terminal",
+    "preview-chat": "preview-chat",
+    "preview-camera": "preview-camera",
+    basket: "chip-basket",
+    dock: "window-dock",
+    "dock-library": "tool-library",
+    "dock-windows": "window-dock",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

@@ -246,7 +246,7 @@ test("App registers transcript.show/hide through the existing handler and real m
   expect(app).toContain("<CapabilityPlacementControl");
   // Host context exposes each descriptor's own active state to the model.
   expect(app).toContain(
-    "capabilities: capabilityHostContext({\n                transcriptHidden,\n                page,\n                canvasHidden,\n                menuOpen,\n                inputBarHidden,\n              }),",
+    "capabilities: capabilityHostContext({\n                transcriptHidden,\n                page,\n                canvasHidden,\n                menuOpen,\n                inputBarHidden,\n                previewTerminalOpen: terminalPreviewOpenRef.current,\n                previewChatOpen: chatPreviewOpenRef.current,\n                previewCameraOpen: cameraPreviewOpenRef.current,\n                trayHidden: chipBasketTrayHidden,\n                dockOpen,\n                dockMode,\n              }),",
   );
   // Truthful save-failure ack + local notice.
   expect(app).toContain('code: "save-failed"');
@@ -346,6 +346,17 @@ test("capability authoring prompt states exact transcript.toggle semantics and C
   expect(shown).toContain("transcript.hide active=false (transcript hidden)");
   expect(shown).toContain("canvas.show active=true (canvas visible)");
   expect(shown).toContain("canvas.hide active=false (canvas hidden)");
+  expect(shown).toContain(
+    "preview.terminal.open active=terminal preview open",
+  );
+  expect(shown).toContain(
+    "basket.tray.hide active=basket tray hidden",
+  );
+  expect(shown).toContain(
+    "dock.library active=dock open on the tool library list",
+  );
+  expect(shown).toContain("Current dock list mode=windows");
+  expect(shown).toContain("dock.library/dock.windows are user-surface only");
   expect(shown).toContain('[data-capability-active="true"]');
   expect(shown).toContain('[data-capability-active="false"]');
   expect(shown).toContain("aria-pressed");
