@@ -1,0 +1,163 @@
+// Read-only status aggregator: composition of existing pieces only.
+// Throwaway SUPERVISOR_DIR + scratch health server; the live services
+// and data/run are never touched. Asserts the canary token never
+// prints and the state dir is byte-identical before/after (the
+// read-only proof).
+
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  brainModelSource,
+  brainUrlDisplay,
+  extractNextSliceLines,
+  parseDirtyFiles,
+} from "./status";
+import { BUILTIN_CAPABILITY_SPECS } from "../client/src/capability-catalog";
+import { CONTROL_REGISTRY } from "../client/src/registry";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/status-test-";
+const CANARY = "CANARY-SECRET-TOKEN-DO-NOT-PRINT";
+
+function freePort(): number {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const port = server.port;
+  server.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+async function snapshotDir(dir: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  async function walk(rel: string): Promise<void> {
+    for (const entry of await readdir(join(dir, rel), { withFileTypes: true })) {
+      const child = rel ? join(rel, entry.name) : entry.name;
+      if (entry.isDirectory()) await walk(child);
+      else out[child] = await readFile(join(dir, child), "utf8");
+    }
+  }
+  await walk("");
+  return out;
+}
+
+test("brainModelSource precedence: process env, then .env, then unset", () => {
+  const file = { OPENCODE_BRAIN_MODEL: "opencode/from-file" };
+  expect(brainModelSource({}, file)).toEqual({
+    model: "opencode/from-file",
+    source: ".env",
+  });
+  expect(
+    brainModelSource({ OPENCODE_BRAIN_MODEL: "opencode/from-env" }, file),
+  ).toEqual({ model: "opencode/from-env", source: "process-env" });
+  expect(brainModelSource({}, {})).toEqual({
+    model: undefined,
+    source: "unset",
+  });
+  // Empty strings count as unset on both sides.
+  expect(
+    brainModelSource({ OPENCODE_BRAIN_MODEL: "" }, { OPENCODE_BRAIN_MODEL: "" }),
+  ).toEqual({ model: undefined, source: "unset" });
+});
+
+test("brainUrlDisplay shows host:port only, never credentials", () => {
+  expect(brainUrlDisplay("http://user:pass@127.0.0.1:49374/api")).toBe(
+    "127.0.0.1:49374",
+  );
+  expect(brainUrlDisplay(undefined)).toBe("unset");
+  expect(brainUrlDisplay("not a url")).toBe("unparsable");
+});
+
+test("extractNextSliceLines takes the first bounded lines, else falls back", () => {
+  const roadmap = [
+    "# Roadmap",
+    "",
+    "## Next slices (2026-12-23 refresh)",
+    "",
+    "Status words: **implemented** (in main, tested), **partial** (a slice",
+    "works, the piece is not finished), **planned** (decided, not built).",
+    "",
+    "- **Supervisor - partial.**",
+  ].join("\n");
+  expect(extractNextSliceLines(roadmap)).toEqual([
+    "Status words: **implemented** (in main, tested), **partial** (a slice",
+    "works, the piece is not finished), **planned** (decided, not built).",
+    "- **Supervisor - partial.**",
+  ]);
+  expect(extractNextSliceLines("# No such section\n")).toEqual([]);
+});
+
+test("parseDirtyFiles maps porcelain lines to names", () => {
+  expect(parseDirtyFiles(" M src/a.ts\n?? scripts/new.ts\n")).toEqual([
+    "src/a.ts",
+    "scripts/new.ts",
+  ]);
+  expect(parseDirtyFiles("")).toEqual([]);
+});
+
+test("status CLI composes the report read-only and never prints the token canary", async () => {
+  const root = await mkdtemp(TEST_PREFIX);
+  if (!root.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${root}" as a test dir.`);
+  }
+  const healthPort = freePort();
+  const healthServer = Bun.serve({
+    port: healthPort,
+    hostname: "127.0.0.1",
+    fetch: () => new Response(JSON.stringify({ ok: true })),
+  });
+  try {
+    await mkdir(join(root, "green"), { recursive: true });
+    await writeFile(join(root, "active"), "green\n", "utf8");
+    await writeFile(
+      join(root, "green", "main.json"),
+      JSON.stringify({
+        piece: "main",
+        pid: process.pid,
+        port: healthPort,
+        startedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const before = await snapshotDir(root);
+
+    const proc = Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "status.ts")],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        SUPERVISOR_DIR: root,
+        OPENCODE_BRAIN_MODEL: "opencode/status-test-model",
+        BRAIN_URL: `http://127.0.0.1:${healthPort}`,
+        BRAIN_TOKEN: CANARY,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    const err = await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(0);
+
+    expect(out).toContain("status (read-only)");
+    expect(out).toMatch(/git: HEAD [0-9a-f]{40}/);
+    expect(out).toContain("slots: active green");
+    expect(out).toContain("rollback: blue: no pidfile");
+    expect(out).toContain(
+      "brain model: opencode/status-test-model (source: process-env)",
+    );
+    expect(out).toContain(
+      `capabilities: ${BUILTIN_CAPABILITY_SPECS.length} descriptors / ${CONTROL_REGISTRY.length} registry controls`,
+    );
+    expect(out).toContain("roadmap next:");
+    // Secrets: the canary token appears nowhere, stdout or stderr.
+    expect(out).not.toContain(CANARY);
+    expect(err).not.toContain(CANARY);
+    expect(out).not.toContain("BRAIN_TOKEN");
+
+    // Read-only proof: the throwaway state dir is byte-identical.
+    expect(await snapshotDir(root)).toEqual(before);
+  } finally {
+    healthServer.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});
