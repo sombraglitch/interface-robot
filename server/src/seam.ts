@@ -55,7 +55,7 @@ export function createSeam(env: SeamEnv): Seam {
     runtime: {
       platformParagraph:
         env.LLM_PROVIDER === "opencode" && env.IR_STUB_AGENT !== "1"
-          ? "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here runs through the local OpenCode service configured for this project (the model in opencode.jsonc)."
+          ? "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here runs through the local OpenCode service configured for this project (the brain model named by OPENCODE_BRAIN_MODEL)."
           : "WHAT THE PLATFORM IS: the app runs on a standalone server — its own small web server with its own server actions and its own database — not inside the Muse app. This chat page and the canvas page are two pages of the one app. The agent answering here is Muse, the same Muse as in the user's chats.",
       voice: "the configured text-to-speech voice",
     },

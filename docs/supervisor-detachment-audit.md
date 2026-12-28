@@ -179,8 +179,10 @@ The audit above is the record; this section is the current state.
   `scripts/supervisor.ts` / `scripts/supervisor-status.ts`, over the pidfiles
   in `server/src/pidfile.ts` and the existing connectivity probe.
 - **Slice C (capability)** is the approval-gated shell commands in
-  `opencode.jsonc` (`status*`, `restart *`). There is no MCP wrapper yet;
-  `mcp-server.ts` does not exist.
+  `opencode.jsonc` (`status*`, `restart *`). (An MCP wrapper did not
+  exist when this update was written; it has since been built — see
+  "MCP adapter" below. `mcp-server.ts` now exists at the repo root
+  and is wired as the `interface-robot` server in `opencode.jsonc`.)
 - **Typed contract** (`scripts/supervisor-contract.ts`): a versioned
   `SupervisorReport` zod schema, one health meaning (healthy only on HTTP
   200; reachability still proves a port is occupied), shared exit codes

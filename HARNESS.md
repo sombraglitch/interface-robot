@@ -77,14 +77,23 @@ complete(
 - **What the harness provides:** any image-capable model with structured
   output (JSON schema) support. The model must be able to take a base64
   image and return JSON that validates against the passed zod schema.
-- **Standalone adapter:** `server/src/adapters/llm.ts`
-  (OpenAI-compatible chat completions; `LLM_BASE_URL` points it at any
-  compatible endpoint).
-- **Without a key:** the adapter throws a clear error naming
-  `LLM_API_KEY`. With `IR_STUB_AGENT=1` it returns deterministic,
+- **Standalone adapters (env-selected in `server/src/seam.ts`):** the
+  default is `server/src/adapters/llm.ts` (OpenAI-compatible chat
+  completions; `LLM_BASE_URL` points it at any compatible endpoint;
+  an `LLM_FALLBACK_MODELS` chain can also route targets through the
+  opencode adapter). With `LLM_PROVIDER=opencode`,
+  `server/src/adapters/opencode.ts` instead routes inference through
+  a pure-HTTP brain endpoint (`BRAIN_URL`/`BRAIN_TOKEN` — the local
+  OpenCode service in the reference deployment), with the brain model
+  named by `OPENCODE_BRAIN_MODEL` in `provider/model` form.
+- **Without a key:** the direct adapter throws a clear error naming
+  `LLM_API_KEY` (the opencode adapter likewise names `BRAIN_URL` /
+  `BRAIN_TOKEN` when they are unset). With `IR_STUB_AGENT=1` it returns deterministic,
   "[stub]"-marked responses so the UI can be smoke-tested without keys
   (`server/src/adapters/stub.ts`) — a shape test, never a live reply.
-- **Env:** `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` (see `.env.example`).
+- **Env:** `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL` for the direct
+  adapter; `LLM_PROVIDER=opencode`, `BRAIN_URL`, `BRAIN_TOKEN`,
+  `OPENCODE_BRAIN_MODEL` for the opencode brain (see `.env.example`).
 
 ### 2. `web_search` — real web search
 
@@ -209,10 +218,12 @@ it. Any harness speaking the seam works. To connect OpenCode:
    ./scripts/smoke-test.ts http://localhost:3000` (see
    [README.md](README.md#verify-it-works)).
 
-A typed MCP wrapper around `POST /actions` is a later step, not built
-yet — the `mcp.servers` block in `opencode.jsonc` is commented out
-until `mcp-server.ts` exists. The curl path works today with no app
-change.
+A typed MCP wrapper around `POST /actions` is still a later step, not
+built. What does exist is the supervisor MCP adapter: `mcp-server.ts`
+at the repo root (stdio, official SDK) exposing supervisor
+status/ensure/restart/sleep, wired as the `interface-robot` server in
+`opencode.jsonc` (mutating tools gated by per-tool ask rules plus
+elicitation). The curl path works today with no app change.
 
 ## The tool library (the dock's second list)
 

@@ -13,16 +13,27 @@ definitions. Work accordingly:
 
 - Repo: the checkout you are in (`pwd`, `whoami`); this repo's own docs
   (`docs/roadmap.md`) are the live ones.
-- Server: Bun (`bun run start` → `server/src/server.ts`) on
-  `127.0.0.1:3000` (**loopback only** — bound in `server.ts`,
-  hardened 2026-12-17; not reachable from the LAN), SQLite at
-  `data/app.db` (present), blobs at `data/blobs/`. It runs as a
-  supervised piece: the pidfiles in `data/run/` are the identity
-  record and `bun ./scripts/supervisor.ts status` is the read-only
-  source of truth. Restart with
+- Server: Bun (`bun run start` → `server/src/server.ts`) is
+  **loopback only** in every mode (bound in `server.ts`, hardened
+  2026-12-17; not reachable from the LAN). Direct runs listen on
+  `127.0.0.1:$PORT` (default 3000); the live deployment instead runs
+  blue/green slots behind the front door (roadmap Phase 5): the
+  stable entry is `scripts/front-door.ts` on `127.0.0.1:3080`, the
+  active slot's main+sidecar run on blue 3010/3012 or green 3020/3022
+  (slot ports overridable by `*_PORT` envs), and the `active` pointer
+  in `data/run/active` names the served slot. SQLite at
+  `data/app.db` (present, shared by both slots), blobs at
+  `data/blobs/`. It runs as a supervised piece: the per-slot pidfiles
+  under `data/run/<slot>/` are the identity record and
+  `SUPERVISOR_DIR=$PWD/data/run bun ./scripts/supervisor.ts status`
+  (from the repo root, slots root explicit — a bare invocation can
+  resolve the wrong state dir) is the read-only source of truth.
+  Restart the active slot with
   `bun ./scripts/supervisor.ts restart main` (the detached terminal
-  service is a separate piece: `restart terminal`); every supervisor
-  command is approval-gated. Never pattern-kill
+  service is a separate piece: `restart terminal`); deploy/flip with
+  `bun ./scripts/deploy.ts` (starts the inactive slot, health-gates,
+  flips, rolls back on failure); every supervisor command is
+  approval-gated. Never pattern-kill
   (`pkill -f server.ts` matches the agent's own shell). The mtime poll
   in `server.ts` for delegation hot-reload stays. Scratch space is
   `/tmp/opencode`.
@@ -38,8 +49,10 @@ definitions. Work accordingly:
   `client/*-sw.js`, rebuild, and have the user close/reopen and refresh.
 - Network exists (OpenAI API, Open-Meteo, GitHub via `git`).
 - Sidecar server (roadmap Phase 1): `server/src/sidecar.ts`, started
-  by `server.ts` alongside the main app, loopback-only on
-  `127.0.0.1:3002` (`SIDECAR_PORT`). Cartridges are jailed folders under
+  by `server.ts` alongside the main app, loopback-only on its slot
+  port (blue 3012 / green 3022 deployed; `SIDECAR_PORT` env, legacy
+  direct-run default 3002) and proxied at the front door's `/sidecar`.
+  Cartridges are jailed folders under
   `data/cartridges/` (`SIDECAR_DIR`): served, file-watched (hot
   swap), with an atomic state bridge (`state.json`). The client view
   is `client/src/cartridge-mount.tsx`, mounted via
@@ -74,8 +87,10 @@ definitions. Work accordingly:
   decision before anything copyleft gets linked/shipped.
 - The repo working tree is usually dirty with the user's in-flight
   work. Don't commit, push, or clean up unasked. (Git state checked
-  2026-12-22: local branch `main`, origin
-  `https://github.com/sombraglitch/interface-robot.git`.)
+  2026-12-28: local branch `main` tracking origin
+  `https://github.com/sombraglitch/interface-robot.git`, HEAD =
+  origin/main at audit time — verify with
+  `git rev-parse HEAD origin/main` rather than trusting this line.)
 
 A camera-first canvas app where an agent builds interfaces on live
 video. React client in `client/`, server actions in
@@ -107,7 +122,7 @@ FIELDS import (generated field-props instead of the SDK macro).
 bun install
 cp .env.example .env   # fill in keys (see below); never commit .env
 bun run build          # client bundle -> client/dist/
-bun run start          # serves client + POST /actions on $PORT (default 3000)
+bun run start          # serves client + POST /actions on $PORT (default 3000; deployed slots sit behind the :3080 front door)
 bun run dev            # build + start
 bun run typecheck      # client + server
 bun run migrate        # replay drizzle/0001-0017 (also runs on start)
