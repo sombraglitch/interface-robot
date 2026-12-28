@@ -13,6 +13,7 @@ import {
   extractNextSliceLines,
   parseDirtyFiles,
 } from "./status";
+import { pidMatchesPieceProgram } from "./supervisor-contract";
 import { BUILTIN_CAPABILITY_SPECS } from "../client/src/capability-catalog";
 import { CONTROL_REGISTRY } from "../client/src/registry";
 
@@ -158,6 +159,148 @@ test("status CLI composes the report read-only and never prints the token canary
     expect(await snapshotDir(root)).toEqual(before);
   } finally {
     healthServer.stop(true);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("pidMatchesPieceProgram: only a genuine main process matches", async () => {
+  // This test runner is alive but is not a main piece.
+  expect(await pidMatchesPieceProgram(process.pid, "main")).toBe(false);
+
+  // A reused/wrong PID: alive, wrong program.
+  const sleeper = Bun.spawn(["sleep", "30"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  // A genuine main-shaped process: a server.ts on a scratch port.
+  const port = freePort();
+  const dir = await mkdtemp(TEST_PREFIX);
+  const genuine = Bun.spawn(
+    [process.execPath, "-e", `Bun.serve({port:${port},hostname:"127.0.0.1",fetch:()=>new Response("ok")})`],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  // The -e argv carries no server.ts; write a real file-shaped process instead.
+  genuine.kill("SIGKILL");
+  await genuine.exited;
+  await writeFile(
+    join(dir, "server.ts"),
+    `Bun.serve({port:${port},hostname:"127.0.0.1",fetch:()=>new Response("ok")});\n`,
+    "utf8",
+  );
+  const realMain = Bun.spawn([process.execPath, join(dir, "server.ts")], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    expect(await pidMatchesPieceProgram(sleeper.pid, "main")).toBe(false);
+    expect(await pidMatchesPieceProgram(realMain.pid, "main")).toBe(true);
+  } finally {
+    sleeper.kill("SIGKILL");
+    realMain.kill("SIGKILL");
+    await sleeper.exited;
+    await realMain.exited;
+    await rm(dir, { recursive: true, force: true });
+  }
+  // Dead PID: cmdline unreadable → fail closed.
+  expect(await pidMatchesPieceProgram(sleeper.pid, "main")).toBe(false);
+});
+
+test("rollback identity: a reused pid answering on the port never reads as the rollback copy", async () => {
+  const root = await mkdtemp(TEST_PREFIX);
+  if (!root.startsWith(TEST_PREFIX)) {
+    throw new Error(`Refusing to use "${root}" as a test dir.`);
+  }
+  const healthPort = freePort();
+  const healthServer = Bun.serve({
+    port: healthPort,
+    hostname: "127.0.0.1",
+    fetch: () => new Response(JSON.stringify({ ok: true })),
+  });
+  const sleeper = Bun.spawn(["sleep", "30"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  const runStatus = async () => {
+    const proc = Bun.spawn({
+      cmd: [process.execPath, join(import.meta.dir, "status.ts")],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        SUPERVISOR_DIR: root,
+        BRAIN_URL: `http://127.0.0.1:${healthPort}`,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(proc.stdout).text();
+    await new Response(proc.stderr).text();
+    expect(await proc.exited).toBe(0);
+    return out;
+  };
+  try {
+    await mkdir(join(root, "green"), { recursive: true });
+    await writeFile(join(root, "active"), "blue\n", "utf8");
+    // Wrong/reused PID recorded for the rollback slot, with a healthy
+    // answer on the recorded port: alive + port-ok must NOT pass.
+    await writeFile(
+      join(root, "green", "main.json"),
+      JSON.stringify({
+        piece: "main",
+        pid: sleeper.pid,
+        port: healthPort,
+        startedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const wrong = await runStatus();
+    expect(wrong).toContain(
+      `rollback: green: pid ${sleeper.pid} is not a main process (reused/wrong pid)`,
+    );
+    expect(wrong).not.toMatch(/rollback: green:.* ok$/m);
+
+    // A genuine main-shaped process at the recorded pid/port passes.
+    await writeFile(
+      join(root, "server.ts"),
+      `Bun.serve({port:${healthPort},hostname:"127.0.0.1",fetch:()=>new Response(JSON.stringify({ok:true}))});\n`,
+      "utf8",
+    );
+    // Free the port from the placeholder server first.
+    healthServer.stop(true);
+    const genuine = Bun.spawn([process.execPath, join(root, "server.ts")], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    try {
+      for (let i = 0; i < 50; i++) {
+        try {
+          if ((await fetch(`http://127.0.0.1:${healthPort}/health`)).ok) break;
+        } catch {}
+        await Bun.sleep(100);
+      }
+      await writeFile(
+        join(root, "green", "main.json"),
+        JSON.stringify({
+          piece: "main",
+          pid: genuine.pid,
+          port: healthPort,
+          startedAt: new Date().toISOString(),
+        }),
+        "utf8",
+      );
+      const right = await runStatus();
+      expect(right).toContain(
+        `rollback: green: pid ${genuine.pid} port ${healthPort} ok`,
+      );
+    } finally {
+      genuine.kill("SIGKILL");
+      await genuine.exited;
+    }
+  } finally {
+    try {
+      healthServer.stop(true);
+    } catch {}
+    sleeper.kill("SIGKILL");
+    await sleeper.exited;
     await rm(root, { recursive: true, force: true });
   }
 });

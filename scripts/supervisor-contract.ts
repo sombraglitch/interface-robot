@@ -107,6 +107,20 @@ export async function processCmdline(pid: number): Promise<string> {
   }
 }
 
+/** Positive PID identity for a piece: alive is the caller's check;
+ *  this adds that the process actually IS the piece's program
+ *  (cmdline names it), so a recycled/wrong PID that happens to be
+ *  alive — and a port that happens to answer — never reads as the
+ *  piece. Unreadable cmdline fails closed (no positive match), the
+ *  same posture restart's program re-verification takes. */
+export async function pidMatchesPieceProgram(
+  pid: number,
+  piece: SupervisedPiece,
+): Promise<boolean> {
+  const line = await processCmdline(pid);
+  return line.length > 0 && line.includes(PIECE_PROGRAMS[piece]);
+}
+
 /** Health has one meaning everywhere: a piece is healthy only when its
  *  endpoint answers HTTP 200. Reachability alone (any status) still proves
  *  a port is occupied, which is what orphan detection needs. */

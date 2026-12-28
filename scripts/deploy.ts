@@ -46,7 +46,10 @@ import {
 } from "../server/src/slots";
 import { join } from "node:path";
 import { DeployBusyError, withDeployLock } from "./deploy-lock";
-import { withSupervisorLock } from "./supervisor-contract";
+import {
+  pidMatchesPieceProgram,
+  withSupervisorLock,
+} from "./supervisor-contract";
 
 const repoRoot = join(import.meta.dir, "..");
 const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
@@ -115,10 +118,15 @@ async function supervisor(args: string[], env: Record<string, string>) {
   return { ok: code === 0, out: `${stdout}${stderr}`.trim() };
 }
 
-/** The live main-server port recorded in one state dir (no slot resolution). */
+/** The live main-server port recorded in one state dir (no slot resolution).
+ *  Identity is positive: the recorded PID must actually be a main
+ *  process (cmdline names server.ts), not merely alive — a recycled
+ *  PID whose port happens to answer must never verify a rollback. */
 async function recordedPort(dir: string): Promise<number | null> {
   const record = await readPidfileAt(dir, "main");
-  return record && isPidAlive(record.pid) ? record.port : null;
+  if (!record || !isPidAlive(record.pid)) return null;
+  if (!(await pidMatchesPieceProgram(record.pid, "main"))) return null;
+  return record.port;
 }
 
 const LOCK_WAIT_MS = Number(

@@ -17,7 +17,10 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildSupervisorReport } from "./supervisor-report";
-import { healthFromReach } from "./supervisor-contract";
+import {
+  healthFromReach,
+  pidMatchesPieceProgram,
+} from "./supervisor-contract";
 import { reach } from "./connectivity";
 import {
   envDivergenceWarnings,
@@ -113,6 +116,13 @@ async function rollbackLine(): Promise<string> {
   if (!record) return `rollback: ${rollback}: no pidfile`;
   if (!isPidAlive(record.pid)) {
     return `rollback: ${rollback}: pid ${record.pid} dead (port ${record.port})`;
+  }
+  // Alive is not identity: a recycled PID (or an unrelated process
+  // answering on the recorded port) must never read as the rollback
+  // copy. Positive program match, same check the supervisor's
+  // pid-mismatch classification uses.
+  if (!(await pidMatchesPieceProgram(record.pid, "main"))) {
+    return `rollback: ${rollback}: pid ${record.pid} is not a main process (reused/wrong pid)`;
   }
   const health = healthFromReach(
     await reach(`http://127.0.0.1:${record.port}/health`),

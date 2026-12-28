@@ -4,7 +4,16 @@
 
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 const repoRoot = join(import.meta.dir, "..");
@@ -138,6 +147,166 @@ test(
         server.kill("SIGTERM");
       } catch {}
       await server.exited;
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  120_000,
+);
+
+// The removed shadow-check's core guarantee, as a regression test:
+// a second REAL copy (own SUPERVISOR_DIR, scratch ports, migration
+// gate closed, no live terminal/brain reach) runs concurrently on
+// the SHARED database and blob dir, writes through both, and stops
+// — while the active copy's supervisor records stay byte-identical
+// and its health never breaks. (Isolation/flip traffic itself is
+// covered stronger by deploy.test/front-door.test; the migration
+// gate by migration-gate.test; lock-waiting by the test above.)
+test(
+  "second real copy writes shared DB+blobs while active serves; active records untouched",
+  async () => {
+    const dir = await mkdtemp(TEST_PREFIX);
+    if (!dir.startsWith(TEST_PREFIX)) {
+      throw new Error(`Refusing to use "${dir}" as a test dir.`);
+    }
+    const dbPath = join(dir, "app.db");
+    const blobDir = join(dir, "blobs");
+    const runA = join(dir, "run-a");
+    const runB = join(dir, "run-b");
+    await mkdir(runA, { recursive: true });
+    await mkdir(runB, { recursive: true });
+    await mkdir(blobDir, { recursive: true });
+    await mkdir(join(dir, "cartridges"), { recursive: true });
+
+    const envFor = (
+      appPort: number,
+      sidecarPort: number,
+      runDir: string,
+      migrate: boolean,
+    ): Record<string, string> => {
+      const env: Record<string, string> = {};
+      for (const [key, value] of Object.entries(process.env)) {
+        if (value !== undefined) env[key] = value;
+      }
+      Object.assign(env, {
+        PORT: String(appPort),
+        SIDECAR_PORT: String(sidecarPort),
+        HOST: "127.0.0.1",
+        SUPERVISOR_DIR: runDir,
+        DATABASE_URL: `file:${dbPath}`,
+        BLOB_DIR: blobDir,
+        SIDECAR_DIR: join(dir, "cartridges"),
+        // Never reach the live terminal or brain from the second copy.
+        TERMINAL_SERVICE_URL: "",
+        TERMINAL_HOST: "",
+        IR_MIGRATE_ON_START: migrate ? "1" : "0",
+      });
+      return env;
+    };
+    const snapshotTopLevel = async (
+      d: string,
+    ): Promise<Record<string, string>> => {
+      const out: Record<string, string> = {};
+      for (const entry of await readdir(d, { withFileTypes: true })) {
+        if (entry.isFile()) {
+          out[entry.name] = await readFile(join(d, entry.name), "utf8");
+        }
+      }
+      return out;
+    };
+    const waitDown = async (url: string, timeoutMs: number) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (!(await healthy(url))) return true;
+        await sleep(150);
+      }
+      return !(await healthy(url));
+    };
+
+    const activeApp = freePort();
+    const activeSidecar = freePort();
+    const secondApp = freePort();
+    const secondSidecar = freePort();
+    const active = Bun.spawn({
+      cmd: [process.execPath, "server/src/server.ts"],
+      cwd: repoRoot,
+      env: envFor(activeApp, activeSidecar, runA, true),
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    let second: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      expect(
+        await waitHealthy(`http://127.0.0.1:${activeApp}/health`, 20_000),
+      ).toBe(true);
+      // The active copy's own pidfile exists before we snapshot it.
+      for (let i = 0; i < 50; i++) {
+        try {
+          await stat(join(runA, "main.json"));
+          break;
+        } catch {
+          await sleep(100);
+        }
+      }
+      const before = await snapshotTopLevel(runA);
+
+      second = Bun.spawn({
+        cmd: [process.execPath, "server/src/server.ts"],
+        cwd: repoRoot,
+        env: envFor(secondApp, secondSidecar, runB, false),
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      // Both real copies healthy at once on the shared data.
+      expect(
+        await waitHealthy(`http://127.0.0.1:${secondApp}/health`, 20_000),
+      ).toBe(true);
+      expect(
+        await waitHealthy(
+          `http://127.0.0.1:${secondSidecar}/api/health`,
+          20_000,
+        ),
+      ).toBe(true);
+      expect(await healthy(`http://127.0.0.1:${activeApp}/health`)).toBe(true);
+
+      // Shared DB write THROUGH the second copy lands for both.
+      const write = await fetch(`http://127.0.0.1:${secondApp}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "setApprovalGates",
+          args: { enabled: false },
+        }),
+      });
+      expect(write.status).toBe(200);
+      const check = new Database(dbPath, { readonly: true });
+      expect(
+        check.query("select enabled from approval_gate_state where id = 1").get(),
+      ).toEqual({ enabled: 0 });
+      check.close();
+
+      // Blob probe in the shared store while both copies run.
+      const probe = join(blobDir, `.probe-${process.pid}`);
+      await writeFile(probe, "probe-contents", "utf8");
+      expect(await readFile(probe, "utf8")).toBe("probe-contents");
+      await unlink(probe);
+
+      // Stop the second copy by its own PID; the active copy must be
+      // undisturbed: same health, byte-identical supervisor records.
+      second.kill("SIGTERM");
+      await second.exited;
+      expect(
+        await waitDown(`http://127.0.0.1:${secondApp}/health`, 10_000),
+      ).toBe(true);
+      expect(await snapshotTopLevel(runA)).toEqual(before);
+      expect(await healthy(`http://127.0.0.1:${activeApp}/health`)).toBe(true);
+    } finally {
+      try {
+        second?.kill("SIGTERM");
+      } catch {}
+      try {
+        active.kill("SIGTERM");
+      } catch {}
+      await active.exited;
       await rm(dir, { recursive: true, force: true });
     }
   },
