@@ -26,9 +26,8 @@ import {
   defaultPortFor,
   healthFromReach,
   isSleepablePiece,
-  PIECE_PROGRAMS,
+  pidMatchesPieceProgram,
   piecesOk,
-  processCmdline,
   supervisorReportSchema,
   SUPERVISOR_REPORT_VERSION,
   type SupervisorReport,
@@ -66,11 +65,15 @@ export async function buildSupervisorReport(): Promise<SupervisorReport> {
               `http://127.0.0.1:${portFor(piece)}/healthz`,
             )
           : report.reachability.terminal;
-    const line = record && alive ? await processCmdline(record.pid) : "";
     const state = classifyPiece({
       hasRecord: !!record,
       alive,
-      cmdlineMismatch: !!line && !line.includes(PIECE_PROGRAMS[piece]),
+      // Exact argv identity (executable + script argument), fail-closed
+      // on unreadable cmdline — substring mentions never count.
+      cmdlineMismatch:
+        !!record &&
+        alive &&
+        !(await pidMatchesPieceProgram(record.pid, piece)),
       health: healthFromReach(health),
       asleep: !!asleep,
       canSleep: isSleepablePiece(piece),

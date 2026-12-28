@@ -11,8 +11,6 @@ import {
   readFile,
   rm,
   stat,
-  unlink,
-  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -284,11 +282,39 @@ test(
       ).toEqual({ enabled: 0 });
       check.close();
 
-      // Blob probe in the shared store while both copies run.
-      const probe = join(blobDir, `.probe-${process.pid}`);
-      await writeFile(probe, "probe-contents", "utf8");
-      expect(await readFile(probe, "utf8")).toBe("probe-contents");
-      await unlink(probe);
+      // Blob write THROUGH the second copy's actual server/blob
+      // path (saveLookCapture stores into the shared blob store with
+      // no inference pass), then read back THROUGH THE ACTIVE copy:
+      // one shared store, whichever copy wrote. No direct directory
+      // write counts as proof here.
+      const jpegB64 =
+        "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAAQABADAREAAhEBAxEB/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8AvwH/2Q==";
+      const captureRes = await fetch(`http://127.0.0.1:${secondApp}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          action: "saveLookCapture",
+          args: {
+            imageBase64: jpegB64,
+            mimeType: "image/jpeg",
+            label: "second-copy blob probe",
+            note: "shared blob store proof via the second server",
+          },
+        }),
+      });
+      expect(captureRes.status).toBe(200);
+      const captured = (await captureRes.json()) as {
+        imageUrl?: string;
+        data?: { imageUrl?: string };
+      };
+      const imageUrl = captured.imageUrl ?? captured.data?.imageUrl;
+      expect(typeof imageUrl).toBe("string");
+      const viaActive = await fetch(
+        `http://127.0.0.1:${activeApp}/${(imageUrl as string).replace(/^\.?\//, "")}`,
+      );
+      expect(viaActive.status).toBe(200);
+      const bytes = Buffer.from(await viaActive.arrayBuffer());
+      expect(bytes.equals(Buffer.from(jpegB64, "base64"))).toBe(true);
 
       // Stop the second copy by its own PID; the active copy must be
       // undisturbed: same health, byte-identical supervisor records.

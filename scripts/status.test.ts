@@ -13,7 +13,10 @@ import {
   extractNextSliceLines,
   parseDirtyFiles,
 } from "./status";
-import { pidMatchesPieceProgram } from "./supervisor-contract";
+import {
+  argvMatchesPieceProgram,
+  pidMatchesPieceProgram,
+} from "./supervisor-contract";
 import { BUILTIN_CAPABILITY_SPECS } from "../client/src/capability-catalog";
 import { CONTROL_REGISTRY } from "../client/src/registry";
 
@@ -160,6 +163,49 @@ test("status CLI composes the report read-only and never prints the token canary
   } finally {
     healthServer.stop(true);
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("argvMatchesPieceProgram: exact executable + script argument, never substrings", () => {
+  // Genuine spawned forms (verified against the live pieces).
+  expect(argvMatchesPieceProgram(["bun", "./server/src/server.ts"], "main")).toBe(true);
+  expect(argvMatchesPieceProgram(["bun", "./server/src/terminal-service.ts"], "terminal")).toBe(true);
+  expect(
+    argvMatchesPieceProgram(["/opt/bun/bin/bun", "./scripts/front-door.ts"], "frontdoor"),
+  ).toBe(true);
+  expect(argvMatchesPieceProgram(["node", "/abs/path/server.ts"], "main")).toBe(true);
+  // False matches: unrelated processes merely mentioning the program.
+  expect(argvMatchesPieceProgram(["sleep", "server.ts"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["grep", "server.ts"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bash", "-c", "sleep 30 # server.ts"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bun", "-e", "import './server.ts'"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bun", "-e", "setTimeout(()=>{},1)", "server.ts"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bun", "./server/src/server.ts.bak"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bun", "./server/src/not-server.ts"], "main")).toBe(false);
+  // Wrong piece, wrong executable, degenerate argv.
+  expect(argvMatchesPieceProgram(["bun", "./server/src/server.ts"], "terminal")).toBe(false);
+  expect(argvMatchesPieceProgram(["deno", "./server/src/server.ts"], "main")).toBe(false);
+  expect(argvMatchesPieceProgram([], "main")).toBe(false);
+  expect(argvMatchesPieceProgram(["bun"], "main")).toBe(false);
+});
+
+test("pidMatchesPieceProgram rejects live false-match processes", async () => {
+  const evalFake = Bun.spawn(
+    [process.execPath, "-e", "setTimeout(()=>{},30000)", "server.ts"],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  const bashFake = Bun.spawn(["bash", "-c", "sleep 30 # server.ts"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  try {
+    expect(await pidMatchesPieceProgram(evalFake.pid, "main")).toBe(false);
+    expect(await pidMatchesPieceProgram(bashFake.pid, "main")).toBe(false);
+  } finally {
+    evalFake.kill("SIGKILL");
+    bashFake.kill("SIGKILL");
+    await evalFake.exited;
+    await bashFake.exited;
   }
 });
 

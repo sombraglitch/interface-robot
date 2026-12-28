@@ -53,6 +53,7 @@ import {
   healthFromReach,
   isSleepablePiece,
   PIECE_PROGRAMS,
+  pidMatchesPieceProgram,
   processCmdline,
   recordCrashAttempt,
   sidecarPort,
@@ -323,7 +324,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
   // A PID can be recycled. Kill only when the command line still names the
   // piece's program; an unreadable command line fails closed.
   const line = await processCmdline(record.pid);
-  if (!line.includes(PIECE_PROGRAMS[name])) {
+  if (!(await pidMatchesPieceProgram(record.pid, name))) {
     console.error(
       `supervisor: ${name} pidfile names ${record.pid}, but ${
         line
@@ -354,7 +355,7 @@ async function restartPiece(cfg: PieceConfig): Promise<boolean> {
     // wait — using the same fail-closed program check as the first
     // stop. Only a re-verified piece is ever escalated against.
     const stillLine = await processCmdline(record.pid);
-    if (!stillLine.includes(PIECE_PROGRAMS[name])) {
+    if (!(await pidMatchesPieceProgram(record.pid, name))) {
       console.error(
         `supervisor: ${name} pid ${record.pid} did not stop within ${STOP_TIMEOUT_MS}ms and no longer names ${PIECE_PROGRAMS[name]} (${stillLine || "unreadable"}); refusing to escalate.`,
       );
@@ -430,13 +431,15 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
   const asleep = await readAsleepMarker(name);
   const port = record?.port ?? defaultPortFor(name);
   const alive = record ? isPidAlive(record.pid) : false;
-  const line = record && alive ? await processCmdline(record.pid) : "";
   const health = await cfg.health(port);
   const state = classifyPiece({
     hasRecord: !!record,
     alive,
     // Ensure fails closed: an unreadable command line is not trusted.
-    cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
+    cmdlineMismatch:
+      !!record &&
+      alive &&
+      !(await pidMatchesPieceProgram(record.pid, name)),
     health,
     asleep: !!asleep,
     canSleep: isSleepablePiece(name),
@@ -453,7 +456,8 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
         await setUnhealthySince(name, null);
       }
       return true;
-    case "pid-mismatch":
+    case "pid-mismatch": {
+      const line = record ? await processCmdline(record.pid) : "";
       console.error(
         `supervisor: ${name} pidfile names ${record?.pid}, but ${
           line
@@ -463,6 +467,7 @@ async function ensurePiece(cfg: PieceConfig): Promise<boolean> {
       );
       logSupervisorEvent({ event: "refusal", piece: name, reason: "pid-mismatch" });
       return false;
+    }
     case "unhealthy":
       console.error(
         `supervisor: ${name} is running (pid ${record?.pid}) but unhealthy (${health.label}); use restart ${name}.`,
@@ -655,7 +660,7 @@ async function sleepPiece(cfg: PieceConfig): Promise<boolean> {
     return false;
   }
   const line = await processCmdline(record.pid);
-  if (!line.includes(PIECE_PROGRAMS[name])) {
+  if (!(await pidMatchesPieceProgram(record.pid, name))) {
     console.error(
       `supervisor: ${name} pidfile names ${record.pid}, but ${
         line
@@ -806,12 +811,14 @@ async function tickPiece(cfg: PieceConfig): Promise<boolean> {
   const asleep = await readAsleepMarker(name);
   const port = record?.port ?? defaultPortFor(name);
   const alive = record ? isPidAlive(record.pid) : false;
-  const line = record && alive ? await processCmdline(record.pid) : "";
   const health = await cfg.health(port);
   const state = classifyPiece({
     hasRecord: !!record,
     alive,
-    cmdlineMismatch: !!record && alive && !line.includes(PIECE_PROGRAMS[name]),
+    cmdlineMismatch:
+      !!record &&
+      alive &&
+      !(await pidMatchesPieceProgram(record.pid, name)),
     health,
     asleep: !!asleep,
     canSleep: isSleepablePiece(name),

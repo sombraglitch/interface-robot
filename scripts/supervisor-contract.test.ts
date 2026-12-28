@@ -7,8 +7,10 @@
 // throwaway SUPERVISOR_DIR under /tmp/opencode and scratch ports; they never
 // touch data/run or the live services.
 
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   isSupervisedPiece,
@@ -570,13 +572,9 @@ test("restart refuses to kill a live PID that is not the piece", async () => {
 test("restart aborts instead of starting a second copy while the port answers", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
-  // Identity passes (the cmdline carries server.ts) but the process is
-  // disposable; the listener stands in for a port that will not release.
-  const fake = Bun.spawn({
-    cmd: [process.execPath, "-e", "setTimeout(() => {}, 60000)", "server.ts"],
-    stdout: "ignore",
-    stderr: "ignore",
-  });
+  // Identity passes genuinely (a real server.ts script process) but
+  // the listener stands in for a port that will not release.
+  const fake = fakePiece("server.ts");
   const server = listen(ports.app);
   try {
     await writePid(dir, "main", fake.pid, ports.app);
@@ -604,16 +602,10 @@ test("restart aborts instead of starting a second copy while the port answers", 
 test("restart escalates to SIGKILL (program re-verified) when SIGTERM is ignored", async () => {
   const dir = await tempDir();
   const ports = scratchPorts();
-  const stubborn = Bun.spawn({
-    cmd: [
-      process.execPath,
-      "-e",
-      "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000)",
-      "server.ts",
-    ],
-    stdout: "ignore",
-    stderr: "ignore",
-  });
+  const stubborn = fakePieceScript(
+    "server.ts",
+    "process.on('SIGTERM', () => {}); setTimeout(() => {}, 60000);\n",
+  );
   try {
     await writePid(dir, "main", stubborn.pid, ports.app);
     const res = await runRestart(dir, "main", ports);
@@ -776,9 +768,37 @@ test("restart on the blue slot spawns the sidecar on the slot port without env",
 // ---------------------------------------------------------------------------
 // Ensure: start only when absent, refuse everything else, under one lock
 
+// A genuine-shaped fake: a real script FILE named for the program,
+// run as `bun <file>` — the exact argv identity the supervisor now
+// requires. (The old `bun -e … <program>` trailing-arg trick only
+// ever satisfied substring matching, which is exactly the false
+// match the exact validation exists to reject.)
+const fakePieceDirs: string[] = [];
+afterAll(async () => {
+  for (const dir of fakePieceDirs) {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+function fakeScriptFile(program: string, body: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "fake-piece-"));
+  fakePieceDirs.push(dir);
+  const script = join(dir, program);
+  writeFileSync(script, body);
+  return script;
+}
 function fakePiece(program: string) {
   return Bun.spawn({
-    cmd: [process.execPath, "-e", "setTimeout(() => {}, 60000)", program],
+    cmd: [
+      process.execPath,
+      fakeScriptFile(program, "setTimeout(() => {}, 60000);\n"),
+    ],
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+}
+function fakePieceScript(program: string, body: string) {
+  return Bun.spawn({
+    cmd: [process.execPath, fakeScriptFile(program, body)],
     stdout: "ignore",
     stderr: "ignore",
   });

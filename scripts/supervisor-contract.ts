@@ -107,18 +107,59 @@ export async function processCmdline(pid: number): Promise<string> {
   }
 }
 
+/** Raw argv from /proc/<pid>/cmdline (NUL-split, empties dropped);
+ *  [] when unreadable. Kept separate from processCmdline's joined
+ *  form: identity needs argument boundaries, not substrings. */
+export async function processArgv(pid: number): Promise<string[]> {
+  try {
+    const raw = await readFile(`/proc/${pid}/cmdline`, "utf8");
+    return raw.split("\0").filter((a) => a.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+/** Exact argv identity for a piece process: the executable is a
+ *  script runtime (bun/node) AND the first positional argument is
+ *  the piece's script file (exact name or a path ending with it).
+ *  Substring matching is deliberately NOT enough: an unrelated
+ *  process merely mentioning the program name in its args (`sleep
+ *  server.ts`, `grep server.ts`, `bun -e '…server.ts…'`) must never
+ *  read as the piece. Inline-eval invocation (`-e`/`--eval`) has no
+ *  script file and never matches. Genuine pieces satisfy this today
+ *  in their spawned form (`bun ./server/src/server.ts`), verified
+ *  against the live slot processes. Fail-closed: anything short of
+ *  a positive exact match is false. */
+export function argvMatchesPieceProgram(
+  argv: string[],
+  piece: SupervisedPiece,
+): boolean {
+  if (argv.length < 2) return false;
+  const first = argv[0];
+  if (!first) return false;
+  const exe = first.split("/").pop() ?? "";
+  if (exe !== "bun" && exe !== "node") return false;
+  const program = PIECE_PROGRAMS[piece];
+  for (let i = 1; i < argv.length; i++) {
+    const tok = argv[i];
+    if (!tok) continue;
+    if (tok === "-e" || tok === "--eval") return false;
+    if (tok.startsWith("-")) continue;
+    return tok === program || tok.endsWith("/" + program);
+  }
+  return false;
+}
+
 /** Positive PID identity for a piece: alive is the caller's check;
- *  this adds that the process actually IS the piece's program
- *  (cmdline names it), so a recycled/wrong PID that happens to be
- *  alive — and a port that happens to answer — never reads as the
- *  piece. Unreadable cmdline fails closed (no positive match), the
- *  same posture restart's program re-verification takes. */
+ *  this adds exact executable + script-argument validation (see
+ *  argvMatchesPieceProgram), so a recycled/wrong PID that happens
+ *  to be alive — and a port that happens to answer — never reads as
+ *  the piece. Unreadable cmdline fails closed. */
 export async function pidMatchesPieceProgram(
   pid: number,
   piece: SupervisedPiece,
 ): Promise<boolean> {
-  const line = await processCmdline(pid);
-  return line.length > 0 && line.includes(PIECE_PROGRAMS[piece]);
+  return argvMatchesPieceProgram(await processArgv(pid), piece);
 }
 
 /** Health has one meaning everywhere: a piece is healthy only when its

@@ -28,7 +28,7 @@ import {
   isAllowedTerminalPeer,
 } from "../server/src/browser-guard";
 import { hopFreeHeaders } from "../server/src/proxy-headers";
-import { PIECE_PROGRAMS, processCmdline } from "./supervisor-contract";
+import { pidMatchesPieceProgram } from "./supervisor-contract";
 
 const FRONT_PORT = Number(process.env.FRONT_PORT ?? 3080);
 
@@ -159,8 +159,7 @@ function resolveSidecarPort(): number | null {
 async function activeTarget(): Promise<number | null> {
   const record = await readPidfile("main");
   if (!record || !isPidAlive(record.pid)) return null;
-  const line = await processCmdline(record.pid);
-  if (!line.includes(PIECE_PROGRAMS.main)) return null;
+  if (!(await pidMatchesPieceProgram(record.pid, "main"))) return null;
   return record.port;
 }
 
