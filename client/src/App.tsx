@@ -212,7 +212,10 @@ import {
   type PreviewSpot,
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
-import { isCapabilityAuthoringRequest } from "./capability-authoring";
+import {
+  isCapabilityAuthoringRequest,
+  mentionsPanelsDeck,
+} from "./capability-authoring";
 import {
   applyCapabilityPlacementOrder,
   defineCapability,
@@ -553,8 +556,9 @@ export function App() {
   // hints, selection/zoom sheets) live behind the menu button by
   // the chat box: closed, they render nothing at all and the
   // screen is just the canvas and the chat bar. Open them from
-  // the menu (or by saying "show panels"); closing them — from
-  // the menu or by voice — returns the screen to the button.
+  // the menu (or by asking the robot — Panels words ride to its
+  // pass, which decides); closing them returns the screen to the
+  // button.
   // Notices and live-loop errors still surface on their own even
   // while the deck is closed, so a failure is never silent.
   const [deckOpen, setDeckOpen] = useState(false);
@@ -7613,6 +7617,16 @@ export function App() {
       return;
     }
 
+    // Panels mentions are the Robot's call: it understands the intent
+    // and either invokes panels.show/hide or authors the surface asked
+    // for. No local pre-trigger for the Panels words (the deck stays
+    // reachable through the menu's Panels row and the registered
+    // capability pair). See capability-authoring.ts.
+    if (mentionsPanelsDeck(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
     // Media feed on/off — before the camera switching below,
     // so "switch back to the live camera" is not read as a lens
     // flip. Asking for media (a photo or a video as the feed)
@@ -8174,28 +8188,17 @@ export function App() {
       }
     }
 
-    // Panel deck: minimize for a fuller feed, or bring it back.
-    if (
-      /\b(hide|minimize|collapse|close)\b[^.]*\b(panels?|controls?|info|deck)\b/.test(
-        t,
-      ) ||
-      /\bfull ?screen\b/.test(t)
-    ) {
+    // Fullscreen shortcut only: the Panels words themselves no longer
+    // trigger local panel actions (they ride to the Robot pass, which
+    // understands the intent). "fullscreen" still clears the deck and
+    // the transcript for a fuller feed.
+    if (/\bfull ?screen\b/.test(t)) {
       setDeckOpen(false);
       setTranscriptHidden(true);
       setNotice({
         kind: "ok",
-        text: "Panels hidden — the transcript hides too, and the screen is just the canvas and the chat bar. Menu → Controls brings them back, or say “show panels”.",
+        text: "Panels hidden — the transcript hides too, and the screen is just the canvas and the chat bar. Menu → Controls brings them back, or ask the robot.",
       });
-      return;
-    }
-    if (
-      /\b(show|open|expand|bring back)\b[^.]*\b(panels?|controls?|info|deck)\b/.test(
-        t,
-      )
-    ) {
-      setDeckOpen(true);
-      setNotice({ kind: "ok", text: "Panels back." });
       return;
     }
 
