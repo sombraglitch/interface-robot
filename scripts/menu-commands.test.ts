@@ -28,7 +28,7 @@ test("menu command ids are unique with labels and arias", () => {
   const ids = MENU_COMMANDS.map((c) => c.id);
   expect(new Set(ids).size).toBe(ids.length);
   for (const c of MENU_COMMANDS) {
-    expect(c.id).toMatch(/^menu\.(open|close|toggle)$/);
+    expect(c.id).toMatch(/^(menu\.(open|close|toggle)|panels\.(show|hide))$/);
     expect(c.label.length).toBeGreaterThan(0);
     expect(c.aria.length).toBeGreaterThan(0);
   }
@@ -44,7 +44,9 @@ test("every registry id has exactly one App handler (and vice versa)", async () 
   const end = src.indexOf("\n  };", start);
   expect(end).toBeGreaterThan(start);
   const handlerIds = [
-    ...src.slice(start, end).matchAll(/"(menu\.[a-z]+)":/g),
+    ...src
+      .slice(start, end)
+      .matchAll(/"((?:menu|panels)\.[a-z]+)":/g),
   ].map((m) => m[1]!);
   expect(new Set(handlerIds).size).toBe(handlerIds.length);
   expect([...handlerIds].sort()).toEqual(MENU_COMMANDS.map((c) => c.id).sort());

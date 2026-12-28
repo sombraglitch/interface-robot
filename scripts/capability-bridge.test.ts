@@ -246,7 +246,7 @@ test("App registers transcript.show/hide through the existing handler and real m
   expect(app).toContain("<CapabilityPlacementControl");
   // Host context exposes each descriptor's own active state to the model.
   expect(app).toContain(
-    "capabilities: capabilityHostContext({\n                transcriptHidden,\n                page,\n                canvasHidden,\n                menuOpen,\n                inputBarHidden,\n                previewTerminalOpen: terminalPreviewOpenRef.current,\n                previewChatOpen: chatPreviewOpenRef.current,\n                previewCameraOpen: cameraPreviewOpenRef.current,\n                trayHidden: chipBasketTrayHidden,\n                dockOpen,\n                dockMode,\n                terminalOpen,\n                activeTracker: activeTrackerRef.current,\n                torchOn: torchOnRef.current,\n              }),",
+    "capabilities: capabilityHostContext({\n                transcriptHidden,\n                page,\n                canvasHidden,\n                menuOpen,\n                inputBarHidden,\n                previewTerminalOpen: terminalPreviewOpenRef.current,\n                previewChatOpen: chatPreviewOpenRef.current,\n                previewCameraOpen: cameraPreviewOpenRef.current,\n                trayHidden: chipBasketTrayHidden,\n                dockOpen,\n                dockMode,\n                terminalOpen,\n                activeTracker: activeTrackerRef.current,\n                torchOn: torchOnRef.current,\n                deckOpen: deckOpenRef.current,\n              }),",
   );
   // Truthful save-failure ack + local notice.
   expect(app).toContain('code: "save-failed"');

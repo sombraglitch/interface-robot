@@ -64,6 +64,8 @@ const EXPECTED_IDS = [
   "terminal.putAway",
   "tracking.off",
   "camera.flashOff",
+  "panels.show",
+  "panels.hide",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -187,6 +189,7 @@ const stateForFamily = (
   activeTracker:
     spec.family === "tracking" ? (familyOn ? "objects" : "off") : "off",
   torchOn: spec.family === "camera-flash" ? familyOn : false,
+  deckOpen: spec.family === "panels" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -205,6 +208,7 @@ test("paired descriptors are active only when their own target state is true", (
     terminalOpen: false,
     activeTracker: "off",
     torchOn: false,
+    deckOpen: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -222,6 +226,7 @@ test("paired descriptors are active only when their own target state is true", (
     terminalOpen: true,
     activeTracker: "objects",
     torchOn: true,
+    deckOpen: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -251,6 +256,8 @@ test("paired descriptors are active only when their own target state is true", (
     "terminal.putAway": true,
     "tracking.off": true,
     "camera.flashOff": true,
+    "panels.show": false,
+    "panels.hide": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -511,6 +518,11 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("await setTorch(false)");
   expect(app).toContain("activeTracker: activeTrackerRef.current");
   expect(app).toContain("torchOn: torchOnRef.current");
+  // Batch five: panels pair through the menu command handlers, with
+  // ref-backed deckOpen truth (never a stale render closure).
+  expect(app).toContain('menuCommandHandlers["panels.show"]()');
+  expect(app).toContain('menuCommandHandlers["panels.hide"]()');
+  expect(app).toContain("deckOpen: deckOpenRef.current");
   // No wake/hide/watch/look descriptor exists in the catalog at all.
   for (const forbidden of [
     "camera.on",
@@ -602,6 +614,13 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   }
   expect(doc).toContain("Robot authored the panel himself");
   expect(doc).toContain("owner manually turned tracking");
+  // Batch five: panels pair, descriptor · tested from the fresh
+  // isolated Lab proof (TOGGLE + 3× both-sides) — not live-proven
+  // until the same proof runs on the live deployment.
+  expect(rowFor("panels")).toContain("descriptor");
+  expect(rowFor("panels")).toContain("tested");
+  expect(rowFor("panels")).not.toContain("live-proven");
+  expect(doc).toContain("Batch five");
   expect(doc).toContain("Batch-four audit");
   expect(doc).toContain("tracking.off");
   expect(doc).toContain("camera.flashOff");
@@ -668,6 +687,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     "terminal-window": "terminal",
     tracking: "live-ai",
     "camera-flash": "flashlight",
+    panels: "panels",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

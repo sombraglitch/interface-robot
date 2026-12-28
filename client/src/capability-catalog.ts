@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through four).
+// The built-in capability catalog (Slice A batches one through five).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -35,7 +35,8 @@ export type BuiltinCapabilityFamily =
   | "dock-windows"
   | "terminal-window"
   | "tracking"
-  | "camera-flash";
+  | "camera-flash"
+  | "panels";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -99,6 +100,7 @@ export interface BuiltinHostState {
   terminalOpen: boolean;
   activeTracker: "off" | "objects" | "hands" | "body";
   torchOn: boolean;
+  deckOpen: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -136,6 +138,8 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.activeTracker !== "off";
     case "camera-flash":
       return state.torchOn;
+    case "panels":
+      return state.deckOpen;
   }
 }
 
@@ -629,6 +633,42 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "torchOn", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch five: the Panels deck show/hide pair only (the
+  // inspector deck under the stage, Controls tab's Panels row).
+  // Same SAFE_UI pattern as batches one–three: the descriptor
+  // carries explicitAsk false, and the orb sanitizer's
+  // menu.command branch (menu.open/close/toggle only — panels ids
+  // are NOT in AVATAR_MENU_COMMANDS) stays authoritative, so the
+  // orb gains nothing. Session state only; deckOpenRef backs
+  // current() so the ack reads host truth synchronously. ----
+  {
+    id: "panels.show",
+    label: labelFor("panels.show"),
+    family: "panels",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "panels deck shown",
+      inactiveMeans: "panels deck hidden",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "deckOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "panels.hide",
+    label: labelFor("panels.hide"),
+    family: "panels",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "panels deck hidden",
+      inactiveMeans: "panels deck shown",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "deckOpen", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

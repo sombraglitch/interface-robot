@@ -558,6 +558,10 @@ export function App() {
   // Notices and live-loop errors still surface on their own even
   // while the deck is closed, so a failure is never silent.
   const [deckOpen, setDeckOpen] = useState(false);
+  // Ref mirror for capability current() (batch five): the descriptor
+  // reads host truth synchronously, never a stale render closure.
+  const deckOpenRef = useRef(deckOpen);
+  deckOpenRef.current = deckOpen;
 
   // ---- App menu ----
   // The one menu button beside the chat box opens the sheet:
@@ -2003,6 +2007,11 @@ export function App() {
     "menu.open": () => setMenuOpen(true),
     "menu.close": () => setMenuOpen(false),
     "menu.toggle": () => setMenuOpen((open) => !open),
+    // Batch five: the Panels deck pair, same existing setter the
+    // Controls-tab row drives. Not in the orb subset (AVATAR_MENU_
+    // COMMANDS unchanged) — fences unchanged.
+    "panels.show": () => setDeckOpen(true),
+    "panels.hide": () => setDeckOpen(false),
   };
   const runMenuCommandRef = useRef<(id: MenuCommandId) => void>(() => {});
   runMenuCommandRef.current = (id) => menuCommandHandlers[id]();
@@ -3423,6 +3432,20 @@ export function App() {
           () => menuCommandHandlers["menu.close"](),
           "menuOpen",
         ),
+      "panels.show": () =>
+        runSessionCapability(
+          deckOpenRef.current,
+          true,
+          () => menuCommandHandlers["panels.show"](),
+          "deckOpen",
+        ),
+      "panels.hide": () =>
+        runSessionCapability(
+          deckOpenRef.current,
+          false,
+          () => menuCommandHandlers["panels.hide"](),
+          "deckOpen",
+        ),
       "inputbar.hide": () =>
         runSessionCapability(
           inputBarHiddenRef.current,
@@ -3617,6 +3640,7 @@ export function App() {
       terminalOpen: terminalOpenRef.current,
       activeTracker: activeTrackerRef.current,
       torchOn: torchOnRef.current,
+      deckOpen: deckOpenRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -3660,7 +3684,9 @@ export function App() {
                                   ? { activeTracker: snapshot.activeTracker }
                                   : spec.family === "camera-flash"
                                     ? { torchOn: snapshot.torchOn }
-                                    : { hidden: snapshot.inputBarHidden }),
+                                    : spec.family === "panels"
+                                      ? { deckOpen: snapshot.deckOpen }
+                                      : { hidden: snapshot.inputBarHidden }),
           };
         },
         invoke: async () => {
@@ -11260,6 +11286,7 @@ export function App() {
                 terminalOpen,
                 activeTracker: activeTrackerRef.current,
                 torchOn: torchOnRef.current,
+                deckOpen: deckOpenRef.current,
               }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
