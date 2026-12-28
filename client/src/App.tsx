@@ -212,6 +212,7 @@ import {
   type PreviewSpot,
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
+import { isCapabilityAuthoringRequest } from "./capability-authoring";
 import {
   applyCapabilityPlacementOrder,
   defineCapability,
@@ -7569,6 +7570,19 @@ export function App() {
     // toggle below would otherwise swallow the message) and regardless of
     // whether the camera is on.
     if (isMenuRearrangeRequest(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Capability-authoring asks naming a batch-four stop id
+    // ("create a panel with tracking.off and camera.flashOff
+    // buttons") are authoring jobs, not stop orders: route them to
+    // the Robot pass before the local tracking/flash branches below
+    // can swallow the stop words inside the ask. Direct stop
+    // commands ("tracking off", "flashlight off") never name the
+    // literal ids and keep their local routes. See
+    // capability-authoring.ts.
+    if (isCapabilityAuthoringRequest(text)) {
       placeOverlay(text, viaVoice);
       return;
     }
