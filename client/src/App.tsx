@@ -268,6 +268,11 @@ import {
   type CameraCommandId,
 } from "./camera-commands";
 import {
+  OVERLAY_COMMAND_EVENT,
+  overlayCommandMeta,
+  type OverlayCommandId,
+} from "./overlay-commands";
+import {
   CHAT_COMMAND_EVENT,
   chatCommandMeta,
   type ChatCommandId,
@@ -549,6 +554,12 @@ export function App() {
   const [pins, setPins] = useState<Pin[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [showCaptures, setShowCaptures] = useState(false);
+  // Ref mirrors for capability current() (batch six): the descriptors
+  // read host truth synchronously, never a stale render closure.
+  const showHistoryRef = useRef(showHistory);
+  showHistoryRef.current = showHistory;
+  const showCapturesRef = useRef(showCaptures);
+  showCapturesRef.current = showCaptures;
   const [notice, setNotice] = useState<Notice | null>(null);
 
   // ---- Collapsible control deck ----
@@ -2029,6 +2040,28 @@ export function App() {
     window.addEventListener(MENU_COMMAND_EVENT, onMenuCommand);
     return () => window.removeEventListener(MENU_COMMAND_EVENT, onMenuCommand);
   }, []);
+  // The overlay pages' command seam (batch six): open/close the Saved
+  // captures gallery and the Asked-regions history. Same compile-enforced
+  // Record shape as the menu handlers; only open/close exist — delete,
+  // clear, and the media picker stay off this surface.
+  const overlayCommandHandlers: Record<OverlayCommandId, () => void> = {
+    "captures.open": () => setShowCaptures(true),
+    "captures.close": () => setShowCaptures(false),
+    "history.open": () => setShowHistory(true),
+    "history.close": () => setShowHistory(false),
+  };
+  const runOverlayCommandRef = useRef<(id: OverlayCommandId) => void>(() => {});
+  runOverlayCommandRef.current = (id) => overlayCommandHandlers[id]();
+  useEffect(() => {
+    const onOverlayCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!overlayCommandMeta(detail.command)) return;
+      runOverlayCommandRef.current(detail.command as OverlayCommandId);
+    };
+    window.addEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
+    return () => window.removeEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
+  }, []);
   const onInputBarGripDown = (
     e: React.PointerEvent<HTMLButtonElement>,
   ) => {
@@ -3450,6 +3483,36 @@ export function App() {
           () => menuCommandHandlers["panels.hide"](),
           "deckOpen",
         ),
+      // Batch six: Saved captures / History open/close pairs through the
+      // overlay command handlers (existing setShowCaptures/setShowHistory).
+      "captures.open": () =>
+        runSessionCapability(
+          showCapturesRef.current,
+          true,
+          () => overlayCommandHandlers["captures.open"](),
+          "showCaptures",
+        ),
+      "captures.close": () =>
+        runSessionCapability(
+          showCapturesRef.current,
+          false,
+          () => overlayCommandHandlers["captures.close"](),
+          "showCaptures",
+        ),
+      "history.open": () =>
+        runSessionCapability(
+          showHistoryRef.current,
+          true,
+          () => overlayCommandHandlers["history.open"](),
+          "showHistory",
+        ),
+      "history.close": () =>
+        runSessionCapability(
+          showHistoryRef.current,
+          false,
+          () => overlayCommandHandlers["history.close"](),
+          "showHistory",
+        ),
       "inputbar.hide": () =>
         runSessionCapability(
           inputBarHiddenRef.current,
@@ -3645,6 +3708,8 @@ export function App() {
       activeTracker: activeTrackerRef.current,
       torchOn: torchOnRef.current,
       deckOpen: deckOpenRef.current,
+      capturesOpen: showCapturesRef.current,
+      historyOpen: showHistoryRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -3690,7 +3755,11 @@ export function App() {
                                     ? { torchOn: snapshot.torchOn }
                                     : spec.family === "panels"
                                       ? { deckOpen: snapshot.deckOpen }
-                                      : { hidden: snapshot.inputBarHidden }),
+                                      : spec.family === "saved-captures"
+                                        ? { open: snapshot.capturesOpen }
+                                        : spec.family === "history"
+                                          ? { open: snapshot.historyOpen }
+                                          : { hidden: snapshot.inputBarHidden }),
           };
         },
         invoke: async () => {
@@ -11290,6 +11359,8 @@ export function App() {
                 activeTracker: activeTrackerRef.current,
                 torchOn: torchOnRef.current,
                 deckOpen: deckOpenRef.current,
+                capturesOpen: showCapturesRef.current,
+                historyOpen: showHistoryRef.current,
               }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",

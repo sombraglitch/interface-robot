@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through five).
+// The built-in capability catalog (Slice A batches one through six).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -19,6 +19,7 @@ import { basketCommandMeta } from "./basket-commands";
 import { dockCommandMeta } from "./dock-commands";
 import { terminalCommandMeta } from "./terminal-commands";
 import { cameraCommandMeta } from "./camera-commands";
+import { overlayCommandMeta } from "./overlay-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -36,7 +37,9 @@ export type BuiltinCapabilityFamily =
   | "terminal-window"
   | "tracking"
   | "camera-flash"
-  | "panels";
+  | "panels"
+  | "saved-captures"
+  | "history";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -101,6 +104,8 @@ export interface BuiltinHostState {
   activeTracker: "off" | "objects" | "hands" | "body";
   torchOn: boolean;
   deckOpen: boolean;
+  capturesOpen: boolean;
+  historyOpen: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -140,6 +145,10 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.torchOn;
     case "panels":
       return state.deckOpen;
+    case "saved-captures":
+      return state.capturesOpen;
+    case "history":
+      return state.historyOpen;
   }
 }
 
@@ -197,6 +206,7 @@ const labelFor = (id: string): string =>
   dockCommandMeta(id)?.label ??
   terminalCommandMeta(id)?.label ??
   cameraCommandMeta(id)?.label ??
+  overlayCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -669,6 +679,69 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "deckOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch six: the Saved captures and History overlays, open/close
+  // pairs only. Delete, clear, and the media picker are deliberately NOT
+  // descriptors (no delete/clear/media-picker actions). Same SAFE_UI
+  // pattern as batches one–five: the orb sanitizer has no overlay ids, so
+  // the orb gains nothing, and observer stays false. Session state only;
+  // showCapturesRef/showHistoryRef back current() so acks read host truth
+  // synchronously. ----
+  {
+    id: "captures.open",
+    label: labelFor("captures.open"),
+    family: "saved-captures",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "saved captures gallery open",
+      inactiveMeans: "saved captures gallery closed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "showCaptures", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "captures.close",
+    label: labelFor("captures.close"),
+    family: "saved-captures",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "saved captures gallery closed",
+      inactiveMeans: "saved captures gallery open",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "showCaptures", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "history.open",
+    label: labelFor("history.open"),
+    family: "history",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "asked-regions history open",
+      inactiveMeans: "asked-regions history closed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "showHistory", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "history.close",
+    label: labelFor("history.close"),
+    family: "history",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "asked-regions history closed",
+      inactiveMeans: "asked-regions history open",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "showHistory", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

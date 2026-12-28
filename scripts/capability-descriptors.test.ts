@@ -66,6 +66,10 @@ const EXPECTED_IDS = [
   "camera.flashOff",
   "panels.show",
   "panels.hide",
+  "captures.open",
+  "captures.close",
+  "history.open",
+  "history.close",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -190,6 +194,8 @@ const stateForFamily = (
     spec.family === "tracking" ? (familyOn ? "objects" : "off") : "off",
   torchOn: spec.family === "camera-flash" ? familyOn : false,
   deckOpen: spec.family === "panels" ? familyOn : false,
+  capturesOpen: spec.family === "saved-captures" ? familyOn : false,
+  historyOpen: spec.family === "history" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -209,6 +215,8 @@ test("paired descriptors are active only when their own target state is true", (
     activeTracker: "off",
     torchOn: false,
     deckOpen: false,
+    capturesOpen: false,
+    historyOpen: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -227,6 +235,8 @@ test("paired descriptors are active only when their own target state is true", (
     activeTracker: "objects",
     torchOn: true,
     deckOpen: true,
+    capturesOpen: true,
+    historyOpen: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -258,6 +268,10 @@ test("paired descriptors are active only when their own target state is true", (
     "camera.flashOff": true,
     "panels.show": false,
     "panels.hide": true,
+    "captures.open": false,
+    "captures.close": true,
+    "history.open": false,
+    "history.close": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -523,6 +537,24 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain('menuCommandHandlers["panels.show"]()');
   expect(app).toContain('menuCommandHandlers["panels.hide"]()');
   expect(app).toContain("deckOpen: deckOpenRef.current");
+  // Batch six: captures/history open/close through the overlay command
+  // handlers, ref-backed truth, no delete/clear/media-picker ids.
+  expect(app).toContain('overlayCommandHandlers["captures.open"]()');
+  expect(app).toContain('overlayCommandHandlers["captures.close"]()');
+  expect(app).toContain('overlayCommandHandlers["history.open"]()');
+  expect(app).toContain('overlayCommandHandlers["history.close"]()');
+  expect(app).toContain("capturesOpen: showCapturesRef.current");
+  expect(app).toContain("historyOpen: showHistoryRef.current");
+  for (const forbidden of [
+    "captures.delete",
+    "captures.clear",
+    "captures.pick",
+    "history.delete",
+    "history.clear",
+    "media.pick",
+  ]) {
+    expect(BUILTIN_CAPABILITY_IDS, forbidden).not.toContain(forbidden);
+  }
   // No wake/hide/watch/look descriptor exists in the catalog at all.
   for (const forbidden of [
     "camera.on",
@@ -592,7 +624,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(rowFor("tool-library")).toContain("tested");
   expect(rowFor("tool-library")).not.toContain("live-proven");
   expect(rowFor("tool-library")).toContain("not canvas-proven");
-  // Batch three is now live-proven from an owner-reported 3×
+  // Batch three is now live-proven from a user-reported 3×
   // both-sides run.
   // The run proves the host pair and Robot-authored toggles, but
   // the checklist also records an earlier inconsistent recreation
@@ -603,8 +635,8 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     expect(rowFor(id), id).toContain("live-proven");
   }
   // Batch four: stop-direction singles only. Live-proven from the
-  // owner proof on the deployed blue slot (Robot authored the panel
-  // himself after the routing fix; owner manually turned
+  // user proof on the deployed blue slot (Robot authored the panel
+  // himself after the routing fix; the user manually turned
   // tracking/flash on; authored stop buttons worked), on top of the
   // earlier isolated scratch-instance proof.
   for (const id of ["live-ai", "flashlight"]) {
@@ -613,9 +645,10 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     expect(rowFor(id), id).toContain("live-proven");
   }
   expect(doc).toContain("Robot authored the panel himself");
-  expect(doc).toContain("owner manually turned tracking");
+  expect(doc).toContain("the user manually turned tracking");
+  expect(doc).not.toContain("owner");
   // Batch five: panels pair, descriptor · tested · live-proven from
-  // the owner's live proof (Robot recreated the Lab panel from
+  // the user's live proof (Robot recreated the Lab panel from
   // scratch; pair, TOGGLE, 3× worked; direct show/hide panels
   // understood by the Robot).
   expect(rowFor("panels")).toContain("descriptor");
@@ -624,6 +657,20 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("Batch five");
   expect(doc).toContain("Robot recreated the panels.show/hide Lab panel from scratch");
   expect(doc).toContain("direct \"show panels\"/\"hide panels\" requests were understood by the Robot");
+  // Batch six: captures/history open/close pairs, descriptor · tested
+  // from the isolated Lab proof — not yet live-proven; no destructive
+  // or media-picker ids exist.
+  for (const id of ["saved-captures", "history"]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
+  }
+  expect(doc).toContain("Batch-six audit");
+  expect(doc).toContain("captures.open");
+  expect(doc).toContain("captures.close");
+  expect(doc).toContain("history.open");
+  expect(doc).toContain("history.close");
+  expect(doc).toContain("No delete/clear/media-picker action is exposed");
   expect(doc).toContain("Batch-four audit");
   expect(doc).toContain("tracking.off");
   expect(doc).toContain("camera.flashOff");
@@ -663,7 +710,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("no cached local on/off variable");
   expect(doc).toContain("api.invokeCapability(id)");
   expect(doc).toContain("api.after(3000");
-  expect(doc).toContain("owner-reported");
+  expect(doc).toContain("user-reported");
   expect(doc).toContain("3× both-sides run");
   expect(doc).toContain("Robot-authored toggles worked");
   expect(doc).toContain("fresh automated robot-tester run across capabilities also worked");
@@ -691,6 +738,8 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     tracking: "live-ai",
     "camera-flash": "flashlight",
     panels: "panels",
+    "saved-captures": "saved-captures",
+    history: "history",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");
