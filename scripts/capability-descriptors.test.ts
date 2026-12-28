@@ -590,14 +590,18 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).toContain("live-proven");
   }
-  // Batch four: stop-direction singles only, descriptor · tested from
-  // the isolated scratch-instance proof — explicitly NOT live-proven
-  // until the fresh-panel proof runs on the live deployment.
+  // Batch four: stop-direction singles only. Live-proven from the
+  // owner proof on the deployed blue slot (Robot authored the panel
+  // himself after the routing fix; owner manually turned
+  // tracking/flash on; authored stop buttons worked), on top of the
+  // earlier isolated scratch-instance proof.
   for (const id of ["live-ai", "flashlight"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
+  expect(doc).toContain("Robot authored the panel himself");
+  expect(doc).toContain("owner manually turned tracking");
   expect(doc).toContain("Batch-four audit");
   expect(doc).toContain("tracking.off");
   expect(doc).toContain("camera.flashOff");
