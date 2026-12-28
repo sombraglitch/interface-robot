@@ -614,13 +614,16 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   }
   expect(doc).toContain("Robot authored the panel himself");
   expect(doc).toContain("owner manually turned tracking");
-  // Batch five: panels pair, descriptor · tested from the fresh
-  // isolated Lab proof (TOGGLE + 3× both-sides) — not live-proven
-  // until the same proof runs on the live deployment.
+  // Batch five: panels pair, descriptor · tested · live-proven from
+  // the owner's live proof (Robot recreated the Lab panel from
+  // scratch; pair, TOGGLE, 3× worked; direct show/hide panels
+  // understood by the Robot).
   expect(rowFor("panels")).toContain("descriptor");
   expect(rowFor("panels")).toContain("tested");
-  expect(rowFor("panels")).not.toContain("live-proven");
+  expect(rowFor("panels")).toContain("live-proven");
   expect(doc).toContain("Batch five");
+  expect(doc).toContain("Robot recreated the panels.show/hide Lab panel from scratch");
+  expect(doc).toContain("direct \"show panels\"/\"hide panels\" requests were understood by the Robot");
   expect(doc).toContain("Batch-four audit");
   expect(doc).toContain("tracking.off");
   expect(doc).toContain("camera.flashOff");
