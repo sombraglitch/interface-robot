@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one, two, and three).
+// The built-in capability catalog (Slice A batches one through four).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -18,6 +18,7 @@ import { previewCommandMeta } from "./preview-commands";
 import { basketCommandMeta } from "./basket-commands";
 import { dockCommandMeta } from "./dock-commands";
 import { terminalCommandMeta } from "./terminal-commands";
+import { cameraCommandMeta } from "./camera-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -32,7 +33,9 @@ export type BuiltinCapabilityFamily =
   | "dock"
   | "dock-library"
   | "dock-windows"
-  | "terminal-window";
+  | "terminal-window"
+  | "tracking"
+  | "camera-flash";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -94,6 +97,8 @@ export interface BuiltinHostState {
   dockOpen: boolean;
   dockMode: "windows" | "library";
   terminalOpen: boolean;
+  activeTracker: "off" | "objects" | "hands" | "body";
+  torchOn: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -125,6 +130,12 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.dockOpen && state.dockMode === "windows";
     case "terminal-window":
       return state.terminalOpen;
+    case "tracking":
+      // Any tracker running counts as watching. `trackingOn` alone is
+      // only the objects tracker's gate, so it cannot carry this.
+      return state.activeTracker !== "off";
+    case "camera-flash":
+      return state.torchOn;
   }
 }
 
@@ -181,6 +192,7 @@ const labelFor = (id: string): string =>
   basketCommandMeta(id)?.label ??
   dockCommandMeta(id)?.label ??
   terminalCommandMeta(id)?.label ??
+  cameraCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -580,6 +592,43 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "terminalOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch four (audit-narrowed): the two stop-direction camera/
+  // tracking ops only. Every wake/hide/watch/look/lens/flash-on verb
+  // (camera.on/off, selfie/rear, flashOn, hideFeed/showFeed, look,
+  // tracker.objects/hands/body, tracking.on) stays off the descriptor
+  // surface — those stay on the instructed-pass orders and the orb's
+  // explicit-ask-only camera.on/off channel (see the checklist's
+  // batch-four audit notes). A descriptor here may only STOP: it can
+  // never wake the camera, hide the feed, start watching, or snap a
+  // hidden still. ----
+  {
+    id: "tracking.off",
+    label: labelFor("tracking.off"),
+    family: "tracking",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "tracking off (no tracker watching)",
+      inactiveMeans: "a tracker is running (objects, hands, or body)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "activeTracker", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "camera.flashOff",
+    label: labelFor("camera.flashOff"),
+    family: "camera-flash",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "flashlight off",
+      inactiveMeans: "flashlight on",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "torchOn", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

@@ -5,9 +5,11 @@
 // one vocabulary instead of three. Pure data — no imports.
 //
 // Camera activation stays charter-gated on the agent side (pass orders are
-// unchanged); this table only gives the existing handlers ids. The avatar
-// has NO camera subset: turning the camera on/off or hiding the feed
-// picture is privacy-sensitive work, not chrome.
+// unchanged); this table only gives the existing handlers ids. The avatar's
+// camera subset is camera.on/off only, behind the explicit-ask gate in the
+// orb sanitizer (upgrades/avatar/server/respond.ts) — observer comments can
+// never flip the camera. Lens, flash, feed visibility, look, and tracker ops
+// stay with the user and the charter-gated agent orders.
 
 export const CAMERA_COMMANDS = [
   { id: "camera.on", label: "Camera on", aria: "Turn the camera on" },

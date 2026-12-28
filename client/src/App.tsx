@@ -3568,6 +3568,38 @@ export function App() {
           state: { active: true, windowOpen: false },
           ledger: { table: "session", key: "terminalOpen", persisted: false },
         }),
+      // Batch four: stop-direction only. tracking.off stops the
+      // watching layer through the same camera-command handler the
+      // chip/voice/pass orders use (applyTrackingOrder("off") inside
+      // runCameraCommand) — it never starts a tracker or the camera.
+      "tracking.off": () =>
+        runTargetedCapability({
+          prevActive: activeTrackerRef.current === "off",
+          apply: () => runCameraCommand("tracking.off"),
+          state: { active: true, activeTracker: "off" },
+          ledger: {
+            table: "session",
+            key: "activeTracker",
+            persisted: false,
+          },
+        }),
+      // camera.flashOff awaits the existing torch handler and reads
+      // the torch back, so a failed/unsupported constraint reports
+      // changed:false with the flash still on instead of a false ack.
+      // Already off (or no camera running) is a truthful no-op. This
+      // path never starts the camera — setTorch only touches a live
+      // track, exactly like the menu row.
+      "camera.flashOff": async (): Promise<CapabilityResult> => {
+        const wasOn = torchOnRef.current;
+        if (wasOn) await setTorch(false);
+        const onNow = torchOnRef.current;
+        return {
+          ok: true,
+          changed: wasOn && !onNow,
+          state: { active: !onNow, torchOn: onNow },
+          ledger: { table: "session", key: "torchOn", persisted: false },
+        };
+      },
     };
     const currentState = (): BuiltinHostState => ({
       transcriptHidden: transcriptHiddenRef.current,
@@ -3582,6 +3614,8 @@ export function App() {
       dockOpen: dockOpenRef.current,
       dockMode: dockModeRef.current,
       terminalOpen: terminalOpenRef.current,
+      activeTracker: activeTrackerRef.current,
+      torchOn: torchOnRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -3621,7 +3655,11 @@ export function App() {
                                 }
                               : spec.family === "terminal-window"
                                 ? { windowOpen: snapshot.terminalOpen }
-                                : { hidden: snapshot.inputBarHidden }),
+                                : spec.family === "tracking"
+                                  ? { activeTracker: snapshot.activeTracker }
+                                  : spec.family === "camera-flash"
+                                    ? { torchOn: snapshot.torchOn }
+                                    : { hidden: snapshot.inputBarHidden }),
           };
         },
         invoke: async () => {
@@ -6719,9 +6757,10 @@ export function App() {
   // Camera ids run through applyCameraAction (the pass-order handler, notices
   // included) — except flash, which stays on the direct setTorch path so a
   // voice "flashlight on" never starts the camera unasked. Tracker ids set
-  // the active tracker; tracking ids work the gate. The avatar has no camera
-  // subset: activation/feed-visibility stay with the user and the charter-
-  // gated agent orders.
+  // the active tracker; tracking ids work the gate. The avatar's camera
+  // subset is camera.on/off only, behind the explicit-ask gate in the orb
+  // sanitizer; lens/flash/feed-visibility/look/tracker ops stay with the
+  // user and the charter-gated agent orders.
   const runCameraCommand = useCallback(
     (id: CameraCommandId) => {
       if (id === "camera.flashOn") {
@@ -11205,6 +11244,8 @@ export function App() {
                 dockOpen,
                 dockMode,
                 terminalOpen,
+                activeTracker: activeTrackerRef.current,
+                torchOn: torchOnRef.current,
               }),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",

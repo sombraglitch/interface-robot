@@ -62,6 +62,8 @@ const EXPECTED_IDS = [
   "dock.windows",
   "terminal.show",
   "terminal.putAway",
+  "tracking.off",
+  "camera.flashOff",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -182,6 +184,9 @@ const stateForFamily = (
         ? "windows"
         : "windows",
   terminalOpen: spec.family === "terminal-window" ? familyOn : false,
+  activeTracker:
+    spec.family === "tracking" ? (familyOn ? "objects" : "off") : "off",
+  torchOn: spec.family === "camera-flash" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -198,6 +203,8 @@ test("paired descriptors are active only when their own target state is true", (
     dockOpen: false,
     dockMode: "windows",
     terminalOpen: false,
+    activeTracker: "off",
+    torchOn: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -213,6 +220,8 @@ test("paired descriptors are active only when their own target state is true", (
     dockOpen: true,
     dockMode: "library",
     terminalOpen: true,
+    activeTracker: "objects",
+    torchOn: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -240,6 +249,8 @@ test("paired descriptors are active only when their own target state is true", (
     "dock.windows": false,
     "terminal.show": false,
     "terminal.putAway": true,
+    "tracking.off": true,
+    "camera.flashOff": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -492,6 +503,31 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("apply: () => openTerminalSurface()");
   expect(app).toContain("apply: () => putTerminalAway()");
   expect(app).toContain("terminalOpen: terminalOpenRef.current");
+  // Batch four: stop-direction only, through the existing camera
+  // command handler (tracking) and the existing torch handler awaited
+  // for a truthful ack (flashOff) — never applyCameraAction orders.
+  expect(app).toContain('runCameraCommand("tracking.off")');
+  expect(app).toContain('prevActive: activeTrackerRef.current === "off"');
+  expect(app).toContain("await setTorch(false)");
+  expect(app).toContain("activeTracker: activeTrackerRef.current");
+  expect(app).toContain("torchOn: torchOnRef.current");
+  // No wake/hide/watch/look descriptor exists in the catalog at all.
+  for (const forbidden of [
+    "camera.on",
+    "camera.off",
+    "camera.selfie",
+    "camera.rear",
+    "camera.flashOn",
+    "camera.hideFeed",
+    "camera.showFeed",
+    "camera.look",
+    "tracker.objects",
+    "tracker.hands",
+    "tracker.body",
+    "tracking.on",
+  ]) {
+    expect(BUILTIN_CAPABILITY_IDS, forbidden).not.toContain(forbidden);
+  }
   expect(app).toContain("runTargetedCapability({");
   expect(app).toContain('table: "session"');
   expect(app).toContain('table: "chip_arrangement"');
@@ -554,6 +590,20 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     expect(rowFor(id), id).toContain("tested");
     expect(rowFor(id), id).toContain("live-proven");
   }
+  // Batch four: stop-direction singles only, descriptor · tested from
+  // the isolated scratch-instance proof — explicitly NOT live-proven
+  // until the fresh-panel proof runs on the live deployment.
+  for (const id of ["live-ai", "flashlight"]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
+  }
+  expect(doc).toContain("Batch-four audit");
+  expect(doc).toContain("tracking.off");
+  expect(doc).toContain("camera.flashOff");
+  expect(doc).toContain("no tracker is running");
+  expect(doc).toContain("wakes a sleeping camera");
+  expect(doc).toContain("never camera power");
   // Batch-three audit classifications are recorded in the checklist,
   // including the supervisor-owned terminal lifecycle fence.
   expect(doc).toContain("Batch-three audit");
@@ -612,6 +662,8 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     "dock-library": "tool-library",
     "dock-windows": "window-dock",
     "terminal-window": "terminal",
+    tracking: "live-ai",
+    "camera-flash": "flashlight",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");
