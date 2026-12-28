@@ -21,9 +21,20 @@ export type Slot = (typeof SLOTS)[number];
 /** Pointer file inside the slots root: the active slot's name. */
 export const ACTIVE_POINTER = "active";
 
-/** The slots root: SUPERVISOR_DIR, default data/run. */
+/** The slots root: SUPERVISOR_DIR when set (verbatim — a relative
+ *  value stays cwd-relative, as it always has); otherwise anchored
+ *  at THIS checkout's data/run (server/src -> repo root), mirroring
+ *  mcp-server.ts's pinned REPO_ROOT. The anchor makes CLI invocations
+ *  from any cwd resolve the same state dir instead of silently
+ *  pointing at <cwd>/data/run. Every correctly-invoked flow (cwd =
+ *  repo root, or env explicit — which is how the supervisor spawns
+ *  pieces and how the tests run) resolves to the identical path as
+ *  before, so lock locations and deploy lock ordering are unchanged. */
 export function slotsRoot(): string {
-  return resolve(process.env.SUPERVISOR_DIR ?? "data/run");
+  const fromEnv = process.env.SUPERVISOR_DIR;
+  return fromEnv
+    ? resolve(fromEnv)
+    : join(import.meta.dir, "..", "..", "data", "run");
 }
 
 export function isSlot(value: unknown): value is Slot {

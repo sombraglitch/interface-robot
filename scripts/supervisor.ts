@@ -29,7 +29,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import {
   isPidAlive,
   isSupervisedPiece,
@@ -70,6 +70,10 @@ import { crashHistoryFor, setCrashHistory } from "./crash-state";
 import { readIdleState, setIdleSince } from "./idle-state";
 import { readUnhealthyState, setUnhealthySince } from "./unhealthy-state";
 import { logSupervisorEvent } from "./supervisor-log";
+
+/** This checkout's root (scripts/ -> repo root): piece spawns anchor
+ *  here regardless of the invoker's cwd (see spawnAndWait). */
+const REPO_ROOT = resolve(import.meta.dir, "..");
 
 const STOP_TIMEOUT_MS = 8000;
 const START_TIMEOUT_MS = 15000;
@@ -194,8 +198,13 @@ async function spawnAndWait(
   const logDir = process.env.SUPERVISOR_LOG_DIR ?? "/tmp/opencode";
   await mkdir(logDir, { recursive: true });
   const logFd = openSync(join(logDir, cfg.logFile), "a");
+  // Spawn anchored at the repo root, never the invoker's cwd: piece
+  // commands are repo-relative (`bun run start`, `./scripts/...`)
+  // and the child's Bun .env autoload must find THIS checkout's .env.
+  // An operator/agent shell in another directory previously spawned
+  // the wrong checkout's code (or nothing) with a foreign .env.
   const child = spawn(process.execPath, cfg.command, {
-    cwd: process.cwd(),
+    cwd: REPO_ROOT,
     detached: true,
     stdio: ["ignore", logFd, logFd],
     env: {

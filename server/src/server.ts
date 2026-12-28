@@ -24,6 +24,7 @@ import { createCtx } from "./ctx";
 import { configureDb, migrateDb } from "./db";
 import { startSidecar } from "./sidecar";
 import { removePidfile, writePidfile } from "./pidfile";
+import { repoEnvDivergenceWarnings } from "./env-divergence";
 import { ensureTerminalForDemand } from "./terminal-wake";
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -668,6 +669,14 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 
 // Owned process identity for the supervisor (read-only status reads it).
 await writePidfile("main", server.port ?? PORT).catch(() => {});
+
+// Brain-selector divergence (env export vs repo .env): log-only, the
+// process environment keeps winning exactly as Bun autoload leaves
+// it — this exists so the trap is visible in the startup log instead
+// of surfacing as a silently wrong brain. See env-divergence.ts.
+for (const warning of repoEnvDivergenceWarnings()) {
+  console.warn(warning);
+}
 
 console.log(
   `Interface Robot listening on http://${HOST}:${server.port} ` +

@@ -16,6 +16,7 @@ import {
   otherSlot,
   readActiveSlot,
   slotDir,
+  slotsRoot,
   writeActiveSlot,
 } from "../server/src/slots";
 
@@ -77,6 +78,44 @@ test("legacy root, pointer, malformed pointer, and idempotent resolution", async
     else process.env.SUPERVISOR_DIR = previous;
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("unset SUPERVISOR_DIR anchors at the repo data/run regardless of cwd; explicit env still wins verbatim", async () => {
+  const dir = await tempDir();
+  const previousEnv = process.env.SUPERVISOR_DIR;
+  const previousCwd = process.cwd();
+  try {
+    delete process.env.SUPERVISOR_DIR;
+    process.chdir(dir);
+    // The default no longer follows the cwd: the same checkout's
+    // data/run from anywhere (lock locations unchanged for every
+    // correctly-invoked flow, which resolves identically).
+    expect(slotsRoot()).toBe(join(repoRoot, "data", "run"));
+    // The state dir resolves through the live pointer under that
+    // same root (slot name itself is deployment state, not pinned).
+    expect(activeStateDir().startsWith(join(repoRoot, "data", "run"))).toBe(true);
+    // Explicit env wins verbatim: absolute as-is, relative stays
+    // cwd-relative (unchanged semantics for deliberate overrides).
+    process.env.SUPERVISOR_DIR = dir;
+    expect(slotsRoot()).toBe(dir);
+    process.env.SUPERVISOR_DIR = "relative-root";
+    expect(slotsRoot()).toBe(join(dir, "relative-root"));
+  } finally {
+    process.chdir(previousCwd);
+    if (previousEnv === undefined) delete process.env.SUPERVISOR_DIR;
+    else process.env.SUPERVISOR_DIR = previousEnv;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the supervisor spawns pieces anchored at the repo root, not the invoker cwd", async () => {
+  const supervisor = await readFile(
+    join(import.meta.dir, "supervisor.ts"),
+    "utf8",
+  );
+  expect(supervisor).toContain("cwd: REPO_ROOT");
+  expect(supervisor).not.toContain("cwd: process.cwd()");
+  expect(supervisor).toContain('resolve(import.meta.dir, "..")');
 });
 
 test("the pointer CLI sets the active slot", async () => {
