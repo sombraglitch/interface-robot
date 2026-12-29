@@ -918,7 +918,8 @@ subject to the descriptor's subset and explicit-ask gates, and the host writes
 `dock.windows`, `terminal.show`, `terminal.putAway`, `tracking.off`,
 `camera.flashOff`, `panels.show`, `panels.hide`, `captures.open`,
 `captures.close`, `history.open`, `history.close`, `tracking.handOcclusionOff`,
-`tracking.autoLabelOff`, `voice.canvasOff`, and `voice.chatOff`. For
+`tracking.autoLabelOff`, `voice.canvasOff`, `voice.chatOff`, `clipboard.on`,
+`clipboard.off`, `chatmap.show`, and `chatmap.hide`. For
 `transcript.toggle`, `active=true`
 means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
 should derive its ON/OFF label and animation

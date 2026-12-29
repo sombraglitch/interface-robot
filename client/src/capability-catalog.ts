@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through seven).
+// The built-in capability catalog (Slice A batches one through eight).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -21,6 +21,8 @@ import { terminalCommandMeta } from "./terminal-commands";
 import { cameraCommandMeta } from "./camera-commands";
 import { overlayCommandMeta } from "./overlay-commands";
 import { voiceCommandMeta } from "./voice-commands";
+import { clipboardCommandMeta } from "./clipboard-commands";
+import { chatmapCommandMeta } from "./chatmap-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -44,7 +46,9 @@ export type BuiltinCapabilityFamily =
   | "hand-occlusion"
   | "auto-label"
   | "voice-canvas"
-  | "voice-chat";
+  | "voice-chat"
+  | "canvas-clipboard"
+  | "chat-map";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -115,6 +119,8 @@ export interface BuiltinHostState {
   autoLabelOn: boolean;
   voiceOn: boolean;
   chatAudioOn: boolean;
+  canvasClipboardOn: boolean;
+  chatMapOpen: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -166,6 +172,10 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.voiceOn;
     case "voice-chat":
       return state.chatAudioOn;
+    case "canvas-clipboard":
+      return state.canvasClipboardOn;
+    case "chat-map":
+      return state.chatMapOpen;
   }
 }
 
@@ -225,6 +235,8 @@ const labelFor = (id: string): string =>
   cameraCommandMeta(id)?.label ??
   overlayCommandMeta(id)?.label ??
   voiceCommandMeta(id)?.label ??
+  clipboardCommandMeta(id)?.label ??
+  chatmapCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -822,6 +834,75 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "chatAudioOn", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch eight: two session-only view/preference pairs over existing
+  // setters — the canvas clipboard menu (canvas-clipboard row) and the chat
+  // wiring map (chat-map row). Same SAFE_UI pattern as earlier batches: the
+  // orb sanitizer has none of these ids (fences unchanged), observer stays
+  // false, and current() reads live refs. No server action or migration. ----
+  {
+    id: "clipboard.on",
+    label: labelFor("clipboard.on"),
+    family: "canvas-clipboard",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "canvas clipboard menu on",
+      inactiveMeans: "canvas clipboard menu off",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "canvasClipboardOn",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "clipboard.off",
+    label: labelFor("clipboard.off"),
+    family: "canvas-clipboard",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "canvas clipboard menu off",
+      inactiveMeans: "canvas clipboard menu on",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: {
+      table: "session",
+      key: "canvasClipboardOn",
+      persisted: false,
+    },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "chatmap.show",
+    label: labelFor("chatmap.show"),
+    family: "chat-map",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "wiring map shown in chat",
+      inactiveMeans: "wiring map hidden",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "chatMapOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "chatmap.hide",
+    label: labelFor("chatmap.hide"),
+    family: "chat-map",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "wiring map hidden",
+      inactiveMeans: "wiring map shown in chat",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "chatMapOpen", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

@@ -257,6 +257,16 @@ import {
   voiceCommandMeta,
   type VoiceCommandId,
 } from "./voice-commands";
+import {
+  CLIPBOARD_COMMAND_EVENT,
+  clipboardCommandMeta,
+  type ClipboardCommandId,
+} from "./clipboard-commands";
+import {
+  CHATMAP_COMMAND_EVENT,
+  chatmapCommandMeta,
+  type ChatmapCommandId,
+} from "./chatmap-commands";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -629,6 +639,10 @@ export function App() {
   // the stage and always keeps its clipboard menu, whatever
   // this is set to. Session-only UI state, like the menu.
   const [canvasClipboardOn, setCanvasClipboardOn] = useState(false);
+  // Ref mirror for capability current() (batch eight): the descriptor reads
+  // host truth synchronously, never a stale registration-effect closure.
+  const canvasClipboardOnRef = useRef(canvasClipboardOn);
+  canvasClipboardOnRef.current = canvasClipboardOn;
 
   // ---- Auto label (targeting lock-on titles) ----
   // On by default: a targeting lock-on's plate wears the target's
@@ -717,6 +731,9 @@ export function App() {
     showChatPage,
     showCanvasPage,
   } = useChat();
+  // Ref mirror for capability current() (batch eight): chatMapOpen host truth.
+  const chatMapOpenRef = useRef(chatMapOpen);
+  chatMapOpenRef.current = chatMapOpen;
   const pageRef = useRef(page);
   pageRef.current = page;
 
@@ -2114,6 +2131,40 @@ export function App() {
     };
     window.addEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
     return () => window.removeEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
+  }, []);
+  // Batch eight command seams: canvas clipboard on/off and chat wiring map
+  // show/hide. Compile-enforced Records like the other command tables.
+  const clipboardCommandHandlers: Record<ClipboardCommandId, () => void> = {
+    "clipboard.on": () => setCanvasClipboardOn(true),
+    "clipboard.off": () => setCanvasClipboardOn(false),
+  };
+  const runClipboardCommandRef = useRef<(id: ClipboardCommandId) => void>(() => {});
+  runClipboardCommandRef.current = (id) => clipboardCommandHandlers[id]();
+  useEffect(() => {
+    const onClipboardCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!clipboardCommandMeta(detail.command)) return;
+      runClipboardCommandRef.current(detail.command as ClipboardCommandId);
+    };
+    window.addEventListener(CLIPBOARD_COMMAND_EVENT, onClipboardCommand);
+    return () => window.removeEventListener(CLIPBOARD_COMMAND_EVENT, onClipboardCommand);
+  }, []);
+  const chatmapCommandHandlers: Record<ChatmapCommandId, () => void> = {
+    "chatmap.show": () => setChatMapOpen(true),
+    "chatmap.hide": () => setChatMapOpen(false),
+  };
+  const runChatmapCommandRef = useRef<(id: ChatmapCommandId) => void>(() => {});
+  runChatmapCommandRef.current = (id) => chatmapCommandHandlers[id]();
+  useEffect(() => {
+    const onChatmapCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!chatmapCommandMeta(detail.command)) return;
+      runChatmapCommandRef.current(detail.command as ChatmapCommandId);
+    };
+    window.addEventListener(CHATMAP_COMMAND_EVENT, onChatmapCommand);
+    return () => window.removeEventListener(CHATMAP_COMMAND_EVENT, onChatmapCommand);
   }, []);
   const onInputBarGripDown = (
     e: React.PointerEvent<HTMLButtonElement>,
@@ -3804,6 +3855,35 @@ export function App() {
           state: { active: true, chatAudioOn: false },
           ledger: { table: "session", key: "chatAudioOn", persisted: false },
         }),
+      // Batch eight: paired session toggles over existing setters.
+      "clipboard.on": () =>
+        runSessionCapability(
+          canvasClipboardOnRef.current,
+          true,
+          () => clipboardCommandHandlers["clipboard.on"](),
+          "canvasClipboardOn",
+        ),
+      "clipboard.off": () =>
+        runSessionCapability(
+          canvasClipboardOnRef.current,
+          false,
+          () => clipboardCommandHandlers["clipboard.off"](),
+          "canvasClipboardOn",
+        ),
+      "chatmap.show": () =>
+        runSessionCapability(
+          chatMapOpenRef.current,
+          true,
+          () => chatmapCommandHandlers["chatmap.show"](),
+          "chatMapOpen",
+        ),
+      "chatmap.hide": () =>
+        runSessionCapability(
+          chatMapOpenRef.current,
+          false,
+          () => chatmapCommandHandlers["chatmap.hide"](),
+          "chatMapOpen",
+        ),
       "inputbar.hide": () =>
         runSessionCapability(
           inputBarHiddenRef.current,
@@ -4005,6 +4085,8 @@ export function App() {
       autoLabelOn: autoLabelOnRef.current,
       voiceOn: voiceOnRef.current,
       chatAudioOn: chatAudioOnRef.current,
+      canvasClipboardOn: canvasClipboardOnRef.current,
+      chatMapOpen: chatMapOpenRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -4073,10 +4155,21 @@ export function App() {
                                                       chatAudioOn:
                                                         snapshot.chatAudioOn,
                                                     }
-                                                  : {
-                                                      hidden:
-                                                        snapshot.inputBarHidden,
-                                                    }),
+                                                  : spec.family ===
+                                                      "canvas-clipboard"
+                                                    ? {
+                                                        canvasClipboardOn:
+                                                          snapshot.canvasClipboardOn,
+                                                      }
+                                                    : spec.family === "chat-map"
+                                                      ? {
+                                                          chatMapOpen:
+                                                            snapshot.chatMapOpen,
+                                                        }
+                                                      : {
+                                                          hidden:
+                                                            snapshot.inputBarHidden,
+                                                        }),
           };
         },
         invoke: async () => {
@@ -11731,6 +11824,8 @@ export function App() {
                 autoLabelOn: autoLabelOnRef.current,
                 voiceOn: voiceOnRef.current,
                 chatAudioOn: chatAudioOnRef.current,
+                canvasClipboardOn: canvasClipboardOnRef.current,
+                chatMapOpen: chatMapOpenRef.current,
               }),
               // Deterministic compact index (id,name,label,capabilityId,x,y,
               // size,hidden) for the avatar's widget.command.* controls.

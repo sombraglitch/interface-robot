@@ -110,6 +110,8 @@ test("batch-7 active semantics: active only when the feature is OFF", () => {
     autoLabelOn: true,
     voiceOn: false,
     chatAudioOn: false,
+    canvasClipboardOn: false,
+    chatMapOpen: false,
   };
   const activeOf = (state: BuiltinHostState, id: string) =>
     capabilityActive(

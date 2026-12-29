@@ -74,6 +74,10 @@ const EXPECTED_IDS = [
   "tracking.autoLabelOff",
   "voice.canvasOff",
   "voice.chatOff",
+  "clipboard.on",
+  "clipboard.off",
+  "chatmap.show",
+  "chatmap.hide",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -204,6 +208,8 @@ const stateForFamily = (
   autoLabelOn: spec.family === "auto-label" ? familyOn : true,
   voiceOn: spec.family === "voice-canvas" ? familyOn : false,
   chatAudioOn: spec.family === "voice-chat" ? familyOn : false,
+  canvasClipboardOn: spec.family === "canvas-clipboard" ? familyOn : false,
+  chatMapOpen: spec.family === "chat-map" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -229,6 +235,8 @@ test("paired descriptors are active only when their own target state is true", (
     autoLabelOn: true,
     voiceOn: false,
     chatAudioOn: false,
+    canvasClipboardOn: false,
+    chatMapOpen: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -253,6 +261,8 @@ test("paired descriptors are active only when their own target state is true", (
     autoLabelOn: false,
     voiceOn: true,
     chatAudioOn: true,
+    canvasClipboardOn: true,
+    chatMapOpen: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -292,6 +302,10 @@ test("paired descriptors are active only when their own target state is true", (
     "tracking.autoLabelOff": false,
     "voice.canvasOff": true,
     "voice.chatOff": true,
+    "clipboard.on": false,
+    "clipboard.off": true,
+    "chatmap.show": false,
+    "chatmap.hide": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -563,6 +577,13 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("autoLabelOn: autoLabelOnRef.current");
   expect(app).toContain("voiceOn: voiceOnRef.current");
   expect(app).toContain("chatAudioOn: chatAudioOnRef.current");
+  // Batch eight: paired session toggles over existing setters.
+  expect(app).toContain('clipboardCommandHandlers["clipboard.on"]()');
+  expect(app).toContain('clipboardCommandHandlers["clipboard.off"]()');
+  expect(app).toContain('chatmapCommandHandlers["chatmap.show"]()');
+  expect(app).toContain('chatmapCommandHandlers["chatmap.hide"]()');
+  expect(app).toContain("canvasClipboardOn: canvasClipboardOnRef.current");
+  expect(app).toContain("chatMapOpen: chatMapOpenRef.current");
   for (const forbidden of [
     "tracking.handOcclusionOn",
     "tracking.autoLabelOn",
@@ -726,6 +747,19 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("widget-layer choice seam");
   expect(doc).toContain("side readout was unreadable");
   expect(doc).toContain("cosmetic only");
+  // Batch eight: clipboard + chat map pairs, descriptor · tested from the
+  // isolated Lab overlay widget proof — not live-proven yet.
+  for (const id of ["canvas-clipboard", "chat-map"]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
+  }
+  expect(doc).toContain("Batch eight");
+  expect(doc).toContain("clipboard.on");
+  expect(doc).toContain("clipboard.off");
+  expect(doc).toContain("chatmap.show");
+  expect(doc).toContain("chatmap.hide");
+  expect(doc).toContain("not yet proven live");
   expect(doc).toContain("tracking.handOcclusionOff");
   expect(doc).toContain("tracking.autoLabelOff");
   expect(doc).toContain("voice.canvasOff");
@@ -804,6 +838,8 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     "auto-label": "auto-label",
     "voice-canvas": "voice-canvas",
     "voice-chat": "voice-chat",
+    "canvas-clipboard": "canvas-clipboard",
+    "chat-map": "chat-map",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");
