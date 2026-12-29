@@ -8,6 +8,7 @@ import { expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  clampWidgetPosition,
   dragWidgetPosition,
   OVERLAY_WIDGET_LAYER_Z,
   parseWidgetSlots,
@@ -38,6 +39,34 @@ test("widgetScale: size is whole-widget scale (44 = 1x), clamped 24-80; handle f
   expect(widgetScale(0)).toBe(0.55);
   expect(widgetScale(999)).toBe(1.82);
   expect(widgetScale(undefined)).toBe(1);
+});
+
+test("clampWidgetPosition keeps the WHOLE widget box inside the viewport at scale", () => {
+  const viewport = { width: 390, height: 844 };
+  const box = { width: 195, height: 154 };
+  // A stored bottom-right offscreen position is rescued inside the viewport.
+  expect(clampWidgetPosition({ x: 95, y: 100 }, box, viewport)).toEqual({
+    x: 50,
+    y: 81.7,
+  });
+  // Negative / over-100 clamp to the edges.
+  expect(clampWidgetPosition({ x: -20, y: -5 }, box, viewport)).toEqual({
+    x: 0,
+    y: 0,
+  });
+  // A position already inside is unchanged (aside from 0.1 flooring).
+  expect(clampWidgetPosition({ x: 2, y: 2 }, box, viewport)).toEqual({
+    x: 2,
+    y: 2,
+  });
+  // A box larger than the viewport pins to the top-left corner.
+  expect(
+    clampWidgetPosition({ x: 80, y: 80 }, { width: 600, height: 1000 }, viewport),
+  ).toEqual({ x: 0, y: 0 });
+  // Zero viewport never yields NaN/Infinity.
+  expect(
+    clampWidgetPosition({ x: 50, y: 50 }, box, { width: 0, height: 0 }),
+  ).toEqual({ x: 0, y: 0 });
 });
 
 test("parseWidgetSlots tolerates missing fields and malformed JSON", () => {
@@ -121,6 +150,23 @@ test("widget layer source pins: fixed z-[65], pointer-events split, unique data-
   // Authored root fills the frame; general widgets may carry a null capability.
   expect(layer).toContain('className="relative w-full"');
   expect(layer).toContain("widget.capabilityId ?? undefined");
+
+  // Clamping: measure frame box, rescue offscreen render without touching the
+  // row, clamp drags, expose the clamped flag.
+  expect(layer).toContain("clampWidgetPosition(");
+  expect(layer).toContain("new ResizeObserver(report)");
+  expect(layer).toContain("onMeasure(widget.id, { width, height })");
+  expect(layer).toContain("data-widget-position-clamped={clamped ? \"true\" : \"false\"}");
+  expect(layer).toContain("refetchInterval: 15_000");
+  expect(layer).toContain("applyOverlayWidgetResult");
+  expect(app).toContain("const applyOverlayWidgetResult = useCallback(");
+  expect(app).toContain('queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] })');
+  const usePasses = await readFile(
+    join(repoRoot, "client/src/use-passes.ts"),
+    "utf8",
+  );
+  expect(usePasses).toContain("applyOverlayWidgetResult(data);");
+  expect(usePasses.match(/applyOverlayWidgetResult\(data\);/g)?.length).toBe(2);
 
   // Drag: pointer capture, threshold, persistent save on pointerup.
   expect(layer).toContain("setPointerCapture(e.pointerId)");

@@ -84,3 +84,32 @@ export function dragWidgetPosition(
     y: round(origin.y + (dy / h) * 100),
   };
 }
+
+/** Clamp a widget's top-left percent position so the WHOLE widget box
+ *  (frame + handle at the current scale) stays inside the viewport.
+ *  The box is measured in viewport px; the returned percents always put
+ *  the box's right/bottom edges at or before the viewport edges (floored
+ *  to the ledger's 0.1 precision so rounding never pushes it back out).
+ *  A box larger than the viewport clamps to the top-left corner (0,0).
+ *  Pure: render-rescue and drag both use this; the stored row is never
+ *  changed by clamping. */
+export function clampWidgetPosition(
+  pos: { x: number; y: number },
+  box: { width: number; height: number },
+  viewport: { width: number; height: number },
+): { x: number; y: number } {
+  const vw = viewport.width > 0 ? viewport.width : 1;
+  const vh = viewport.height > 0 ? viewport.height : 1;
+  const boxW = Math.min(Math.max(0, box.width), vw);
+  const boxH = Math.min(Math.max(0, box.height), vh);
+  const maxLeft = Math.max(0, vw - boxW);
+  const maxTop = Math.max(0, vh - boxH);
+  const left = Math.min(maxLeft, Math.max(0, (pos.x / 100) * vw));
+  const top = Math.min(maxTop, Math.max(0, (pos.y / 100) * vh));
+  const floorPct = (px: number, total: number) =>
+    Math.min(100, Math.max(0, Math.floor((px / total) * 1000) / 10));
+  return {
+    x: floorPct(left, vw),
+    y: floorPct(top, vh),
+  };
+}

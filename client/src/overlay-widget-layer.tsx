@@ -1,4 +1,4 @@
-// Persistent overlay-widget layer (slice 2): renders visible rows from the
+// Persistent overlay-widget layer: renders visible rows from the
 // overlay_widgets ledger as App-root floating widgets. Fixed inset-0 z-[65],
 // pointer-events-none on the layer (children pointer-events-auto), above the
 // captures/history overlays and the menu (z-[60]), below the orb/avatar
@@ -10,10 +10,16 @@
 // [data-capability] button goes through the App's canvas-authored handler
 // (caller "canvas" only). Host-written data-capability-active is the only
 // source of button state; nothing here guesses local on/off.
+//
+// Positions are clamped so the whole widget (frame + fixed handle) stays
+// inside the viewport at the current scale: dragged widgets clamp live, and
+// a stored off-screen row renders rescued/clamped WITHOUT changing the row.
+// The row only changes when the user actually drags (pointerup persists).
 
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -24,6 +30,7 @@ import { OV_BASE_CSS, scopeOvCss } from "./dock";
 import { syncCapabilityElements } from "./capability-dom";
 import { createSlotApi, runSlotScript } from "./slot-script-runner";
 import {
+  clampWidgetPosition,
   dragWidgetPosition,
   parseWidgetSlots,
   WIDGET_BASE_WIDTH_CSS,
@@ -33,12 +40,39 @@ import {
   type OverlayWidgetRecord,
 } from "./overlay-widget-math";
 
+interface WidgetBox {
+  width: number;
+  height: number;
+}
+interface ViewportSize {
+  width: number;
+  height: number;
+}
+
+function measuredBox(
+  boxes: Record<number, WidgetBox>,
+  widget: OverlayWidgetRecord,
+  viewport: ViewportSize,
+): WidgetBox {
+  const measured = boxes[widget.id];
+  if (measured) return measured;
+  // Pre-measure fallback (first paint only): known frame width at this
+  // scale, conservative chrome height. ResizeObserver replaces it at once.
+  const baseWidth = Math.min(viewport.width * 0.5, 220);
+  return {
+    width: baseWidth * widgetScale(widget.size),
+    height: WIDGET_HANDLE_SIZE + 12,
+  };
+}
+
 function OverlayWidgetView({
   widget,
   x,
   y,
+  clamped,
   onSayClick,
   onError,
+  onMeasure,
   onDragPointerDown,
   onDragPointerMove,
   onDragPointerEnd,
@@ -46,15 +80,21 @@ function OverlayWidgetView({
   widget: OverlayWidgetRecord;
   x: number;
   y: number;
+  clamped: boolean;
   onSayClick: (ev: ReactMouseEvent<HTMLDivElement>) => void;
   onError: (message: string) => void;
+  onMeasure: (id: number, box: WidgetBox) => void;
   onDragPointerDown: (
     e: React.PointerEvent<HTMLButtonElement>,
     widget: OverlayWidgetRecord,
   ) => void;
   onDragPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => void;
-  onDragPointerEnd: (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => void;
+  onDragPointerEnd: (
+    e: React.PointerEvent<HTMLButtonElement>,
+    cancelled: boolean,
+  ) => void;
 }) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
   const slots = parseWidgetSlots(widget.slotsJson);
@@ -67,7 +107,26 @@ function OverlayWidgetView({
     ? widget.color
     : "#3dff73";
 
-  // Scoped CSS: OV_BASE_SCOPED plus this widget's CSS, rewritten from
+  // Report the frame's real rendered box so the host can clamp the whole
+  // widget (including its handle) inside the viewport at this scale.
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const report = () => {
+      const width = el.offsetWidth;
+      const height = el.offsetHeight;
+      if (width > 0 && height > 0) onMeasure(widget.id, { width, height });
+    };
+    report();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(report);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    return undefined;
+  }, [widget.id, onMeasure, scale, slots.html, slots.css]);
+
+  // Scoped CSS: OV_BASE_CSS plus this widget's CSS, rewritten from
   // #ov-root to [data-ov-root="widget-<id>"] so widget styles can never
   // leak into the canvas (and vice versa). Never touches id="ov-root".
   useEffect(() => {
@@ -129,9 +188,11 @@ function OverlayWidgetView({
 
   return (
     <div
+      ref={frameRef}
       data-overlay-widget={widget.id}
       data-capability-id={widget.capabilityId ?? undefined}
       data-widget-scale={scale}
+      data-widget-position-clamped={clamped ? "true" : "false"}
       style={{
         left: `${x}%`,
         top: `${y}%`,
@@ -204,13 +265,50 @@ export function OverlayWidgetLayer({
   const widgetsQuery = useQuery({
     queryKey: ["overlayWidgets"],
     queryFn: () => api.listOverlayWidgets({}),
-    // Light polling: the Robot edits widgets server-side, so an already-open
-    // layer picks up its new definition/placement without a reload.
+    // Backup only: Robot passes invalidate this query immediately via
+    // App's applyOverlayWidgetResult when a response carries widget ops.
     refetchInterval: 15_000,
   });
   const [livePos, setLivePos] = useState<
     Record<number, { x: number; y: number }>
   >({});
+  const [widgetBoxes, setWidgetBoxes] = useState<Record<number, WidgetBox>>({});
+  const [viewport, setViewport] = useState<ViewportSize>(() => ({
+    width: typeof window !== "undefined" ? window.innerWidth : 390,
+    height: typeof window !== "undefined" ? window.innerHeight : 844,
+  }));
+  const viewportRef = useRef(viewport);
+  viewportRef.current = viewport;
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({ width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const onMeasure = useCallback((id: number, box: WidgetBox) => {
+    setWidgetBoxes((prev) => {
+      const cur = prev[id];
+      if (
+        cur &&
+        Math.abs(cur.width - box.width) < 0.5 &&
+        Math.abs(cur.height - box.height) < 0.5
+      ) {
+        return prev;
+      }
+      return { ...prev, [id]: box };
+    });
+  }, []);
+
+  const widgets = widgetsQuery.data?.widgets ?? [];
+  const storedPos = (widget: OverlayWidgetRecord) =>
+    livePos[widget.id] ?? { x: widget.x, y: widget.y };
+  const displayPos = (widget: OverlayWidgetRecord) =>
+    clampWidgetPosition(
+      storedPos(widget),
+      measuredBox(widgetBoxes, widget, viewport),
+      viewport,
+    );
+
   const dragRef = useRef<{
     id: number;
     pointerId: number;
@@ -218,6 +316,7 @@ export function OverlayWidgetLayer({
     startY: number;
     originX: number;
     originY: number;
+    box: WidgetBox;
     moved: boolean;
     x: number;
     y: number;
@@ -230,7 +329,7 @@ export function OverlayWidgetLayer({
     if (dragRef.current) return;
     e.stopPropagation();
     e.preventDefault();
-    const current = livePos[widget.id] ?? { x: widget.x, y: widget.y };
+    const current = displayPos(widget);
     dragRef.current = {
       id: widget.id,
       pointerId: e.pointerId,
@@ -238,6 +337,7 @@ export function OverlayWidgetLayer({
       startY: e.clientY,
       originX: current.x,
       originY: current.y,
+      box: measuredBox(widgetBoxes, widget, viewportRef.current),
       moved: false,
       x: current.x,
       y: current.y,
@@ -258,12 +358,14 @@ export function OverlayWidgetLayer({
       return;
     }
     drag.moved = true;
-    const next = dragWidgetPosition(
+    const raw = dragWidgetPosition(
       { x: drag.originX, y: drag.originY },
       dx,
       dy,
-      { width: window.innerWidth, height: window.innerHeight },
+      viewportRef.current,
     );
+    // Clamp the WHOLE widget/handle inside the viewport at its scale.
+    const next = clampWidgetPosition(raw, drag.box, viewportRef.current);
     drag.x = next.x;
     drag.y = next.y;
     setLivePos((prev) => ({ ...prev, [drag.id]: next }));
@@ -341,16 +443,6 @@ export function OverlayWidgetLayer({
       });
   };
 
-  const widgets = widgetsQuery.data?.widgets ?? [];
-  if (widgets.length === 0) {
-    return (
-      <div
-        data-overlay-widget-layer
-        className="fixed inset-0 z-[65]"
-        style={{ pointerEvents: "none" }}
-      />
-    );
-  }
   return (
     <div
       data-overlay-widget-layer
@@ -360,15 +452,21 @@ export function OverlayWidgetLayer({
       {widgets
         .filter((w) => !w.hidden)
         .map((widget) => {
-          const pos = livePos[widget.id] ?? { x: widget.x, y: widget.y };
+          const pos = displayPos(widget);
+          const stored = storedPos(widget);
+          const clamped =
+            Math.abs(pos.x - stored.x) > 0.05 ||
+            Math.abs(pos.y - stored.y) > 0.05;
           return (
             <OverlayWidgetView
               key={widget.id}
               widget={widget}
               x={pos.x}
               y={pos.y}
+              clamped={clamped}
               onSayClick={onSayClick}
               onError={onError}
+              onMeasure={onMeasure}
               onDragPointerDown={onDragPointerDown}
               onDragPointerMove={onDragPointerMove}
               onDragPointerEnd={onDragPointerEnd}

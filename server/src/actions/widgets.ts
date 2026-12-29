@@ -14,7 +14,7 @@
 import { defineAction, z, type Ctx } from "../sdk-shim";
 import { asc, eq } from "drizzle-orm";
 import * as schema from "../schema";
-import { SLOT_CAPS, okResponse } from "./shared";
+import { SLOT_CAPS, okResponse, slotEditResult } from "./shared";
 import {
   isOverlayWidgetCapabilityId,
   OVERLAY_WIDGET_CAPABILITY_IDS,
@@ -83,16 +83,30 @@ export const overlayWidgetSaveSchema = z.object({
   label: z.string().max(80).optional(),
 });
 
+/** Granular per-slot edit for an update op: replace one slot only, or patch
+ *  an exact snippet inside one slot, preserving the other slots. Same shape
+ *  as the canvas slot edits ({ mode: "keep" | "replace" | "patch", code, find }). */
+export const overlayWidgetSlotsEditSchema = z.object({
+  html: slotEditResult.optional(),
+  css: slotEditResult.optional(),
+  js: slotEditResult.optional(),
+});
+export type OverlayWidgetSlotsEdit = z.input<
+  typeof overlayWidgetSlotsEditSchema
+>;
+
 /** One Robot-returned widget op. `create` needs name/slotsJson (capabilityId
  *  optional: general-purpose widgets have none); `update` needs id (omitted
- *  fields are preserved); `hide` needs id (hidden defaults true); `remove`
- *  needs id. */
+ *  fields are preserved; `slots` may replace one slot or patch an exact snippet
+ *  instead of sending whole `slotsJson`); `hide` needs id (hidden defaults
+ *  true); `remove` needs id. */
 export const overlayWidgetOpSchema = z.object({
   op: z.enum(["create", "update", "hide", "remove"]),
   id: z.number().int().positive().optional(),
   name: z.string().trim().min(1).max(80).optional(),
   capabilityId: z.string().trim().max(80).nullable().optional(),
   slotsJson: z.string().min(2).max(OVERLAY_WIDGET_SLOTS_JSON_MAX).optional(),
+  slots: overlayWidgetSlotsEditSchema.optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
   size: z.number().finite().optional(),
@@ -326,7 +340,7 @@ export async function loadOverlayWidgets(ctx: Ctx): Promise<WidgetRow[]> {
 
 /** The Robot's compact awareness line + the canvas-vs-widget guide. */
 export const OVERLAY_WIDGET_OPS_GUIDE =
-  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id: op 'update' with only the fields to change (name, capabilityId, slotsJson, x, y, size, color, label); every omitted field is preserved. That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
+  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id: op 'update' with only the fields to change (name, capabilityId, slotsJson, slots, x, y, size, color, label); every omitted field is preserved. For a small change inside a widget, prefer granular `slots`: { html?: {mode:'keep'|'replace'|'patch', code?, find?}, css?: …, js?: … } — replace one slot only or patch an exact snippet inside one slot, preserving the other slots (a stale/ambiguous patch fails the update with an error note and changes nothing; it never silently rewrites the whole widget). That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, slots?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
 
 export function overlayWidgetLines(widgets: readonly WidgetRow[]): string[] {
   const compact = compactOverlayWidgets(widgets);
@@ -334,6 +348,71 @@ export function overlayWidgetLines(widgets: readonly WidgetRow[]): string[] {
     `CURRENT OVERLAY WIDGETS (persistent floating widgets, separate from the canvas creation) — compact JSON [{id,name,label,capabilityId,x,y,size,hidden}]: ${JSON.stringify(compact)}`,
     OVERLAY_WIDGET_OPS_GUIDE,
   ];
+}
+
+/** Apply granular slot edits to a widget's stored slots JSON: keep (no
+ *  change), replace one slot only, or patch an exact snippet inside one
+ *  slot. Other slots and all widget fields are preserved. A stale patch
+ *  (snippet not found) or ambiguous patch (snippet appears more than once)
+ *  throws an honest error naming the slot and changes nothing — it never
+ *  falls back to a whole rewrite. */
+export function applyWidgetSlotEdits(
+  slotsJson: string,
+  edits: OverlayWidgetSlotsEdit,
+): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(slotsJson);
+  } catch {
+    throw new Error(
+      "That widget's stored slots aren't valid JSON — nothing was changed.",
+    );
+  }
+  const stored = parsed as
+    | { html?: unknown; css?: unknown; js?: unknown }
+    | null;
+  if (
+    !stored ||
+    typeof stored !== "object" ||
+    typeof stored.html !== "string" ||
+    typeof stored.css !== "string" ||
+    typeof stored.js !== "string"
+  ) {
+    throw new Error(
+      "That widget's stored slots aren't a { html, css, js } snapshot — nothing was changed.",
+    );
+  }
+  const next = { html: stored.html, css: stored.css, js: stored.js };
+  for (const key of ["html", "css", "js"] as const) {
+    const edit = edits[key];
+    if (!edit || edit.mode === "keep") continue;
+    if (edit.mode === "replace") {
+      next[key] = edit.code ?? "";
+      continue;
+    }
+    const find = edit.find ?? "";
+    if (!find) {
+      throw new Error(
+        `overlay widget slot "${key}" patch needs a non-empty find snippet — nothing was changed.`,
+      );
+    }
+    const first = next[key].indexOf(find);
+    if (first < 0) {
+      throw new Error(
+        `overlay widget slot "${key}" patch did not match: snippet not found (stale patch) — nothing was changed.`,
+      );
+    }
+    if (next[key].indexOf(find, first + find.length) >= 0) {
+      throw new Error(
+        `overlay widget slot "${key}" patch is ambiguous: snippet matches more than once — nothing was changed.`,
+      );
+    }
+    next[key] =
+      next[key].slice(0, first) + edit.code + next[key].slice(first + find.length);
+  }
+  const out = JSON.stringify(next);
+  assertOverlayWidgetSlots(out);
+  return out;
 }
 
 /** Apply Robot-returned widget ops server-side, one by one. Every op is
@@ -372,6 +451,15 @@ export async function applyOverlayWidgetOps(
           throw new Error("overlay widget op 'update' needs an id");
         }
         const existing = await requireWidget(ctx, op.id);
+        if (op.slotsJson !== undefined && op.slots !== undefined) {
+          throw new Error(
+            "overlay widget op 'update' takes either slotsJson (whole) or slots (granular), not both — nothing was changed.",
+          );
+        }
+        const nextSlotsJson =
+          op.slots !== undefined
+            ? applyWidgetSlotEdits(existing.slotsJson, op.slots)
+            : (op.slotsJson ?? existing.slotsJson);
         const saved = await saveOverlayWidgetRow(ctx, {
           id: existing.id,
           name: op.name ?? existing.name,
@@ -379,7 +467,7 @@ export async function applyOverlayWidgetOps(
             op.capabilityId !== undefined
               ? (op.capabilityId ?? "")
               : existing.capabilityId,
-          slotsJson: op.slotsJson ?? existing.slotsJson,
+          slotsJson: nextSlotsJson,
           x: op.x ?? existing.x,
           y: op.y ?? existing.y,
           size: op.size ?? existing.size,

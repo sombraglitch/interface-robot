@@ -844,7 +844,12 @@ op = {
   name?: string (1-80),          // unique; create requires it
   capabilityId?: string | null,  // optional: omit/null = general-purpose widget;
                                    // a present id is validated server-side
-  slotsJson?: string,            // JSON {"html","css","js"} under SLOT_CAPS
+  slotsJson?: string,            // JSON {"html","css","js"} under SLOT_CAPS (whole)
+  slots?: {                       // granular update: one slot or exact snippet
+    html?: { mode: "keep" | "replace" | "patch", code?: string, find?: string },
+    css?:  { mode: "keep" | "replace" | "patch", code?: string, find?: string },
+    js?:   { mode: "keep" | "replace" | "patch", code?: string, find?: string },
+  },
   x?: number, y?: number,        // percents 0-100 (clamped)
   size?: number,                  // 24-80 scale input (44 = 1x), whole widget
   color?: string,                // hex; clamped/normalized
@@ -857,7 +862,13 @@ The host applies the ops **server-side** and reports the outcome as
 `overlayWidgetOps: [{ op, id, ok, error? }] | null` on the response (a
 failed op never aborts the others and never changes a row). `update` preserves
 every omitted field; `create` is refused when a widget with the same name
-already exists or the 30-widget cap is reached. General-purpose widgets (a
+already exists or the 30-widget cap is reached. `update` may carry `slots`
+instead of whole `slotsJson`: `mode: "replace"` replaces just that slot,
+`mode: "patch"` replaces one exact `find` snippet with `code` inside that slot
+and preserves every other slot/field. A stale patch (`find` missing) or
+ambiguous patch (`find` appearing more than once) fails that op with an honest
+`{ok:false, error}` naming the slot and changes nothing — it never silently
+rewrites the whole widget. Supplying both `slotsJson` and `slots` is refused. General-purpose widgets (a
 game, timer, notes, etc.) have **no `capabilityId`** — omit it or send null; a
 present id is validated server-side against the deterministic registry (all
 registered capability descriptor ids plus non-stage `CONTROL_REGISTRY` control

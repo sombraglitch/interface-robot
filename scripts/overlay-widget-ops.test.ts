@@ -15,6 +15,7 @@
 import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { applyWidgetSlotEdits } from "../server/src/actions/widgets";
 
 const repoRoot = join(import.meta.dir, "..");
 const TEST_PREFIX = "/tmp/opencode/overlay-widget-ops-test-";
@@ -49,9 +50,58 @@ const editedSlots = JSON.stringify({
 });
 
 const gameSlots = JSON.stringify({
-  html: '<canvas id="game" width="200" height="160"></canvas><button id="start">START</button>',
+  html: '<canvas id="game" width="200" height="160"></canvas><button id="start">START</button><span id="score">Score 0</span>',
   css: "#game{border:1px solid #22d3ee}",
   js: "root.dataset.game = 'ready';",
+});
+
+test("applyWidgetSlotEdits: patch/replace one slot, preserve others, refuse stale/ambiguous", () => {
+  const original = JSON.stringify({
+    html: "<div id=\"a\"><b>Hi</b><span>x</span></div>",
+    css: ".a{color:red}",
+    js: "window.game = { score: 0 };",
+  });
+  const patched = applyWidgetSlotEdits(original, {
+    html: { mode: "patch", find: "<b>Hi</b>", code: "<b>Hello</b>" },
+    css: { mode: "replace", code: ".a{color:blue}" },
+    js: { mode: "keep", code: "", find: "" },
+  });
+  const p = JSON.parse(patched);
+  expect(p.html).toBe('<div id="a"><b>Hello</b><span>x</span></div>');
+  expect(p.css).toBe(".a{color:blue}");
+  expect(p.js).toBe("window.game = { score: 0 };");
+
+  // Omitted slots are preserved too.
+  const htmlOnly = JSON.parse(
+    applyWidgetSlotEdits(original, {
+      html: { mode: "patch", find: "<span>x</span>", code: "<span>y</span>" },
+    }),
+  );
+  expect(htmlOnly.css).toBe(".a{color:red}");
+  expect(htmlOnly.js).toBe("window.game = { score: 0 };");
+
+  expect(() =>
+    applyWidgetSlotEdits(original, {
+      html: { mode: "patch", find: "MISSING", code: "x" },
+    }),
+  ).toThrow('slot "html" patch did not match: snippet not found (stale patch)');
+  expect(() =>
+    applyWidgetSlotEdits(original, {
+      html: { mode: "patch", find: "<", code: "x" },
+    }),
+  ).toThrow('slot "html" patch is ambiguous: snippet matches more than once');
+  expect(() =>
+    applyWidgetSlotEdits(original, {
+      css: { mode: "patch", find: "", code: "x" },
+    }),
+  ).toThrow('slot "css" patch needs a non-empty find snippet');
+  // Patch that empties all slots is refused by the existing slot validator.
+  expect(() =>
+    applyWidgetSlotEdits(
+      JSON.stringify({ html: "<b>x</b>", css: "", js: "" }),
+      { html: { mode: "replace", code: "" } },
+    ),
+  ).toThrow(/at least one non-empty slot/);
 });
 
 test(
@@ -112,6 +162,63 @@ test(
                 size: 64,
                 color: "#22d3ee",
                 label: "Game",
+              },
+            ],
+          };
+        } else if (prompt.includes("PATCH-GAME")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 2,
+                slots: {
+                  html: { mode: "patch", find: "Score 0", code: "Points 0" },
+                  css: {
+                    mode: "replace",
+                    code: ".gamebox{outline:1px solid red}",
+                  },
+                },
+              },
+            ],
+          };
+        } else if (prompt.includes("STALE-PATCH")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 2,
+                slots: {
+                  html: { mode: "patch", find: "NOT PRESENT", code: "x" },
+                },
+              },
+            ],
+          };
+        } else if (prompt.includes("AMBIGUOUS-PATCH")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 2,
+                slots: {
+                  html: { mode: "patch", find: "id=\"", code: "ID=\"" },
+                },
+              },
+            ],
+          };
+        } else if (prompt.includes("BOTH-PATCH")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 2,
+                slotsJson: gameSlots,
+                slots: {
+                  html: { mode: "patch", find: "Score 0", code: "Points 0" },
+                },
               },
             ],
           };
@@ -358,6 +465,105 @@ test(
       });
       expect(JSON.parse(afterCreate[1]!.slotsJson).html).toContain('id="game"');
       expect(await canvasSlots()).toBeNull();
+      const gameJsBefore = JSON.parse(afterCreate[1]!.slotsJson).js as string;
+
+      // ---- granular slot patch: patch html snippet + replace css slot only,
+      // preserving the JS slot and every other widget field ----
+      const patchGame = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "PATCH-GAME",
+      });
+      expect(patchGame.status).toBe(200);
+      expect(patchGame.body.overlayWidgetOps).toEqual([
+        { op: "update", id: 2, ok: true },
+      ]);
+      const afterPatch = (await list())[1]!;
+      const patched = JSON.parse(afterPatch.slotsJson);
+      expect(patched.html).toContain("Points 0");
+      expect(patched.html).not.toContain("Score 0");
+      expect(patched.html).toContain('<canvas id="game"');
+      expect(patched.css).toBe(".gamebox{outline:1px solid red}");
+      // The JS slot is byte-identical: the game definition/state survives.
+      expect(patched.js).toBe(gameJsBefore);
+      expect(afterPatch).toMatchObject({
+        id: 2,
+        name: "Star Catcher Game",
+        label: "Game",
+        capabilityId: null,
+        x: 35,
+        y: 15,
+        size: 64,
+        color: "#22d3ee",
+        hidden: false,
+      });
+
+      // ---- stale patch fails honestly, row untouched, never whole rewrite ----
+      const stale = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "STALE-PATCH",
+      });
+      expect(stale.status).toBe(200);
+      expect(stale.body.overlayWidgetOps[0]).toMatchObject({
+        op: "update",
+        id: 2,
+        ok: false,
+      });
+      expect(String(stale.body.overlayWidgetOps[0].error)).toContain(
+        'slot "html" patch did not match',
+      );
+      expect((await list())[1]!.slotsJson).toBe(afterPatch.slotsJson);
+
+      // ---- ambiguous patch fails honestly, row untouched ----
+      const ambiguous = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "AMBIGUOUS-PATCH",
+      });
+      expect(ambiguous.status).toBe(200);
+      expect(ambiguous.body.overlayWidgetOps[0]).toMatchObject({
+        op: "update",
+        id: 2,
+        ok: false,
+      });
+      expect(String(ambiguous.body.overlayWidgetOps[0].error)).toContain(
+        'slot "html" patch is ambiguous',
+      );
+      expect((await list())[1]!.slotsJson).toBe(afterPatch.slotsJson);
+
+      // ---- whole slotsJson + granular slots together is refused ----
+      const both = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "BOTH-PATCH",
+      });
+      expect(both.status).toBe(200);
+      expect(both.body.overlayWidgetOps[0].ok).toBe(false);
+      expect(String(both.body.overlayWidgetOps[0].error)).toContain(
+        "either slotsJson (whole) or slots (granular), not both",
+      );
+      expect((await list())[1]!.slotsJson).toBe(afterPatch.slotsJson);
 
       // ---- duplicate create refused, existing row unchanged ----
       const dup = await post("placeOverlay", {

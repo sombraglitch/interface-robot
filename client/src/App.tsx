@@ -1422,6 +1422,18 @@ export function App() {
     [],
   );
 
+  /** Carry out a pass's Robot overlay-widget result: the widget ops already
+   *  applied server-side, so invalidate/refetch the overlayWidgets query
+   *  immediately (the 15s poll in OverlayWidgetLayer is only a backup). */
+  const applyOverlayWidgetResult = useCallback(
+    (data: { overlayWidgetOps?: unknown[] | null }) => {
+      if (data.overlayWidgetOps && data.overlayWidgetOps.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+      }
+    },
+    [queryClient],
+  );
+
   // ---- Direct menu-row reordering ----
   // Drag the handle (or long-press a row without touching its controls)
   // within its own tab; the dropped full tab order is saved to the same
@@ -6730,6 +6742,7 @@ export function App() {
     applyMenuResult,
     applyLayoutResult,
     applyCapabilityPlacementResult,
+    applyOverlayWidgetResult,
   });
 
 

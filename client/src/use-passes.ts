@@ -313,6 +313,11 @@ export interface UsePassesDeps {
   applyCapabilityPlacementResult: (data: {
     capabilityPlacements?: CapabilityPlacementOp[] | null;
   }) => void;
+  /** Robot overlay-widget ops that applied server-side: the widget layer's
+   *  query invalidates immediately (polling is only a backup). */
+  applyOverlayWidgetResult: (data: {
+    overlayWidgetOps?: unknown[] | null;
+  }) => void;
   /** A shell layout order: applied to the live shell, then persisted. */
   applyLayoutResult: (data: {
     layout?: {
@@ -413,6 +418,7 @@ export function usePasses(deps: UsePassesDeps) {
     applyMenuResult,
     applyLayoutResult,
     applyCapabilityPlacementResult,
+    applyOverlayWidgetResult,
   } = deps;
   /** Apply a targeting update from a landed agent pass: null
    *  means the agent left the system exactly as it stands. An
@@ -1186,6 +1192,7 @@ export function usePasses(deps: UsePassesDeps) {
       applyMenuResult(data);
       applyLayoutResult(data);
       applyCapabilityPlacementResult(data);
+      applyOverlayWidgetResult(data);
     },
     onError: () => {
       drawVoiceArmedRef.current = false;
@@ -1643,6 +1650,7 @@ export function usePasses(deps: UsePassesDeps) {
         applyMenuResult(data);
         applyLayoutResult(data);
         applyCapabilityPlacementResult(data);
+        applyOverlayWidgetResult(data);
         // The closing beat: the avatar responds once more —
         // the completing pass's closing, performed in place
         // by the perch robot as the build sits on screen, its
