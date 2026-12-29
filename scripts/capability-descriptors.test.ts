@@ -710,14 +710,22 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("history.open");
   expect(doc).toContain("history.close");
   expect(doc).toContain("No delete/clear/media-picker action is exposed");
-  // Batch seven: four stop-direction singles, descriptor · tested from the
-  // isolated Lab widget proof — not live-proven yet; no on/enable counterparts.
+  // Batch seven: four stop-direction singles, descriptor · tested ·
+  // live-proven from the user's live proof (canvas-authored after the Robot
+  // chose a canvas version instead of a widget; the widget-layer choice seam
+  // is noted honestly; the side readout being unreadable is cosmetic).
   for (const id of ["voice-canvas", "voice-chat", "auto-label", "hand-occlusion"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
   expect(doc).toContain("Batch seven");
+  expect(doc).toContain("turned canvas voice, chat voice, auto label, and hand occlusion ON");
+  expect(doc).toContain("Robot authored the canvas version instead of an overlay widget");
+  expect(doc).toContain("canvas-authored");
+  expect(doc).toContain("widget-layer choice seam");
+  expect(doc).toContain("side readout was unreadable");
+  expect(doc).toContain("cosmetic only");
   expect(doc).toContain("tracking.handOcclusionOff");
   expect(doc).toContain("tracking.autoLabelOff");
   expect(doc).toContain("voice.canvasOff");
