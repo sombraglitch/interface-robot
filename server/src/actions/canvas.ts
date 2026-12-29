@@ -84,6 +84,13 @@ import {
   layoutOrder,
   loadShellLayout,
 } from "./shell";
+import {
+  appliedOverlayWidgetOpSchema,
+  applyOverlayWidgetOps,
+  loadOverlayWidgets,
+  overlayWidgetLines,
+  overlayWidgetOrder,
+} from "./widgets";
 
 const CONNECTED_SLOT_BUTTONS_LINE =
   "CONNECTED SLOT BUTTONS: a <button data-capability=\"<id>\">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show, preview.terminal.open, preview.terminal.close, preview.chat.open, preview.chat.close, preview.camera.open, preview.camera.close, basket.tray.hide, basket.tray.show, dock.open, dock.close, dock.library, dock.windows, terminal.show, terminal.putAway, tracking.off, camera.flashOff, panels.show, panels.hide, captures.open, captures.close, history.open, history.close. Any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.";
@@ -243,6 +250,12 @@ export const drawResponse = z.object({
   // it, returned ONLY when the user asked for that placement or removal.
   // Null on every other pass; the client applies it to shell_layout.
   capabilityPlacements: capabilityPlacementOrder.nullable(),
+
+  // Robot widget ops applied server-side on an instructed pass:
+  // create/update/hide/remove rows in overlay_widgets. Null when nobody
+  // asked or the pass was automatic/intro-only/failed. Reports what
+  // actually happened per op instead of what the model hoped.
+  overlayWidgetOps: z.array(appliedOverlayWidgetOpSchema).nullable(),
   // The template fill that actually landed (see templates.ts):
   // the agent may select a proven shape from the template
   // library and fill its fields instead of hand-writing slot
@@ -578,6 +591,7 @@ export const canvasActions = {
       }
       const dockRows = await loadDockForPass(ctx);
       const wallpaper = await loadWallpaper(ctx);
+      const overlayWidgets = await loadOverlayWidgets(ctx);
       const terminal = await terminalLines(
         ctx,
         guides,
@@ -635,6 +649,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         ...capabilityStatePrompt,
+        ...overlayWidgetLines(overlayWidgets),
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-draw", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -739,6 +754,7 @@ export const canvasActions = {
             menu: menuArrangementRequest.nullable().optional(),
             layout: layoutOrder.nullable().optional(),
             capabilityPlacements: capabilityPlacementOrder.nullable().optional(),
+            overlayWidgetOps: overlayWidgetOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             annotations: z
               .array(
@@ -941,6 +957,12 @@ export const canvasActions = {
         capabilityPlacements: args.instruction
           ? (result.capabilityPlacements ?? null)
           : null,
+
+        // Overlay widget ops are applied server-side here; automatic
+        // passes (no instruction) cannot mutate widgets.
+        overlayWidgetOps: args.instruction
+          ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+          : null,
         // The shell layout order: same rule, cleaned so no mute flip
         // can ride along.
         layout: args.instruction ? cleanLayoutOrder(result.layout) : null,
@@ -1079,6 +1101,7 @@ export const canvasActions = {
       const hasFeedImage = !!args.imageBase64;
       const dockRows = await loadDockForPass(ctx);
       const wallpaper = await loadWallpaper(ctx);
+      const overlayWidgets = await loadOverlayWidgets(ctx);
       const terminal = await terminalLines(
         ctx,
         guides,
@@ -1162,6 +1185,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         ...capabilityStatePrompt,
+        ...overlayWidgetLines(overlayWidgets),
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-place", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -1274,6 +1298,7 @@ export const canvasActions = {
             menu: menuArrangementRequest.nullable().optional(),
             layout: layoutOrder.nullable().optional(),
             capabilityPlacements: capabilityPlacementOrder.nullable().optional(),
+            overlayWidgetOps: overlayWidgetOrder.nullable().optional(),
             template: templateFill.nullable().optional(),
             // The general chain: on a planning pass, the steps
             // still to run after this one (see the multi-step
@@ -1554,6 +1579,13 @@ export const canvasActions = {
           (result.intro && !args.chainStep) || result.failed
             ? null
             : (result.capabilityPlacements ?? null),
+
+        // Overlay widget ops: same gating as capabilityPlacements —
+        // automatic, intro-only, and failed passes cannot mutate widgets.
+        overlayWidgetOps:
+          (result.intro && !args.chainStep) || result.failed
+            ? null
+            : await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null),
         // The shell layout order: same gating as the menu, cleaned so
         // no mute flip can ride along.
         layout:

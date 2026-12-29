@@ -56,6 +56,9 @@ function OverlayWidgetView({
   const slots = parseWidgetSlots(widget.slotsJson);
   const scopeId = `widget-${widget.id}`;
   const handleSize = Math.max(24, Math.min(80, Math.round(widget.size || 44)));
+  const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(widget.color || "")
+    ? widget.color
+    : "#3dff73";
 
   // Scoped CSS: OV_BASE_SCOPED plus this widget's CSS, rewritten from
   // #ov-root to [data-ov-root="widget-<id>"] so widget styles can never
@@ -128,7 +131,10 @@ function OverlayWidgetView({
       }}
       className="pointer-events-auto absolute flex max-w-[94vw] flex-col items-start gap-1"
     >
-      <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/90 px-2 py-1 shadow-lg backdrop-blur-sm">
+      <div
+        className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/90 px-2 py-1 shadow-lg backdrop-blur-sm"
+        style={{ borderColor: accentColor }}
+      >
         <span className="max-w-[34vw] truncate font-mono text-[10px] text-[var(--dim)]">
           {widget.name}
         </span>
@@ -140,8 +146,13 @@ function OverlayWidgetView({
           onPointerMove={onDragPointerMove}
           onPointerUp={(e) => onDragPointerEnd(e, false)}
           onPointerCancel={(e) => onDragPointerEnd(e, true)}
-          style={{ width: handleSize, height: handleSize }}
-          className="flex shrink-0 touch-none select-none items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] font-mono text-base text-[var(--accent)] active:cursor-grabbing cursor-grab"
+          style={{
+            width: handleSize,
+            height: handleSize,
+            borderColor: accentColor,
+            color: accentColor,
+          }}
+          className="flex shrink-0 touch-none select-none items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-raised)] font-mono text-base active:cursor-grabbing cursor-grab"
         >
           ⠿
         </button>
@@ -171,6 +182,9 @@ export function OverlayWidgetLayer({
   const widgetsQuery = useQuery({
     queryKey: ["overlayWidgets"],
     queryFn: () => api.listOverlayWidgets({}),
+    // Light polling: the Robot edits widgets server-side, so an already-open
+    // layer picks up its new definition/placement without a reload.
+    refetchInterval: 15_000,
   });
   const [livePos, setLivePos] = useState<
     Record<number, { x: number; y: number }>

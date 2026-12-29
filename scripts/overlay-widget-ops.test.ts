@@ -1,0 +1,482 @@
+// Overlay-widget Robot awareness + edit ops (slice 3):
+// one mock-LLM app server, one temp DB:
+//  - prompts carry compact CURRENT OVERLAY WIDGETS JSON and the
+//    canvas-creation-vs-overlay-widget guide;
+//  - an instructed pass edits the seeded Panels Lab Widget in place
+//    (bigger + recolored + rewritten buttons, same id, no duplicate,
+//    canvas untouched);
+//  - "create a game widget" creates a new overlay_widgets row (never
+//    the canvas);
+//  - invalid capability ids are refused per op with an honest report;
+//  - automatic draw passes, intro-only passes, and failed steps cannot
+//    mutate widgets.
+// Throwaway DB under /tmp/opencode; the live app is never touched.
+
+import { expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+
+const repoRoot = join(import.meta.dir, "..");
+const TEST_PREFIX = "/tmp/opencode/overlay-widget-ops-test-";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function freePort(): number {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") });
+  const port = s.port;
+  s.stop(true);
+  if (port === undefined) throw new Error("Bun.serve did not assign a port.");
+  return port;
+}
+
+const KEEP_SLOTS = {
+  html: { mode: "keep", code: "", find: "" },
+  css: { mode: "keep", code: "", find: "" },
+  js: { mode: "keep", code: "", find: "" },
+};
+
+const baseReply = {
+  narration: "Done.",
+  voice: "",
+  slots: KEEP_SLOTS,
+  annotations: [],
+};
+
+const editedSlots = JSON.stringify({
+  html:
+    '<button data-capability="panels.show">BIG SHOW</button><button data-capability="panels.hide">BIG HIDE</button>',
+  css: ".big{font-size:20px}",
+  js: "root.dataset.robotEdited = 'yes';",
+});
+
+const gameSlots = JSON.stringify({
+  html: '<canvas id="game" width="200" height="160"></canvas><button id="start">START</button>',
+  css: "#game{border:1px solid #22d3ee}",
+  js: "root.dataset.game = 'ready';",
+});
+
+test(
+  "Robot pass sees compact widgets and performs create/update/hide/remove with server-side validation and pass gates",
+  async () => {
+    const dir = await mkdtemp(TEST_PREFIX);
+    if (!dir.startsWith(TEST_PREFIX)) {
+      throw new Error(`Refusing to use "${dir}" as a test dir.`);
+    }
+    for (const sub of ["blobs", "cartridges", "run"]) {
+      await mkdir(join(dir, sub), { recursive: true });
+    }
+
+    const capturedPrompts: string[] = [];
+    const mock = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const body = (await req.json()) as {
+          messages?: Array<{ content?: unknown }>;
+        };
+        const content = body?.messages?.[1]?.content;
+        const parts = Array.isArray(content)
+          ? (content as Array<{ type?: string; text?: string }>)
+          : [];
+        const prompt =
+          parts.find((p) => p?.type === "text")?.text ??
+          (typeof content === "string" ? content : "");
+        capturedPrompts.push(prompt);
+
+        let reply: Record<string, unknown> = { ...baseReply };
+        if (prompt.includes("EDIT-PANELS")) {
+          reply = {
+            ...baseReply,
+            narration: "Made the Panels Lab Widget bigger and magenta.",
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 1,
+                size: 72,
+                color: "#ff00aa",
+                slotsJson: editedSlots,
+              },
+            ],
+          };
+        } else if (prompt.includes("CREATE-GAME")) {
+          reply = {
+            ...baseReply,
+            narration: "Created a Star Catcher game widget.",
+            overlayWidgetOps: [
+              {
+                op: "create",
+                name: "Star Catcher Game",
+                capabilityId: "panels.show",
+                slotsJson: gameSlots,
+                x: 35,
+                y: 15,
+                size: 64,
+                color: "#22d3ee",
+                label: "Game",
+              },
+            ],
+          };
+        } else if (prompt.includes("BAD-CAP")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "update",
+                id: 1,
+                capabilityId: "not.a.real.capability",
+              },
+            ],
+          };
+        } else if (prompt.includes("DUP-CREATE")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "create",
+                name: "Panels Lab Widget",
+                capabilityId: "panels.show",
+                slotsJson: editedSlots,
+              },
+            ],
+          };
+        } else if (prompt.includes("HIDE-ONE")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [{ op: "hide", id: 2 }],
+          };
+        } else if (prompt.includes("REMOVE-GAME")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [{ op: "remove", id: 2 }],
+          };
+        } else if (prompt.includes("AUTO-OP")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [{ op: "update", id: 1, size: 24 }],
+          };
+        } else if (prompt.includes("FAIL-OP")) {
+          reply = {
+            ...baseReply,
+            failed: true,
+            overlayWidgetOps: [{ op: "update", id: 1, size: 24 }],
+          };
+        } else if (prompt.includes("INTRO-OP")) {
+          reply = {
+            ...baseReply,
+            intro: {
+              line: "Hi!",
+              mode: "stay",
+              avatar: {
+                form: "orb",
+                color: "green",
+                mood: "happy",
+                bubbles: [],
+                dodge: false,
+                machine: null,
+                idle: null,
+              },
+            },
+            overlayWidgetOps: [{ op: "update", id: 1, size: 24 }],
+          };
+        }
+        return Response.json({
+          choices: [{ message: { content: JSON.stringify(reply) } }],
+        });
+      },
+    });
+
+    const appPort = freePort();
+    const sidecarPort = freePort();
+    const proc = Bun.spawn({
+      cmd: [process.execPath, "server/src/server.ts"],
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        HOST: "127.0.0.1",
+        PORT: String(appPort),
+        SIDECAR_PORT: String(sidecarPort),
+        SUPERVISOR_DIR: join(dir, "run"),
+        DATABASE_URL: `file:${join(dir, "app.db")}`,
+        BLOB_DIR: join(dir, "blobs"),
+        SIDECAR_DIR: join(dir, "cartridges"),
+        TERMINAL_SERVICE_URL: "",
+        BRAIN_URL: "",
+        IR_STUB_AGENT: "",
+        LLM_PROVIDER: "",
+        LLM_API_KEY: "test-key",
+        LLM_BASE_URL: `http://127.0.0.1:${mock.port}/v1`,
+        LLM_MODEL: "test-model",
+        LLM_FALLBACK_MODELS: "",
+      },
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+
+    const post = async (action: string, args: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${appPort}/actions`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action, args }),
+      });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    };
+    const list = async () =>
+      (await post("listOverlayWidgets", {})).body.widgets as Array<{
+        id: number;
+        name: string;
+        label: string;
+        capabilityId: string;
+        slotsJson: string;
+        size: number;
+        color: string;
+        x: number;
+        y: number;
+        hidden: boolean;
+      }>;
+    const canvasSlots = async () =>
+      (await post("getCanvasMemory", {})).body.slots;
+
+    try {
+      // ---- wait for app ----
+      const deadline = Date.now() + 25_000;
+      let up = false;
+      while (Date.now() < deadline && !up) {
+        try {
+          up = (await fetch(`http://127.0.0.1:${appPort}/health`)).ok;
+        } catch {}
+        if (!up) await sleep(100);
+      }
+      expect(up).toBe(true);
+
+      // ---- seed the Panels Lab Widget (as slice 2 left it) ----
+      const seedSlots = JSON.stringify({
+        html:
+          '<button data-capability="panels.show">SHOW PANELS</button><button data-capability="panels.hide">HIDE PANELS</button>',
+        css: ".wg{padding:8px}",
+        js: "root.dataset.widgetReady = 'yes';",
+      });
+      const seeded = await post("saveOverlayWidget", {
+        name: "Panels Lab Widget",
+        capabilityId: "panels.show",
+        slotsJson: seedSlots,
+        x: 2,
+        y: 2,
+        size: 44,
+        color: "#3dff73",
+        label: "Panels Lab",
+      });
+      expect(seeded.status).toBe(200);
+      expect(seeded.body.id).toBe(1);
+      expect(await canvasSlots()).toBeNull();
+
+      // ---- instructed placeOverlay: Robot edits the seeded widget ----
+      const edit = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction:
+          "EDIT-PANELS: make the Panels Lab Widget bigger, recolor it magenta, and rewrite its buttons",
+      });
+      expect(edit.status).toBe(200);
+      expect(edit.body.overlayWidgetOps).toEqual([
+        { op: "update", id: 1, ok: true },
+      ]);
+
+      const editPrompt = capturedPrompts[capturedPrompts.length - 1] ?? "";
+      expect(editPrompt).toContain("CURRENT OVERLAY WIDGETS");
+      expect(editPrompt).toContain(
+        '[{"id":1,"name":"Panels Lab Widget","label":"Panels Lab","capabilityId":"panels.show","x":2,"y":2,"size":44,"hidden":false}]',
+      );
+      expect(editPrompt).toContain("OVERLAY WIDGETS vs CANVAS CREATION");
+      expect(editPrompt).toContain("NEVER rebuild an existing widget as a canvas creation");
+      expect(editPrompt).toContain("Only use op 'create' when the user asks for a brand-new overlay widget");
+
+      const afterEdit = await list();
+      expect(afterEdit.length).toBe(1);
+      expect(afterEdit[0]).toMatchObject({
+        id: 1,
+        name: "Panels Lab Widget",
+        label: "Panels Lab",
+        capabilityId: "panels.show",
+        x: 2,
+        y: 2,
+        size: 72,
+        color: "#ff00aa",
+        hidden: false,
+      });
+      expect(JSON.parse(afterEdit[0]!.slotsJson).html).toContain("BIG SHOW");
+      expect(JSON.parse(afterEdit[0]!.slotsJson).js).toContain("robotEdited");
+      // No canvas duplicate: the canvas creation stays untouched/empty.
+      expect(await canvasSlots()).toBeNull();
+
+      // ---- "create a game widget": a NEW overlay_widgets row, never canvas ----
+      const createGame = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "CREATE-GAME: create a game widget",
+      });
+      expect(createGame.status).toBe(200);
+      expect(createGame.body.overlayWidgetOps).toEqual([
+        { op: "create", id: 2, ok: true },
+      ]);
+      const afterCreate = await list();
+      expect(afterCreate.length).toBe(2);
+      expect(afterCreate[1]).toMatchObject({
+        id: 2,
+        name: "Star Catcher Game",
+        label: "Game",
+        capabilityId: "panels.show",
+        x: 35,
+        y: 15,
+        size: 64,
+        color: "#22d3ee",
+        hidden: false,
+      });
+      expect(JSON.parse(afterCreate[1]!.slotsJson).html).toContain('id="game"');
+      expect(await canvasSlots()).toBeNull();
+
+      // ---- duplicate create refused, existing row unchanged ----
+      const dup = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "DUP-CREATE",
+      });
+      expect(dup.status).toBe(200);
+      expect(dup.body.overlayWidgetOps[0].ok).toBe(false);
+      expect(String(dup.body.overlayWidgetOps[0].error)).toContain(
+        "already exists (id 1)",
+      );
+      expect((await list()).length).toBe(2);
+
+      // ---- invalid capability id refused server-side, row unchanged ----
+      const badCap = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "BAD-CAP",
+      });
+      expect(badCap.status).toBe(200);
+      expect(badCap.body.overlayWidgetOps[0]).toMatchObject({
+        op: "update",
+        id: 1,
+        ok: false,
+      });
+      expect(String(badCap.body.overlayWidgetOps[0].error)).toContain(
+        'Unknown capability "not.a.real.capability"',
+      );
+      expect((await list())[0]).toMatchObject({
+        id: 1,
+        size: 72,
+        color: "#ff00aa",
+        capabilityId: "panels.show",
+      });
+
+      // ---- hide / remove ops ----
+      const hide = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "HIDE-ONE",
+      });
+      expect(hide.body.overlayWidgetOps).toEqual([{ op: "hide", id: 2, ok: true }]);
+      expect((await list())[1]!.hidden).toBe(true);
+      const remove = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "REMOVE-GAME",
+      });
+      expect(remove.body.overlayWidgetOps).toEqual([
+        { op: "remove", id: 2, ok: true },
+      ]);
+      expect((await list()).map((w) => w.id)).toEqual([1]);
+
+      // ---- automatic drawFrame (no instruction) cannot mutate widgets ----
+      const tinyImage = Buffer.from("x".repeat(200)).toString("base64");
+      const auto = await post("drawFrame", {
+        imageBase64: tinyImage,
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+      });
+      expect(auto.status).toBe(200);
+      expect(auto.body.overlayWidgetOps).toBeNull();
+      // ...but the automatic pass still SAW the current widgets.
+      expect(capturedPrompts[capturedPrompts.length - 1]).toContain(
+        "CURRENT OVERLAY WIDGETS",
+      );
+      expect(capturedPrompts[capturedPrompts.length - 1]).toContain(
+        '"name":"Panels Lab Widget"',
+      );
+      expect((await list())[0]!.size).toBe(72);
+
+      // ---- failed pass cannot mutate widgets ----
+      const failed = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "FAIL-OP",
+      });
+      expect(failed.status).toBe(200);
+      expect(failed.body.stepFailed).toBe(true);
+      expect(failed.body.overlayWidgetOps).toBeNull();
+      expect((await list())[0]!.size).toBe(72);
+
+      // ---- intro-only pass cannot mutate widgets ----
+      const intro = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "INTRO-OP",
+      });
+      expect(intro.status).toBe(200);
+      expect(intro.body.intro).toBeTruthy();
+      expect(intro.body.overlayWidgetOps).toBeNull();
+      expect((await list())[0]!.size).toBe(72);
+    } finally {
+      try {
+        proc.kill("SIGTERM");
+      } catch {}
+      await proc.exited;
+      mock.stop(true);
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);

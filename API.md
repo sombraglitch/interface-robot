@@ -821,6 +821,48 @@ resize, relabel, or change surface) and preserves omitted fields. Automatic
 passes and intro/failed steps drop the order; controls are only placed or
 changed on a user request.
 
+### Overlay widgets in Robot passes
+
+Every `drawFrame` / `placeOverlay` prompt carries the current overlay widgets as
+compact JSON `[{id,name,label,capabilityId,x,y,size,hidden}]` (read from the
+separate `overlay_widgets` ledger, so widgets survive canvas replacement/hide/
+modals/reload). The guide tells the Robot to distinguish the **canvas creation**
+(HTML/CSS/JS slots in `canvas_state`/`canvas_tabs`) from an **overlay widget**
+(a row in `overlay_widgets`): a request to "create a widget" / "create a game
+widget" authors freeform HTML/CSS/JS into a **new overlay_widgets row**, never
+the canvas; an edit request naming an existing widget updates that row by its
+existing id and never creates a duplicate canvas piece or duplicate widget.
+
+A Robot pass may return `overlayWidgetOps` (max 10) on
+`drawFrame`/`placeOverlay`:
+
+```ts
+op = {
+  op: "create" | "update" | "hide" | "remove",
+  id?: number,                    // required for update/hide/remove
+  name?: string (1-80),          // unique; create requires it
+  capabilityId?: string,         // validated server-side against the registry
+  slotsJson?: string,            // JSON {"html","css","js"} under SLOT_CAPS
+  x?: number, y?: number,        // percents 0-100 (clamped)
+  size?: number,                  // 24-80 px (clamped)
+  color?: string,                // hex; clamped/normalized
+  label?: string (0-80),
+  hidden?: boolean,              // hide op only, default true
+}
+```
+
+The host applies the ops **server-side** and reports the outcome as
+`overlayWidgetOps: [{ op, id, ok, error? }] | null` on the response (a
+failed op never aborts the others and never changes a row). `update` preserves
+every omitted field; `create` is refused when a widget with the same name
+already exists or the 30-widget cap is reached. `capabilityId` is validated
+server-side against the deterministic registry (all registered capability
+descriptor ids plus non-stage `CONTROL_REGISTRY` control ids,
+`client/src/overlay-widget-registry.ts`). Automatic passes (drawFrame without
+an instruction), intro-only passes, and failed steps cannot mutate widgets —
+their ops are dropped and the response field is null. There is no avatar index
+for widgets yet.
+
 Authored HTML buttons may invoke capabilities with
 `<button data-capability="<id>">…</button>`; a JS slot may call
 `api.invokeCapability(id, params)` for the same host bridge. Both run through
