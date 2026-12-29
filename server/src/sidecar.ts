@@ -46,6 +46,8 @@ import {
 import { SLOT_CAPS } from "./actions/shared";
 import { terminalHost } from "./actions/terminal-host";
 import { createCtx } from "./ctx";
+import { loadOverlayWidgets } from "./actions/widgets";
+import { compactOverlayWidgets } from "../../client/src/overlay-widget-index";
 import {
   AVATAR_OBSERVER_COMMANDS,
   handleAvatarRespond,
@@ -555,10 +557,17 @@ export async function startSidecar(): Promise<{ port: number; stop: () => void }
             );
           }
           try {
-            const out = await createCtx().inference.complete(
+            const observeCtx = createCtx();
+            // Observer comments may SEE the current overlay widgets (compact
+            // index) but can never mutate them: sanitizeCommands({observer:true})
+            // strips every command outside AVATAR_OBSERVER_COMMANDS.
+            const widgetIndex = compactOverlayWidgets(
+              await loadOverlayWidgets(observeCtx),
+            );
+            const out = await observeCtx.inference.complete(
               `Just observed on the user's screen:\n${events
                 .map((e) => `- ${e.type}: ${e.summary}`)
-                .join("\n")}\n\nReact in one short line as the orb. You did not do this work and must not answer the underlying request. Along with your line, send 1-2 EXPRESSION commands only (face, eyes, body feel, fx, glow — never chips, dock, canvas, chat, camera, skin, size, or position; those are stripped): ${AVATAR_OBSERVER_COMMANDS.join(", ")}.`,
+                .join("\n")}\n\nCurrent overlay widgets (compact JSON [{id,name,label,capabilityId,x,y,size,hidden}]): ${JSON.stringify(widgetIndex)}\n\nReact in one short line as the orb. You did not do this work and must not answer the underlying request. Along with your line, send 1-2 EXPRESSION commands only (face, eyes, body feel, fx, glow — never chips, dock, canvas, chat, camera, skin, size, or position; those are stripped): ${AVATAR_OBSERVER_COMMANDS.join(", ")}.`,
               {
                 schema: avatarReplySchema,
                 system: OBSERVER_SYSTEM_PROMPT,

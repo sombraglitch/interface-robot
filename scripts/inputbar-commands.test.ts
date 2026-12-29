@@ -212,6 +212,7 @@ test("orb input-bar subset is explicit-ask only and value-checked", async () => 
     runCanvasCommand: noop, runCameraCommand: noop, runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: (id: string, value?: string) => seen.push([id, value]),
+    runWidgetCommand: noop,
   };
   expect(executeCommand(cmd("inputbar.move", { spot: "center" }) as never, effects as never)).toBe(true);
   expect(executeCommand(cmd("inputbar.move") as never, effects as never)).toBe(false);

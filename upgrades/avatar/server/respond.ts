@@ -27,6 +27,7 @@ import {
   AVATAR_PREVIEW_COMMANDS,
   AVATAR_INPUTBAR_COMMANDS,
   AVATAR_TERMINAL_COMMANDS,
+  AVATAR_WIDGET_COMMANDS,
   CHIP_BASKET_ACTIONS,
   CHIP_COLORS,
   CHIP_SPOT_LABELS,
@@ -134,8 +135,10 @@ export const AVATAR_REPLY_JSON_SCHEMA = {
               menuCommand: { type: ["string", "null"], enum: [...AVATAR_MENU_COMMANDS, null] },
               previewCommand: { type: ["string", "null"], enum: [...AVATAR_PREVIEW_COMMANDS, null] },
               inputBarCommand: { type: ["string", "null"], enum: [...AVATAR_INPUTBAR_COMMANDS, null] },
+              widgetCommand: { type: ["string", "null"], enum: [...AVATAR_WIDGET_COMMANDS, null] },
+              widgetId: { type: ["string", "null"], maxLength: 80 },
             },
-            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "basketCommand", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand", "chatCommand", "menuCommand", "previewCommand", "inputBarCommand"],
+            required: ["emotion", "direction", "size", "position", "skin", "chip", "spot", "color", "basket", "basketCommand", "terminalCommand", "dockCommand", "canvasCommand", "cameraCommand", "chatCommand", "menuCommand", "previewCommand", "inputBarCommand", "widgetCommand", "widgetId"],
             additionalProperties: false,
           },
         },
@@ -205,6 +208,7 @@ const ACTION_GROUP_HINTS: Record<string, RegExp> = {
   menu: /\b(menu|hamburger|sheet|settings|toggles?|controls?|categor(?:y|ies)|rearrange|reorder|arrange)\b/i,
   preview: /\bpreview\b/i,
   inputbar: /\b(input bar|ask bar|message bar|text bar)\b/i,
+  widgets: /\bwidgets?\b/i,
 };
 
 /** The action groups whose FULL descriptors belong in this turn's prompt:
@@ -254,7 +258,7 @@ export function buildRespondPrompt(
   const mood = memory.mood ?? "curious";
   const self = request.selfState ?? neutralSelfState(mood);
   const hostNote = request.hostContext
-    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip. For terminal, tabs is every remembered tab, live is what is actually running, and remembered is exited tabs that stay listed until closed: never describe a remembered tab as a running terminal; windowOpen tells whether the terminal window is currently showing. For card, present/title/summary describe what is on the canvas now, while lastChange (op, title, summary) says what most recently happened; when present is false but lastChange.op is removed, that card is what just left. For basket, chips lists the basketed chips in order, trayHidden says whether the tray is hidden, traySpot is the tray/restore pill centre-percent spot or home, and trayColor is its tint name.`
+    ? `\n\nLive host context (the app shell's current state, JSON): ${JSON.stringify(request.hostContext)}\nUse it to answer questions about these things (where a chip sits, its color, what is in the basket) and to pick the right chip ids for your chips.* commands. chip "all" targets every chip. For terminal, tabs is every remembered tab, live is what is actually running, and remembered is exited tabs that stay listed until closed: never describe a remembered tab as a running terminal; windowOpen tells whether the terminal window is currently showing. For card, present/title/summary describe what is on the canvas now, while lastChange (op, title, summary) says what most recently happened; when present is false but lastChange.op is removed, that card is what just left. For basket, chips lists the basketed chips in order, trayHidden says whether the tray is hidden, traySpot is the tray/restore pill centre-percent spot or home, and trayColor is its tint name. For widgets, the list is the compact overlay-widget index (id, name, label, capabilityId, x, y, size, hidden): pass an entry's numeric id or exact name as widgetId to widget.command.* — never invent a widget id.`
     : "";
   const historyNote = request.history?.length
     ? `Earlier in this conversation (oldest first; "User" is what they said, "You" is what you replied):\n${request.history
@@ -263,7 +267,7 @@ export function buildRespondPrompt(
     : "";
   return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (full descriptors for self-expression and relevant groups; the rest are a compact group index — ask for a group by name to load its full controls):\n${actionLibraryLinesFor(request.transcript)}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
 
-Menu caution: menu.command (menu.open / menu.close / menu.toggle) only when they explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments. You cannot rearrange, reorder, add, or remove menu controls; if asked to move toggles or controls around, say plainly that the Interface Robot in the input bar handles menu arrangements, and never claim you rearranged the menu.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.`;
+Menu caution: menu.command (menu.open / menu.close / menu.toggle) only when they explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments. You cannot rearrange, reorder, add, or remove menu controls; if asked to move toggles or controls around, say plainly that the Interface Robot in the input bar handles menu arrangements, and never claim you rearranged the menu.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.\n\nWidget caution: widget.command (widget.move / widget.hide / widget.show / widget.resize / widget.recolor / widget.removeFromScreen) only when the user explicitly asked you to move, hide, show, resize, recolor, or take a named overlay widget off the screen in what they just said — never on your own initiative, and never in observer comments. widgetId is the widget's numeric id or exact name from the host context widgets list. move needs spot, resize needs size, recolor needs color. You never create widgets, edit their HTML/CSS/JS definition, or permanently delete them — only the Interface Robot in the input bar can.`;
 }
 
 /** The self-expression commands an OBSERVER comment may fire:
@@ -405,6 +409,15 @@ export function sanitizeCommands(
       ) {
         cleanParams.inputBarCommand = p.inputBarCommand as NonNullable<AvatarActionCommand["params"]>["inputBarCommand"];
       }
+      if (
+        typeof p.widgetCommand === "string" &&
+        (AVATAR_WIDGET_COMMANDS as readonly string[]).includes(p.widgetCommand)
+      ) {
+        cleanParams.widgetCommand = p.widgetCommand as NonNullable<AvatarActionCommand["params"]>["widgetCommand"];
+      }
+      if (typeof p.widgetId === "string" && p.widgetId.trim()) {
+        cleanParams.widgetId = p.widgetId.trim().slice(0, 80);
+      }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
@@ -436,6 +449,13 @@ export function sanitizeCommands(
     if (command === "basket.command" && (!cleanParams.basketCommand || !opts?.explicitAsk)) continue;
     if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.move" && !cleanParams.spot) continue;
     if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.recolor" && !cleanParams.color) continue;
+    // Overlay-widget instance control is explicit-ask only; the target
+    // widgetId and the per-command value (spot/size/color) are required.
+    if (command === "widget.command" && (!cleanParams.widgetCommand || !opts?.explicitAsk)) continue;
+    if (command === "widget.command" && !cleanParams.widgetId) continue;
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.move" && !cleanParams.spot) continue;
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.resize" && !cleanParams.size) continue;
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.recolor" && !cleanParams.color) continue;
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }

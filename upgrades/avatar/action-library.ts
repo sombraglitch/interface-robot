@@ -348,6 +348,21 @@ export const AVATAR_MENU_COMMANDS = [
 ] as const;
 export type AvatarMenuCommand = (typeof AVATAR_MENU_COMMANDS)[number];
 
+/** The overlay-widget commands the avatar may run, and only on an explicit
+ *  ask: move, hide, show, resize, recolor, remove-from-screen (hides the
+ *  widget; never deletes it). The avatar manipulates an existing widget
+ *  INSTANCE only — creating, editing the code/definition of, or erasing a
+ *  widget is the Interface Robot's job alone. */
+export const AVATAR_WIDGET_COMMANDS = [
+  "widget.move",
+  "widget.hide",
+  "widget.show",
+  "widget.resize",
+  "widget.recolor",
+  "widget.removeFromScreen",
+] as const;
+export type AvatarWidgetCommand = (typeof AVATAR_WIDGET_COMMANDS)[number];
+
 /** The preview commands the avatar may run, and only on an explicit
  *  ask (direct talk — see sanitizeCommands' explicitAsk gate, the
  *  same rule as camera.command): open/close/expand/move to a named
@@ -550,6 +565,18 @@ export const ACTION_LIBRARY: readonly ActionDescriptor[] = [
       color: CHIP_COLORS,
     },
   },
+  {
+    id: "widget.command",
+    group: "widgets",
+    description:
+      "Move, hide, show, resize, recolor, or remove-from-screen one existing OVERLAY WIDGET identified by widgetId (its numeric id or exact name from the host context widgets list): widget.move (spot param required: home/top-left/top-right/bottom-left/bottom-right/center), widget.hide, widget.show, widget.resize (size param required: tiny/small/normal/big/huge), widget.recolor (color param required: default/green/amber/pink/blue), widget.removeFromScreen (hides it — never deletes it). ONLY when the user explicitly asked you to move, hide, show, resize, recolor, or take a named widget off the screen in what they just said. Never on your own initiative, and never in observer comments. You cannot create widgets, change their HTML/CSS/JS code or definition, or permanently delete them — only the Interface Robot in the input bar can.",
+    params: {
+      widgetCommand: AVATAR_WIDGET_COMMANDS,
+      spot: CHIP_SPOT_LABELS,
+      size: SIZE_LABELS,
+      color: CHIP_COLORS,
+    },
+  },
 ] as const;
 
 export const ACTION_IDS = ACTION_LIBRARY.map((a) => a.id) as [string, ...string[]];
@@ -577,6 +604,9 @@ export interface AvatarActionCommand {
     menuCommand?: AvatarMenuCommand;
     previewCommand?: AvatarPreviewCommand;
     inputBarCommand?: AvatarInputBarCommand;
+    widgetCommand?: AvatarWidgetCommand;
+    /** Existing widget id (numeric string) or exact widget name. */
+    widgetId?: string;
   };
 }
 

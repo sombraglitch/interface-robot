@@ -58,6 +58,15 @@ export interface AvatarEffects {
    *  (host applies it; `value` is the spot label for move, the color
    *  name for recolor, undefined for hide/show). */
   runInputBarCommand: (command: string, value?: string) => void;
+  /** Move/hide/show/resize/recolor/remove-from-screen one existing overlay
+   *  widget — explicit asks only (host applies it to the instance only;
+   *  `widgetId` is the widget's numeric id or exact name; `value` is the
+   *  spot/size/color label when that command needs one). */
+  runWidgetCommand: (
+    command: string,
+    widgetId: string,
+    value?: string,
+  ) => void;
 }
 
 /** Run one command. Returns false for anything not in the library —
@@ -218,6 +227,31 @@ export function executeCommand(
         return false;
       }
       effects.runInputBarCommand(id, value);
+      return true;
+    }
+    case "widget.command": {
+      const id = command.params?.widgetCommand;
+      const widgetId = command.params?.widgetId;
+      if (!id || !widgetId) return false;
+      // Move/resize/recolor cannot run without their value: no invented
+      // defaults at this seam (same rule as bare commands elsewhere).
+      const value =
+        id === "widget.move"
+          ? command.params?.spot
+          : id === "widget.resize"
+            ? command.params?.size
+            : id === "widget.recolor"
+              ? command.params?.color
+              : undefined;
+      if (
+        (id === "widget.move" ||
+          id === "widget.resize" ||
+          id === "widget.recolor") &&
+        !value
+      ) {
+        return false;
+      }
+      effects.runWidgetCommand(id, widgetId, value);
       return true;
     }
     default:

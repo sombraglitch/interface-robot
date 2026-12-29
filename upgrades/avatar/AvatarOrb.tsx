@@ -56,6 +56,7 @@ import { PREVIEW_COMMAND_EVENT } from "../../client/src/preview-commands";
 import { BASKET_COMMAND_EVENT } from "../../client/src/basket-commands";
 import { MENU_COMMAND_EVENT } from "../../client/src/menu-commands";
 import { INPUTBAR_COMMAND_EVENT } from "../../client/src/inputbar-commands";
+import { WIDGET_COMMAND_EVENT } from "../../client/src/widget-commands";
 import { getSRCtor, type SpeechRecognitionLike } from "./voice-input";
 import { RetroFace, ThreeAvatar, type SkinFaceProps } from "./skins";
 import "./avatar.css";
@@ -973,6 +974,17 @@ export function AvatarOrb({
         window.dispatchEvent(
           new CustomEvent(INPUTBAR_COMMAND_EVENT, {
             detail: { command, value },
+          }),
+        );
+      } catch {}
+    },
+    // Overlay-widget instance control (explicit asks only, enforced
+    // server-side): the host page owns the widget ledger and the layer.
+    runWidgetCommand: (command, widgetId, value) => {
+      try {
+        window.dispatchEvent(
+          new CustomEvent(WIDGET_COMMAND_EVENT, {
+            detail: { command, widgetId, value },
           }),
         );
       } catch {}

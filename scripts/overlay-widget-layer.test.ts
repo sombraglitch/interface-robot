@@ -135,7 +135,11 @@ test("widget layer source pins: fixed z-[65], pointer-events split, unique data-
   expect(layer).toContain("runSlotScript(");
   expect(layer).toContain("syncCapabilityElements(root)");
   expect(layer).toContain("onClick={onSayClick}");
-  expect(layer).toContain("api.listOverlayWidgets({})");
+  // The overlayWidgets query is shared in App (layer gets the rows as a prop
+  // so the same list feeds the avatar hostContext index).
+  expect(app).toContain("api.listOverlayWidgets({})");
+  expect(app).toContain("widgets={overlayWidgets}");
+  expect(layer).toContain("widgets: OverlayWidgetRecord[];");
   expect(layer).toContain(".filter((w) => !w.hidden)");
 
   // Size scales the whole frame/content; the drag handle stays fixed.
@@ -157,8 +161,7 @@ test("widget layer source pins: fixed z-[65], pointer-events split, unique data-
   expect(layer).toContain("new ResizeObserver(report)");
   expect(layer).toContain("onMeasure(widget.id, { width, height })");
   expect(layer).toContain("data-widget-position-clamped={clamped ? \"true\" : \"false\"}");
-  expect(layer).toContain("refetchInterval: 15_000");
-  expect(layer).toContain("applyOverlayWidgetResult");
+  expect(app).toContain("refetchInterval: 15_000");
   expect(app).toContain("const applyOverlayWidgetResult = useCallback(");
   expect(app).toContain('queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] })');
   const usePasses = await readFile(

@@ -239,6 +239,19 @@ import {
 } from "./capability-catalog";
 import { CapabilityPlacementControl } from "./capability-placement";
 import { OverlayWidgetLayer } from "./overlay-widget-layer";
+import type { OverlayWidgetRecord } from "./overlay-widget-math";
+import {
+  compactOverlayWidgets,
+  findNamedOverlayWidget,
+} from "./overlay-widget-index";
+import {
+  WIDGET_COLOR_HEX,
+  WIDGET_COMMAND_EVENT,
+  WIDGET_SIZE_BY_LABEL,
+  WIDGET_SPOT_POSITIONS,
+  widgetCommandMeta,
+  type WidgetCommandId,
+} from "./widget-commands";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -3262,6 +3275,211 @@ export function App() {
     queryKey: ["shell-layout"],
     queryFn: () => api.getShellLayout({}),
   });
+  // Overlay widgets: one shared query for the App-root layer AND the avatar's
+  // hostContext (compact index via overlay-widget-index.ts). Immediate updates
+  // come from invalidating this query on pass results/widget commands; the
+  // 15s poll is only a backup for out-of-band changes.
+  const overlayWidgetsQuery = useQuery({
+    queryKey: ["overlayWidgets"],
+    queryFn: () => api.listOverlayWidgets({}),
+    refetchInterval: 15_000,
+  });
+  const overlayWidgets = overlayWidgetsQuery.data?.widgets ?? [];
+  const overlayWidgetsRef = useRef<OverlayWidgetRecord[]>(overlayWidgets);
+  overlayWidgetsRef.current = overlayWidgets;
+
+  // Overlay-widget instance control for the avatar (explicit-ask only,
+  // enforced by the avatar sanitizer): move, hide, show, resize, recolor,
+  // remove-from-screen (hides; never deletes). The avatar never creates,
+  // edits a definition, or erases a widget row — those stay with the Robot.
+  const saveWidgetInstance = (
+    widget: OverlayWidgetRecord,
+    patch: { x?: number; y?: number; size?: number; color?: string },
+  ) =>
+    api.saveOverlayWidget({
+      id: widget.id,
+      name: widget.name,
+      capabilityId: widget.capabilityId,
+      slotsJson: widget.slotsJson,
+      x: patch.x ?? widget.x,
+      y: patch.y ?? widget.y,
+      size: patch.size ?? widget.size,
+      color: patch.color ?? widget.color,
+      label: widget.label,
+    });
+
+  const resolveWidgetForCommand = (widgetId: string) => {
+    const widget = findNamedOverlayWidget(overlayWidgetsRef.current, widgetId);
+    if (!widget) {
+      setNotice({
+        kind: "err",
+        text: `No overlay widget matches "${widgetId}" — nothing was changed.`,
+      });
+      return null;
+    }
+    return widget;
+  };
+
+  const widgetCommandHandlers: Record<
+    WidgetCommandId,
+    (widgetId: string, value?: string) => void
+  > = {
+    "widget.move": (widgetId, value) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      const spot = value ? WIDGET_SPOT_POSITIONS[value] : undefined;
+      if (!spot) {
+        setNotice({
+          kind: "err",
+          text: `Unknown spot "${value ?? ""}" for a widget — use home, top-left, top-right, bottom-left, bottom-right, or center.`,
+        });
+        return;
+      }
+      void saveWidgetInstance(widget, spot)
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({ kind: "ok", text: `Moved "${widget.name}" to ${value}.` });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't move that widget.",
+          }),
+        );
+    },
+    "widget.hide": (widgetId) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      void api
+        .hideOverlayWidget({ id: widget.id, hidden: true })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({
+            kind: "ok",
+            text: `Hid "${widget.name}" — the widget is kept, just hidden from the screen.`,
+          });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't hide that widget.",
+          }),
+        );
+    },
+    "widget.show": (widgetId) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      void api
+        .hideOverlayWidget({ id: widget.id, hidden: false })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({ kind: "ok", text: `Showed "${widget.name}".` });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't show that widget.",
+          }),
+        );
+    },
+    "widget.resize": (widgetId, value) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      const size = value ? WIDGET_SIZE_BY_LABEL[value] : undefined;
+      if (!size) {
+        setNotice({
+          kind: "err",
+          text: `Unknown size "${value ?? ""}" for a widget — use tiny, small, normal, big, or huge.`,
+        });
+        return;
+      }
+      void saveWidgetInstance(widget, { size })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({
+            kind: "ok",
+            text: `Resized "${widget.name}" to ${value}.`,
+          });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't resize that widget.",
+          }),
+        );
+    },
+    "widget.recolor": (widgetId, value) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      const color = value ? WIDGET_COLOR_HEX[value] : undefined;
+      if (!color) {
+        setNotice({
+          kind: "err",
+          text: `Unknown color "${value ?? ""}" for a widget — use default, green, amber, pink, or blue.`,
+        });
+        return;
+      }
+      void saveWidgetInstance(widget, { color })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({
+            kind: "ok",
+            text: `Recolored "${widget.name}" to ${value}.`,
+          });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't recolor that widget.",
+          }),
+        );
+    },
+    "widget.removeFromScreen": (widgetId) => {
+      const widget = resolveWidgetForCommand(widgetId);
+      if (!widget) return;
+      // Remove-from-screen is hide, never delete: the row and its definition stay.
+      void api
+        .hideOverlayWidget({ id: widget.id, hidden: true })
+        .then(() => {
+          void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+          setNotice({
+            kind: "ok",
+            text: `Took "${widget.name}" off the screen (hidden — the widget is kept).`,
+          });
+        })
+        .catch((err: unknown) =>
+          setNotice({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Couldn't remove that widget from the screen.",
+          }),
+        );
+    },
+  };
+  const runWidgetCommandRef = useRef<
+    (command: WidgetCommandId, widgetId: string, value?: string) => void
+  >(() => {});
+  runWidgetCommandRef.current = (command, widgetId, value) =>
+    widgetCommandHandlers[command](widgetId, value);
+  useEffect(() => {
+    const onWidgetCommand = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{
+          command?: unknown;
+          widgetId?: unknown;
+          value?: unknown;
+        }>
+      ).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!widgetCommandMeta(detail.command)) return;
+      runWidgetCommandRef.current(
+        detail.command as WidgetCommandId,
+        typeof detail.widgetId === "string" ? detail.widgetId : "",
+        typeof detail.value === "string" ? detail.value : undefined,
+      );
+    };
+    window.addEventListener(WIDGET_COMMAND_EVENT, onWidgetCommand);
+    return () => window.removeEventListener(WIDGET_COMMAND_EVENT, onWidgetCommand);
+  }, []);
   const saveShellLayoutMutation = useMutation({
     mutationFn: (doc: {
       chat?: { page?: "canvas" | "chat"; transcriptHidden?: boolean };
@@ -11391,6 +11609,9 @@ export function App() {
                 capturesOpen: showCapturesRef.current,
                 historyOpen: showHistoryRef.current,
               }),
+              // Deterministic compact index (id,name,label,capabilityId,x,y,
+              // size,hidden) for the avatar's widget.command.* controls.
+              widgets: compactOverlayWidgets(overlayWidgetsRef.current),
               basket: {
                 note: "chips are the basketed chips in order; trayHidden hides only the tray while contents stay saved; traySpot is the tray/restore pill centre-percent spot or home; trayColor is its tint name",
                 chips: chipBasket,
@@ -13963,6 +14184,7 @@ export function App() {
           [data-capability] buttons use the canvas handler below (caller
           "canvas" only). */}
       <OverlayWidgetLayer
+        widgets={overlayWidgets}
         onSayClick={onOvSayClick}
         onError={(message) => setNotice({ kind: "err", text: message })}
       />

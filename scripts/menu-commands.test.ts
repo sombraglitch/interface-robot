@@ -162,6 +162,7 @@ test("orb menu subset is explicit-ask only and value-checked", async () => {
     runMenuCommand: (id) => seen.push(id),
     runPreviewCommand: noop,
     runInputBarCommand: noop,
+    runWidgetCommand: noop,
   };
   expect(executeCommand(cmd("menu.toggle") as never, effects)).toBe(true);
   expect(executeCommand({ command: "menu.command" } as never, effects)).toBe(

@@ -97,6 +97,7 @@ test("the executor routes canvas.command to the host effect by id", () => {
     runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
+    runWidgetCommand: noop,
   };
   expect(
     executeCommand(

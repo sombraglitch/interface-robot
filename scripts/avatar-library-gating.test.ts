@@ -40,6 +40,7 @@ test("ordinary orb talk gets self-expression descriptors plus a compact group in
   expect(lines).toContain(
     "- camera: camera.command",
   );
+  expect(lines).toContain("- widgets: widget.command");
   expect(lines).toContain(
     "- preview: preview.command",
   );
@@ -99,16 +100,16 @@ test("naming a capability group loads its full descriptor", () => {
 test("prompt-size regression: ordinary orb talk does not carry the full library", () => {
   const full = actionLibraryLines();
   const ordinaryLines = actionLibraryLinesFor("hello");
-  expect(full.length).toBe(8014);
-  expect(ordinaryLines.length).toBe(1669);
+  expect(full.length).toBe(9115);
+  expect(ordinaryLines.length).toBe(1695);
   expect(ordinaryLines.length).toBeLessThan(full.length / 3);
   const ordinaryPrompt = buildRespondPrompt({ transcript: "hello" });
-  expect(ordinaryPrompt.length).toBe(5809);
-  expect(ordinaryPrompt.length).toBeLessThan(6000);
+  expect(ordinaryPrompt.length).toBe(6459);
+  expect(ordinaryPrompt.length).toBeLessThan(6600);
   // A relevant ask grows only by the group it names.
   const cameraPrompt = buildRespondPrompt({ transcript: "open the camera please" });
   expect(cameraPrompt.length).toBeGreaterThan(ordinaryPrompt.length);
-  expect(cameraPrompt.length).toBeLessThan(6500);
+  expect(cameraPrompt.length).toBeLessThan(7000);
 });
 
 test("observer expression-only fence and all explicit-ask subsets stay intact", () => {

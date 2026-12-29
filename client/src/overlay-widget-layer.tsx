@@ -24,7 +24,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { OV_BASE_CSS, scopeOvCss } from "./dock";
 import { syncCapabilityElements } from "./capability-dom";
@@ -254,21 +254,18 @@ function OverlayWidgetView({
 }
 
 export function OverlayWidgetLayer({
+  widgets,
   onSayClick,
   onError,
 }: {
+  /** Current rows from App's shared overlayWidgets query (the same list
+   *  injected into the avatar hostContext through the deterministic index). */
+  widgets: OverlayWidgetRecord[];
   /** The App's authored-button handler (caller "canvas" only). */
   onSayClick: (ev: ReactMouseEvent<HTMLDivElement>) => void;
   onError: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const widgetsQuery = useQuery({
-    queryKey: ["overlayWidgets"],
-    queryFn: () => api.listOverlayWidgets({}),
-    // Backup only: Robot passes invalidate this query immediately via
-    // App's applyOverlayWidgetResult when a response carries widget ops.
-    refetchInterval: 15_000,
-  });
   const [livePos, setLivePos] = useState<
     Record<number, { x: number; y: number }>
   >({});
@@ -299,7 +296,6 @@ export function OverlayWidgetLayer({
     });
   }, []);
 
-  const widgets = widgetsQuery.data?.widgets ?? [];
   const storedPos = (widget: OverlayWidgetRecord) =>
     livePos[widget.id] ?? { x: widget.x, y: widget.y };
   const displayPos = (widget: OverlayWidgetRecord) =>
@@ -394,9 +390,7 @@ export function OverlayWidgetLayer({
       });
       return;
     }
-    const widget = (widgetsQuery.data?.widgets ?? []).find(
-      (w) => w.id === drag.id,
-    );
+    const widget = widgets.find((w) => w.id === drag.id);
     if (!widget) return;
     const { x, y } = drag;
     void api

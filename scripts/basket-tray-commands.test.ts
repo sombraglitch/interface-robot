@@ -192,6 +192,7 @@ test("orb basket tray subset is explicit-ask only and value-checked", async () =
     runChatCommand: noop, runMenuCommand: noop,
     runPreviewCommand: noop,
     runInputBarCommand: noop,
+    runWidgetCommand: noop,
   };
   expect(executeCommand(cmd("basket.tray.hide") as never, effects)).toBe(true);
   expect(
