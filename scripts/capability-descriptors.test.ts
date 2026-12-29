@@ -747,19 +747,23 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("widget-layer choice seam");
   expect(doc).toContain("side readout was unreadable");
   expect(doc).toContain("cosmetic only");
-  // Batch eight: clipboard + chat map pairs, descriptor · tested from the
-  // isolated Lab overlay widget proof — not live-proven yet.
+  // Batch eight: clipboard + chat map pairs, descriptor · tested ·
+  // live-proven from the user's live test on deployed green.
   for (const id of ["canvas-clipboard", "chat-map"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
   expect(doc).toContain("Batch eight");
   expect(doc).toContain("clipboard.on");
   expect(doc).toContain("clipboard.off");
   expect(doc).toContain("chatmap.show");
   expect(doc).toContain("chatmap.hide");
-  expect(doc).toContain("not yet proven live");
+  expect(doc).toContain(
+    "the user live-tested `clipboard.on`/`clipboard.off` and `chatmap.show`/`chatmap.hide` and said works perfectly",
+  );
+  expect(doc).toContain("2026-12-29 user live proof on the deployed green");
+  expect(doc).not.toContain("not yet proven live");
   expect(doc).toContain("tracking.handOcclusionOff");
   expect(doc).toContain("tracking.autoLabelOff");
   expect(doc).toContain("voice.canvasOff");
