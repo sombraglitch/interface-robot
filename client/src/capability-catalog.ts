@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through six).
+// The built-in capability catalog (Slice A batches one through seven).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -20,6 +20,7 @@ import { dockCommandMeta } from "./dock-commands";
 import { terminalCommandMeta } from "./terminal-commands";
 import { cameraCommandMeta } from "./camera-commands";
 import { overlayCommandMeta } from "./overlay-commands";
+import { voiceCommandMeta } from "./voice-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -39,7 +40,11 @@ export type BuiltinCapabilityFamily =
   | "camera-flash"
   | "panels"
   | "saved-captures"
-  | "history";
+  | "history"
+  | "hand-occlusion"
+  | "auto-label"
+  | "voice-canvas"
+  | "voice-chat";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -106,6 +111,10 @@ export interface BuiltinHostState {
   deckOpen: boolean;
   capturesOpen: boolean;
   historyOpen: boolean;
+  handOcclusion: boolean;
+  autoLabelOn: boolean;
+  voiceOn: boolean;
+  chatAudioOn: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -149,6 +158,14 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.capturesOpen;
     case "history":
       return state.historyOpen;
+    case "hand-occlusion":
+      return state.handOcclusion;
+    case "auto-label":
+      return state.autoLabelOn;
+    case "voice-canvas":
+      return state.voiceOn;
+    case "voice-chat":
+      return state.chatAudioOn;
   }
 }
 
@@ -207,6 +224,7 @@ const labelFor = (id: string): string =>
   terminalCommandMeta(id)?.label ??
   cameraCommandMeta(id)?.label ??
   overlayCommandMeta(id)?.label ??
+  voiceCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -742,6 +760,68 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "showHistory", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch seven (stop-direction singles only):
+  // tracking.handOcclusionOff, tracking.autoLabelOff, voice.canvasOff,
+  // voice.chatOff. There are NO on/enable counterparts by design.
+  // Same SAFE_UI pattern as earlier batches: the orb sanitizer has none
+  // of these ids (fences unchanged), observer stays false, and each is
+  // session-only state whose current() reads the live ref. ----
+  {
+    id: "tracking.handOcclusionOff",
+    label: labelFor("tracking.handOcclusionOff"),
+    family: "hand-occlusion",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "hand occlusion off",
+      inactiveMeans: "hand occlusion on (default)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "handOcclusion", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "tracking.autoLabelOff",
+    label: labelFor("tracking.autoLabelOff"),
+    family: "auto-label",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "tracking auto labels off",
+      inactiveMeans: "tracking auto labels on (default)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "autoLabelOn", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "voice.canvasOff",
+    label: labelFor("voice.canvasOff"),
+    family: "voice-canvas",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "canvas voice replies off",
+      inactiveMeans: "canvas voice replies on",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "voiceOn", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "voice.chatOff",
+    label: labelFor("voice.chatOff"),
+    family: "voice-chat",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "chat voice replies off",
+      inactiveMeans: "chat voice replies on",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "chatAudioOn", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

@@ -70,6 +70,10 @@ const EXPECTED_IDS = [
   "captures.close",
   "history.open",
   "history.close",
+  "tracking.handOcclusionOff",
+  "tracking.autoLabelOff",
+  "voice.canvasOff",
+  "voice.chatOff",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -196,6 +200,10 @@ const stateForFamily = (
   deckOpen: spec.family === "panels" ? familyOn : false,
   capturesOpen: spec.family === "saved-captures" ? familyOn : false,
   historyOpen: spec.family === "history" ? familyOn : false,
+  handOcclusion: spec.family === "hand-occlusion" ? familyOn : true,
+  autoLabelOn: spec.family === "auto-label" ? familyOn : true,
+  voiceOn: spec.family === "voice-canvas" ? familyOn : false,
+  chatAudioOn: spec.family === "voice-chat" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -217,6 +225,10 @@ test("paired descriptors are active only when their own target state is true", (
     deckOpen: false,
     capturesOpen: false,
     historyOpen: false,
+    handOcclusion: true,
+    autoLabelOn: true,
+    voiceOn: false,
+    chatAudioOn: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -237,6 +249,10 @@ test("paired descriptors are active only when their own target state is true", (
     deckOpen: true,
     capturesOpen: true,
     historyOpen: true,
+    handOcclusion: false,
+    autoLabelOn: false,
+    voiceOn: true,
+    chatAudioOn: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -272,6 +288,10 @@ test("paired descriptors are active only when their own target state is true", (
     "captures.close": true,
     "history.open": false,
     "history.close": true,
+    "tracking.handOcclusionOff": false,
+    "tracking.autoLabelOff": false,
+    "voice.canvasOff": true,
+    "voice.chatOff": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -534,6 +554,23 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("torchOn: torchOnRef.current");
   // Batch five: panels pair through the menu command handlers, with
   // ref-backed deckOpen truth (never a stale render closure).
+  // Batch seven: stop-direction singles through existing handlers only.
+  expect(app).toContain('runCameraCommand("tracking.handOcclusionOff")');
+  expect(app).toContain('runCameraCommand("tracking.autoLabelOff")');
+  expect(app).toContain('voiceCommandHandlers["voice.canvasOff"]()');
+  expect(app).toContain('voiceCommandHandlers["voice.chatOff"]()');
+  expect(app).toContain("handOcclusion: handOcclusionRef.current");
+  expect(app).toContain("autoLabelOn: autoLabelOnRef.current");
+  expect(app).toContain("voiceOn: voiceOnRef.current");
+  expect(app).toContain("chatAudioOn: chatAudioOnRef.current");
+  for (const forbidden of [
+    "tracking.handOcclusionOn",
+    "tracking.autoLabelOn",
+    "voice.canvasOn",
+    "voice.chatOn",
+  ]) {
+    expect(BUILTIN_CAPABILITY_IDS, forbidden).not.toContain(forbidden);
+  }
   expect(app).toContain('menuCommandHandlers["panels.show"]()');
   expect(app).toContain('menuCommandHandlers["panels.hide"]()');
   expect(app).toContain("deckOpen: deckOpenRef.current");
@@ -673,6 +710,19 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("history.open");
   expect(doc).toContain("history.close");
   expect(doc).toContain("No delete/clear/media-picker action is exposed");
+  // Batch seven: four stop-direction singles, descriptor · tested from the
+  // isolated Lab widget proof — not live-proven yet; no on/enable counterparts.
+  for (const id of ["voice-canvas", "voice-chat", "auto-label", "hand-occlusion"]) {
+    expect(rowFor(id), id).toContain("descriptor");
+    expect(rowFor(id), id).toContain("tested");
+    expect(rowFor(id), id).not.toContain("live-proven");
+  }
+  expect(doc).toContain("Batch seven");
+  expect(doc).toContain("tracking.handOcclusionOff");
+  expect(doc).toContain("tracking.autoLabelOff");
+  expect(doc).toContain("voice.canvasOff");
+  expect(doc).toContain("voice.chatOff");
+  expect(doc).toContain("no on/enable counterparts");
   expect(doc).toContain("Batch-four audit");
   expect(doc).toContain("tracking.off");
   expect(doc).toContain("camera.flashOff");
@@ -742,6 +792,10 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     panels: "panels",
     "saved-captures": "saved-captures",
     history: "history",
+    "hand-occlusion": "hand-occlusion",
+    "auto-label": "auto-label",
+    "voice-canvas": "voice-canvas",
+    "voice-chat": "voice-chat",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

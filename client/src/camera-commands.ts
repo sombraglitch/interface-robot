@@ -27,6 +27,16 @@ export const CAMERA_COMMANDS = [
   { id: "tracker.body", label: "Body tracker", aria: "Tracker: body" },
   { id: "tracking.on", label: "Tracking on", aria: "Turn tracking on" },
   { id: "tracking.off", label: "Tracking off", aria: "Turn tracking off" },
+  {
+    id: "tracking.handOcclusionOff",
+    label: "Hand occlusion off",
+    aria: "Turn hand occlusion off",
+  },
+  {
+    id: "tracking.autoLabelOff",
+    label: "Auto label off",
+    aria: "Turn tracking auto labels off",
+  },
 ] as const;
 
 export type CameraCommandId = (typeof CAMERA_COMMANDS)[number]["id"];

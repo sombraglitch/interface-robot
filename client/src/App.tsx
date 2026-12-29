@@ -252,6 +252,11 @@ import {
   widgetCommandMeta,
   type WidgetCommandId,
 } from "./widget-commands";
+import {
+  VOICE_COMMAND_EVENT,
+  voiceCommandMeta,
+  type VoiceCommandId,
+} from "./voice-commands";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -635,6 +640,10 @@ export function App() {
   // shows the generic title alone, no detector labels anywhere.
   // Session-only UI state, like the clipboard toggle above.
   const [autoLabelOn, setAutoLabelOn] = useState(true);
+  // Ref mirror for capability current() (batch seven): the descriptor reads
+  // host truth synchronously, never a stale registration-effect closure.
+  const autoLabelOnRef = useRef(autoLabelOn);
+  autoLabelOnRef.current = autoLabelOn;
 
   // ---- React to the camera (the reaction foundation) ----
   // The React setting, the NoticeWatcher, and the reaction
@@ -3762,6 +3771,39 @@ export function App() {
           () => overlayCommandHandlers["history.close"](),
           "showHistory",
         ),
+      // Batch seven: stop-direction singles only (no on/enable counterparts).
+      "tracking.handOcclusionOff": () =>
+        runTargetedCapability({
+          prevActive: handOcclusionRef.current === false,
+          apply: () => runCameraCommand("tracking.handOcclusionOff"),
+          state: { active: true, handOcclusion: false },
+          ledger: {
+            table: "session",
+            key: "handOcclusion",
+            persisted: false,
+          },
+        }),
+      "tracking.autoLabelOff": () =>
+        runTargetedCapability({
+          prevActive: autoLabelOnRef.current === false,
+          apply: () => runCameraCommand("tracking.autoLabelOff"),
+          state: { active: true, autoLabelOn: false },
+          ledger: { table: "session", key: "autoLabelOn", persisted: false },
+        }),
+      "voice.canvasOff": () =>
+        runTargetedCapability({
+          prevActive: voiceOnRef.current === false,
+          apply: () => voiceCommandHandlers["voice.canvasOff"](),
+          state: { active: true, voiceOn: false },
+          ledger: { table: "session", key: "voiceOn", persisted: false },
+        }),
+      "voice.chatOff": () =>
+        runTargetedCapability({
+          prevActive: chatAudioOnRef.current === false,
+          apply: () => voiceCommandHandlers["voice.chatOff"](),
+          state: { active: true, chatAudioOn: false },
+          ledger: { table: "session", key: "chatAudioOn", persisted: false },
+        }),
       "inputbar.hide": () =>
         runSessionCapability(
           inputBarHiddenRef.current,
@@ -3959,6 +4001,10 @@ export function App() {
       deckOpen: deckOpenRef.current,
       capturesOpen: showCapturesRef.current,
       historyOpen: showHistoryRef.current,
+      handOcclusion: handOcclusionRef.current,
+      autoLabelOn: autoLabelOnRef.current,
+      voiceOn: voiceOnRef.current,
+      chatAudioOn: chatAudioOnRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -4008,7 +4054,29 @@ export function App() {
                                         ? { open: snapshot.capturesOpen }
                                         : spec.family === "history"
                                           ? { open: snapshot.historyOpen }
-                                          : { hidden: snapshot.inputBarHidden }),
+                                          : spec.family === "hand-occlusion"
+                                            ? {
+                                                handOcclusion:
+                                                  snapshot.handOcclusion,
+                                              }
+                                            : spec.family === "auto-label"
+                                              ? {
+                                                  autoLabelOn:
+                                                    snapshot.autoLabelOn,
+                                                }
+                                              : spec.family === "voice-canvas"
+                                                ? {
+                                                    voiceOn: snapshot.voiceOn,
+                                                  }
+                                                : spec.family === "voice-chat"
+                                                  ? {
+                                                      chatAudioOn:
+                                                        snapshot.chatAudioOn,
+                                                    }
+                                                  : {
+                                                      hidden:
+                                                        snapshot.inputBarHidden,
+                                                    }),
           };
         },
         invoke: async () => {
@@ -7133,10 +7201,25 @@ export function App() {
         applyTrackingOrder("off");
         return;
       }
+      if (id === "tracking.handOcclusionOff") {
+        setHandOcclusion(false);
+        return;
+      }
+      if (id === "tracking.autoLabelOff") {
+        setAutoLabelOn(false);
+        return;
+      }
       const order = CAMERA_PASS_ORDER[id];
       if (order) void applyCameraAction(order);
     },
-    [applyCameraAction, applyTrackingOrder, setActiveTracker, setTorch],
+    [
+      applyCameraAction,
+      applyTrackingOrder,
+      setActiveTracker,
+      setAutoLabelOn,
+      setHandOcclusion,
+      setTorch,
+    ],
   );
   const runCameraCommandRef = useRef(runCameraCommand);
   runCameraCommandRef.current = runCameraCommand;
@@ -7169,6 +7252,25 @@ export function App() {
   const toggleVoice = useCallback(() => {
     setVoice(!voiceOnRef.current);
   }, [setVoice]);
+
+  // Voice-reply stop commands (batch seven): canvas voice and chat voice off.
+  // Stop-only — there are no voice.canvasOn / voice.chatOn commands.
+  const voiceCommandHandlers: Record<VoiceCommandId, () => void> = {
+    "voice.canvasOff": () => setVoice(false),
+    "voice.chatOff": () => setChatAudio(false),
+  };
+  const runVoiceCommandRef = useRef<(id: VoiceCommandId) => void>(() => {});
+  runVoiceCommandRef.current = (id) => voiceCommandHandlers[id]();
+  useEffect(() => {
+    const onVoiceCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!voiceCommandMeta(detail.command)) return;
+      runVoiceCommandRef.current(detail.command as VoiceCommandId);
+    };
+    window.addEventListener(VOICE_COMMAND_EVENT, onVoiceCommand);
+    return () => window.removeEventListener(VOICE_COMMAND_EVENT, onVoiceCommand);
+  }, []);
 
   // ---- tap to select, pinch to zoom, drag to pan ----
   // The stage's handlers run in the CAPTURE phase (see the JSX)
@@ -11625,6 +11727,10 @@ export function App() {
                 deckOpen: deckOpenRef.current,
                 capturesOpen: showCapturesRef.current,
                 historyOpen: showHistoryRef.current,
+                handOcclusion: handOcclusionRef.current,
+                autoLabelOn: autoLabelOnRef.current,
+                voiceOn: voiceOnRef.current,
+                chatAudioOn: chatAudioOnRef.current,
               }),
               // Deterministic compact index (id,name,label,capabilityId,x,y,
               // size,hidden) for the avatar's widget.command.* controls.
