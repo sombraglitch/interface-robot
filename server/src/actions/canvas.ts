@@ -87,9 +87,12 @@ import {
 import {
   appliedOverlayWidgetOpSchema,
   applyOverlayWidgetOps,
+  canvasDuplicateGuardNote,
   loadOverlayWidgets,
   overlayWidgetLines,
   overlayWidgetOrder,
+  reconcileWidgetOpsReply,
+  widgetsNamedInInstruction,
 } from "./widgets";
 
 const CONNECTED_SLOT_BUTTONS_LINE =
@@ -649,7 +652,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         ...capabilityStatePrompt,
-        ...overlayWidgetLines(overlayWidgets),
+        ...overlayWidgetLines(overlayWidgets, args.instruction),
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-draw", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -899,9 +902,53 @@ export const canvasActions = {
         args.instruction && templatesWired(guides, "pass-draw")
           ? renderTemplate(result.template)
           : null;
+      const namedWidgets = args.instruction
+        ? widgetsNamedInInstruction(args.instruction, overlayWidgets)
+        : [];
+      const hasWidgetOps =
+        !!result.overlayWidgetOps && result.overlayWidgetOps.length > 0;
+      // Canvas-duplicate guard: an instruction naming an existing widget whose
+      // reply carries canvas slot edits with no widget op is dropped, never
+      // silently painted as a duplicate canvas creation.
+      const dropCanvasForWidget =
+        namedWidgets.length > 0 && !hasWidgetOps && slotsChanged(result.slots);
+      const appliedWidgetOps = args.instruction
+        ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+        : null;
+      let honestReply = reconcileWidgetOpsReply(
+        appliedWidgetOps,
+        result.narration,
+        result.voice ?? "",
+      );
+      let widgetGuardNote: string | null = null;
+      if (dropCanvasForWidget) {
+        widgetGuardNote = canvasDuplicateGuardNote(namedWidgets);
+        const honestLine = `I didn't edit the canvas: that request named the existing overlay widget ${namedWidgets
+          .map((w) => `"${w.name}"`)
+          .join(", ")}, but the reply carried canvas edits with no widget update, so the canvas edits were dropped and nothing was changed.`;
+        honestReply = {
+          narration: honestLine,
+          voice: honestReply.voice ? honestLine : honestReply.voice,
+        };
+      }
+      const slotEdits = slotEditsAndNotes(
+        args.slots,
+        terminalAttempted
+          ? importedDelegation
+            ? replaceEdits(importedDelegation.slots)
+            : KEEP_ALL_EDITS
+          : dropCanvasForWidget
+            ? KEEP_ALL_EDITS
+            : renderedTemplate
+              ? renderedTemplate.edits
+              : result.slots,
+      );
+      const slotNotes = widgetGuardNote
+        ? [...slotEdits.slotNotes, widgetGuardNote].slice(0, 6)
+        : slotEdits.slotNotes;
       return {
-        narration: result.narration,
-        voice: result.voice ?? "",
+        narration: honestReply.narration,
+        voice: honestReply.voice,
         // Automatic passes (no user instruction) cannot flip the
         // camera — the order drops to "none" server-side, whatever
         // the model returned. The charter is guidance; this is the lock.
@@ -924,16 +971,8 @@ export const canvasActions = {
         // agent left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations: terminalAttempted ? [] : annotations,
-        ...slotEditsAndNotes(
-          args.slots,
-          terminalAttempted
-            ? importedDelegation
-              ? replaceEdits(importedDelegation.slots)
-              : KEEP_ALL_EDITS
-            : renderedTemplate
-              ? renderedTemplate.edits
-              : result.slots,
-        ),
+        slots: slotEdits.slots,
+        slotNotes,
         template:
           !terminalAttempted && renderedTemplate
             ? { id: renderedTemplate.id, fields: renderedTemplate.fields }
@@ -958,11 +997,7 @@ export const canvasActions = {
           ? (result.capabilityPlacements ?? null)
           : null,
 
-        // Overlay widget ops are applied server-side here; automatic
-        // passes (no instruction) cannot mutate widgets.
-        overlayWidgetOps: args.instruction
-          ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
-          : null,
+        overlayWidgetOps: appliedWidgetOps,
         // The shell layout order: same rule, cleaned so no mute flip
         // can ride along.
         layout: args.instruction ? cleanLayoutOrder(result.layout) : null,
@@ -1185,7 +1220,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         ...capabilityStatePrompt,
-        ...overlayWidgetLines(overlayWidgets),
+        ...overlayWidgetLines(overlayWidgets, args.instruction ?? args.chainOriginal),
         ...memoryLines(args.memory),
         ...dockLines(dockRows, guides, "pass-place", {
           includeGuide: capabilityIds.has("ins-dock"),
@@ -1489,9 +1524,56 @@ export const canvasActions = {
         templatesWired(guides, "pass-place")
           ? renderTemplate(result.template)
           : null;
+      const namedWidgets = widgetsNamedInInstruction(
+        args.instruction ?? args.chainOriginal ?? "",
+        overlayWidgets,
+      );
+      const hasWidgetOps =
+        !!result.overlayWidgetOps && result.overlayWidgetOps.length > 0;
+      // Canvas-duplicate guard (same rule as the draw pass).
+      const dropCanvasForWidget =
+        namedWidgets.length > 0 && !hasWidgetOps && slotsChanged(result.slots);
+      const widgetOpsAllowed = !(
+        (result.intro && !args.chainStep) ||
+        result.failed
+      );
+      const appliedWidgetOps = widgetOpsAllowed
+        ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+        : null;
+      let honestReply = reconcileWidgetOpsReply(
+        appliedWidgetOps,
+        result.narration,
+        result.voice ?? "",
+      );
+      let widgetGuardNote: string | null = null;
+      if (dropCanvasForWidget) {
+        widgetGuardNote = canvasDuplicateGuardNote(namedWidgets);
+        const honestLine = `I didn't edit the canvas: that request named the existing overlay widget ${namedWidgets
+          .map((w) => `"${w.name}"`)
+          .join(", ")}, but the reply carried canvas edits with no widget update, so the canvas edits were dropped and nothing was changed.`;
+        honestReply = {
+          narration: honestLine,
+          voice: honestReply.voice ? honestLine : honestReply.voice,
+        };
+      }
+      const slotEdits = slotEditsAndNotes(
+        args.slots,
+        terminalAttempted
+          ? importedDelegation
+            ? replaceEdits(importedDelegation.slots)
+            : KEEP_ALL_EDITS
+          : dropCanvasForWidget
+            ? KEEP_ALL_EDITS
+            : renderedTemplate
+              ? renderedTemplate.edits
+              : result.slots,
+      );
+      const slotNotes = widgetGuardNote
+        ? [...slotEdits.slotNotes, widgetGuardNote].slice(0, 6)
+        : slotEdits.slotNotes;
       return {
-        narration: result.narration,
-        voice: result.voice ?? "",
+        narration: honestReply.narration,
+        voice: honestReply.voice,
         // A look pass never orders another look — one look per
         // ask, so the chain cannot loop on its own curiosity.
         // An intro-only pass (the job rides its chain steps) and a
@@ -1538,16 +1620,8 @@ export const canvasActions = {
         // pass left the system as it stands.
         targeting: cleanTargeting(result.targeting, validIds),
         annotations: terminalAttempted ? [] : annotations,
-        ...slotEditsAndNotes(
-          args.slots,
-          terminalAttempted
-            ? importedDelegation
-              ? replaceEdits(importedDelegation.slots)
-              : KEEP_ALL_EDITS
-            : renderedTemplate
-              ? renderedTemplate.edits
-              : result.slots,
-        ),
+        slots: slotEdits.slots,
+        slotNotes,
         template:
           !terminalAttempted && renderedTemplate
             ? { id: renderedTemplate.id, fields: renderedTemplate.fields }
@@ -1580,12 +1654,7 @@ export const canvasActions = {
             ? null
             : (result.capabilityPlacements ?? null),
 
-        // Overlay widget ops: same gating as capabilityPlacements —
-        // automatic, intro-only, and failed passes cannot mutate widgets.
-        overlayWidgetOps:
-          (result.intro && !args.chainStep) || result.failed
-            ? null
-            : await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null),
+        overlayWidgetOps: appliedWidgetOps,
         // The shell layout order: same gating as the menu, cleaned so
         // no mute flip can ride along.
         layout:

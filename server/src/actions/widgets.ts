@@ -341,16 +341,118 @@ export async function loadOverlayWidgets(ctx: Ctx): Promise<WidgetRow[]> {
   return await allWidgetRows(ctx);
 }
 
+/** Char cap for serialized widget slots injected into Robot passes. Widgets
+ *  under the cap get their exact current slotsJson inline (deterministic:
+ *  named/relevant widgets first, then id ascending) so the Robot never has
+ *  to guess a patch snippet. */
+export const OVERLAY_WIDGET_SLOTS_PROMPT_CAP = 12_000;
+
+/** Existing widgets named in an instruction: case-insensitive substring of
+ *  the widget's name, label, or capabilityId, or the phrase "widget <id>" /
+ *  "widget #<id>". Deterministic, id-ascending. Used to prioritize relevant
+ *  slots in the prompt and to guard against canvas duplicates. */
+export function widgetsNamedInInstruction(
+  instruction: string | null | undefined,
+  widgets: readonly WidgetRow[],
+): WidgetRow[] {
+  if (!instruction) return [];
+  const text = instruction.toLowerCase();
+  return [...widgets]
+    .sort((a, b) => a.id - b.id)
+    .filter((w) => {
+      const name = w.name.trim().toLowerCase();
+      const label = w.label.trim().toLowerCase();
+      const cap = (w.capabilityId ?? "").trim().toLowerCase();
+      if (name && text.includes(name)) return true;
+      if (label && text.includes(label)) return true;
+      if (cap && text.includes(cap)) return true;
+      if (new RegExp(`\\bwidget\\s*#?\\s*${w.id}\\b`).test(text)) return true;
+      return false;
+    });
+}
+
+/** Note attached to slotNotes when the canvas-duplicate guard drops edits. */
+export function canvasDuplicateGuardNote(named: readonly WidgetRow[]): string {
+  const names = named.map((w) => `"${w.name}" (id ${w.id})`).join(", ");
+  return `Dropped canvas slot edits: the request names existing overlay widget ${names} but the reply carried canvas slot edits with no widget op. Update the widget row by id instead of creating a canvas duplicate.`;
+}
+
+/** Make the Robot's narration/voice honest about overlayWidgetOps results:
+ *  all ok = unchanged; any failed with none applied = replace the false
+ *  success claim with an honest nothing-changed line; partial = qualify the
+ *  reply with the failures. Voice is corrected only when the model wrote one
+ *  (an empty voice slot stays silent). */
+export function reconcileWidgetOpsReply(
+  ops: readonly AppliedOverlayWidgetOp[] | null,
+  narration: string,
+  voice: string,
+): { narration: string; voice: string } {
+  if (!ops || ops.length === 0 || ops.every((o) => o.ok)) {
+    return { narration, voice };
+  }
+  const failed = ops.filter((o) => !o.ok);
+  const succeeded = ops.filter((o) => o.ok);
+  const detail = failed
+    .map((o) => o.error || `widget op '${o.op}' on id ${o.id} failed`)
+    .join("; ")
+    .slice(0, 400);
+  if (succeeded.length === 0) {
+    const honest = `I couldn't change the widget — nothing changed. (${detail})`;
+    return { narration: honest, voice: voice ? honest : voice };
+  }
+  const honest = `Note: some widget changes didn't apply: ${detail}`;
+  return {
+    narration: `${narration} ${honest}`,
+    voice: voice ? `${voice} ${honest}` : voice,
+  };
+}
+
 /** The Robot's compact awareness line + the canvas-vs-widget guide. */
 export const OVERLAY_WIDGET_OPS_GUIDE =
-  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id (update/hide/remove also resolve an exact widget name): op 'update' with only the fields to change (name, capabilityId, slotsJson, slots, x, y, size, color, label); every omitted field is preserved. For a small change inside a widget, prefer granular `slots`: { html?: {mode:'keep'|'replace'|'patch', code?, find?}, css?: …, js?: … } — replace one slot only or patch an exact snippet inside one slot, preserving the other slots (a stale/ambiguous patch fails the update with an error note and changes nothing; it never silently rewrites the whole widget). That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, slots?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
+  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id (update/hide/remove also resolve an exact widget name): op 'update' with only the fields to change (name, capabilityId, slotsJson, slots, x, y, size, color, label); every omitted field is preserved. `color` ONLY sets the widget's chrome/title-bar border and drag-handle accent — it NEVER changes the authored content (the body, buttons, text, colors, a game, layout). Default to changing the BODY/CONTENT: for a loose style ask ('change it blue', 'make it blue', 'change the toggle button blue') return a `slots` patch/replace (or full slotsJson) that changes the authored HTML/CSS/JS, NOT the ledger `color`; use `color` only when the user explicitly names the handle, frame, or chrome. For ANY content/body/button/game/text/layout change, return op 'update' with granular `slots`: { html?: {mode:'keep'|'replace'|'patch', code?, find?}, css?: …, js?: … } — replace one slot only or patch an exact snippet inside one slot, using the exact current slotsJson from CURRENT OVERLAY WIDGET CODE below; never guess a `find` snippet. Other slots and omitted fields are preserved; a stale or ambiguous patch fails the update with an error note and changes nothing (it never silently rewrites the whole widget). That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it; canvas slot edits returned for an existing-widget edit without widget ops are dropped. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, slots?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
 
-export function overlayWidgetLines(widgets: readonly WidgetRow[]): string[] {
+export function overlayWidgetLines(
+  widgets: readonly WidgetRow[],
+  instruction?: string | null,
+): string[] {
   const compact = compactOverlayWidgets(widgets);
-  return [
+  const lines = [
     `CURRENT OVERLAY WIDGETS (persistent floating widgets, separate from the canvas creation) — compact JSON [{id,name,label,capabilityId,x,y,size,hidden}]: ${JSON.stringify(compact)}`,
     OVERLAY_WIDGET_OPS_GUIDE,
   ];
+  if (widgets.length === 0) return lines;
+
+  // Exact current slotsJson under a safe prompt cap: named/relevant widgets
+  // first, then id ascending; never partial JSON.
+  const named = widgetsNamedInInstruction(instruction, widgets);
+  const namedIds = new Set(named.map((w) => w.id));
+  const ordered = [...widgets].sort(
+    (a, b) =>
+      Number(!namedIds.has(a.id)) - Number(!namedIds.has(b.id)) || a.id - b.id,
+  );
+  const details: string[] = [];
+  const omitted: number[] = [];
+  let used = 0;
+  for (const w of ordered) {
+    if (used + w.slotsJson.length <= OVERLAY_WIDGET_SLOTS_PROMPT_CAP) {
+      used += w.slotsJson.length;
+      details.push(
+        `- widget id ${w.id} · name "${w.name}" · label "${w.label}" · capabilityId ${w.capabilityId || "null"} · color ${w.color} (chrome/handle accent only) · slotsJson: ${w.slotsJson}`,
+      );
+    } else {
+      omitted.push(w.id);
+    }
+  }
+  lines.push(
+    `CURRENT OVERLAY WIDGET CODE (exact current slotsJson under the ${OVERLAY_WIDGET_SLOTS_PROMPT_CAP}-char prompt cap — use these exact snippets for 'slots' patches, never guess a 'find'):`,
+  );
+  lines.push(...details);
+  if (omitted.length > 0) {
+    lines.push(
+      `- widget id(s) ${omitted.join(", ")} · slotsJson omitted (prompt cap) — do not guess a patch 'find'; avoid granular patches for these widgets.`,
+    );
+  }
+  return lines;
 }
 
 /** Apply granular slot edits to a widget's stored slots JSON: keep (no

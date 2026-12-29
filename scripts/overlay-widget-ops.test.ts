@@ -185,6 +185,8 @@ test(
         } else if (prompt.includes("STALE-PATCH")) {
           reply = {
             ...baseReply,
+            narration: "Done — the game patch applied.",
+            voice: "All patched up.",
             overlayWidgetOps: [
               {
                 op: "update",
@@ -194,6 +196,36 @@ test(
                 },
               },
             ],
+          };
+        } else if (prompt.includes("PARTIAL-EDIT")) {
+          reply = {
+            ...baseReply,
+            narration: "Updated both widget settings.",
+            voice: "Both done.",
+            overlayWidgetOps: [
+              { op: "update", id: 2, size: 50 },
+              {
+                op: "update",
+                id: 2,
+                capabilityId: "not.a.real.capability",
+              },
+            ],
+          };
+        } else if (prompt.includes("CANVAS-DUP")) {
+          reply = {
+            ...baseReply,
+            narration: "Done — I updated the Star Catcher Game widget.",
+            voice: "Updated it.",
+            slots: {
+              html: {
+                mode: "replace",
+                code: '<div class="gamebox">CANVAS COPY</div>',
+                find: "",
+              },
+              css: { mode: "keep", code: "", find: "" },
+              js: { mode: "keep", code: "", find: "" },
+            },
+            overlayWidgetOps: null,
           };
         } else if (prompt.includes("AMBIGUOUS-PATCH")) {
           reply = {
@@ -419,6 +451,13 @@ test(
       expect(editPrompt).toContain("OVERLAY WIDGETS vs CANVAS CREATION");
       expect(editPrompt).toContain("NEVER rebuild an existing widget as a canvas creation");
       expect(editPrompt).toContain("Only use op 'create' when the user asks for a brand-new overlay widget");
+      // Slice 6: the model gets color + exact current slotsJson (never guesses).
+      expect(editPrompt).toContain("CURRENT OVERLAY WIDGET CODE");
+      expect(editPrompt).toContain("color #3dff73 (chrome/handle accent only)");
+      expect(editPrompt).toContain("slotsJson: " + seeded.body.slotsJson);
+      expect(editPrompt).toContain("SHOW PANELS");
+      expect(editPrompt).toContain("`color` ONLY sets the widget's chrome/title-bar border and drag-handle accent");
+      expect(editPrompt).toContain("Default to changing the BODY/CONTENT");
       // General-purpose widgets may have no capabilityId; size is a scale.
       expect(editPrompt).toContain("needs NO capabilityId");
       expect(editPrompt).toContain("44 = 1x");
@@ -531,6 +570,20 @@ test(
         'slot "html" patch did not match',
       );
       expect((await list())[1]!.slotsJson).toBe(afterPatch.slotsJson);
+      // Honest narration/voice replace the model's false success claim.
+      expect(String(stale.body.narration)).toContain(
+        "I couldn't change the widget — nothing changed.",
+      );
+      expect(String(stale.body.narration)).toContain(
+        'slot "html" patch did not match',
+      );
+      expect(String(stale.body.narration)).not.toContain(
+        "game patch applied",
+      );
+      expect(String(stale.body.voice)).toContain(
+        "I couldn't change the widget — nothing changed.",
+      );
+      expect(String(stale.body.voice)).not.toContain("All patched up");
 
       // ---- ambiguous patch fails honestly, row untouched ----
       const ambiguous = await post("placeOverlay", {
@@ -571,6 +624,71 @@ test(
         "either slotsJson (whole) or slots (granular), not both",
       );
       expect((await list())[1]!.slotsJson).toBe(afterPatch.slotsJson);
+
+      // ---- partial success: model reply qualified honestly, successes kept ----
+      const partial = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "PARTIAL-EDIT",
+      });
+      expect(partial.status).toBe(200);
+      expect(partial.body.overlayWidgetOps).toHaveLength(2);
+      expect(partial.body.overlayWidgetOps[0]).toMatchObject({
+        op: "update",
+        id: 2,
+        ok: true,
+      });
+      expect(partial.body.overlayWidgetOps[1]).toMatchObject({
+        op: "update",
+        id: 2,
+        ok: false,
+      });
+      expect((await list())[1]!.size).toBe(50);
+      expect(String(partial.body.narration)).toContain(
+        "some widget changes didn't apply:",
+      );
+      expect(String(partial.body.narration)).toContain("Updated both widget settings.");
+      expect(String(partial.body.voice)).toContain(
+        "some widget changes didn't apply:",
+      );
+
+      // ---- canvas duplicate guard: named existing widget + canvas edits only ----
+      const dupCanvas = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "CANVAS-DUP change the Star Catcher Game widget",
+      });
+      expect(dupCanvas.status).toBe(200);
+      expect(dupCanvas.body.overlayWidgetOps).toBeNull();
+      expect(dupCanvas.body.slots.html.mode).toBe("keep");
+      expect(dupCanvas.body.slots.css.mode).toBe("keep");
+      expect(dupCanvas.body.slots.js.mode).toBe("keep");
+      expect(
+        dupCanvas.body.slotNotes.some((n: string) =>
+          n.includes("Dropped canvas slot edits"),
+        ),
+      ).toBe(true);
+      expect(
+        dupCanvas.body.slotNotes.some((n: string) =>
+          n.includes('"Star Catcher Game" (id 2)'),
+        ),
+      ).toBe(true);
+      expect(String(dupCanvas.body.narration)).toContain(
+        "I didn't edit the canvas:",
+      );
+      expect(String(dupCanvas.body.voice)).toContain("I didn't edit the canvas:");
+      expect(String(dupCanvas.body.narration)).not.toContain("updated the Star Catcher Game widget");
+      expect(await canvasSlots()).toBeNull();
 
       // ---- duplicate create refused, existing row unchanged ----
       const dup = await post("placeOverlay", {

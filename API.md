@@ -863,7 +863,29 @@ The host applies the ops **server-side** and reports the outcome as
 failed op never aborts the others and never changes a row). `update`, `hide`,
 and `remove` target an existing row by `id`, or by an exact widget `name`
 resolved through the deterministic widget index when `id` is omitted; `hide`
-only sets `hidden`, while `remove` deletes the row. `update` preserves
+only sets `hidden`, while `remove` deletes the row.
+
+The Robot prompt also carries `CURRENT OVERLAY WIDGET CODE`: for each widget
+whose serialized `slotsJson` fits under the deterministic prompt cap
+(`OVERLAY_WIDGET_SLOTS_PROMPT_CAP`, 12,000 chars across widgets; widgets named
+in the instruction are prioritized, then id ascending), the exact current
+`slotsJson` plus its `color`. Widgets over the cap are named as omitted so the
+Robot never guesses a `find` snippet. `color` is only the chrome/title-bar
+border and drag-handle accent — it never changes authored HTML/CSS/JS content;
+content, body, button, game, text, and layout changes must be a `slots`
+patch/replace or full `slotsJson`. A loose style request (“change it blue”)
+defaults to the authored body; `color` is only for an explicit handle/frame/
+chrome request.
+
+When `overlayWidgetOps` contains a failed op, the server reconciles the
+pass narration/voice: all failed → an honest nothing-changed reply naming the
+error; partial → the model's reply qualified with the failure; the client also
+shows a `Widget edit failed: …` notice. All ok → unchanged. If an instruction
+names an existing widget but the model returns canvas `slots` edits with no
+widget op, the canvas edits are dropped, the response `slots` are keep-edits,
+`slotNotes` carries the reason, the narration states nothing was changed on the
+canvas, and the client surfaces it as an error notice — no duplicate canvas
+creation is saved or rendered. `update` preserves
 every omitted field; `create` is refused when a widget with the same name
 already exists or the 30-widget cap is reached. `update` may carry `slots`
 instead of whole `slotsJson`: `mode: "replace"` replaces just that slot,

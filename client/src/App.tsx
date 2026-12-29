@@ -1441,8 +1441,25 @@ export function App() {
    *  immediately (the 15s poll in OverlayWidgetLayer is only a backup). */
   const applyOverlayWidgetResult = useCallback(
     (data: { overlayWidgetOps?: unknown[] | null }) => {
-      if (data.overlayWidgetOps && data.overlayWidgetOps.length > 0) {
-        void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+      const ops = data.overlayWidgetOps;
+      if (!ops || ops.length === 0) return;
+      void queryClient.invalidateQueries({ queryKey: ["overlayWidgets"] });
+      const failed = ops.filter(
+        (op): op is { ok?: boolean; error?: unknown } =>
+          !!op &&
+          typeof op === "object" &&
+          (op as { ok?: boolean }).ok === false,
+      );
+      if (failed.length > 0) {
+        const first = failed[0];
+        const why =
+          typeof first?.error === "string" && first.error
+            ? first.error
+            : "the widget change didn't apply.";
+        setNotice({
+          kind: "err",
+          text: `Widget edit failed: ${why}`,
+        });
       }
     },
     [queryClient],
