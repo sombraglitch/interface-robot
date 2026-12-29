@@ -211,15 +211,30 @@ const ACTION_GROUP_HINTS: Record<string, RegExp> = {
   widgets: /\bwidgets?\b/i,
 };
 
+/** True when the host sent at least one overlay widget in its compact index. */
+export function hostContextHasWidgets(
+  hostContext?: Record<string, unknown> | null,
+): boolean {
+  const widgets = (hostContext as { widgets?: unknown } | null | undefined)
+    ?.widgets;
+  return Array.isArray(widgets) && widgets.length > 0;
+}
+
 /** The action groups whose FULL descriptors belong in this turn's prompt:
  *  self-expression groups always, plus any capability group the transcript
- *  names. */
-export function actionGroupsForTranscript(transcript: string): Set<string> {
+ *  names. When the host context carries any overlay widgets, the widgets
+ *  group is always included too — a request may name a widget by its own
+ *  name/label/capability id without ever saying the word "widget". */
+export function actionGroupsForTranscript(
+  transcript: string,
+  hostContext?: Record<string, unknown> | null,
+): Set<string> {
   const text = transcript.toLowerCase();
   const groups = new Set<string>(SELF_EXPRESSION_GROUPS);
   for (const [group, re] of Object.entries(ACTION_GROUP_HINTS)) {
     if (re.test(text)) groups.add(group);
   }
+  if (hostContextHasWidgets(hostContext)) groups.add("widgets");
   return groups;
 }
 
@@ -228,8 +243,11 @@ export function actionGroupsForTranscript(transcript: string): Set<string> {
  *  action ids) so the orb still knows what exists without paying for every
  *  descriptor every turn. Every ACTION_LIBRARY id appears either in a full
  *  descriptor or in the compact index. */
-export function actionLibraryLinesFor(transcript: string): string {
-  const groups = actionGroupsForTranscript(transcript);
+export function actionLibraryLinesFor(
+  transcript: string,
+  hostContext?: Record<string, unknown> | null,
+): string {
+  const groups = actionGroupsForTranscript(transcript, hostContext);
   const full = ACTION_LIBRARY.filter((a) => groups.has(a.group));
   const compact = new Map<string, string[]>();
   for (const a of ACTION_LIBRARY) {
@@ -265,7 +283,7 @@ export function buildRespondPrompt(
         .map((turn) => `${turn.role === "user" ? "User" : "You"}: ${turn.text}`)
         .join("\n")}\nUse it to resolve follow-ups ("what about that", "make it bigger", "who was that") against what was already said. Anything the user asked you to remember is a standing fact for the rest of this conversation: recall it when it matters, even if they don't repeat it. Do not recite the history.\n\n`
     : "";
-  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (full descriptors for self-expression and relevant groups; the rest are a compact group index — ask for a group by name to load its full controls):\n${actionLibraryLinesFor(request.transcript)}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
+  return `${historyNote}The user just said out loud: "${request.transcript}"\n\nContext: they have pressed you ${memory.pokeCount ?? 0} times and talked to you ${memory.talkCount ?? 0} times before. Your current mood is ${mood}. Reply to what they said.\n\nYour self-awareness right now: ${describeSelfState(self)}\nFull self-state JSON: ${JSON.stringify(self)}\nYou genuinely know this about yourself. If they ask how big you are, where you are, or how you're doing, answer from it — size, spot, and state. Work it in naturally when it's notable (tiny and squeaky, huge and squished flat against the screen, shoved off to a side), but don't recite numbers every reply. If they ask you to get bigger or smaller, use body.set_size relative to your current size; if they ask you to move, use body.move_to; if they ask you to change format — go retro/pixel, go 3D/Three.js, or back to the orb — use skin.set with that skin. Same commands in every skin, only your renderer changes.${hostNote}\n\nYour controls are this action library (full descriptors for self-expression and relevant groups; the rest are a compact group index — ask for a group by name to load its full controls):\n${actionLibraryLinesFor(request.transcript, request.hostContext)}\n\nCamera caution: camera.command (camera.on / camera.off) only when they explicitly asked you to open or close the camera in what they just said — never on your own initiative.\n\nPreview caution: preview.command (preview.terminal.*, preview.chat.*, or preview.camera.*) only when they explicitly asked you to preview the terminal, the chat, or the camera beside you, expand a preview, move a preview, or close one — never on your own initiative, and never in observer comments. A preview is the small live view beside you, not the surface itself: preview.*.fullscreen expands it into the full interface, preview.*.move sends it to spot (home/top-left/top-right/bottom-left/bottom-right/center) and requires the spot param; terminal.command show/putAway remains the full terminal window itself.
 
 Menu caution: menu.command (menu.open / menu.close / menu.toggle) only when they explicitly asked you to open, close, or toggle the menu — never on your own initiative, and never in observer comments. You cannot rearrange, reorder, add, or remove menu controls; if asked to move toggles or controls around, say plainly that the Interface Robot in the input bar handles menu arrangements, and never claim you rearranged the menu.\n\nInput-bar caution: inputbar.command (hide/show/move/recolor) only when they explicitly asked you to show, hide, move, or recolor the input bar — never on your own initiative, and never in observer comments. It moves the real bar in place; there is no preview copy of it.\n\nBasket-tray caution: basket.command (hide/show/move/recolor) only when they explicitly asked you to hide, show, move, or recolor the chip basket tray — never on your own initiative, and never in observer comments. basket.tray.move requires spot (home/top-left/top-right/bottom-left/bottom-right/center), basket.tray.recolor requires color (default/green/amber/pink/blue). Hiding the tray keeps the basket contents saved, and chips.basket put/take still works while the tray is hidden.\n\nAlong with your spoken reply, send 1 to 3 control commands from that library, as JSON objects like {"command": "body.bounce"} or {"command": "face.set_emotion", "params": {"emotion": "happy"}}. Always include face.set_emotion first. Pick the rest to act out what you're saying — bounce when you're hyped, hearts when you're feeling it, glitch when you're confused. Only use command ids and param values that appear in the library.\n\nWidget caution: widget.command (widget.move / widget.hide / widget.show / widget.resize / widget.recolor / widget.removeFromScreen) only when the user explicitly asked you to move, hide, show, resize, recolor, or take a named overlay widget off the screen in what they just said — never on your own initiative, and never in observer comments. widgetId is the widget's numeric id or exact name from the host context widgets list. move needs spot, resize needs size, recolor needs color. You never create widgets, edit their HTML/CSS/JS definition, or permanently delete them — only the Interface Robot in the input bar can.`;
 }
@@ -287,23 +305,71 @@ export const AVATAR_OBSERVER_COMMANDS: readonly string[] = [
   "glow.pulse",
 ];
 
+/** Why one returned command was dropped by the sanitizer. Reported so the
+ *  handler can avoid returning an unqualified success claim when the model
+ *  asked for a shell-mutating command (e.g. widget.command) that never ran. */
+export interface SanitizerDrop {
+  command: string;
+  reason: string;
+}
+
+/** The sanitizer's full result: the kept actions plus every dropped command
+ *  with an honest reason. */
+export interface SanitizerReport {
+  actions: AvatarActionCommand[];
+  dropped: SanitizerDrop[];
+}
+
+/** Shell-mutating commands: they change the app's shell/widget state and
+ *  must never be silently reported as done when dropped. */
+export const SHELL_MUTATING_COMMANDS: readonly string[] = [
+  "chips.move",
+  "chips.recolor",
+  "chips.basket",
+  "basket.command",
+  "terminal.command",
+  "dock.command",
+  "canvas.command",
+  "camera.command",
+  "chat.command",
+  "menu.command",
+  "preview.command",
+  "inputbar.command",
+  "widget.command",
+  "skin.set",
+  "body.set_size",
+  "body.move_to",
+];
+
 /**
- * Registry check + cleanup: drop unknown commands and null params,
- * cap at 3, guarantee face.set_emotion first. Unknown commands are
- * never executed. With `observer`, only AVATAR_OBSERVER_COMMANDS
- * survive (ambient comments never mutate the stage or shell).
+ * Registry check + cleanup: drop unknown commands and null params, cap at 3,
+ * guarantee face.set_emotion first. Unknown commands are never executed. With
+ * `observer`, only AVATAR_OBSERVER_COMMANDS survive (ambient comments never
+ * mutate the stage or shell). Every drop is recorded in `dropped` with its
+ * command and reason so callers can avoid false success claims.
  */
-export function sanitizeCommands(
+export function sanitizeCommandsReport(
   raw: unknown,
   opts?: { explicitAsk?: boolean; observer?: boolean },
-): AvatarActionCommand[] {
+): SanitizerReport {
   const list = Array.isArray(raw) ? raw : [];
   const clean: AvatarActionCommand[] = [];
+  const dropped: SanitizerDrop[] = [];
+  const drop = (command: string, reason: string) => {
+    dropped.push({ command: command.slice(0, 80), reason });
+  };
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const { command, params } = item as { command?: unknown; params?: unknown };
-    if (typeof command !== "string" || !isRegisteredAction(command)) continue;
-    if (opts?.observer && !AVATAR_OBSERVER_COMMANDS.includes(command)) continue;
+    if (typeof command !== "string") continue;
+    if (!isRegisteredAction(command)) {
+      drop(command, "unknown command");
+      continue;
+    }
+    if (opts?.observer && !AVATAR_OBSERVER_COMMANDS.includes(command)) {
+      drop(command, "not allowed in observer comments");
+      continue;
+    }
     const cleanParams: NonNullable<AvatarActionCommand["params"]> = {};
     if (params && typeof params === "object") {
       const p = params as Record<string, unknown>;
@@ -333,9 +399,7 @@ export function sanitizeCommands(
         typeof p.position === "string" &&
         (POSITION_LABELS as readonly string[]).includes(p.position)
       ) {
-        cleanParams.position = p.position as NonNullable<
-          AvatarActionCommand["params"]
-        >["position"];
+        cleanParams.position = p.position as NonNullable<AvatarActionCommand["params"]>["position"];
       }
       if (typeof p.chip === "string" && (CHIP_TARGETS as readonly string[]).includes(p.chip)) {
         cleanParams.chip = p.chip as NonNullable<AvatarActionCommand["params"]>["chip"];
@@ -415,59 +479,167 @@ export function sanitizeCommands(
       ) {
         cleanParams.widgetCommand = p.widgetCommand as NonNullable<AvatarActionCommand["params"]>["widgetCommand"];
       }
-      if (typeof p.widgetId === "string" && p.widgetId.trim()) {
-        cleanParams.widgetId = p.widgetId.trim().slice(0, 80);
+      // widgetId: the schema asks for a string, but models sometimes emit a
+      // bare numeric id — normalize it to a string (ids are numeric) instead
+      // of silently dropping an otherwise valid control.
+      if (
+        (typeof p.widgetId === "string" || typeof p.widgetId === "number") &&
+        String(p.widgetId).trim()
+      ) {
+        cleanParams.widgetId = String(p.widgetId).trim().slice(0, 80);
       }
     }
     // A terminal.command without a valid view-only id never reaches the
     // client: keystroke and session commands are the robot's channel.
-    if (command === "terminal.command" && !cleanParams.terminalCommand) continue;
+    if (command === "terminal.command" && !cleanParams.terminalCommand) {
+      drop(command, "missing or invalid terminalCommand");
+      continue;
+    }
     // Same rule for dock.command: only the view-only raise/put-away ids.
-    if (command === "dock.command" && !cleanParams.dockCommand) continue;
+    if (command === "dock.command" && !cleanParams.dockCommand) {
+      drop(command, "missing or invalid dockCommand");
+      continue;
+    }
     // And canvas.command: show/hide/toggle only - never clear.
-    if (command === "canvas.command" && !cleanParams.canvasCommand) continue;
+    if (command === "canvas.command" && !cleanParams.canvasCommand) {
+      drop(command, "missing or invalid canvasCommand");
+      continue;
+    }
     // Camera is explicit-ask only: direct talk (the user pressed the orb
     // and spoke) passes explicitAsk; observer comments never do, so an
     // unasked camera flip is stripped here whatever the model picks.
-    if (command === "camera.command" && (!cleanParams.cameraCommand || !opts?.explicitAsk)) continue;
+    if (command === "camera.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "camera.command" && !cleanParams.cameraCommand) {
+      drop(command, "missing or invalid cameraCommand");
+      continue;
+    }
     // Same rule for chat.command: only the view-only navigation ids.
-    if (command === "chat.command" && !cleanParams.chatCommand) continue;
+    if (command === "chat.command" && !cleanParams.chatCommand) {
+      drop(command, "missing or invalid chatCommand");
+      continue;
+    }
     // Menu open/close/toggle is explicit-ask only, like the other shell controls.
-    if (command === "menu.command" && (!cleanParams.menuCommand || !opts?.explicitAsk)) continue;
+    if (command === "menu.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "menu.command" && !cleanParams.menuCommand) {
+      drop(command, "missing or invalid menuCommand");
+      continue;
+    }
     // Preview is explicit-ask only, like the camera: observer comments
     // (and unasked direct talk) never open/close/expand/move a preview.
     // Move cannot run without its spot — never invent a default.
-    if (command === "preview.command" && (!cleanParams.previewCommand || !opts?.explicitAsk)) continue;
-    if (command === "preview.command" && cleanParams.previewCommand?.endsWith(".move") && !cleanParams.spot) continue;
+    if (command === "preview.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "preview.command" && !cleanParams.previewCommand) {
+      drop(command, "missing or invalid previewCommand");
+      continue;
+    }
+    if (command === "preview.command" && cleanParams.previewCommand?.endsWith(".move") && !cleanParams.spot) {
+      drop(command, "missing or invalid spot for preview move");
+      continue;
+    }
     // Input-bar control is explicit-ask only too, and move/recolor
     // need their value (spot/color) — never invented defaults.
-    if (command === "inputbar.command" && (!cleanParams.inputBarCommand || !opts?.explicitAsk)) continue;
-    if (command === "inputbar.command" && cleanParams.inputBarCommand === "inputbar.move" && !cleanParams.spot) continue;
-    if (command === "inputbar.command" && cleanParams.inputBarCommand === "inputbar.recolor" && !cleanParams.color) continue;
+    if (command === "inputbar.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "inputbar.command" && !cleanParams.inputBarCommand) {
+      drop(command, "missing or invalid inputBarCommand");
+      continue;
+    }
+    if (command === "inputbar.command" && cleanParams.inputBarCommand === "inputbar.move" && !cleanParams.spot) {
+      drop(command, "missing or invalid spot for inputbar move");
+      continue;
+    }
+    if (command === "inputbar.command" && cleanParams.inputBarCommand === "inputbar.recolor" && !cleanParams.color) {
+      drop(command, "missing or invalid color for inputbar recolor");
+      continue;
+    }
     // Basket-tray control is explicit-ask only, like the preview and input bar;
     // move/recolor need their value (spot/color) — never invented defaults.
-    if (command === "basket.command" && (!cleanParams.basketCommand || !opts?.explicitAsk)) continue;
-    if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.move" && !cleanParams.spot) continue;
-    if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.recolor" && !cleanParams.color) continue;
+    if (command === "basket.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "basket.command" && !cleanParams.basketCommand) {
+      drop(command, "missing or invalid basketCommand");
+      continue;
+    }
+    if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.move" && !cleanParams.spot) {
+      drop(command, "missing or invalid spot for basket move");
+      continue;
+    }
+    if (command === "basket.command" && cleanParams.basketCommand === "basket.tray.recolor" && !cleanParams.color) {
+      drop(command, "missing or invalid color for basket recolor");
+      continue;
+    }
     // Overlay-widget instance control is explicit-ask only; the target
     // widgetId and the per-command value (spot/size/color) are required.
-    if (command === "widget.command" && (!cleanParams.widgetCommand || !opts?.explicitAsk)) continue;
-    if (command === "widget.command" && !cleanParams.widgetId) continue;
-    if (command === "widget.command" && cleanParams.widgetCommand === "widget.move" && !cleanParams.spot) continue;
-    if (command === "widget.command" && cleanParams.widgetCommand === "widget.resize" && !cleanParams.size) continue;
-    if (command === "widget.command" && cleanParams.widgetCommand === "widget.recolor" && !cleanParams.color) continue;
+    if (command === "widget.command" && !opts?.explicitAsk) {
+      drop(command, "requires an explicit ask");
+      continue;
+    }
+    if (command === "widget.command" && !cleanParams.widgetCommand) {
+      drop(command, "missing or invalid widgetCommand");
+      continue;
+    }
+    if (command === "widget.command" && !cleanParams.widgetId) {
+      drop(command, "missing widgetId");
+      continue;
+    }
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.move" && !cleanParams.spot) {
+      drop(command, "missing or invalid spot for widget move");
+      continue;
+    }
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.resize" && !cleanParams.size) {
+      drop(command, "missing or invalid size for widget resize");
+      continue;
+    }
+    if (command === "widget.command" && cleanParams.widgetCommand === "widget.recolor" && !cleanParams.color) {
+      drop(command, "missing or invalid color for widget recolor");
+      continue;
+    }
+    if (clean.length >= 3) {
+      drop(command, "action limit reached (max 3)");
+      break;
+    }
     clean.push(
       Object.keys(cleanParams).length > 0
         ? { command, params: cleanParams }
         : { command },
     );
-    if (clean.length >= 3) break;
   }
   const face = clean.find((a) => a.command === "face.set_emotion");
   if (!face) {
     clean.unshift({ command: "face.set_emotion", params: { emotion: "curious" } });
   }
-  return clean.slice(0, 3);
+  if (clean.length > 3) {
+    for (const extra of clean.slice(3)) {
+      drop(extra.command, "action limit reached (max 3)");
+    }
+  }
+  return { actions: clean.slice(0, 3), dropped };
+}
+
+/**
+ * Registry check + cleanup: drop unknown commands and null params,
+ * cap at 3, guarantee face.set_emotion first. Returns only the actions
+ * (kept for every existing caller); use sanitizeCommandsReport to also
+ * see what was dropped and why.
+ */
+export function sanitizeCommands(
+  raw: unknown,
+  opts?: { explicitAsk?: boolean; observer?: boolean },
+): AvatarActionCommand[] {
+  return sanitizeCommandsReport(raw, opts).actions;
 }
 
 /** Model failure is a glitch line with matching commands — never silence. */
@@ -582,10 +754,27 @@ export async function handleAvatarRespond(
     }
     // Direct talk is an explicit ask (the user pressed the orb and spoke),
     // so camera on/off may pass here — observer comments never do.
-    const actions = sanitizeCommands(parsed.actions, { explicitAsk: true });
+    const report = sanitizeCommandsReport(parsed.actions, { explicitAsk: true });
+    const actions = report.actions;
     const face = actions.find((a) => a.command === "face.set_emotion");
+    let reply = parsed.reply.trim().slice(0, 280);
+    // Honesty: if the model asked to change a widget but that command was
+    // dropped (invalid/missing widget params, or over the action cap), never
+    // return an unqualified success claim. When no widget command survived,
+    // replace the claim with an explicit nothing-changed line; when one
+    // survived beside a dropped one, append a short correction.
+    const droppedWidget = report.dropped.some(
+      (d) => d.command === "widget.command",
+    );
+    const keptWidget = actions.some((a) => a.command === "widget.command");
+    if (droppedWidget && !keptWidget) {
+      reply =
+        "I couldn't change that widget — the command wasn't valid, so nothing changed.";
+    } else if (droppedWidget) {
+      reply = `${reply} (One widget command was skipped, so part of that may not have changed.)`;
+    }
     response = {
-      reply: parsed.reply.trim().slice(0, 280),
+      reply: reply.slice(0, 280),
       emotion: face?.params?.emotion ?? "curious",
       actions,
     };

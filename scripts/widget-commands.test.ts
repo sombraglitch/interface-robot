@@ -15,7 +15,9 @@ import {
   actionGroupsForTranscript,
   actionLibraryLinesFor,
   buildRespondPrompt,
+  handleAvatarRespond,
   sanitizeCommands,
+  sanitizeCommandsReport,
 } from "../upgrades/avatar/server/respond";
 import { executeCommand, type AvatarEffects } from "../upgrades/avatar/action-executor";
 import {
@@ -246,4 +248,240 @@ test("App/AvatarOrb/sidecar wiring pins: hostContext index, event seam, hide-not
   expect(sidecar).toContain("Current overlay widgets (compact JSON");
   expect(sidecar).toContain("compactOverlayWidgets(");
   expect(AVATAR_OBSERVER_COMMANDS).not.toContain("widget.command");
+});
+
+
+const transcriptWidget = {
+  id: 6,
+  name: "Transcript Toggle",
+  label: "Transcript",
+  capabilityId: "transcript.toggle",
+  x: 8,
+  y: 18.5,
+  size: 56,
+  hidden: false,
+};
+
+test("non-empty hostContext widgets load the full widgets descriptor even when the user names the widget without the word widget", () => {
+  const hostContext = { widgets: [transcriptWidget] };
+  for (const transcript of [
+    "move the transcript toggle to the top right",
+    "hide Transcript",
+    "resize transcript.toggle",
+    "put widget 6 somewhere else",
+    "hello",
+  ]) {
+    expect(
+      actionGroupsForTranscript(transcript, hostContext).has("widgets"),
+      transcript,
+    ).toBe(true);
+    const lib = actionLibraryLinesFor(transcript, hostContext);
+    expect(lib).toContain("- widget.command — ");
+    expect(lib).toContain(
+      "spot: home|top-left|top-right|bottom-left|bottom-right|center",
+    );
+    expect(lib).toContain("size: tiny|small|normal|big|huge");
+    expect(lib).toContain("color: default|green|amber|pink|blue");
+  }
+
+  // No widgets (or no hostContext): exactly the previous relevance, no
+  // full widget descriptor for "transcript toggle", and identical no-widget
+  // prompt lengths.
+  expect(
+    actionGroupsForTranscript(
+      "move the transcript toggle to the top right",
+    ).has("widgets"),
+  ).toBe(false);
+  expect(
+    actionLibraryLinesFor(
+      "move the transcript toggle to the top right",
+    ),
+  ).not.toContain("- widget.command — ");
+  expect(actionLibraryLinesFor("hello")).toBe(
+    actionLibraryLinesFor("hello", { widgets: [] }),
+  );
+  expect(actionLibraryLinesFor("hello").length).toBe(1695);
+  expect(buildRespondPrompt({ transcript: "hello" }).length).toBe(6459);
+});
+
+test("numeric widgetId is normalized to string; spot/size/color enums stay strict; fences unchanged", () => {
+  const normalized = sanitizeCommands(
+    [
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.move", widgetId: 6, spot: "top-right" },
+      },
+    ],
+    { explicitAsk: true },
+  ).filter((a) => a.command === "widget.command");
+  expect(normalized.length).toBe(1);
+  expect(normalized[0]!.params?.widgetId).toBe("6");
+  expect(normalized[0]!.params?.spot).toBe("top-right");
+
+  // Strict enums: natural-language/numeric values still drop the op.
+  for (const bad of [
+    { widgetCommand: "widget.move", widgetId: 6, spot: "top right" },
+    { widgetCommand: "widget.move", widgetId: 6, spot: "right" },
+    { widgetCommand: "widget.resize", widgetId: 6, size: "large" },
+    { widgetCommand: "widget.recolor", widgetId: 6, color: "purple" },
+    { widgetCommand: "widget.hide" },
+  ]) {
+    expect(
+      sanitizeCommands(
+        [{ command: "widget.command", params: bad }],
+        { explicitAsk: true },
+      ).filter((a) => a.command === "widget.command"),
+      JSON.stringify(bad),
+    ).toEqual([]);
+  }
+  // Explicit-ask and observer fences unchanged.
+  expect(
+    sanitizeCommands([
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.hide", widgetId: "6" },
+      },
+    ]).filter((a) => a.command === "widget.command"),
+  ).toEqual([]);
+  expect(
+    sanitizeCommands(
+      [
+        {
+          command: "widget.command",
+          params: { widgetCommand: "widget.hide", widgetId: "6" },
+        },
+      ],
+      { observer: true, explicitAsk: true },
+    ).filter((a) => a.command === "widget.command"),
+  ).toEqual([]);
+});
+
+test("sanitizeCommandsReport names each dropped widget/shell command with its reason", () => {
+  const report = sanitizeCommandsReport(
+    [
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.move", widgetId: 6, spot: "top right" },
+      },
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.resize", widgetId: 6, size: "large" },
+      },
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.recolor", widgetId: 6 },
+      },
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.hide" },
+      },
+      { command: "not.a.real.command" },
+    ],
+    { explicitAsk: true },
+  );
+  expect(report.actions.some((a) => a.command === "widget.command")).toBe(false);
+  expect(report.dropped).toContainEqual({
+    command: "widget.command",
+    reason: "missing or invalid spot for widget move",
+  });
+  expect(report.dropped).toContainEqual({
+    command: "widget.command",
+    reason: "missing or invalid size for widget resize",
+  });
+  expect(report.dropped).toContainEqual({
+    command: "widget.command",
+    reason: "missing or invalid color for widget recolor",
+  });
+  expect(report.dropped).toContainEqual({
+    command: "widget.command",
+    reason: "missing widgetId",
+  });
+  expect(report.dropped).toContainEqual({
+    command: "not.a.real.command",
+    reason: "unknown command",
+  });
+
+  // Explicit-ask gate reports the dropped shell-mutating commands too.
+  const noAsk = sanitizeCommandsReport(
+    [
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.hide", widgetId: 6 },
+      },
+      { command: "camera.command", params: { cameraCommand: "camera.on" } },
+      { command: "menu.command", params: { menuCommand: "menu.open" } },
+    ],
+    {},
+  );
+  for (const command of ["widget.command", "camera.command", "menu.command"]) {
+    expect(noAsk.dropped).toContainEqual({
+      command,
+      reason: "requires an explicit ask",
+    });
+  }
+
+  const observer = sanitizeCommandsReport(
+    [
+      {
+        command: "widget.command",
+        params: { widgetCommand: "widget.hide", widgetId: 6 },
+      },
+    ],
+    { observer: true, explicitAsk: true },
+  );
+  expect(observer.dropped).toContainEqual({
+    command: "widget.command",
+    reason: "not allowed in observer comments",
+  });
+});
+
+test("handleAvatarRespond replaces a false claim with an honest nothing-changed reply when a widget command drops", async () => {
+  const request = {
+    transcript: "move the transcript toggle to the top right",
+    hostContext: { widgets: [transcriptWidget] },
+  };
+  const dropped = await handleAvatarRespond(request, {
+    callModel: async () => ({
+      reply: "Moved the Transcript Toggle to the top right, boss.",
+      actions: [
+        { command: "face.set_emotion", params: { emotion: "happy" } },
+        {
+          command: "widget.command",
+          params: {
+            widgetCommand: "widget.move",
+            widgetId: "Transcript Toggle",
+            spot: "top right",
+          },
+        },
+      ],
+    }),
+  });
+  expect(dropped.actions.some((a) => a.command === "widget.command")).toBe(false);
+  expect(dropped.reply).toBe(
+    "I couldn't change that widget — the command wasn't valid, so nothing changed.",
+  );
+  expect(dropped.reply).not.toContain("Moved");
+
+  // A valid numeric widgetId normalizes and keeps the model's claim.
+  const valid = await handleAvatarRespond(request, {
+    callModel: async () => ({
+      reply: "Moved the Transcript Toggle to the top right, boss.",
+      actions: [
+        { command: "face.set_emotion", params: { emotion: "happy" } },
+        {
+          command: "widget.command",
+          params: {
+            widgetCommand: "widget.move",
+            widgetId: 6,
+            spot: "top-right",
+          },
+        },
+      ],
+    }),
+  });
+  expect(valid.reply).toBe("Moved the Transcript Toggle to the top right, boss.");
+  expect(
+    valid.actions.find((a) => a.command === "widget.command")?.params
+      ?.widgetId,
+  ).toBe("6");
 });
