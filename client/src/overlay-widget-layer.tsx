@@ -12,6 +12,7 @@
 // source of button state; nothing here guesses local on/off.
 
 import {
+  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   useEffect,
   useRef,
@@ -25,7 +26,10 @@ import { createSlotApi, runSlotScript } from "./slot-script-runner";
 import {
   dragWidgetPosition,
   parseWidgetSlots,
+  WIDGET_BASE_WIDTH_CSS,
   WIDGET_DRAG_THRESHOLD_PX,
+  WIDGET_HANDLE_SIZE,
+  widgetScale,
   type OverlayWidgetRecord,
 } from "./overlay-widget-math";
 
@@ -55,7 +59,10 @@ function OverlayWidgetView({
   const styleRef = useRef<HTMLStyleElement | null>(null);
   const slots = parseWidgetSlots(widget.slotsJson);
   const scopeId = `widget-${widget.id}`;
-  const handleSize = Math.max(24, Math.min(80, Math.round(widget.size || 44)));
+  // size is the whole-widget scale (44 = 1x, clamped 24-80 -> 0.55x-1.82x).
+  // It scales the authored frame/content together; the drag handle below
+  // stays a fixed WIDGET_HANDLE_SIZE touch target.
+  const scale = widgetScale(widget.size);
   const accentColor = /^#[0-9a-fA-F]{3,8}$/.test(widget.color || "")
     ? widget.color
     : "#3dff73";
@@ -123,19 +130,20 @@ function OverlayWidgetView({
   return (
     <div
       data-overlay-widget={widget.id}
-      data-capability-id={widget.capabilityId}
+      data-capability-id={widget.capabilityId ?? undefined}
+      data-widget-scale={scale}
       style={{
         left: `${x}%`,
         top: `${y}%`,
-        minHeight: handleSize,
+        width: `calc(${WIDGET_BASE_WIDTH_CSS} * ${scale})`,
       }}
-      className="pointer-events-auto absolute flex max-w-[94vw] flex-col items-start gap-1"
+      className="pointer-events-auto absolute flex flex-col gap-1"
     >
       <div
-        className="pointer-events-auto flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/90 px-2 py-1 shadow-lg backdrop-blur-sm"
+        className="pointer-events-auto flex w-full items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--surface)]/90 px-2 py-1 shadow-lg backdrop-blur-sm"
         style={{ borderColor: accentColor }}
       >
-        <span className="max-w-[34vw] truncate font-mono text-[10px] text-[var(--dim)]">
+        <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--dim)]">
           {widget.name}
         </span>
         <button
@@ -147,8 +155,8 @@ function OverlayWidgetView({
           onPointerUp={(e) => onDragPointerEnd(e, false)}
           onPointerCancel={(e) => onDragPointerEnd(e, true)}
           style={{
-            width: handleSize,
-            height: handleSize,
+            width: WIDGET_HANDLE_SIZE,
+            height: WIDGET_HANDLE_SIZE,
             borderColor: accentColor,
             color: accentColor,
           }}
@@ -157,14 +165,28 @@ function OverlayWidgetView({
           ⠿
         </button>
       </div>
+      {/* Authored content shell: fixed logical width, zoomed by the ledger's
+          size scale. The root is width:100% so authored HTML/CSS fills the
+          frame at phone width instead of shrink-wrapping. */}
       <div
-        ref={rootRef}
-        data-ov-root={scopeId}
-        data-overlay-widget-root={widget.id}
-        onClick={onSayClick}
-        className="relative"
-        style={{ pointerEvents: "auto" }}
-      />
+        data-widget-content-shell={widget.id}
+        className="pointer-events-auto relative"
+        style={
+          {
+            width: WIDGET_BASE_WIDTH_CSS,
+            zoom: scale,
+          } as CSSProperties
+        }
+      >
+        <div
+          ref={rootRef}
+          data-ov-root={scopeId}
+          data-overlay-widget-root={widget.id}
+          onClick={onSayClick}
+          className="relative w-full"
+          style={{ pointerEvents: "auto" }}
+        />
+      </div>
       <style ref={styleRef} />
     </div>
   );

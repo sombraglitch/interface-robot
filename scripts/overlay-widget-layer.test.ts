@@ -11,7 +11,11 @@ import {
   dragWidgetPosition,
   OVERLAY_WIDGET_LAYER_Z,
   parseWidgetSlots,
+  WIDGET_BASE_SIZE,
+  WIDGET_BASE_WIDTH_CSS,
   WIDGET_DRAG_THRESHOLD_PX,
+  WIDGET_HANDLE_SIZE,
+  widgetScale,
 } from "../client/src/overlay-widget-math";
 
 const repoRoot = join(import.meta.dir, "..");
@@ -21,6 +25,19 @@ test("z-order constants: above captures/history/menu (60), below orb (70)", () =
   expect(OVERLAY_WIDGET_LAYER_Z).toBeGreaterThan(60);
   expect(OVERLAY_WIDGET_LAYER_Z).toBeLessThan(70);
   expect(WIDGET_DRAG_THRESHOLD_PX).toBe(6);
+});
+
+test("widgetScale: size is whole-widget scale (44 = 1x), clamped 24-80; handle fixed", () => {
+  expect(WIDGET_BASE_SIZE).toBe(44);
+  expect(WIDGET_HANDLE_SIZE).toBe(44);
+  expect(WIDGET_BASE_WIDTH_CSS).toBe("min(50vw, 220px)");
+  expect(widgetScale(44)).toBe(1);
+  expect(widgetScale(72)).toBe(1.64);
+  expect(widgetScale(24)).toBe(0.55);
+  expect(widgetScale(80)).toBe(1.82);
+  expect(widgetScale(0)).toBe(0.55);
+  expect(widgetScale(999)).toBe(1.82);
+  expect(widgetScale(undefined)).toBe(1);
 });
 
 test("parseWidgetSlots tolerates missing fields and malformed JSON", () => {
@@ -92,12 +109,24 @@ test("widget layer source pins: fixed z-[65], pointer-events split, unique data-
   expect(layer).toContain("api.listOverlayWidgets({})");
   expect(layer).toContain(".filter((w) => !w.hidden)");
 
+  // Size scales the whole frame/content; the drag handle stays fixed.
+  expect(layer).toContain("const scale = widgetScale(widget.size);");
+  expect(layer).toContain("data-widget-scale={scale}");
+  expect(layer).toContain("width: `calc(${WIDGET_BASE_WIDTH_CSS} * ${scale})`");
+  expect(layer).toContain("zoom: scale");
+  expect(layer).toContain("width: WIDGET_BASE_WIDTH_CSS");
+  expect(layer).toContain("width: WIDGET_HANDLE_SIZE");
+  expect(layer).toContain("height: WIDGET_HANDLE_SIZE");
+  expect(layer).not.toContain("minHeight: handleSize");
+  // Authored root fills the frame; general widgets may carry a null capability.
+  expect(layer).toContain('className="relative w-full"');
+  expect(layer).toContain("widget.capabilityId ?? undefined");
+
   // Drag: pointer capture, threshold, persistent save on pointerup.
   expect(layer).toContain("setPointerCapture(e.pointerId)");
   expect(layer).toContain("releasePointerCapture(e.pointerId)");
   expect(layer).toContain("WIDGET_DRAG_THRESHOLD_PX");
   expect(layer).toContain(".saveOverlayWidget(");
-  expect(layer).toContain("Math.min(80, Math.round(widget.size || 44))");
 
   // App mounts the layer at root, after captures/history overlays, with the
   // canvas-authored click handler (caller "canvas").

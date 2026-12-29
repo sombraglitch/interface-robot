@@ -323,6 +323,41 @@ test(
       expect(removedAgain.status).toBe(200);
       expect(removedAgain.body).toEqual({ ok: true });
 
+      // ---- general-purpose widget: capabilityId optional ----
+      const general = await post("saveOverlayWidget", {
+        name: "Star Catcher Game",
+        slotsJson: slots("<canvas id='game'></canvas>", "", "root.dataset.game='x';"),
+        x: 40,
+        y: 68,
+        size: 64,
+      });
+      expect(general.status).toBe(200);
+      expect(general.body.id).toBe(2);
+      expect(general.body.capabilityId).toBeNull();
+      const generalUpdated = await post("saveOverlayWidget", {
+        id: 2,
+        name: "Star Catcher Game v2",
+        slotsJson: slots("<canvas id='game'></canvas>"),
+      });
+      expect(generalUpdated.status).toBe(200);
+      // Omitted capabilityId preserved (still null = general widget).
+      expect(generalUpdated.body.capabilityId).toBeNull();
+      expect(generalUpdated.body.x).toBe(40);
+      expect(generalUpdated.body.size).toBe(64);
+      expect((await list()).length).toBe(1);
+      // A present but unregistered capability id is still refused.
+      const badGeneral = await post("saveOverlayWidget", {
+        id: 2,
+        name: "Star Catcher Game v2",
+        capabilityId: "not.a.real.capability",
+        slotsJson: slots(),
+      });
+      expect(badGeneral.status).toBe(500);
+      expect(String(badGeneral.body.error)).toContain("Unknown capability");
+      const generalRemoved = await post("removeOverlayWidget", { id: 2 });
+      expect(generalRemoved.status).toBe(200);
+      expect(await list()).toEqual([]);
+
       // ---- cap: MAX_OVERLAY_WIDGETS ----
       for (let i = 1; i <= MAX_OVERLAY_WIDGETS; i++) {
         const r = await post("saveOverlayWidget", {

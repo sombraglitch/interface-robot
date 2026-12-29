@@ -2295,8 +2295,6 @@ export const FIELDS = {
     },
     "capabilityId": {
       "name": "capabilityId",
-      "minLength": 1,
-      "required": true,
       "maxLength": 80
     },
     "slotsJson": {

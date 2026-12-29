@@ -51,7 +51,7 @@ const cleanColor = (value: string | undefined): string =>
 export const overlayWidgetSchema = z.object({
   id: z.number().int(),
   name: z.string(),
-  capabilityId: z.string(),
+  capabilityId: z.string().nullable(),
   slotsJson: z.string(),
   x: z.number(),
   y: z.number(),
@@ -72,7 +72,9 @@ export const overlayWidgetsResponse = z.object({
 export const overlayWidgetSaveSchema = z.object({
   id: z.number().int().positive().optional(),
   name: z.string().trim().min(1).max(80),
-  capabilityId: z.string().trim().min(1).max(80),
+  // Omitted/null = general-purpose widget (game/timer/notes…); a
+  // non-empty id is validated against the deterministic registry.
+  capabilityId: z.string().trim().max(80).nullable().optional(),
   slotsJson: z.string().min(2).max(OVERLAY_WIDGET_SLOTS_JSON_MAX),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
@@ -81,14 +83,15 @@ export const overlayWidgetSaveSchema = z.object({
   label: z.string().max(80).optional(),
 });
 
-/** One Robot-returned widget op. `create` needs name/capabilityId/slotsJson;
- *  `update` needs id (omitted fields are preserved); `hide` needs id
- *  (hidden defaults true); `remove` needs id. */
+/** One Robot-returned widget op. `create` needs name/slotsJson (capabilityId
+ *  optional: general-purpose widgets have none); `update` needs id (omitted
+ *  fields are preserved); `hide` needs id (hidden defaults true); `remove`
+ *  needs id. */
 export const overlayWidgetOpSchema = z.object({
   op: z.enum(["create", "update", "hide", "remove"]),
   id: z.number().int().positive().optional(),
   name: z.string().trim().min(1).max(80).optional(),
-  capabilityId: z.string().trim().min(1).max(80).optional(),
+  capabilityId: z.string().trim().max(80).nullable().optional(),
   slotsJson: z.string().min(2).max(OVERLAY_WIDGET_SLOTS_JSON_MAX).optional(),
   x: z.number().finite().optional(),
   y: z.number().finite().optional(),
@@ -156,6 +159,9 @@ export function assertOverlayWidgetSlots(slotsJson: string): void {
  *  control id (client/src/overlay-widget-registry.ts). Throws the
  *  honest error the caller sees when it isn't. */
 export function assertOverlayWidgetCapabilityId(capabilityId: string): void {
+  // A general-purpose widget (game, timer, notes…) has NO capability id;
+  // empty/null is honest and allowed. A present id must be registered.
+  if (!capabilityId) return;
   if (!isOverlayWidgetCapabilityId(capabilityId)) {
     throw new Error(
       `Unknown capability "${capabilityId}" for an overlay widget — it must be a registered capability id (${OVERLAY_WIDGET_CAPABILITY_IDS.length} registered ids, e.g. panels.show, captures.open, terminal.show).`,
@@ -169,7 +175,7 @@ function toWidget(row: WidgetRow) {
   return {
     id: row.id,
     name: row.name,
-    capabilityId: row.capabilityId,
+    capabilityId: row.capabilityId ? row.capabilityId : null,
     slotsJson: row.slotsJson,
     x: row.x,
     y: row.y,
@@ -227,7 +233,13 @@ export async function saveOverlayWidgetRow(
   ctx: Ctx,
   args: z.infer<typeof overlayWidgetSaveSchema>,
 ) {
-  assertOverlayWidgetCapabilityId(args.capabilityId);
+  const requestedCapability =
+    args.capabilityId !== undefined && args.capabilityId !== null
+      ? args.capabilityId.trim()
+      : undefined;
+  if (requestedCapability) {
+    assertOverlayWidgetCapabilityId(requestedCapability);
+  }
   assertOverlayWidgetSlots(args.slotsJson);
   const db = ctx.db<typeof schema>();
   const rows = await allWidgetRows(ctx);
@@ -245,7 +257,10 @@ export async function saveOverlayWidgetRow(
       .update(schema.overlayWidgets)
       .set({
         name: args.name,
-        capabilityId: args.capabilityId,
+        capabilityId:
+          requestedCapability !== undefined
+            ? requestedCapability
+            : existing.capabilityId,
         slotsJson: args.slotsJson,
         x: args.x !== undefined ? clampPercent(args.x) : existing.x,
         y: args.y !== undefined ? clampPercent(args.y) : existing.y,
@@ -272,7 +287,7 @@ export async function saveOverlayWidgetRow(
     .insert(schema.overlayWidgets)
     .values({
       name: args.name,
-      capabilityId: args.capabilityId,
+      capabilityId: requestedCapability ?? "",
       slotsJson: args.slotsJson,
       x: args.x !== undefined ? clampPercent(args.x) : DEFAULT_WIDGET_X,
       y: args.y !== undefined ? clampPercent(args.y) : DEFAULT_WIDGET_Y,
@@ -311,7 +326,7 @@ export async function loadOverlayWidgets(ctx: Ctx): Promise<WidgetRow[]> {
 
 /** The Robot's compact awareness line + the canvas-vs-widget guide. */
 export const OVERLAY_WIDGET_OPS_GUIDE =
-  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id: op 'update' with only the fields to change (name, capabilityId, slotsJson, x, y, size, color, label); every omitted field is preserved. That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). Ops: { op: 'create', name, capabilityId, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). Automatic and intro-only passes cannot change widgets.";
+  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id: op 'update' with only the fields to change (name, capabilityId, slotsJson, x, y, size, color, label); every omitted field is preserved. That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
 
 export function overlayWidgetLines(widgets: readonly WidgetRow[]): string[] {
   const compact = compactOverlayWidgets(widgets);
@@ -336,15 +351,14 @@ export async function applyOverlayWidgetOps(
     try {
       if (op.op === "create") {
         if (!op.name) throw new Error("overlay widget op 'create' needs a name");
-        if (!op.capabilityId) {
-          throw new Error("overlay widget op 'create' needs a capabilityId");
-        }
         if (!op.slotsJson) {
           throw new Error("overlay widget op 'create' needs a slotsJson");
         }
         const saved = await saveOverlayWidgetRow(ctx, {
           name: op.name,
-          capabilityId: op.capabilityId,
+          // General-purpose widgets (game/timer/notes…) have no
+          // capabilityId; a capability widget's id is validated.
+          capabilityId: op.capabilityId ?? "",
           slotsJson: op.slotsJson,
           ...(op.x !== undefined ? { x: op.x } : {}),
           ...(op.y !== undefined ? { y: op.y } : {}),
@@ -361,7 +375,10 @@ export async function applyOverlayWidgetOps(
         const saved = await saveOverlayWidgetRow(ctx, {
           id: existing.id,
           name: op.name ?? existing.name,
-          capabilityId: op.capabilityId ?? existing.capabilityId,
+          capabilityId:
+            op.capabilityId !== undefined
+              ? (op.capabilityId ?? "")
+              : existing.capabilityId,
           slotsJson: op.slotsJson ?? existing.slotsJson,
           x: op.x ?? existing.x,
           y: op.y ?? existing.y,
@@ -406,7 +423,7 @@ export async function applyOverlayWidgetOps(
 export const widgetActions = {
   listOverlayWidgets: defineAction({
     description:
-      "Lists every overlay widget in the persistent overlay-widget ledger, oldest first: id, name, the deterministic target capability id, the authored slots JSON ({html,css,js}), viewport placement (x/y percents 0-100, size 24-80 px, hex color, label), hidden flag, and timestamps. Read-only. Widgets live in the separate overlay_widgets table, not in canvas creation storage, so they survive canvas replacement, a hidden canvas, open captures/history modals, and reload until explicitly hidden or removed.",
+      "Lists every overlay widget in the persistent overlay-widget ledger, oldest first: id, name, the optional deterministic target capability id (null for general-purpose widgets like games/timers), the authored slots JSON ({html,css,js}), viewport placement (x/y percents 0-100, size 24-80 as whole-widget scale input with 44 = 1x, hex color, label), hidden flag, and timestamps. Read-only. Widgets live in the separate overlay_widgets table, not in canvas creation storage, so they survive canvas replacement, a hidden canvas, open captures/history modals, and reload until explicitly hidden or removed.",
     request: z.object({}),
     response: overlayWidgetsResponse,
     async handler(ctx): Promise<z.infer<typeof overlayWidgetsResponse>> {
@@ -417,7 +434,7 @@ export const widgetActions = {
 
   saveOverlayWidget: defineAction({
     description:
-      "Creates or updates one overlay widget in the persistent overlay-widget ledger (separate from canvas creation storage): its name (1-80, unique), the registered capability id it presents, its authored slots JSON ({html, css, js} under SLOT_CAPS), and optional placement (x/y percents 0-100, size 24-80 px, hex color, label). Omit id to create (capped at 30 widgets); pass id to update an existing row, preserving hidden state and any omitted placement fields. The capability id is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). A widget survives canvas replacement, hidden canvas, open modals, and reload until explicitly hidden or removed.",
+      "Creates or updates one overlay widget in the persistent overlay-widget ledger (separate from canvas creation storage): its name (1-80, unique), an OPTIONAL registered capability id (general-purpose widgets like a game or timer have none; a present id is validated server-side against the deterministic registry of registered descriptor ids plus non-stage menu control ids), its authored slots JSON ({html, css, js} under SLOT_CAPS), and optional placement (x/y percents 0-100, size 24-80 as the whole-widget scale input with 44 = 1x, hex color, label). Omit id to create (capped at 30 widgets); pass id to update an existing row, preserving hidden state and any omitted fields. A widget survives canvas replacement, hidden canvas, open modals, and reload until explicitly hidden or removed.",
     request: overlayWidgetSaveSchema,
     response: overlayWidgetSchema,
     async handler(ctx, args): Promise<z.infer<typeof overlayWidgetSchema>> {

@@ -4,10 +4,12 @@
 export interface OverlayWidgetRecord {
   id: number;
   name: string;
-  capabilityId: string;
+  /** null = general-purpose widget (game/timer/notes…) with no capability. */
+  capabilityId: string | null;
   slotsJson: string;
   x: number;
   y: number;
+  /** Scale input: 44 = 1×, clamped 24–80 (≈0.55×–1.82×). */
   size: number;
   color: string;
   label: string;
@@ -20,6 +22,26 @@ export interface OverlayWidgetRecord {
  *  orb/avatar surface (z-[70]). */
 export const OVERLAY_WIDGET_LAYER_Z = 65;
 export const WIDGET_DRAG_THRESHOLD_PX = 6;
+
+/** The ledger's neutral scale (size 44 = 1×). */
+export const WIDGET_BASE_SIZE = 44;
+export const WIDGET_SIZE_MIN = 24;
+export const WIDGET_SIZE_MAX = 80;
+/** The drag handle stays a fixed touch-sized control regardless of scale. */
+export const WIDGET_HANDLE_SIZE = 44;
+/** Logical authored-content width; the whole content is scaled from this,
+ *  and the scaled frame is width = WIDGET_BASE_WIDTH_CSS * scale. */
+export const WIDGET_BASE_WIDTH_CSS = "min(50vw, 220px)";
+
+/** Whole-widget scale from the ledger's size: 44 → 1, 24 → 0.55,
+ *  72 → 1.64, 80 → 1.82 (clamped, rounded to 2 decimals). Drives the
+ *  authored frame/content only; the drag handle stays fixed. */
+export function widgetScale(size: number | null | undefined): number {
+  const raw =
+    typeof size === "number" && Number.isFinite(size) ? size : WIDGET_BASE_SIZE;
+  const clamped = Math.min(WIDGET_SIZE_MAX, Math.max(WIDGET_SIZE_MIN, raw));
+  return Math.round((clamped / WIDGET_BASE_SIZE) * 100) / 100;
+}
 
 export function parseWidgetSlots(slotsJson: string): {
   html: string;

@@ -826,11 +826,12 @@ changed on a user request.
 Every `drawFrame` / `placeOverlay` prompt carries the current overlay widgets as
 compact JSON `[{id,name,label,capabilityId,x,y,size,hidden}]` (read from the
 separate `overlay_widgets` ledger, so widgets survive canvas replacement/hide/
-modals/reload). The guide tells the Robot to distinguish the **canvas creation**
-(HTML/CSS/JS slots in `canvas_state`/`canvas_tabs`) from an **overlay widget**
-(a row in `overlay_widgets`): a request to "create a widget" / "create a game
-widget" authors freeform HTML/CSS/JS into a **new overlay_widgets row**, never
-the canvas; an edit request naming an existing widget updates that row by its
+modals/reload; `capabilityId` is `null` for general-purpose widgets). The guide
+tells the Robot to distinguish the **canvas creation** (HTML/CSS/JS slots in
+`canvas_state`/`canvas_tabs`) from an **overlay widget** (a row in
+`overlay_widgets`): a request to "create a widget" / "create a game widget"
+authors freeform HTML/CSS/JS into a **new overlay_widgets row**, never the
+canvas; an edit request naming an existing widget updates that row by its
 existing id and never creates a duplicate canvas piece or duplicate widget.
 
 A Robot pass may return `overlayWidgetOps` (max 10) on
@@ -841,10 +842,11 @@ op = {
   op: "create" | "update" | "hide" | "remove",
   id?: number,                    // required for update/hide/remove
   name?: string (1-80),          // unique; create requires it
-  capabilityId?: string,         // validated server-side against the registry
+  capabilityId?: string | null,  // optional: omit/null = general-purpose widget;
+                                   // a present id is validated server-side
   slotsJson?: string,            // JSON {"html","css","js"} under SLOT_CAPS
   x?: number, y?: number,        // percents 0-100 (clamped)
-  size?: number,                  // 24-80 px (clamped)
+  size?: number,                  // 24-80 scale input (44 = 1x), whole widget
   color?: string,                // hex; clamped/normalized
   label?: string (0-80),
   hidden?: boolean,              // hide op only, default true
@@ -855,13 +857,14 @@ The host applies the ops **server-side** and reports the outcome as
 `overlayWidgetOps: [{ op, id, ok, error? }] | null` on the response (a
 failed op never aborts the others and never changes a row). `update` preserves
 every omitted field; `create` is refused when a widget with the same name
-already exists or the 30-widget cap is reached. `capabilityId` is validated
-server-side against the deterministic registry (all registered capability
-descriptor ids plus non-stage `CONTROL_REGISTRY` control ids,
-`client/src/overlay-widget-registry.ts`). Automatic passes (drawFrame without
-an instruction), intro-only passes, and failed steps cannot mutate widgets —
-their ops are dropped and the response field is null. There is no avatar index
-for widgets yet.
+already exists or the 30-widget cap is reached. General-purpose widgets (a
+game, timer, notes, etc.) have **no `capabilityId`** — omit it or send null; a
+present id is validated server-side against the deterministic registry (all
+registered capability descriptor ids plus non-stage `CONTROL_REGISTRY` control
+ids, `client/src/overlay-widget-registry.ts`). Automatic passes (drawFrame
+without an instruction), intro-only passes, and failed steps cannot mutate
+widgets — their ops are dropped and the response field is null. There is no
+avatar index for widgets yet.
 
 Authored HTML buttons may invoke capabilities with
 `<button data-capability="<id>">…</button>`; a JS slot may call
@@ -1058,17 +1061,21 @@ The persistent overlay-widget ledger: floating widgets that live above canvas
 creations and the captures/history modals, stored in `overlay_widgets`
 (migration 0018) — separate from `canvas_state` / `canvas_tabs` so they
 survive canvas replacement, a hidden canvas, open modals, and reload until
-explicitly hidden or removed. This foundation slice is server-side only (no UI
-rendering yet).
+explicitly hidden or removed. Rendered by `client/src/overlay-widget-layer.tsx`
+at App root: fixed inset-0 `z-[65]`, `pointer-events-none` on the layer with
+`pointer-events-auto` children, above captures/history/menu (`z-[60]`) and
+below the orb (`z-[70]`). Each widget has a unique
+`data-ov-root="widget-<id>"` and never claims `id="ov-root"`.
 
 ```ts
 overlayWidget = {
   id: number,
   name: string (1–80),
-  capabilityId: string,          // deterministic target id
+  capabilityId: string | null,   // null = general-purpose widget (no capability)
   slotsJson: string,             // JSON { html, css, js } under SLOT_CAPS
   x: number (0–100), y: number (0–100),
-  size: number (24–80), color: string (hex), label: string (0–80),
+  size: number (24–80),          // whole-widget scale input: 44 = 1x (24→0.55x, 80→1.82x)
+  color: string (hex), label: string (0–80),
   hidden: boolean,
   createdAt: string, updatedAt: string,
 }
@@ -1081,15 +1088,20 @@ Lists every widget, oldest first.
 ### `saveOverlayWidget` → `overlayWidget` · persists to `overlay_widgets`
 
 Creates (omit `id`, capped at 30 widgets) or updates (pass `id`) one widget.
-`capabilityId` is validated server-side against the deterministic registry:
-registered capability descriptor ids plus non-stage `CONTROL_REGISTRY` control
-ids (`client/src/overlay-widget-registry.ts`). `slotsJson` must parse as
+`capabilityId` is OPTIONAL: omitted/null (stored as `""`, returned as `null`)
+marks a general-purpose widget (game/timer/notes) with no capability; a present
+id is validated server-side against the deterministic registry: registered
+capability descriptor ids plus non-stage `CONTROL_REGISTRY` control ids
+(`client/src/overlay-widget-registry.ts`). `slotsJson` must parse as
 `{ html, css, js }`, each under `SLOT_CAPS` (36,000 / 24,000 / 48,000), not
-all empty, and at most 216,000 serialized chars. `x`/`y` clamp to 0–100, `size`
-to 24–80, invalid colors fall back to `#3dff73`.
+all empty, and at most 216,000 serialized chars. `x`/`y` clamp to 0–100; `size`
+clamps to 24–80 and is the whole-widget frame/content scale input (44 = 1×) —
+the drag handle stays a fixed 44px and authored content fills the frame at
+phone width; invalid colors fall back to `#3dff73`. Update preserves omitted
+fields (including `capabilityId`).
 
 ```ts
-request = { id?: number (int > 0), name: string, capabilityId: string,
+request = { id?: number (int > 0), name: string, capabilityId?: string | null,
             slotsJson: string, x?: number, y?: number, size?: number,
             color?: string, label?: string }
 ```

@@ -9,7 +9,8 @@ export interface OverlayWidgetLike {
   id: number;
   name: string;
   label: string;
-  capabilityId: string;
+  /** null/empty = general-purpose widget with no capability (game, timer…). */
+  capabilityId: string | null;
   x: number;
   y: number;
   size: number;
@@ -17,12 +18,13 @@ export interface OverlayWidgetLike {
 }
 
 /** The exact compact projection injected into Robot passes:
- *  `{ id, name, label, capabilityId, x, y, size, hidden }`. */
+ *  `{ id, name, label, capabilityId, x, y, size, hidden }`. General
+ *  widgets carry `capabilityId: null` honestly (never a borrowed id). */
 export interface CompactOverlayWidget {
   id: number;
   name: string;
   label: string;
-  capabilityId: string;
+  capabilityId: string | null;
   x: number;
   y: number;
   size: number;
@@ -34,7 +36,7 @@ export function compactOverlayWidget(w: OverlayWidgetLike): CompactOverlayWidget
     id: w.id,
     name: w.name,
     label: w.label,
-    capabilityId: w.capabilityId,
+    capabilityId: w.capabilityId ? w.capabilityId : null,
     x: w.x,
     y: w.y,
     size: w.size,
@@ -50,8 +52,9 @@ export function compactOverlayWidgets(
 }
 
 /** Deterministic widget search: case-insensitive substring match against
- *  the widget id, name, label, or capability id. An empty/blank query
- *  returns every widget; results are always id-ascending. */
+ *  the widget id, name, label, or capability id (general widgets have
+ *  none, so they match id/name/label only). An empty/blank query returns
+ *  every widget; results are always id-ascending. */
 export function searchOverlayWidgets<T extends OverlayWidgetLike>(
   widgets: readonly T[],
   query?: string | null,
@@ -64,13 +67,14 @@ export function searchOverlayWidgets<T extends OverlayWidgetLike>(
       String(w.id) === q ||
       w.name.toLowerCase().includes(q) ||
       w.label.toLowerCase().includes(q) ||
-      w.capabilityId.toLowerCase().includes(q),
+      (w.capabilityId ?? "").toLowerCase().includes(q),
   );
 }
 
 /** Find the single widget a Robot edit request names, deterministically:
  *  an explicit numeric id wins; otherwise exact case-insensitive match on
- *  name, then label, then capabilityId; ties resolve to the lowest id. */
+ *  name, then label, then capabilityId (never matches a missing/null
+ *  capability id); ties resolve to the lowest id. */
 export function findNamedOverlayWidget<T extends OverlayWidgetLike>(
   widgets: readonly T[],
   ref: string | number | null | undefined,
@@ -86,9 +90,10 @@ export function findNamedOverlayWidget<T extends OverlayWidgetLike>(
     const byId = sorted.find((w) => w.id === Number(q));
     if (byId) return byId;
   }
+  const cap = (w: T) => (w.capabilityId ?? "").toLowerCase();
   return (
     sorted.find((w) => w.name.toLowerCase() === q) ??
     sorted.find((w) => w.label.toLowerCase() === q) ??
-    sorted.find((w) => w.capabilityId.toLowerCase() === q)
+    sorted.find((w) => cap(w) !== "" && cap(w) === q)
   );
 }

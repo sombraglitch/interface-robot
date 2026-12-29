@@ -105,13 +105,25 @@ test(
               {
                 op: "create",
                 name: "Star Catcher Game",
-                capabilityId: "panels.show",
+                // General-purpose widget: no capabilityId at all.
                 slotsJson: gameSlots,
                 x: 35,
                 y: 15,
                 size: 64,
                 color: "#22d3ee",
                 label: "Game",
+              },
+            ],
+          };
+        } else if (prompt.includes("BAD-CREATE")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [
+              {
+                op: "create",
+                name: "Bad Cap Widget",
+                capabilityId: "not.a.real.capability",
+                slotsJson: editedSlots,
               },
             ],
           };
@@ -293,6 +305,10 @@ test(
       expect(editPrompt).toContain("OVERLAY WIDGETS vs CANVAS CREATION");
       expect(editPrompt).toContain("NEVER rebuild an existing widget as a canvas creation");
       expect(editPrompt).toContain("Only use op 'create' when the user asks for a brand-new overlay widget");
+      // General-purpose widgets may have no capabilityId; size is a scale.
+      expect(editPrompt).toContain("needs NO capabilityId");
+      expect(editPrompt).toContain("44 = 1x");
+      expect(editPrompt).toContain("the drag handle stays a fixed usable size");
 
       const afterEdit = await list();
       expect(afterEdit.length).toBe(1);
@@ -333,7 +349,7 @@ test(
         id: 2,
         name: "Star Catcher Game",
         label: "Game",
-        capabilityId: "panels.show",
+        capabilityId: null,
         x: 35,
         y: 15,
         size: 64,
@@ -358,6 +374,27 @@ test(
       expect(dup.body.overlayWidgetOps[0].ok).toBe(false);
       expect(String(dup.body.overlayWidgetOps[0].error)).toContain(
         "already exists (id 1)",
+      );
+      expect((await list()).length).toBe(2);
+
+      // ---- invalid capability id on create refused server-side ----
+      const badCreate = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "BAD-CREATE",
+      });
+      expect(badCreate.status).toBe(200);
+      expect(badCreate.body.overlayWidgetOps[0]).toMatchObject({
+        op: "create",
+        ok: false,
+      });
+      expect(String(badCreate.body.overlayWidgetOps[0].error)).toContain(
+        'Unknown capability "not.a.real.capability"',
       );
       expect((await list()).length).toBe(2);
 
