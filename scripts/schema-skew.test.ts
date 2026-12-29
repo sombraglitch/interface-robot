@@ -65,13 +65,15 @@ async function postAction(
 /** Apply migrations 0001..0016 by hand and seed Drizzle's journal
  *  table the way the migrator leaves it, so the booted current
  *  server sees exactly one pending migration (0017). */
-async function buildDbAt0016(dbPath: string): Promise<{ when0017: number }> {
+async function buildDbAt0016(
+  dbPath: string,
+): Promise<{ whenLatest: number; totalMigrations: number }> {
   const journal = JSON.parse(
     await readFile(join(repoRoot, "drizzle", "meta", "_journal.json"), "utf8"),
   ) as { entries: Array<{ idx: number; when: number; tag: string }> };
   const applied = journal.entries.filter((e) => e.idx <= 15);
-  const last = journal.entries.find((e) => e.idx === 16);
-  if (!last || applied.length !== 16) {
+  const latest = journal.entries[journal.entries.length - 1];
+  if (!latest || applied.length !== 16) {
     throw new Error("journal shape changed; update this test's assumptions");
   }
   const db = new Database(dbPath);
@@ -103,18 +105,21 @@ async function buildDbAt0016(dbPath: string): Promise<{ when0017: number }> {
   } finally {
     db.close();
   }
-  return { when0017: last.when };
+  return {
+    whenLatest: latest.when,
+    totalMigrations: journal.entries.length,
+  };
 }
 
 test(
-  "0016→0017 step preserves populated rows; gate-closed read keeps forward-field JSON byte-identical; old-shape save drops it (known lossy downgrade-save)",
+  "0016→current step preserves populated rows; gate-closed read keeps forward-field JSON byte-identical; old-shape save drops it (known lossy downgrade-save)",
   async () => {
     const dir = await mkdtemp(TEST_PREFIX);
     if (!dir.startsWith(TEST_PREFIX)) {
       throw new Error(`Refusing to use "${dir}" as a test dir.`);
     }
     const dbPath = join(dir, "app.db");
-    const { when0017 } = await buildDbAt0016(dbPath);
+    const { whenLatest, totalMigrations } = await buildDbAt0016(dbPath);
     await mkdir(join(dir, "run-a"), { recursive: true });
     await mkdir(join(dir, "run-b"), { recursive: true });
     await mkdir(join(dir, "blobs"), { recursive: true });
@@ -158,7 +163,8 @@ test(
     });
     let serverB: ReturnType<typeof Bun.spawn> | undefined;
     try {
-      // --- Phase 1: 0016 → 0017 on a populated DB. ---
+      // --- Phase 1: 0016 → current (0017 shell_layout, 0018
+      // overlay_widgets) on a populated DB. ---
       expect(
         await waitHealthy(`http://127.0.0.1:${portA}/health`, 30_000),
       ).toBe(true);
@@ -168,11 +174,14 @@ test(
         .query("SELECT name FROM sqlite_master WHERE type='table'")
         .all() as Array<{ name: string }>;
       expect(tables.map((t) => t.name)).toContain("shell_layout");
+      // Migration 0018: the separate overlay-widget ledger exists and is
+      // independent from canvas creation storage.
+      expect(tables.map((t) => t.name)).toContain("overlay_widgets");
       const applied = probe
         .query("SELECT COUNT(*) AS n, MAX(created_at) AS max_when FROM __drizzle_migrations")
         .get() as { n: number; max_when: number };
-      expect(applied.n).toBe(17);
-      expect(applied.max_when).toBe(when0017);
+      expect(applied.n).toBe(totalMigrations);
+      expect(applied.max_when).toBe(whenLatest);
       probe.close();
 
       const chip = await postAction(portA, "getChipArrangement", {});

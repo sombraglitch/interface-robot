@@ -126,6 +126,7 @@ test("only the active copy migrates; a green copy skips with a clear log", async
     expect(activeLog).not.toContain("migrations: skipped");
     expect(tables()).toContain("__drizzle_migrations");
     expect(tables()).toContain("terminal_registry");
+    expect(tables()).toContain("overlay_widgets");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

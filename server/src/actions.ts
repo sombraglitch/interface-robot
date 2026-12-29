@@ -190,7 +190,8 @@
 // This file used to hold everything (6,775 lines). It is now
 // just the entry: the actions and their machinery live in
 // domain modules under ./actions/, moved verbatim, and this
-// file registers all 52 actions in their original order.
+// file registers all 56 actions (the original 52 in their original
+// order, plus the 4 overlay-widget foundation actions).
 //   actions/chat.ts          chat mode, quick lane, voice
 //   actions/map.ts           wiring map + instruction ledger
 //   actions/camera.ts        vision passes, captures, history
@@ -211,6 +212,7 @@
 //   actions/shell.ts         the shell layout document
 //   actions/terminal.ts      terminal registry + WS protocol
 //   actions/terminal-host.ts the PTY host seam (stub in main)
+//   actions/widgets.ts       persistent overlay-widget ledger (foundation)
 
 import type { ActionsModule } from "./sdk-shim";
 import { cameraActions } from "./actions/camera";
@@ -224,6 +226,7 @@ import { settingsActions } from "./actions/settings";
 import { supervisorActions } from "./actions/supervisor";
 import { chipActions } from "./actions/chips";
 import { shellActions } from "./actions/shell";
+import { widgetActions } from "./actions/widgets";
 import { terminalActions } from "./actions/terminal";
 import { wallpaperActions } from "./actions/wallpaper";
 export { MAX_TARGETS, cleanTargeting } from "./actions/shared";
@@ -281,4 +284,8 @@ export const Actions = {
   renameTerminalSession: terminalActions.renameTerminalSession,
   terminalWrite: terminalActions.terminalWrite,
   terminalRead: terminalActions.terminalRead,
+  listOverlayWidgets: widgetActions.listOverlayWidgets,
+  saveOverlayWidget: widgetActions.saveOverlayWidget,
+  hideOverlayWidget: widgetActions.hideOverlayWidget,
+  removeOverlayWidget: widgetActions.removeOverlayWidget,
 } satisfies ActionsModule;

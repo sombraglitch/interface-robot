@@ -1,4 +1,4 @@
-# API — the 52 actions
+# API — the 56 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -1009,3 +1009,64 @@ Control plane for the terminal window: session registry metadata
 (`server/src/actions/terminal-host.ts`; stub in main reports unavailable,
 the laptop branch implements the real host + WS `/terminal/:sessionId`
 data plane documented in `server/src/actions/terminal.ts`).
+
+## Overlay widgets (foundation)
+
+The persistent overlay-widget ledger: floating widgets that live above canvas
+creations and the captures/history modals, stored in `overlay_widgets`
+(migration 0018) — separate from `canvas_state` / `canvas_tabs` so they
+survive canvas replacement, a hidden canvas, open modals, and reload until
+explicitly hidden or removed. This foundation slice is server-side only (no UI
+rendering yet).
+
+```ts
+overlayWidget = {
+  id: number,
+  name: string (1–80),
+  capabilityId: string,          // deterministic target id
+  slotsJson: string,             // JSON { html, css, js } under SLOT_CAPS
+  x: number (0–100), y: number (0–100),
+  size: number (24–80), color: string (hex), label: string (0–80),
+  hidden: boolean,
+  createdAt: string, updatedAt: string,
+}
+```
+
+### `listOverlayWidgets` → `{ widgets: overlayWidget[] }` · read-only
+
+Lists every widget, oldest first.
+
+### `saveOverlayWidget` → `overlayWidget` · persists to `overlay_widgets`
+
+Creates (omit `id`, capped at 30 widgets) or updates (pass `id`) one widget.
+`capabilityId` is validated server-side against the deterministic registry:
+registered capability descriptor ids plus non-stage `CONTROL_REGISTRY` control
+ids (`client/src/overlay-widget-registry.ts`). `slotsJson` must parse as
+`{ html, css, js }`, each under `SLOT_CAPS` (36,000 / 24,000 / 48,000), not
+all empty, and at most 216,000 serialized chars. `x`/`y` clamp to 0–100, `size`
+to 24–80, invalid colors fall back to `#3dff73`.
+
+```ts
+request = { id?: number (int > 0), name: string, capabilityId: string,
+            slotsJson: string, x?: number, y?: number, size?: number,
+            color?: string, label?: string }
+```
+
+### `hideOverlayWidget` → `overlayWidget` · persists to `overlay_widgets`
+
+Explicitly hides (default `hidden: true`) or shows (`hidden: false`) one widget.
+Hidden widgets stay stored and survive canvas replacement/reload; only this
+explicit call changes the flag.
+
+```ts
+request = { id: number (int > 0), hidden?: boolean (default true) }
+```
+
+### `removeOverlayWidget` → `okResponse` · persists to `overlay_widgets`
+
+Permanently deletes one widget's definition, target id and placement.
+Idempotent.
+
+```ts
+request = { id: number (int > 0) }
+```

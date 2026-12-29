@@ -8,7 +8,7 @@ prompts and the zod schemas; the harness owns the model call.
 ## One codebase, two harnesses
 
 The hosted version (running in the host) and this standalone version share
-one codebase: the same client, the same 52 actions, the same prompts and
+one codebase: the same client, the same 56 actions, the same prompts and
 schemas. The harness adapter is the **single point of difference**.
 
 - Standalone (this repo): `server/src/seam.ts` + the adapters in
@@ -70,7 +70,7 @@ complete(
   with providers that do not support strict `json_schema` mode.
 - **Used by:** `askAboutRegion`, `askAboutScene`, `analyzeFrame`,
   `analyzeSection`, `analyzeMedia`, `drawFrame`, `placeOverlay`, `saveCapture`,
-  `quickReply`, `chatReply`, `reactToNoticed` — 11 of the 52 actions. This is the hardest replacement: the
+  `quickReply`, `chatReply`, `reactToNoticed` — 11 of the 56 actions. This is the hardest replacement: the
   prompts and schemas port as text, but the model, the image attachments,
   and the structured-output enforcement all need a real LLM/vision API
   behind the seam. The app's quality tracks the model's quality.
@@ -179,7 +179,7 @@ speak(text: string): Promise<{ audioBase64: string, mimeType: string }>
 Beyond the five functions, the harness (or the standalone server) must serve
 the client:
 
-- **HTTP server** — `server/src/server.ts` (Bun) exposes the 52 actions
+- **HTTP server** — `server/src/server.ts` (Bun) exposes the 56 actions
   at `POST /actions` with the same names and zod request/response
   schemas, serves the built client at `/`, and blob files at
   `GET /blobs/*`. See [API.md](API.md) for the action reference.
@@ -543,7 +543,7 @@ same care as prompt changes, because that is what they are.
 
 ## What a harness must NOT change
 
-- The 52 action names or their zod request/response schemas.
+- The 56 action names or their zod request/response schemas (the original 52 plus the 4 overlay-widget foundation actions).
 - The 0–1000 coordinate grid for tracks, marks, and body parts.
 - The 3-target / 3-track hard caps.
 - The slot size caps (HTML 36,000 / CSS 24,000 / JS 48,000 chars —

@@ -120,6 +120,13 @@
       "when": 1797414000000,
       "tag": "0017_add_shell_layout_table",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1797415000000,
+      "tag": "0018_add_overlay_widgets_table",
+      "breakpoints": true
     }
   ]
 }

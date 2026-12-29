@@ -2278,5 +2278,76 @@ export const FIELDS = {
       "min": 200,
       "max": 20000
     }
+  },
+  "listOverlayWidgets": {},
+  "saveOverlayWidget": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "min": 1
+    },
+    "name": {
+      "name": "name",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "capabilityId": {
+      "name": "capabilityId",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 80
+    },
+    "slotsJson": {
+      "name": "slotsJson",
+      "minLength": 2,
+      "required": true,
+      "maxLength": 216000
+    },
+    "x": {
+      "name": "x",
+      "type": "number",
+      "step": "any"
+    },
+    "y": {
+      "name": "y",
+      "type": "number",
+      "step": "any"
+    },
+    "size": {
+      "name": "size",
+      "type": "number",
+      "step": "any"
+    },
+    "color": {
+      "name": "color",
+      "maxLength": 32
+    },
+    "label": {
+      "name": "label",
+      "maxLength": 80
+    }
+  },
+  "hideOverlayWidget": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    },
+    "hidden": {
+      "name": "hidden"
+    }
+  },
+  "removeOverlayWidget": {
+    "id": {
+      "name": "id",
+      "type": "number",
+      "step": 1,
+      "required": true,
+      "min": 1
+    }
   }
 };

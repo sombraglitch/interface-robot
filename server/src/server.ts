@@ -1,4 +1,4 @@
-// Standalone server entry: serves the built client, the 45 actions at
+// Standalone server entry: serves the built client, the actions at
 // `POST /actions`, and blob files at `GET /blobs/*`.
 //
 // Run from the repo root: `bun run start` (after `bun run build`).

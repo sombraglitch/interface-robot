@@ -4,7 +4,7 @@
 // camera region. The crop image itself lives in ctx.blobs; only its key
 // is stored here.
 
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const regionQuestions = sqliteTable("region_questions", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -242,6 +242,37 @@ export const dockWindows = sqliteTable("dock_windows", {
     .notNull()
     .default("windows"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// overlay_widgets: persistent overlay widgets that live ABOVE canvas
+// creations and the captures/history modals. Deliberately a separate
+// table from canvas_state / canvas_tabs (the canvas creation storage)
+// and from shell_layout (the UI Manager settings doc), so a widget
+// survives canvas replacement, a hidden canvas, open modals, and a
+// reload until it is explicitly hidden or removed. One row per widget:
+// its name, the deterministic target capability id it presents (a
+// registered descriptor id or a non-stage menu control id), its authored
+// slots JSON ({html,css,js}, capped by SLOT_CAPS), its viewport
+// placement (x/y percents 0-100, size 24-80 px, hex color, label), and
+// its hidden flag. Migration 0018 is expand-only; older copies simply
+// ignore the table.
+export const overlayWidgets = sqliteTable("overlay_widgets", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  capabilityId: text("capability_id").notNull(),
+  slotsJson: text("slots_json").notNull(),
+  x: real("x").notNull().default(20),
+  y: real("y").notNull().default(40),
+  size: integer("size").notNull().default(44),
+  color: text("color").notNull().default("#3dff73"),
+  label: text("label").notNull().default(""),
+  hidden: integer("hidden", { mode: "boolean" }).notNull().default(false),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
 });
