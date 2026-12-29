@@ -237,6 +237,7 @@ import {
   type BuiltinHostState,
 } from "./capability-catalog";
 import { CapabilityPlacementControl } from "./capability-placement";
+import { OverlayWidgetLayer } from "./overlay-widget-layer";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -13925,6 +13926,18 @@ export function App() {
           </div>
         </div>
       )}
+
+      {/* Persistent overlay widgets (slice 2): visible rows from the
+          overlay_widgets ledger, App-root fixed inset-0 z-[65],
+          pointer-events-none on the layer (children pointer-events-auto),
+          above captures/history/menu z-[60], below the orb z-[70]. Each
+          widget is its own data-ov-root and never id="ov-root". Authored
+          [data-capability] buttons use the canvas handler below (caller
+          "canvas" only). */}
+      <OverlayWidgetLayer
+        onSayClick={onOvSayClick}
+        onError={(message) => setNotice({ kind: "err", text: message })}
+      />
 
       {/* Chat page — the app's second page, a whole separate
           page over the canvas page (which stays mounted and

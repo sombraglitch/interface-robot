@@ -267,8 +267,16 @@ test("authored [data-capability] buttons and api.invokeCapability share the host
   expect(app).toContain('closest<HTMLElement>(\n        "[data-capability]",');
   expect(app).toContain("invokeCapability(id, params, { caller: \"canvas\" })");
   expect(app).toContain("updateCapabilityElement(el, id, result, { force: true })");
-  expect(overlay).toContain("invokeCapability: (id: unknown, params?: unknown) =>");
-  expect(overlay).toContain("invokeHostCapability(capabilityId, p, { caller: \"canvas\" })");
+  const runner = await readFile(
+    join(repoRoot, "client/src/slot-script-runner.ts"),
+    "utf8",
+  );
+  expect(runner).toContain("invokeCapability: (id: unknown, params?: unknown) =>");
+  expect(runner).toContain(
+    "invokeHostCapability(capabilityId, p, { caller: \"canvas\" })",
+  );
+  expect(overlay).toContain("createSlotApi({");
+  expect(overlay).toContain("runSlotScript({");
   expect(overlay).toContain("syncCapabilityElements(root)");
   expect(placement).toContain("invokeCapability(");
   expect(dom).toContain('el.setAttribute("data-capability-active", next)');

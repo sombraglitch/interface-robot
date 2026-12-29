@@ -1,0 +1,121 @@
+// Overlay-widget layer (slice 2): the App-root widget layer above
+// captures/history/menu (z-[60]) and below the orb (z-[70]), unique
+// data-ov-root (never id="ov-root"), shared slot runner, canvas-only
+// capability calls, and drag math. Source pins + pure helpers; the live
+// behavior is covered by the throwaway phone-width proof.
+
+import { expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  dragWidgetPosition,
+  OVERLAY_WIDGET_LAYER_Z,
+  parseWidgetSlots,
+  WIDGET_DRAG_THRESHOLD_PX,
+} from "../client/src/overlay-widget-math";
+
+const repoRoot = join(import.meta.dir, "..");
+
+test("z-order constants: above captures/history/menu (60), below orb (70)", () => {
+  expect(OVERLAY_WIDGET_LAYER_Z).toBe(65);
+  expect(OVERLAY_WIDGET_LAYER_Z).toBeGreaterThan(60);
+  expect(OVERLAY_WIDGET_LAYER_Z).toBeLessThan(70);
+  expect(WIDGET_DRAG_THRESHOLD_PX).toBe(6);
+});
+
+test("parseWidgetSlots tolerates missing fields and malformed JSON", () => {
+  expect(
+    parseWidgetSlots(JSON.stringify({ html: "<b>x</b>", css: "b{}", js: "1;" })),
+  ).toEqual({ html: "<b>x</b>", css: "b{}", js: "1;" });
+  expect(parseWidgetSlots(JSON.stringify({ html: "<b>x</b>" }))).toEqual({
+    html: "<b>x</b>",
+    css: "",
+    js: "",
+  });
+  expect(parseWidgetSlots("not json")).toEqual({ html: "", css: "", js: "" });
+  expect(parseWidgetSlots("null")).toEqual({ html: "", css: "", js: "" });
+});
+
+test("dragWidgetPosition: percents of viewport, clamped 0-100, 0.1 rounding", () => {
+  expect(
+    dragWidgetPosition({ x: 20, y: 30 }, 39, 84.4, { width: 390, height: 844 }),
+  ).toEqual({ x: 30, y: 40 });
+  expect(
+    dragWidgetPosition({ x: 90, y: 90 }, 100, 100, { width: 390, height: 844 }),
+  ).toEqual({ x: 100, y: 100 });
+  expect(
+    dragWidgetPosition({ x: 10, y: 10 }, -100, -100, {
+      width: 390,
+      height: 844,
+    }),
+  ).toEqual({ x: 0, y: 0 });
+  // Zero viewport never yields NaN/Infinity.
+  expect(
+    dragWidgetPosition({ x: 20, y: 30 }, 0, 0, { width: 0, height: 0 }),
+  ).toEqual({ x: 20, y: 30 });
+});
+
+test("widget layer source pins: fixed z-[65], pointer-events split, unique data-ov-root, shared runner, drag persistence, canvas-only caller", async () => {
+  const layer = await readFile(
+    join(repoRoot, "client/src/overlay-widget-layer.tsx"),
+    "utf8",
+  );
+  const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
+  const runner = await readFile(
+    join(repoRoot, "client/src/slot-script-runner.ts"),
+    "utf8",
+  );
+
+  // App-root fixed layer with the audited stacking + pointer rules.
+  expect(layer).toContain('className="fixed inset-0 z-[65]"');
+  expect(layer).toContain('style={{ pointerEvents: "none" }}');
+  expect(layer).toContain("pointer-events-auto");
+  expect(layer).toContain('data-overlay-widget-layer');
+
+  // Unique data-ov-root, never id="ov-root" (check code lines; comments
+  // may name the forbidden id when explaining the rule).
+  const layerCode = layer
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  expect(layer).toContain('const scopeId = `widget-${widget.id}`;');
+  expect(layer).toContain("data-ov-root={scopeId}");
+  expect(layerCode).not.toContain('id="ov-root"');
+  expect(layerCode).not.toContain('<div id=');
+  expect(layer).toContain('scopeOvCss(`${OV_BASE_CSS}\\n${slots.css}`, scopeId)');
+
+  // Shared slot runner, host-written capability state, App's canvas handler.
+  expect(layer).toContain("createSlotApi(");
+  expect(layer).toContain("runSlotScript(");
+  expect(layer).toContain("syncCapabilityElements(root)");
+  expect(layer).toContain("onClick={onSayClick}");
+  expect(layer).toContain("api.listOverlayWidgets({})");
+  expect(layer).toContain(".filter((w) => !w.hidden)");
+
+  // Drag: pointer capture, threshold, persistent save on pointerup.
+  expect(layer).toContain("setPointerCapture(e.pointerId)");
+  expect(layer).toContain("releasePointerCapture(e.pointerId)");
+  expect(layer).toContain("WIDGET_DRAG_THRESHOLD_PX");
+  expect(layer).toContain(".saveOverlayWidget(");
+  expect(layer).toContain("Math.min(80, Math.round(widget.size || 44))");
+
+  // App mounts the layer at root, after captures/history overlays, with the
+  // canvas-authored click handler (caller "canvas").
+  expect(app).toContain(
+    'import { OverlayWidgetLayer } from "./overlay-widget-layer";',
+  );
+  const mount = app.indexOf("<OverlayWidgetLayer");
+  expect(mount).toBeGreaterThan(-1);
+  expect(app).toContain("onSayClick={onOvSayClick}");
+  const historyOverlay = app.indexOf('aria-label="Close history"');
+  const capturesOverlay = app.indexOf('aria-label="Close saved captures"');
+  expect(historyOverlay).toBeGreaterThan(-1);
+  expect(capturesOverlay).toBeGreaterThan(historyOverlay);
+  expect(mount).toBeGreaterThan(capturesOverlay);
+
+  // Shared runner keeps authored calls at caller "canvas" only.
+  expect(runner).toContain(
+    "invokeHostCapability(capabilityId, p, { caller: \"canvas\" })",
+  );
+  expect(runner).not.toContain('caller: "user"');
+});

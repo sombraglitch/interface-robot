@@ -12,10 +12,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  speakVoice,
-  stopVoice,
-} from "./voice";
-import {
   type AvatarSpec,
   DRAW_COLORS,
   type DrawColorName,
@@ -32,8 +28,8 @@ import {
   placedAvatarSpec,
 } from "./placed-avatar";
 import { introBotHTML } from "./avatar-takeover";
-import { invokeCapability as invokeHostCapability } from "./capability-bridge";
 import { syncCapabilityElements } from "./capability-dom";
+import { createSlotApi, runSlotScript } from "./slot-script-runner";
 
 // ---- One open tab's overlay, mounted and running ----
 // Every open tab renders one of these for as long as the tab
@@ -210,7 +206,16 @@ export function TabOverlay({
     setAvatarMounts(mounts);
     const cleanups: Array<() => void> = [];
     const api = {
-      root,
+      ...createSlotApi({
+        root,
+        cleanups,
+        // A script that throws reports here instead of failing
+        // silently; the deck's code panel shows the message for
+        // whichever tab is displayed.
+        onFail: (e: unknown) => {
+          onError(tabId, e instanceof Error ? e.message : String(e));
+        },
+      }),
       // Live scene data, in the same 0-1000 frame grid the
       // agent's passes use (divide by 10 for CSS percentages).
       // `label` is normalized to null here (the pass payload
@@ -218,19 +223,6 @@ export function TabOverlay({
       // scripts can rely on the key always being present.
       tracks: () => buildTracks(),
       body: () => buildBody(),
-      every: (ms: number, fn: () => void) => {
-        const id = window.setInterval(fn, ms);
-        cleanups.push(() => window.clearInterval(id));
-        return id;
-      },
-      after: (ms: number, fn: () => void) => {
-        const id = window.setTimeout(fn, ms);
-        cleanups.push(() => window.clearTimeout(id));
-        return id;
-      },
-      onCleanup: (fn: () => void) => {
-        cleanups.push(fn);
-      },
       // Media analysis: the Media library app calls this with
       // the stills it grabbed from the user's opened file (plus
       // their question, if any) and gets the analysis back as a
@@ -238,38 +230,6 @@ export function TabOverlay({
       // i.e. only when the user asked.
       analyzeMedia: (payload: MediaAnalysisPayload) =>
         analyzeMedia(payload),
-      // Per-card audio for scripts: speak any text aloud in the
-      // app's voice — for a button that reads a LIVE value (a
-      // score, a countdown's remaining seconds). A card that
-      // only reads its own fixed words needs no script at all:
-      // a [data-say] button in the html slot is wired by the
-      // root's click delegation. (The step guides' sayBtn
-      // speaks this way.) A background tab speaking is the
-      // point of background running: a timer that finishes
-      // behind another window can say so.
-      speak: (text: unknown) => {
-        speakVoice(String(text ?? ""));
-      },
-      stopSpeak: () => stopVoice(),
-      // Invoke a registered host capability from a slot script (the same
-      // bridge a [data-capability] button uses). Validated by the host.
-      invokeCapability: (id: unknown, params?: unknown) => {
-        const capabilityId = typeof id === "string" ? id.trim() : "";
-        if (!capabilityId) {
-          return Promise.resolve({
-            ok: false as const,
-            error: {
-              code: "invalid-params" as const,
-              message: "capabilityId is required.",
-            },
-          });
-        }
-        const p =
-          params && typeof params === "object" && !Array.isArray(params)
-            ? (params as Record<string, unknown>)
-            : {};
-        return invokeHostCapability(capabilityId, p, { caller: "canvas" });
-      },
       // Autonomous tab chains: a tab whose little task just
       // completed reports it here, with the result facts. The
       // host holds the delegation registry — if a chain was
@@ -293,29 +253,20 @@ export function TabOverlay({
       disarmChain: (a: { sourceAppId?: string }) => {
         if (a?.sourceAppId) onDisarmChain(tabId, a.sourceAppId);
       },
-      // A script that throws reports here instead of failing
-      // silently; the deck's code panel shows the message for
-      // whichever tab is displayed.
-      __fail: (e: unknown) => {
-        onError(tabId, e instanceof Error ? e.message : String(e));
-      },
     };
-    // The script runs as a classic script element in page
-    // scope, wrapped in an IIFE that hands it `root` and
-    // `api` (staged on a per-tab window slot, so two tabs'
-    // scripts can never be handed each other's root) and
-    // catches its errors.
+    // The script runs through the shared slot runner (also used by the
+    // App-root overlay-widget layer): a classic script element in page
+    // scope, wrapped in an IIFE that hands it `root` and `api`, staged on
+    // a per-tab window slot so two tabs' scripts can never be handed each
+    // other's root.
     const stageKey = `__ov_${tabId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
-    const stage = window as unknown as Record<
-      string,
-      { root: HTMLDivElement; api: typeof api; started: boolean }
-    >;
-    stage[stageKey] = { root, api, started: false };
     onError(tabId, null);
-    const scriptEl = document.createElement("script");
-    scriptEl.textContent = `(function (root, api) { window.${stageKey}.started = true; try {\n${slots.js}\n} catch (e) { api.__fail(e); } })(window.${stageKey}.root, window.${stageKey}.api);`;
-    document.body.appendChild(scriptEl);
-    scriptEl.remove();
+    const { started } = runSlotScript({
+      root,
+      js: slots.js,
+      stageKey,
+      api,
+    });
     // A script with a syntax error never executes at all — not
     // even the wrapper's first line — so `started` staying false
     // means the whole slot was dead on arrival: no handlers
@@ -323,7 +274,7 @@ export function TabOverlay({
     // powerless (it can only catch errors in code that runs).
     // Say so in the code panel instead of leaving dead controls
     // with no explanation.
-    if (!stage[stageKey]?.started && slots.js.trim()) {
+    if (!started && slots.js.trim()) {
       onError(
         tabId,
         "the script never ran — it has a syntax error (a missing or extra bracket is the usual cause), so none of its buttons respond. Ask me to fix the script and I'll repair it.",
