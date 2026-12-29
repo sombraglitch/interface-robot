@@ -658,14 +658,16 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("Robot recreated the panels.show/hide Lab panel from scratch");
   expect(doc).toContain("direct \"show panels\"/\"hide panels\" requests were understood by the Robot");
   // Batch six: captures/history open/close pairs, descriptor · tested
-  // from the isolated Lab proof — not yet live-proven; no destructive
-  // or media-picker ids exist.
+  // · live-proven from the user's live proof (Robot-created Lab panel,
+  // captures/history open/close exercised, Look scenario used to fill
+  // saved captures); no destructive or media-picker ids exist.
   for (const id of ["saved-captures", "history"]) {
     expect(rowFor(id), id).toContain("descriptor");
     expect(rowFor(id), id).toContain("tested");
-    expect(rowFor(id), id).not.toContain("live-proven");
+    expect(rowFor(id), id).toContain("live-proven");
   }
   expect(doc).toContain("Batch-six audit");
+  expect(doc).toContain("creating a Look scenario to fill saved captures");
   expect(doc).toContain("captures.open");
   expect(doc).toContain("captures.close");
   expect(doc).toContain("history.open");
