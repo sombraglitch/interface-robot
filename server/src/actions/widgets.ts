@@ -19,7 +19,10 @@ import {
   isOverlayWidgetCapabilityId,
   OVERLAY_WIDGET_CAPABILITY_IDS,
 } from "../../../client/src/overlay-widget-registry";
-import { compactOverlayWidgets } from "../../../client/src/overlay-widget-index";
+import {
+  compactOverlayWidgets,
+  findNamedOverlayWidget,
+} from "../../../client/src/overlay-widget-index";
 
 /** At most this many overlay widgets may exist at once (mirrors the
  *  30-placement cap the capability placement ledger uses). */
@@ -340,7 +343,7 @@ export async function loadOverlayWidgets(ctx: Ctx): Promise<WidgetRow[]> {
 
 /** The Robot's compact awareness line + the canvas-vs-widget guide. */
 export const OVERLAY_WIDGET_OPS_GUIDE =
-  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id: op 'update' with only the fields to change (name, capabilityId, slotsJson, slots, x, y, size, color, label); every omitted field is preserved. For a small change inside a widget, prefer granular `slots`: { html?: {mode:'keep'|'replace'|'patch', code?, find?}, css?: …, js?: … } — replace one slot only or patch an exact snippet inside one slot, preserving the other slots (a stale/ambiguous patch fails the update with an error note and changes nothing; it never silently rewrites the whole widget). That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, slots?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
+  "OVERLAY WIDGETS vs CANVAS CREATION: the canvas creation (the HTML/CSS/JS slots above, stored in canvas_state/canvas_tabs) and the overlay widgets (rows in the separate overlay_widgets ledger) are different things. Overlay widgets are persistent floating widgets that render above the canvas AND above the Saved captures / Asked-regions history modals until hidden or removed. When the user asks to create a widget — 'create a widget', 'create a game widget', 'make a timer widget' — author freeform HTML/CSS/JS into a NEW overlay_widgets row (op 'create'), NEVER the canvas slots. A general-purpose widget (game, timer, notes, etc.) needs NO capabilityId: omit it or send null; it is plain authored HTML/CSS/JS. Only a capability widget presents a registered capability id, and then capabilityId is validated server-side against the deterministic registry (registered descriptor ids plus non-stage menu control ids). When the user asks to edit, resize, recolor, rewrite the buttons in, hide, or remove an EXISTING overlay widget — naming it by name, id, label, or capability id — return overlayWidgetOps for THAT row using its existing id (update/hide/remove also resolve an exact widget name): op 'update' with only the fields to change (name, capabilityId, slotsJson, slots, x, y, size, color, label); every omitted field is preserved. For a small change inside a widget, prefer granular `slots`: { html?: {mode:'keep'|'replace'|'patch', code?, find?}, css?: …, js?: … } — replace one slot only or patch an exact snippet inside one slot, preserving the other slots (a stale/ambiguous patch fails the update with an error note and changes nothing; it never silently rewrites the whole widget). That updates the overlay_widgets row by id. NEVER rebuild an existing widget as a canvas creation (do NOT edit the canvas slots for it) and NEVER create a duplicate widget or a duplicate canvas piece for it. Only use op 'create' when the user asks for a brand-new overlay widget and no existing widget matches (names must be unique). size is the whole widget frame/content scale input: 24-80 with 44 = 1x (bigger number = bigger widget and content; the drag handle stays a fixed usable size). Ops: { op: 'create', name, capabilityId?, slotsJson, x?, y?, size?, color?, label? } | { op: 'update', id, name?, capabilityId?, slotsJson?, slots?, x?, y?, size?, color?, label? } | { op: 'hide', id, hidden? } | { op: 'remove', id }. slotsJson is JSON {\"html\":\"…\",\"css\":\"…\",\"js\":\"…\"} within the slot caps (HTML 36k / CSS 24k / JS 48k). Automatic and intro-only passes cannot change widgets.";
 
 export function overlayWidgetLines(widgets: readonly WidgetRow[]): string[] {
   const compact = compactOverlayWidgets(widgets);
@@ -415,6 +418,24 @@ export function applyWidgetSlotEdits(
   return out;
 }
 
+/** Resolve an op's target widget: an explicit id wins; otherwise an exact
+ *  name (deterministic index: exact name -> label -> capabilityId, lowest
+ *  id on ties). Never creates a new widget. */
+async function resolveWidgetOpId(
+  ctx: Ctx,
+  op: { op: string; id?: number; name?: string },
+): Promise<number> {
+  if (op.id !== undefined) return op.id;
+  if (op.name) {
+    const rows = await allWidgetRows(ctx);
+    const hit = findNamedOverlayWidget(rows, op.name);
+    if (hit) return hit.id;
+  }
+  throw new Error(
+    `overlay widget op '${op.op}' needs an existing id or an exact widget name — nothing was changed.`,
+  );
+}
+
 /** Apply Robot-returned widget ops server-side, one by one. Every op is
  *  validated (registry id, slot caps, existing id, unique name, the
  *  30-widget cap) and reported in the result; one bad op never aborts
@@ -447,10 +468,8 @@ export async function applyOverlayWidgetOps(
         });
         results.push({ op: "create", id: saved.id, ok: true });
       } else if (op.op === "update") {
-        if (op.id === undefined) {
-          throw new Error("overlay widget op 'update' needs an id");
-        }
-        const existing = await requireWidget(ctx, op.id);
+        const targetId = await resolveWidgetOpId(ctx, op);
+        const existing = await requireWidget(ctx, targetId);
         if (op.slotsJson !== undefined && op.slots !== undefined) {
           throw new Error(
             "overlay widget op 'update' takes either slotsJson (whole) or slots (granular), not both — nothing was changed.",
@@ -476,19 +495,15 @@ export async function applyOverlayWidgetOps(
         });
         results.push({ op: "update", id: saved.id, ok: true });
       } else if (op.op === "hide") {
-        if (op.id === undefined) {
-          throw new Error("overlay widget op 'hide' needs an id");
-        }
+        const targetId = await resolveWidgetOpId(ctx, op);
         const saved = await hideOverlayWidgetRow(ctx, {
-          id: op.id,
+          id: targetId,
           hidden: op.hidden ?? true,
         });
         results.push({ op: "hide", id: saved.id, ok: true });
       } else {
-        if (op.id === undefined) {
-          throw new Error("overlay widget op 'remove' needs an id");
-        }
-        const existing = await requireWidget(ctx, op.id);
+        const targetId = await resolveWidgetOpId(ctx, op);
+        const existing = await requireWidget(ctx, targetId);
         const db = ctx.db<typeof schema>();
         await db
           .delete(schema.overlayWidgets)

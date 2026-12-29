@@ -260,12 +260,19 @@ test(
         } else if (prompt.includes("HIDE-ONE")) {
           reply = {
             ...baseReply,
-            overlayWidgetOps: [{ op: "hide", id: 2 }],
+            // Named targeting: no id, exact widget name only.
+            overlayWidgetOps: [{ op: "hide", name: "Star Catcher Game" }],
+          };
+        } else if (prompt.includes("REMOVE-MISSING")) {
+          reply = {
+            ...baseReply,
+            overlayWidgetOps: [{ op: "remove", name: "No Such Widget" }],
           };
         } else if (prompt.includes("REMOVE-GAME")) {
           reply = {
             ...baseReply,
-            overlayWidgetOps: [{ op: "remove", id: 2 }],
+            // Named targeting: no id, exact widget name only.
+            overlayWidgetOps: [{ op: "remove", name: "Star Catcher Game" }],
           };
         } else if (prompt.includes("AUTO-OP")) {
           reply = {
@@ -643,7 +650,32 @@ test(
         instruction: "HIDE-ONE",
       });
       expect(hide.body.overlayWidgetOps).toEqual([{ op: "hide", id: 2, ok: true }]);
-      expect((await list())[1]!.hidden).toBe(true);
+      let afterHide = await list();
+      expect(afterHide.length).toBe(2);
+      expect(afterHide[1]!.hidden).toBe(true);
+      expect(afterHide[1]!.name).toBe("Star Catcher Game");
+
+      // Unknown widget name: honest failure, nothing removed or hidden.
+      const removeMissing = await post("placeOverlay", {
+        mimeType: "image/jpeg",
+        tracks: [],
+        annotations: [],
+        slots: { html: "", css: "", js: "" },
+        focusTrackId: null,
+        memory: [],
+        history: [],
+        instruction: "REMOVE-MISSING",
+      });
+      expect(removeMissing.status).toBe(200);
+      expect(removeMissing.body.overlayWidgetOps[0]).toMatchObject({
+        op: "remove",
+        ok: false,
+      });
+      expect(String(removeMissing.body.overlayWidgetOps[0].error)).toContain(
+        "needs an existing id or an exact widget name",
+      );
+      expect((await list()).length).toBe(2);
+
       const remove = await post("placeOverlay", {
         mimeType: "image/jpeg",
         tracks: [],

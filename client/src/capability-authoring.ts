@@ -82,3 +82,26 @@ export function mentionsPanelsDeck(instruction?: string | null): boolean {
     mentionsCapabilityId(instruction, id),
   );
 }
+
+// Widget lifecycle verbs: any request that names widget(s) AND a
+// removal/hide verb is a widget job for the Robot pass (its
+// overlayWidgetOps remove/hide act on the overlay_widgets ledger) —
+// never the local clear/remove-canvas branches.
+const WIDGET_WORD_RE = /\bwidgets?\b/i;
+const WIDGET_REMOVE_VERB_RE =
+  /\b(remove|erase|delete|hide|clear|get rid of)\b/i;
+
+/** Whether `text` names widget(s) with a remove/erase/delete/hide (or
+ *  clear) verb, so it must reach the Interface Robot pass instead of the
+ *  local clear/remove-canvas routes. Direct canvas commands ("clear
+ *  canvas", "remove the overlay", "remove the laser") name no widget
+ *  and return false, keeping their local routes. */
+export function isWidgetRemoveRequest(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  return (
+    WIDGET_WORD_RE.test(instruction) &&
+    WIDGET_REMOVE_VERB_RE.test(instruction)
+  );
+}

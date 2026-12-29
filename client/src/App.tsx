@@ -214,6 +214,7 @@ import {
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
   isCapabilityAuthoringRequest,
+  isWidgetRemoveRequest,
   mentionsPanelsDeck,
 } from "./capability-authoring";
 import {
@@ -7710,6 +7711,18 @@ export function App() {
       return;
     }
 
+    // Widget removal/hide is the Robot's job: any request naming
+    // widget(s) with remove/erase/delete/hide/clear rides to the Robot
+    // pass (its overlayWidgetOps remove erases the named row, hide only
+    // hides) BEFORE the local clear-overlay and named-piece removal
+    // branches below could ever clear/rewrite the canvas instead.
+    // Direct canvas commands that name the canvas (or overlay/elements)
+    // and no widget keep their local routes. See capability-authoring.ts.
+    if (isWidgetRemoveRequest(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
     // Media feed on/off — before the camera switching below,
     // so "switch back to the live camera" is not read as a lens
     // flip. Asking for media (a photo or a video as the feed)
@@ -8614,9 +8627,11 @@ export function App() {
       return;
     }
 
-    // Clear the HTML overlay layer (the feed and marks stay).
+    // Clear the HTML overlay layer (the feed and marks stay). A request
+    // naming the canvas with a clear verb is this direct command too;
+    // widget-named requests were already routed to the Robot above.
     if (
-      /\b(clear|remove|erase)\b[^.]*\b(overlays?|elements?)\b/.test(t) ||
+      /\b(clear|remove|erase)\b[^.]*\b(overlays?|elements?|canvas)\b/.test(t) ||
       /\bclear the screen\b/.test(t)
     ) {
       // Clearing the screen closes the current tab: with other

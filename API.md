@@ -860,7 +860,10 @@ op = {
 
 The host applies the ops **server-side** and reports the outcome as
 `overlayWidgetOps: [{ op, id, ok, error? }] | null` on the response (a
-failed op never aborts the others and never changes a row). `update` preserves
+failed op never aborts the others and never changes a row). `update`, `hide`,
+and `remove` target an existing row by `id`, or by an exact widget `name`
+resolved through the deterministic widget index when `id` is omitted; `hide`
+only sets `hidden`, while `remove` deletes the row. `update` preserves
 every omitted field; `create` is refused when a widget with the same name
 already exists or the 30-widget cap is reached. `update` may carry `slots`
 instead of whole `slotsJson`: `mode: "replace"` replaces just that slot,
