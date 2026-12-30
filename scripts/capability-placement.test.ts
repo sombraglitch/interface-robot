@@ -183,7 +183,7 @@ test("App renders canvas placements through descriptor or real menu-control fall
   expect(app).toContain('item.tab !== "stage" && item.id === placement.capabilityId');
   expect(app).toContain("{renderMenuControl(def)}");
   // Every non-stage menu control is eligible for the generic fallback.
-  expect(CONTROL_REGISTRY.filter((d) => d.tab !== "stage").length).toBe(46);
+  expect(CONTROL_REGISTRY.filter((d) => d.tab !== "stage").length).toBe(47);
   const tabOverlay = await readFile(
     join(repoRoot, "client/src/tab-overlay.tsx"),
     "utf8",

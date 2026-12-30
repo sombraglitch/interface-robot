@@ -276,3 +276,22 @@ export const overlayWidgets = sqliteTable("overlay_widgets", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+
+// push_subscriptions: standard Web Push (VAPID) subscriptions for this PWA.
+// One row per browser/device subscription. Shared by both blue/green slots
+// (the shared data/app.db); the active slot is the only sender.
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  expirationTime: integer("expiration_time"),
+  label: text("label").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});

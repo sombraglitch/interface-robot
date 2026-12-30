@@ -342,6 +342,15 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "notifications",
+    label: "Notifications",
+    tab: "settings",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: ["Tap Enable to allow Web Push notifications (OpenCode approvals, done, failed)"],
+    persisted: false,
+  },
+  {
     id: "voice-canvas",
     label: "Voice replies · canvas",
     tab: "settings",

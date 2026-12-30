@@ -1,4 +1,4 @@
-# API — the 56 actions
+# API — the 62 actions
 
 The complete server action surface. The client (`client/src/api.ts`) is
 typed directly against these: it POSTs `{action, args}` to `./actions` and
@@ -1161,4 +1161,63 @@ Idempotent.
 
 ```ts
 request = { id: number (int > 0) }
+```
+
+
+## Web Push notifications
+
+The PWA uses standard Web Push with VAPID. The main service worker (`/sw.js`) owns `push`, `notificationclick` (opens the deep link only; never approves), and `pushsubscriptionchange`. Browser subscription endpoints are stored in the shared `push_subscriptions` table (migration 0019). VAPID env: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (private key never leaves the server). There is one general notify API with an extensible category enum whose first values are `opencode.approval`, `opencode.done`, `opencode.failed`; OpenCode's `/api/event` stream plus `GET /api/permission/request` reconcile feed it. Approval notifications deep-link to the app's manual approval surface; no action or service-worker path auto-approves.
+
+### `getPushPublicKey` → `{ publicKey, configured }` · read-only
+
+Returns the base64url VAPID public key (or `null`) and whether push is configured. The private key is never returned.
+
+```ts
+request = {}
+response = { publicKey: string | null, configured: boolean }
+```
+
+### `subscribePush` → `{ ok: true, id }` · persists to `push_subscriptions`
+
+Upserts a browser subscription by endpoint. The endpoint must be an HTTPS URL on a supported push-service host (Chrome/FCM, Mozilla, Apple, Windows); `keys.p256dh` and `keys.auth` are required. Capped at 10 subscriptions.
+
+```ts
+request = { endpoint: string, expirationTime?: number | null,
+            keys: { p256dh: string, auth: string }, label?: string }
+response = { ok: true, id: number }
+```
+
+### `unsubscribePush` → `okResponse` · persists to `push_subscriptions`
+
+Deletes one stored subscription by endpoint.
+
+```ts
+request = { endpoint: string }
+```
+
+### `notify` → `{ ok: true, sent, failed, pruned }` · Web Push fan-out
+
+Validates and sends one notification to every stored subscription. `category` is an extensible enum (`opencode.approval` | `opencode.done` | `opencode.failed`). `deepLink` must be a same-origin path (single leading `/`). `actions` are at most two navigation-only buttons — action ids that try to approve/deny are refused. Dead push endpoints (404/410) are pruned and counted. No secrets are carried in the payload.
+
+```ts
+request = {
+  category: "opencode.approval" | "opencode.done" | "opencode.failed",
+  title?: string, body?: string, deepLink?: string,
+  actions?: [{ action: string, title: string }],
+  data?: Record<string, unknown>,
+}
+response = { ok: true, sent: number, failed: number, pruned: number }
+```
+
+### `listOpenCodeApprovals` → `{ requests }` · read-only proxy
+
+Calls OpenCode `GET /api/permission/request` server-side (using `BRAIN_URL`/`BRAIN_TOKEN`, never exposing the token) and returns the real pending `Permission.Request` rows (`id`, `sessionID`, `action`, `resources`, optional `save`, `metadata`, `source`, `message`).
+
+### `replyOpenCodePermission` → `okResponse` · manual decision proxy
+
+Forwards exactly the user-tapped decision to OpenCode `POST /api/session/{sessionID}/permission/{requestID}/reply` as `{ decision, message }`. `decision` is `"once"` (this request only), `"always"` (approve and save the proposed durable project rule), or `"reject"` (reject this and every other pending permission request in that session). Never called automatically by a notification tap or the service worker.
+
+```ts
+request = { sessionID: string, requestID: string,
+            decision: "once" | "always" | "reject", message?: string }
 ```

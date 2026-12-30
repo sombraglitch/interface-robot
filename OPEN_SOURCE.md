@@ -40,6 +40,8 @@ below remain under their own licenses.
 | html-to-image | ^1.11.13 | MIT | bubkoo/html-to-image |
 | three (avatar 3D skin) | ^0.188.0 | MIT | mrdoob/three.js |
 | @types/three (build only) | ^0.188.0 | MIT | DefinitelyTyped/DefinitelyTyped |
+| web-push | ^4.0.0 | MIT | web-push-libs/web-push |
+| @types/web-push (build only) | ^3.6.4 | MIT | DefinitelyTyped/DefinitelyTyped |
 | recharts | 2.15.3 | MIT | recharts/recharts |
 | tailwindcss (+ safe-area plugin) | devDeps | MIT | tailwindlabs/tailwindcss |
 | typescript (build only) | devDep | Apache-2.0 | microsoft/TypeScript |

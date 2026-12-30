@@ -239,6 +239,17 @@ import {
 } from "./capability-catalog";
 import { CapabilityPlacementControl } from "./capability-placement";
 import { OverlayWidgetLayer } from "./overlay-widget-layer";
+import {
+  disablePushNotifications,
+  enablePushNotifications,
+  readPushStatus,
+  refreshPushSubscriptionIfGranted,
+} from "./push-client";
+import {
+  OpenCodeApprovalSurface,
+  readApprovalDeepLink,
+  type ApprovalDeepLink,
+} from "./approval-surface";
 import type { OverlayWidgetRecord } from "./overlay-widget-math";
 import {
   compactOverlayWidgets,
@@ -3364,6 +3375,97 @@ export function App() {
   const overlayWidgets = overlayWidgetsQuery.data?.widgets ?? [];
   const overlayWidgetsRef = useRef<OverlayWidgetRecord[]>(overlayWidgets);
   overlayWidgetsRef.current = overlayWidgets;
+
+  // Web Push notifications: permission is requested only from the Settings
+  // toggle tap. Status is read from the browser (permission + subscription).
+  const [pushStatus, setPushStatusState] = useState<{
+    supported: boolean;
+    permission: string;
+    subscribed: boolean;
+    configured: boolean;
+    busy?: boolean;
+  }>({
+    supported: false,
+    permission: "default",
+    subscribed: false,
+    configured: false,
+  });
+  const pushStatusRef = useRef(pushStatus);
+  pushStatusRef.current = pushStatus;
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const next = await readPushStatus();
+      if (cancelled) return;
+      setPushStatusState(next);
+      if (next.permission === "granted") {
+        const refreshed = await refreshPushSubscriptionIfGranted();
+        if (cancelled) return;
+        if (refreshed) {
+          const again = await readPushStatus();
+          if (!cancelled) setPushStatusState(again);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const togglePushNotifications = async () => {
+    setPushStatusState((prev) => ({ ...prev, busy: true }));
+    const wasSubscribed = pushStatusRef.current.subscribed;
+    const result = wasSubscribed
+      ? await disablePushNotifications()
+      : await enablePushNotifications();
+    if (!result.ok) {
+      setNotice({ kind: "err", text: result.error });
+    } else {
+      setNotice({
+        kind: "ok",
+        text: wasSubscribed
+          ? "Push notifications turned off for this device."
+          : "Push notifications on for this device.",
+      });
+    }
+    const next = await readPushStatus();
+    setPushStatusState({ ...next, busy: false });
+  };
+
+  // Deep link from a push notification: /?approval=<id>&session=<id> opens
+  // the manual OpenCode approval surface. Never auto-approves.
+  const [approvalLink, setApprovalLink] = useState<ApprovalDeepLink | null>(
+    () => {
+      try {
+        return readApprovalDeepLink();
+      } catch {
+        return null;
+      }
+    },
+  );
+  useEffect(() => {
+    const sync = () => {
+      try {
+        setApprovalLink(readApprovalDeepLink());
+      } catch {
+        setApprovalLink(null);
+      }
+    };
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
+  const closeApprovals = useCallback(() => {
+    setApprovalLink(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("approval");
+      url.searchParams.delete("session");
+      window.history.replaceState(
+        {},
+        "",
+        url.pathname + url.search + url.hash,
+      );
+    } catch {}
+  }, []);
 
   // Overlay-widget instance control for the avatar (explicit-ask only,
   // enforced by the avatar sanitizer): move, hide, show, resize, recolor,
@@ -10543,6 +10645,42 @@ export function App() {
             />
           </MenuRowShell>
         );
+      case "notifications":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              !pushStatus.supported
+                ? "Web Push isn't supported in this browser (HTTPS + service worker required)."
+                : pushStatus.permission === "denied"
+                  ? "Notifications are blocked in this browser's site settings."
+                  : pushStatus.subscribed
+                    ? "On — this device gets OpenCode approval, done, and failed notifications."
+                    : pushStatus.permission === "granted"
+                      ? pushStatus.configured
+                        ? "Permission granted — tap Enable to subscribe this device."
+                        : "Push isn't configured on the server yet (missing VAPID key)."
+                      : "Off — tap Enable to allow notifications for OpenCode approvals, done, and failures."
+            }
+          >
+            <MenuSwitch
+              label={
+                pushStatus.subscribed
+                  ? "Turn push notifications off"
+                  : "Enable push notifications"
+              }
+              on={pushStatus.subscribed}
+              disabled={
+                !pushStatus.supported ||
+                pushStatus.permission === "denied" ||
+                !!pushStatus.busy
+              }
+              onToggle={() => {
+                void togglePushNotifications();
+              }}
+            />
+          </MenuRowShell>
+        );
       case "voice-canvas":
         return (
           <MenuRowShell
@@ -14401,6 +14539,9 @@ export function App() {
           widget is its own data-ov-root and never id="ov-root". Authored
           [data-capability] buttons use the canvas handler below (caller
           "canvas" only). */}
+      {approvalLink && (
+        <OpenCodeApprovalSurface link={approvalLink} onClose={closeApprovals} />
+      )}
       <OverlayWidgetLayer
         widgets={overlayWidgets}
         onSayClick={onOvSayClick}

@@ -26,6 +26,7 @@ import { startSidecar } from "./sidecar";
 import { removePidfile, writePidfile } from "./pidfile";
 import { repoEnvDivergenceWarnings } from "./env-divergence";
 import { ensureTerminalForDemand } from "./terminal-wake";
+import { startOpenCodeWatcher } from "./opencode-watcher";
 
 const PORT = Number(process.env.PORT ?? 3000);
 // The port the browser actually addresses: a front door's stable port when
@@ -653,9 +654,17 @@ if (sidecar) {
   );
 }
 
+// OpenCode push watcher: active-slot only (single lease); a no-op when
+// BRAIN_URL/BRAIN_TOKEN aren't configured. Starts before the signal loop so
+// shutdown can stop it.
+const openCodeWatcher = startOpenCodeWatcher();
+
 // No orphan shells: terminal sessions die with the server.
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
   process.on(sig, () => {
+    try {
+      openCodeWatcher?.stop();
+    } catch {}
     try {
       sidecar?.stop();
     } catch {}

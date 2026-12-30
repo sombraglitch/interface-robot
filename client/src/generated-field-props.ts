@@ -2347,5 +2347,99 @@ export const FIELDS = {
       "required": true,
       "min": 1
     }
+  },
+  "getPushPublicKey": {},
+  "subscribePush": {
+    "endpoint": {
+      "name": "endpoint",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 2048
+    },
+    "expirationTime": {
+      "name": "expirationTime",
+      "type": "number",
+      "step": "any"
+    },
+    "keys": {
+      "p256dh": {
+        "name": "p256dh",
+        "minLength": 1,
+        "required": true,
+        "maxLength": 200
+      },
+      "auth": {
+        "name": "auth",
+        "minLength": 1,
+        "required": true,
+        "maxLength": 100
+      }
+    },
+    "label": {
+      "name": "label",
+      "maxLength": 60
+    }
+  },
+  "unsubscribePush": {
+    "endpoint": {
+      "name": "endpoint",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 2048
+    }
+  },
+  "notify": {
+    "category": {
+      "name": "category"
+    },
+    "title": {
+      "name": "title",
+      "maxLength": 200
+    },
+    "body": {
+      "name": "body",
+      "maxLength": 600
+    },
+    "deepLink": {
+      "name": "deepLink",
+      "maxLength": 500
+    },
+    "actions": {
+      "action": {
+        "name": "action",
+        "minLength": 1,
+        "maxLength": 24
+      },
+      "title": {
+        "name": "title",
+        "minLength": 1,
+        "maxLength": 30
+      }
+    },
+    "data": {
+      "name": "data"
+    }
+  },
+  "listOpenCodeApprovals": {},
+  "replyOpenCodePermission": {
+    "sessionID": {
+      "name": "sessionID",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 120
+    },
+    "requestID": {
+      "name": "requestID",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 120
+    },
+    "decision": {
+      "name": "decision"
+    },
+    "message": {
+      "name": "message",
+      "maxLength": 500
+    }
   }
 };
