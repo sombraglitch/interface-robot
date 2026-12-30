@@ -994,3 +994,22 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
 
 export const BUILTIN_CAPABILITY_IDS: readonly string[] =
   BUILTIN_CAPABILITY_SPECS.map((spec) => spec.id);
+
+/** Descriptors restricted to user surfaces / host stage placements:
+ *  `avatarSubset: false` makes the bridge refuse canvas, agent, and observer
+ *  callers, so only a user tapping the host stage placement may invoke them.
+ *  Derived from the catalog so newly registered user-only descriptors are
+ *  covered automatically. */
+export const BUILTIN_USER_ONLY_CAPABILITY_IDS: readonly string[] =
+  BUILTIN_CAPABILITY_SPECS.filter(
+    (spec) => spec.permission.avatarSubset === false,
+  ).map((spec) => spec.id);
+
+/** Whether `id` is a registered user-only descriptor. */
+export function isUserOnlyCapabilityId(id: string): boolean {
+  const trimmed = id.trim();
+  return BUILTIN_CAPABILITY_SPECS.some(
+    (spec) =>
+      spec.id === trimmed && spec.permission.avatarSubset === false,
+  );
+}

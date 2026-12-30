@@ -286,9 +286,11 @@ test("authored [data-capability] buttons and api.invokeCapability share the host
     join(repoRoot, "server/src/actions/canvas.ts"),
     "utf8",
   );
-  expect(canvas).toContain('data-capability=\\"<id>\\"');
+  expect(canvas).toContain('data-capability="<id>"');
   expect(canvas).toContain("api.invokeCapability(id, params)");
-  expect(canvas).toContain("Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show, preview.terminal.open, preview.terminal.close, preview.chat.open, preview.chat.close, preview.camera.open, preview.camera.close, basket.tray.hide, basket.tray.show, dock.open, dock.close, dock.library, dock.windows, terminal.show, terminal.putAway");
+  expect(canvas).toContain("Descriptor-backed ids invokable from canvas slots and overlay widgets are currently: ${CANVAS_INVOKABLE_CAPABILITY_IDS.join(\", \")}");
+  expect(canvas).toContain("userOnlyStagePlacementGuide()");
+  expect(canvas).toContain("checkUserOnlyStageRouting({");
   expect(canvas).toContain("returns Unknown capability");
   expect(canvas).toContain("capabilityAuthoringRelevant(args.instruction)");
   expect(canvas).toContain("capabilityStateLines({");
@@ -311,9 +313,12 @@ test("canvas passes carry capabilityPlacements only on a user ask", async () => 
     "capabilityPlacements: capabilityPlacementOrder.nullable().optional(),",
   );
   expect(canvas).toContain(
-    "capabilityPlacements: args.instruction\n          ? (result.capabilityPlacements ?? null)\n          : null,",
+    "placements: args.instruction\n          ? (result.capabilityPlacements ?? null)\n          : null,",
   );
   expect(canvas).toContain(
-    "capabilityPlacements:\n          (result.intro && !args.chainStep) || result.failed\n            ? null\n            : (result.capabilityPlacements ?? null),",
+    "capabilityPlacements: args.instruction && !userOnlyGuard.blockAll\n          ? userOnlyGuard.normalizedPlacements\n          : null,",
+  );
+  expect(canvas).toContain(
+    "capabilityPlacements:\n          (result.intro && !args.chainStep) ||\n          result.failed ||\n          userOnlyGuard.blockAll\n            ? null\n            : userOnlyGuard.normalizedPlacements,",
   );
 });

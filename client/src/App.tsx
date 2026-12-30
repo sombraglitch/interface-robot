@@ -236,6 +236,7 @@ import {
   BUILTIN_CAPABILITY_SPECS,
   capabilityActive,
   capabilityHostContext,
+  isUserOnlyCapabilityId,
   type BuiltinHostState,
 } from "./capability-catalog";
 import { CapabilityPlacementControl } from "./capability-placement";
@@ -11606,6 +11607,14 @@ export function App() {
     i: number,
   ) => {
     const key = `${placement.capabilityId}-${i}`;
+    // User-only descriptors invoke only from a host stage placement; a
+    // canvas-surface placement is never rendered as a working control.
+    if (
+      isUserOnlyCapabilityId(placement.capabilityId) &&
+      placement.surface !== "stage"
+    ) {
+      return null;
+    }
     if (getCapabilityDescriptor(placement.capabilityId)) {
       return (
         <CapabilityPlacementControl

@@ -821,6 +821,20 @@ resize, relabel, or change surface) and preserves omitted fields. Automatic
 passes and intro/failed steps drop the order; controls are only placed or
 changed on a user request.
 
+User-only descriptors (the catalog's `permission.avatarSubset === false` ids:
+`dock.library`, `dock.windows`, `avatar.muteOn`, `avatar.muteOff`) are
+normalized to `surface: "stage"` server-side on every placement order — a
+canvas surface or omitted surface is repaired to stage because only the user
+tapping the host stage placement invokes them. Canvas slot HTML/JS and overlay
+widget HTML/JS may never present them as controls: the server blocks authored
+`data-capability="<user-only id>"` / `api.invokeCapability("<user-only id>")`
+output, and if a pass returns that without a matching stage placement it drops
+the slot/widget/placement output and replaces the narration with an honest
+nothing-changed line (the canvas is left unchanged, and the client marks any
+legacy authored DOM button `data-capability-blocked="user-only"` /
+inactive/disabled). The bridge fence is unchanged: canvas, agent, and observer
+callers are refused; only caller `"user"` on a host stage placement may invoke.
+
 ### Overlay widgets in Robot passes
 
 Every `drawFrame` / `placeOverlay` prompt carries the current overlay widgets as
@@ -920,7 +934,7 @@ subject to the descriptor's subset and explicit-ask gates, and the host writes
 `captures.close`, `history.open`, `history.close`, `tracking.handOcclusionOff`,
 `tracking.autoLabelOff`, `voice.canvasOff`, `voice.chatOff`, `clipboard.on`,
 `clipboard.off`, `chatmap.show`, `chatmap.hide`, `feed.pause`, `feed.resume`, `avatar.muteOn`, and `avatar.muteOff`. For
-`avatar.muteOn` / `avatar.muteOff` are user-only fenced (`avatarSubset:false`): canvas, agent, and observer callers are refused; only caller `"user"` (user surface / stage placement) can invoke, and the mute persists in `shell_layout.avatar.muted` (the Robot's layout order still has no `avatar.muted` field). `feed.pause` / `feed.resume` are paired over the live feed's running state (session-only) and obey the explicit off-feed rule: when `source === "none"`, both descriptors are inactive and invoking either is an honest no-op — it never wakes the camera or starts a feed. For `transcript.toggle`, `active=true`
+`avatar.muteOn` / `avatar.muteOff` are user-only fenced (`avatarSubset:false`): canvas, agent, and observer callers are refused; only caller `"user"` (user surface / stage placement) can invoke, and the mute persists in `shell_layout.avatar.muted` (the Robot's layout order still has no `avatar.muted` field). The user-only ids (`dock.library`, `dock.windows`, `avatar.muteOn`, `avatar.muteOff`) cannot be authored as slot or overlay-widget controls at all: the server blocks `data-capability` / `invokeCapability` output for them and routes real placement through `capabilityPlacements` with `surface: "stage"` (see the placements section above). `feed.pause` / `feed.resume` are paired over the live feed's running state (session-only) and obey the explicit off-feed rule: when `source === "none"`, both descriptors are inactive and invoking either is an honest no-op — it never wakes the camera or starts a feed. For `transcript.toggle`, `active=true`
 means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
 should derive its ON/OFF label and animation
 only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the

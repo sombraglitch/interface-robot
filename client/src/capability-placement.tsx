@@ -11,6 +11,7 @@ import {
   invokeCapability,
   type CapabilityPlacement,
 } from "./capability-bridge";
+import { isUserOnlyCapabilityId } from "./capability-catalog";
 
 export function CapabilityPlacementControl({
   placement,
@@ -36,6 +37,15 @@ export function CapabilityPlacementControl({
 
   const toggle = async () => {
     if (pending) return;
+    if (
+      isUserOnlyCapabilityId(placement.capabilityId) &&
+      placement.surface !== "stage"
+    ) {
+      onError?.(
+        `${descriptor.label} is user-only and can only be used from a stage placement.`,
+      );
+      return;
+    }
     setPending(true);
     try {
       const result = await invokeCapability(

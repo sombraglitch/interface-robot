@@ -9,6 +9,7 @@ import {
   type CapabilityResult,
   type CapabilityState,
 } from "./capability-bridge";
+import { isUserOnlyCapabilityId } from "./capability-catalog";
 
 /** Push a capability's current state onto one authored DOM element
  *  (`<button data-capability="…">`) so its CSS/JS can redraw it. Sets
@@ -21,6 +22,35 @@ export function updateCapabilityElement(
   opts?: { force?: boolean },
 ): void {
   const descriptor = getCapabilityDescriptor(id);
+  // User-only descriptors may only be invoked from the host stage placement.
+  // An authored canvas/widget [data-capability] control for one is never
+  // presented as a working control: mark it blocked and inactive instead of
+  // mirroring live state.
+  if (isUserOnlyCapabilityId(id)) {
+    const changed =
+      el.getAttribute("data-capability-active") !== "false" ||
+      el.getAttribute("aria-pressed") !== "false" ||
+      el.getAttribute("data-capability-blocked") !== "user-only";
+    el.setAttribute("data-capability-active", "false");
+    el.setAttribute("aria-pressed", "false");
+    el.setAttribute("data-capability-blocked", "user-only");
+    el.setAttribute("aria-disabled", "true");
+    el.setAttribute("disabled", "");
+    if (changed || opts?.force) {
+      el.dispatchEvent(
+        new CustomEvent("interface-robot:capability-state", {
+          detail: {
+            capabilityId: id,
+            active: false,
+            state: null,
+            result: result ?? null,
+            blocked: "user-only",
+          },
+        }),
+      );
+    }
+    return;
+  }
   const candidate =
     result && result.ok && result.state && typeof result.state === "object"
       ? (result.state as CapabilityState)

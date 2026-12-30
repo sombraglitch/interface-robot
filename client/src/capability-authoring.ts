@@ -17,7 +17,10 @@
 // The id list comes from the catalog itself, so a newly registered
 // descriptor is covered with no edit here (regression test pins that).
 
-import { BUILTIN_CAPABILITY_IDS } from "./capability-catalog";
+import {
+  BUILTIN_CAPABILITY_IDS,
+  BUILTIN_USER_ONLY_CAPABILITY_IDS,
+} from "./capability-catalog";
 
 // Authoring intent: a creation verb or the thing being created.
 const AUTHORING_RE =
@@ -40,6 +43,53 @@ export function mentionsCapabilityId(
     "i",
   );
   return re.test(text);
+}
+
+/** Find user-only descriptor ids that authored slot/widget HTML or JS tries
+ *  to drive as a canvas control: a `data-capability="<id>"` attribute (also
+ *  setAttribute/dataset.capability) or an `invokeCapability("<id>", …)` call
+ *  (with or without the `api.` prefix). Such controls are refused by the
+ *  bridge because user-only descriptors may only be invoked by the user
+ *  tapping a host stage placement; the server guard uses this to block them
+ *  from being presented as working controls. Returns unique ids in catalog
+ *  order. */
+export function userOnlyCapabilityIdsInCode(
+  code: string,
+  ids: readonly string[] = BUILTIN_USER_ONLY_CAPABILITY_IDS,
+): string[] {
+  if (!code) return [];
+  const allowed = new Set(ids);
+  const found = new Set<string>();
+  const take = (raw: string | undefined) => {
+    // Handles quoted values directly and escaped quotes inside JS strings
+    // (e.g. `data-capability=\"avatar.muteOn\"`).
+    const id = (raw ?? "")
+      .trim()
+      .replace(/\\?["'`]/g, "")
+      .trim();
+    if (id && allowed.has(id)) found.add(id);
+  };
+  for (const m of code.matchAll(
+    /\bdata-capability\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`|([^\s>]+))/gi,
+  )) {
+    take(m[1] ?? m[2] ?? m[3] ?? m[4]);
+  }
+  for (const m of code.matchAll(
+    /\bsetAttribute\s*\(\s*["']data-capability["']\s*,\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)\s*\)/gi,
+  )) {
+    take(m[1] ?? m[2] ?? m[3]);
+  }
+  for (const m of code.matchAll(
+    /\bdataset\s*\.\s*capability\s*=\s*(?:"([^"]*)"|'([^']*)'|`([^`]*)`)/gi,
+  )) {
+    take(m[1] ?? m[2] ?? m[3]);
+  }
+  for (const m of code.matchAll(
+    /\b(?:api\s*\.\s*)?invokeCapability\s*\(\s*(["'`])([^"'`]+)\1/g,
+  )) {
+    take(m[2]);
+  }
+  return ids.filter((id) => found.has(id));
 }
 
 /** Whether `text` is a create/author/panel request that mentions any

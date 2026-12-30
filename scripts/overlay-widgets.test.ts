@@ -12,7 +12,10 @@ import {
   isOverlayWidgetCapabilityId,
   OVERLAY_WIDGET_CAPABILITY_IDS,
 } from "../client/src/overlay-widget-registry";
-import { BUILTIN_CAPABILITY_IDS } from "../client/src/capability-catalog";
+import {
+  BUILTIN_CAPABILITY_IDS,
+  BUILTIN_USER_ONLY_CAPABILITY_IDS,
+} from "../client/src/capability-catalog";
 import { CONTROL_REGISTRY } from "../client/src/registry";
 import { SLOT_CAPS } from "../server/src/actions/shared";
 import {
@@ -53,7 +56,8 @@ type Widget = {
 
 test("deterministic registry: catalog ids + non-stage menu controls, nothing else", () => {
   const expectedCount =
-    BUILTIN_CAPABILITY_IDS.length +
+    BUILTIN_CAPABILITY_IDS.length -
+    BUILTIN_USER_ONLY_CAPABILITY_IDS.length +
     CONTROL_REGISTRY.filter((def) => def.tab !== "stage").length;
   expect(OVERLAY_WIDGET_CAPABILITY_IDS.length).toBe(expectedCount);
   expect(new Set(OVERLAY_WIDGET_CAPABILITY_IDS).size).toBe(expectedCount);
@@ -88,6 +92,10 @@ test("deterministic registry: catalog ids + non-stage menu controls, nothing els
     "robot-tap-talk",
     "voice-commands",
   ]) {
+    expect(isOverlayWidgetCapabilityId(id), id).toBe(false);
+  }
+  // User-only descriptors are stage-placement only, never widget targetable.
+  for (const id of BUILTIN_USER_ONLY_CAPABILITY_IDS) {
     expect(isOverlayWidgetCapabilityId(id), id).toBe(false);
   }
   expect(isOverlayWidgetCapabilityId("no.such.control")).toBe(false);

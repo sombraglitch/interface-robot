@@ -24,6 +24,15 @@ import {
   capabilityStateLines,
   relevantCapabilityGuideIds,
 } from "./capability-index";
+import { BUILTIN_CAPABILITY_IDS } from "../../../client/src/capability-catalog";
+import {
+  USER_ONLY_CAPABILITY_IDS,
+  forceUserOnlyStagePlacements,
+  userOnlyCapabilityIdsInSlotEdits,
+  userOnlyCapabilityIdsInWidgetOps,
+  userOnlyStagePlacementGuide,
+  userOnlyStagePlacementIds,
+} from "./capability-guard";
 import { loadGuides } from "./map";
 import type { GuideSet } from "./map";
 import {
@@ -95,8 +104,10 @@ import {
   widgetsNamedInInstruction,
 } from "./widgets";
 
-const CONNECTED_SLOT_BUTTONS_LINE =
-  "CONNECTED SLOT BUTTONS: a <button data-capability=\"<id>\">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids are currently: transcript.show, transcript.hide, transcript.toggle, chat.show, chat.hide, canvas.show, canvas.hide, menu.open, menu.close, inputbar.hide, inputbar.show, preview.terminal.open, preview.terminal.close, preview.chat.open, preview.chat.close, preview.camera.open, preview.camera.close, basket.tray.hide, basket.tray.show, dock.open, dock.close, dock.library, dock.windows, terminal.show, terminal.putAway, tracking.off, camera.flashOff, panels.show, panels.hide, captures.open, captures.close, history.open, history.close, tracking.handOcclusionOff, tracking.autoLabelOff, voice.canvasOff, voice.chatOff, clipboard.on, clipboard.off, chatmap.show, chatmap.hide, feed.pause, feed.resume, avatar.muteOn, avatar.muteOff. Any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.";
+const CANVAS_INVOKABLE_CAPABILITY_IDS = BUILTIN_CAPABILITY_IDS.filter(
+  (id) => !USER_ONLY_CAPABILITY_IDS.includes(id),
+);
+export const CONNECTED_SLOT_BUTTONS_LINE = `CONNECTED SLOT BUTTONS: a <button data-capability="<id>">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids invokable from canvas slots and overlay widgets are currently: ${CANVAS_INVOKABLE_CAPABILITY_IDS.join(", ")}. ${userOnlyStagePlacementGuide()} Any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.`;
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -149,6 +160,55 @@ function slotsChanged(slots: {
     slots.css.mode !== "keep" ||
     slots.js.mode !== "keep"
   );
+}
+
+/** Deterministic guard for user-only descriptors (USER_ONLY_PERMISSION,
+ *  avatarSubset:false). Canvas slot HTML/JS and overlay widget HTML/JS may
+ *  never present one as a working control; they only work from a host stage
+ *  placement. Normalizes user-only placement orders to surface:'stage',
+ *  reports offending ids in authored canvas/widget output, and decides whether
+ *  to block the whole pass (offending output with no matching stage placement)
+ *  or just the canvas/widget edits (stage placement present). */
+function checkUserOnlyStageRouting<
+  P extends {
+    op?: string;
+    capabilityId: string;
+    surface?: "canvas" | "stage";
+  },
+>(args: {
+  slotEdits: Parameters<typeof userOnlyCapabilityIdsInSlotEdits>[0];
+  widgetOps: Parameters<typeof userOnlyCapabilityIdsInWidgetOps>[0];
+  placements: readonly P[] | null | undefined;
+}) {
+  const normalizedPlacements = forceUserOnlyStagePlacements(
+    args.placements ?? null,
+  );
+  const slotIds = userOnlyCapabilityIdsInSlotEdits(args.slotEdits);
+  const widgetIds = userOnlyCapabilityIdsInWidgetOps(args.widgetOps);
+  const offendingIds = [...new Set([...slotIds, ...widgetIds])];
+  const stageIds = userOnlyStagePlacementIds(normalizedPlacements);
+  const missingStageIds = offendingIds.filter(
+    (id) => !stageIds.includes(id),
+  );
+  return {
+    normalizedPlacements,
+    offendingIds,
+    stageIds,
+    missingStageIds,
+    blockSlots: offendingIds.length > 0,
+    blockAll: offendingIds.length > 0 && missingStageIds.length > 0,
+  };
+}
+
+function userOnlyGuardLine(ids: string[], placedIds: string[]): string {
+  if (placedIds.length > 0) {
+    return `I placed ${placedIds.join(", ")} on the stage. I didn't add ${ids.join(", ")} as canvas or widget controls: user-only controls can only be invoked by the user tapping the host stage placement, so the canvas/widget edits were dropped and the canvas is unchanged.`;
+  }
+  return `I didn't place ${ids.join(", ")}: user-only controls can only be invoked by the user tapping the host stage placement (capabilityPlacements with surface:'stage'), never from canvas slot HTML/JS or an overlay widget. No canvas or widget control was added — nothing changed.`;
+}
+
+function userOnlyGuardNote(ids: string[]): string {
+  return `Canvas slot edits dropped: ${ids.join(", ")} ${ids.length === 1 ? "is a user-only descriptor" : "are user-only descriptors"} that can only be used from a host stage placement (capabilityPlacements surface:'stage'), not canvas/widget HTML/JS.`;
 }
 
 export const drawResponse = z.object({
@@ -912,13 +972,46 @@ export const canvasActions = {
       // silently painted as a duplicate canvas creation.
       const dropCanvasForWidget =
         namedWidgets.length > 0 && !hasWidgetOps && slotsChanged(result.slots);
-      const appliedWidgetOps = args.instruction
-        ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+      const candidateSlotEdits = terminalAttempted
+        ? importedDelegation
+          ? replaceEdits(importedDelegation.slots)
+          : KEEP_ALL_EDITS
+        : dropCanvasForWidget
+          ? KEEP_ALL_EDITS
+          : renderedTemplate
+            ? renderedTemplate.edits
+            : result.slots;
+      const userOnlyGuard = checkUserOnlyStageRouting({
+        slotEdits: candidateSlotEdits,
+        widgetOps: args.instruction
+          ? (result.overlayWidgetOps ?? null)
+          : null,
+        placements: args.instruction
+          ? (result.capabilityPlacements ?? null)
+          : null,
+      });
+      const appliedWidgetOps =
+        args.instruction && !userOnlyGuard.blockAll
+          ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+          : null;
+      const userOnlyLine = userOnlyGuard.blockSlots
+        ? userOnlyGuardLine(
+            userOnlyGuard.offendingIds,
+            userOnlyGuard.blockAll
+              ? []
+              : userOnlyGuard.stageIds.filter((id) =>
+                  userOnlyGuard.offendingIds.includes(id),
+                ),
+          )
         : null;
       let honestReply = reconcileWidgetOpsReply(
         appliedWidgetOps,
-        result.narration,
-        result.voice ?? "",
+        userOnlyLine ?? result.narration,
+        userOnlyLine
+          ? (result.voice ?? "").trim()
+            ? userOnlyLine
+            : ""
+          : (result.voice ?? ""),
       );
       let widgetGuardNote: string | null = null;
       if (dropCanvasForWidget) {
@@ -933,18 +1026,18 @@ export const canvasActions = {
       }
       const slotEdits = slotEditsAndNotes(
         args.slots,
-        terminalAttempted
-          ? importedDelegation
-            ? replaceEdits(importedDelegation.slots)
-            : KEEP_ALL_EDITS
-          : dropCanvasForWidget
-            ? KEEP_ALL_EDITS
-            : renderedTemplate
-              ? renderedTemplate.edits
-              : result.slots,
+        userOnlyGuard.blockSlots
+          ? KEEP_ALL_EDITS
+          : candidateSlotEdits,
       );
-      const slotNotes = widgetGuardNote
-        ? [...slotEdits.slotNotes, widgetGuardNote].slice(0, 6)
+      const slotNoteAdditions = [
+        ...(userOnlyGuard.blockSlots
+          ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
+          : []),
+        ...(widgetGuardNote ? [widgetGuardNote] : []),
+      ];
+      const slotNotes = slotNoteAdditions.length
+        ? [...slotEdits.slotNotes, ...slotNoteAdditions].slice(0, 6)
         : slotEdits.slotNotes;
       return {
         narration: honestReply.narration,
@@ -993,8 +1086,8 @@ export const canvasActions = {
         // The menu arrangement changes ONLY at the user's ask, same
         // rule as the wallpapers.
         menu: args.instruction ? (result.menu ?? null) : null,
-        capabilityPlacements: args.instruction
-          ? (result.capabilityPlacements ?? null)
+        capabilityPlacements: args.instruction && !userOnlyGuard.blockAll
+          ? userOnlyGuard.normalizedPlacements
           : null,
 
         overlayWidgetOps: appliedWidgetOps,
@@ -1537,13 +1630,46 @@ export const canvasActions = {
         (result.intro && !args.chainStep) ||
         result.failed
       );
-      const appliedWidgetOps = widgetOpsAllowed
-        ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+      const candidateSlotEdits = terminalAttempted
+        ? importedDelegation
+          ? replaceEdits(importedDelegation.slots)
+          : KEEP_ALL_EDITS
+        : dropCanvasForWidget
+          ? KEEP_ALL_EDITS
+          : renderedTemplate
+            ? renderedTemplate.edits
+            : result.slots;
+      const userOnlyGuard = checkUserOnlyStageRouting({
+        slotEdits: candidateSlotEdits,
+        widgetOps: widgetOpsAllowed
+          ? (result.overlayWidgetOps ?? null)
+          : null,
+        placements: widgetOpsAllowed
+          ? (result.capabilityPlacements ?? null)
+          : null,
+      });
+      const appliedWidgetOps =
+        widgetOpsAllowed && !userOnlyGuard.blockAll
+          ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
+          : null;
+      const userOnlyLine = userOnlyGuard.blockSlots
+        ? userOnlyGuardLine(
+            userOnlyGuard.offendingIds,
+            userOnlyGuard.blockAll
+              ? []
+              : userOnlyGuard.stageIds.filter((id) =>
+                  userOnlyGuard.offendingIds.includes(id),
+                ),
+          )
         : null;
       let honestReply = reconcileWidgetOpsReply(
         appliedWidgetOps,
-        result.narration,
-        result.voice ?? "",
+        userOnlyLine ?? result.narration,
+        userOnlyLine
+          ? (result.voice ?? "").trim()
+            ? userOnlyLine
+            : ""
+          : (result.voice ?? ""),
       );
       let widgetGuardNote: string | null = null;
       if (dropCanvasForWidget) {
@@ -1558,18 +1684,18 @@ export const canvasActions = {
       }
       const slotEdits = slotEditsAndNotes(
         args.slots,
-        terminalAttempted
-          ? importedDelegation
-            ? replaceEdits(importedDelegation.slots)
-            : KEEP_ALL_EDITS
-          : dropCanvasForWidget
-            ? KEEP_ALL_EDITS
-            : renderedTemplate
-              ? renderedTemplate.edits
-              : result.slots,
+        userOnlyGuard.blockSlots
+          ? KEEP_ALL_EDITS
+          : candidateSlotEdits,
       );
-      const slotNotes = widgetGuardNote
-        ? [...slotEdits.slotNotes, widgetGuardNote].slice(0, 6)
+      const slotNoteAdditions = [
+        ...(userOnlyGuard.blockSlots
+          ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
+          : []),
+        ...(widgetGuardNote ? [widgetGuardNote] : []),
+      ];
+      const slotNotes = slotNoteAdditions.length
+        ? [...slotEdits.slotNotes, ...slotNoteAdditions].slice(0, 6)
         : slotEdits.slotNotes;
       return {
         narration: honestReply.narration,
@@ -1650,9 +1776,11 @@ export const canvasActions = {
             ? null
             : (result.menu ?? null),
         capabilityPlacements:
-          (result.intro && !args.chainStep) || result.failed
+          (result.intro && !args.chainStep) ||
+          result.failed ||
+          userOnlyGuard.blockAll
             ? null
-            : (result.capabilityPlacements ?? null),
+            : userOnlyGuard.normalizedPlacements,
 
         overlayWidgetOps: appliedWidgetOps,
         // The shell layout order: same gating as the menu, cleaned so

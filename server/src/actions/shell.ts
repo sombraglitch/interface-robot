@@ -19,6 +19,7 @@ import {
   SKIN_IDS,
   type SkinId,
 } from "../../../upgrades/avatar/action-library";
+import { isUserOnlyCapabilityId } from "../../../client/src/capability-catalog";
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
@@ -244,9 +245,16 @@ function cleanPlacement(p: {
   label?: string;
 }) {
   const clamp = (n: number) => Math.min(100, Math.max(0, n));
+  const capabilityId = p.capabilityId.trim().slice(0, 80);
   return {
-    capabilityId: p.capabilityId.trim().slice(0, 80),
-    surface: p.surface === "stage" ? ("stage" as const) : ("canvas" as const),
+    capabilityId,
+    // User-only descriptors invoke only from a host stage placement, so any
+    // stored/requested canvas surface for one normalizes to stage.
+    surface: isUserOnlyCapabilityId(capabilityId)
+      ? ("stage" as const)
+      : p.surface === "stage"
+        ? ("stage" as const)
+        : ("canvas" as const),
     x: Math.round(clamp(p.x) * 10) / 10,
     y: Math.round(clamp(p.y) * 10) / 10,
     size: Math.min(80, Math.max(24, Math.round(p.size))),

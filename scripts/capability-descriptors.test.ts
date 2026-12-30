@@ -950,9 +950,12 @@ test("prompt and API docs list the exact descriptor-backed ids", async () => {
     join(repoRoot, "server/src/actions/canvas.ts"),
     "utf8",
   );
+  const { CONNECTED_SLOT_BUTTONS_LINE } = await import(
+    "../server/src/actions/canvas"
+  );
   const api = await readFile(join(repoRoot, "API.md"), "utf8");
   for (const id of EXPECTED_IDS) {
-    expect(canvas).toContain(id);
+    expect(CONNECTED_SLOT_BUTTONS_LINE).toContain(id);
     expect(api).toContain(id);
   }
   expect(canvas).toContain("Unknown capability");

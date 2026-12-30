@@ -12,6 +12,7 @@
 import { LIBRARY_CATALOG, openLibraryAppId } from "./dock";
 import { offeredTemplates } from "./templates";
 import { isMenuRearrangeRequest } from "../../../client/src/menu-order";
+import { userOnlyStagePlacementGuide } from "./capability-guard";
 
 export type CapabilityCategory =
   | "canvas-core"
@@ -66,6 +67,7 @@ export function capabilityStateLines(state: {
     `PAIRED DESCRIPTOR SEMANTICS (active=true only when that descriptor's own target state is true): transcript.show active=${shown} (transcript shown); transcript.hide active=${!shown} (transcript hidden); chat.show active=${page === "chat"} (chat page open); chat.hide active=${page !== "chat"} (canvas page active); canvas.show active=${!canvasHidden} (canvas visible); canvas.hide active=${canvasHidden} (canvas hidden); menu.open active=menu open; menu.close active=menu closed; inputbar.show active=input bar visible; inputbar.hide active=input bar hidden. Current page=${page}; canvasHidden=${canvasHidden}.`,
     `BATCH-TWO DESCRIPTOR SEMANTICS (same rule): preview.terminal.open active=terminal preview open; preview.terminal.close active=terminal preview closed; preview.chat.open active=chat preview open; preview.chat.close active=chat preview closed; preview.camera.open active=camera preview open; preview.camera.close active=camera preview closed; basket.tray.show active=basket tray visible; basket.tray.hide active=basket tray hidden; dock.open active=dock open; dock.close active=dock closed; dock.library active=dock open on the tool library list; dock.windows active=dock open on the saved windows list. Current dock list mode=${dockMode} (the dock's open/closed state is session state the host writes onto the buttons). dock.library/dock.windows are user-surface only (not in the orb subset, refused for canvas callers).`,
     `BATCH-THREE DESCRIPTOR SEMANTICS (same rule): terminal.show active=terminal window open; terminal.putAway active=terminal window put away (the window's open/closed state is session state the host writes onto the buttons). Only this view pair is descriptor-backed: terminal keystrokes, session openers, and every library op stay off the descriptor surface, and terminal-service kill/shutdown/restart/sleep are supervisor-owned, approval-gated host operations — never canvas capabilities.`,
+    userOnlyStagePlacementGuide(),
     "COPYABLE CSS PATTERN for an authored button — derive the ON/OFF label and animation ONLY from the host-written data-capability-active / aria-pressed attributes (never local guessed state):",
     "```css",
     '.cap-btn[data-capability-active="true"], .cap-btn[aria-pressed="true"] { border-color: #3dff73; }',
