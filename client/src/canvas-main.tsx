@@ -18,6 +18,7 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import { OV_BASE_CSS } from "./dock";
+import { stripAuthoredHtmlStyles } from "./css-scope";
 import { CartridgeMount } from "./cartridge-mount";
 import { speakVoice, stopVoice } from "./voice";
 import "./host.css";
@@ -89,7 +90,7 @@ function OverlayWindow({
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    root.innerHTML = slots.html;
+    root.innerHTML = stripAuthoredHtmlStyles(slots.html);
     const cleanups: Array<() => void> = [];
     const appApi = {
       root,

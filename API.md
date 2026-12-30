@@ -835,6 +835,8 @@ legacy authored DOM button `data-capability-blocked="user-only"` /
 inactive/disabled). The bridge fence is unchanged: canvas, agent, and observer
 callers are refused; only caller `"user"` on a host stage placement may invoke.
 
+User-only stage placements render in the App-root host layer (`data-host-slot-layer`, fixed `z-[75]`, above overlay widgets `z-[65]` and below the approval dialog `z-[80]`), never inside the authored canvas or an overlay widget. The host owns label, state, and styling: user-only placements are normalized to `surface: "stage"`, host size steps of 44px/56px (44px minimum touch target), and the semantic accent tokens (`accent`, `pin`, `danger`, `neutral` mapped to `theme.css` variables — raw model hex colors/CSS are ignored). Controls clamp inside reserved viewport bounds (8px edges, 96px bottom reserve clear of the input bar/tab strip). Activation requires a trusted user gesture (`event.isTrusted`); synthetic `.click()` events are ignored with an honest notice and no state change. Authored CSS is scoped to its own `[data-ov-root]` root; host-targeting selectors and global `html`/`body`/`:root` rules or `@import` are rejected, and inline `<style>`/`<link>` tags in authored HTML are stripped.
+
 ### Overlay widgets in Robot passes
 
 Every `drawFrame` / `placeOverlay` prompt carries the current overlay widgets as

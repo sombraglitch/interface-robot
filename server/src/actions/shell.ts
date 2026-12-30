@@ -20,6 +20,11 @@ import {
   type SkinId,
 } from "../../../upgrades/avatar/action-library";
 import { isUserOnlyCapabilityId } from "../../../client/src/capability-catalog";
+import {
+  HOST_SLOT_COLOR_HEX,
+  hostSlotAccentFor,
+  hostSlotSize,
+} from "../../../client/src/host-slot";
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
@@ -246,20 +251,26 @@ function cleanPlacement(p: {
 }) {
   const clamp = (n: number) => Math.min(100, Math.max(0, n));
   const capabilityId = p.capabilityId.trim().slice(0, 80);
+  const userOnly = isUserOnlyCapabilityId(capabilityId);
   return {
     capabilityId,
     // User-only descriptors invoke only from a host stage placement, so any
     // stored/requested canvas surface for one normalizes to stage.
-    surface: isUserOnlyCapabilityId(capabilityId)
+    surface: userOnly
       ? ("stage" as const)
       : p.surface === "stage"
         ? ("stage" as const)
         : ("canvas" as const),
     x: Math.round(clamp(p.x) * 10) / 10,
     y: Math.round(clamp(p.y) * 10) / 10,
-    size: Math.min(80, Math.max(24, Math.round(p.size))),
-    color:
-      typeof p.color === "string" && PLACEMENT_COLOR_RE.test(p.color)
+    // User-only host slots are token-constrained: host size steps (44px
+    // minimum touch target) and the host palette hex for that semantic token.
+    size: userOnly
+      ? hostSlotSize(p.size)
+      : Math.min(80, Math.max(24, Math.round(p.size))),
+    color: userOnly
+      ? HOST_SLOT_COLOR_HEX[hostSlotAccentFor(capabilityId, p.color)]
+      : typeof p.color === "string" && PLACEMENT_COLOR_RE.test(p.color)
         ? p.color.toLowerCase()
         : "#3dff73",
     label: (p.label ?? "").trim().slice(0, 80),

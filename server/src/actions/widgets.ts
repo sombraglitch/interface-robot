@@ -28,6 +28,7 @@ import {
   userOnlyCapabilityIdsInSlots,
   userOnlyStagePlacementGuide,
 } from "./capability-guard";
+import { cssHostTargets } from "../../../client/src/css-scope";
 
 /** At most this many overlay widgets may exist at once (mirrors the
  *  30-placement cap the capability placement ledger uses). */
@@ -181,6 +182,12 @@ export function assertOverlayWidgetSlots(slotsJson: string): void {
   if (userOnlyIds.length > 0) {
     throw new Error(
       `User-only capability control(s) ${userOnlyIds.join(", ")} cannot be placed in overlay widget HTML/JS — use a stage placement (capabilityPlacements surface:'stage') instead; nothing was saved.`,
+    );
+  }
+  const hostCssTargets = cssHostTargets(slots.css);
+  if (hostCssTargets.length > 0) {
+    throw new Error(
+      `Overlay widget CSS may not target host UI or global roots (${hostCssTargets.join(", ")}) — keep selectors scoped to the widget root; nothing was saved.`,
     );
   }
 }

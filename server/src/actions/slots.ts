@@ -7,6 +7,10 @@
 import { z } from "../sdk-shim";
 import { parse as acornParse } from "acorn";
 import {
+  cssHostTargets,
+  stripAuthoredHtmlStyles,
+} from "../../../client/src/css-scope";
+import {
   SLOT_CAPS,
   overlaySlots,
   slotEdit,
@@ -28,13 +32,16 @@ export const EMBED_SRC =
  *  edit code — the declared path for a video piece — so an iframe
  *  can only ever be a real video the app itself found. */
 export function sanitizeSlotHtml(code: string): string {
-  if (!/<iframe/i.test(code)) return code;
+  // Inline <style>/<link> tags would bypass the scoped CSS slot and could
+  // restyle host UI; authored styling belongs in the scoped CSS slot.
+  let out = stripAuthoredHtmlStyles(code);
+  if (!/<iframe/i.test(out)) return out;
   const srcOf = (tag: string): string | null => {
     const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
     return m ? (m[1] ?? m[2] ?? "") : null;
   };
   // Whole <iframe>…</iframe> elements first, then any lone tags.
-  let out = code.replace(
+  out = out.replace(
     /<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi,
     (whole) => {
       const open = /<iframe\b[^>]*>/i.exec(whole)?.[0] ?? whole;
@@ -461,7 +468,9 @@ export function cleanSlotEdits(
   const htmlRaw = one("HTML", current.html, edits.html, SLOT_CAPS.html);
   const htmlCode = sanitizeSlotHtml(htmlRaw.code);
   if (htmlRaw.mode !== "keep" && htmlCode !== htmlRaw.code) {
-    notes.push("HTML edit sanitized — non-video iframes were removed.");
+    notes.push(
+      "HTML edit sanitized — non-video iframes and inline style/link tags were removed.",
+    );
   }
   const jsCleaned = one("JS", current.js, edits.js, SLOT_CAPS.js);
   const jsGuarded = guardJsEdit(current.js, jsCleaned);
@@ -483,6 +492,14 @@ export function cleanSlotEdits(
         "CSS edit dropped — it would position or size #ov-root itself, which the app positions; style the pieces inside it instead.",
       );
       cssEdit = { mode: "keep", code: "", find: "" };
+    } else {
+      const hostTargets = cssHostTargets(projectedCss);
+      if (hostTargets.length > 0) {
+        notes.push(
+          `CSS edit dropped — it targets host UI or a global root (${hostTargets.join(", ")}). Keep every selector scoped to #ov-root and never style the host controls.`,
+        );
+        cssEdit = { mode: "keep", code: "", find: "" };
+      }
     }
   }
   return {

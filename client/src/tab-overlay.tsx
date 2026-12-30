@@ -30,6 +30,7 @@ import {
 import { introBotHTML } from "./avatar-takeover";
 import { syncCapabilityElements } from "./capability-dom";
 import { createSlotApi, runSlotScript } from "./slot-script-runner";
+import { stripAuthoredHtmlStyles } from "./css-scope";
 
 // ---- One open tab's overlay, mounted and running ----
 // Every open tab renders one of these for as long as the tab
@@ -170,7 +171,7 @@ export function TabOverlay({
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    root.innerHTML = slots.html;
+    root.innerHTML = stripAuthoredHtmlStyles(slots.html);
     // Avatar placeholders: an element the agent marked as an
     // avatar becomes one, live, as a canvas piece. Two marks:
     // `data-avatar` (any form, with data-avatar-color /

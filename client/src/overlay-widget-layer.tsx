@@ -29,6 +29,7 @@ import { api } from "./api";
 import { OV_BASE_CSS, scopeOvCss } from "./dock";
 import { syncCapabilityElements } from "./capability-dom";
 import { createSlotApi, runSlotScript } from "./slot-script-runner";
+import { stripAuthoredHtmlStyles } from "./css-scope";
 import {
   clampWidgetPosition,
   dragWidgetPosition,
@@ -140,7 +141,7 @@ function OverlayWidgetView({
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    root.innerHTML = slots.html;
+    root.innerHTML = stripAuthoredHtmlStyles(slots.html);
     const cleanups: Array<() => void> = [];
     const apiForSlot = createSlotApi({
       root,

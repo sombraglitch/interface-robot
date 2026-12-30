@@ -13,6 +13,11 @@ import {
   isUserOnlyCapabilityId,
 } from "../../../client/src/capability-catalog";
 import { userOnlyCapabilityIdsInCode } from "../../../client/src/capability-authoring";
+import {
+  HOST_SLOT_COLOR_HEX,
+  hostSlotAccentFor,
+  hostSlotSize,
+} from "../../../client/src/host-slot";
 
 export const USER_ONLY_CAPABILITY_IDS: readonly string[] =
   BUILTIN_USER_ONLY_CAPABILITY_IDS;
@@ -100,21 +105,28 @@ export function userOnlyCapabilityIdsInWidgetOps(
 type PlacementOpLike = {
   capabilityId: string;
   surface?: "canvas" | "stage";
+  size?: number;
+  color?: string;
 };
 
-/** Normalize user-only placement orders to the stage surface: omitting
- *  surface (default canvas) or asking for canvas is repaired to stage, since
- *  only a stage placement invokes as the user. Non-user-only ops pass
- *  through unchanged. */
+/** Normalize user-only placement orders to the stage surface and token-
+ *  constrained styling: omitting surface (default canvas) or asking for canvas
+ *  is repaired to stage, size maps to the 44/56 host steps, and color maps to
+ *  the semantic host palette hex. Non-user-only ops pass through unchanged. */
 export function forceUserOnlyStagePlacements<T extends PlacementOpLike>(
   ops: readonly T[] | null | undefined,
 ): T[] | null {
   if (!ops) return null;
-  return ops.map((op) =>
-    isUserOnlyCapabilityId(op.capabilityId)
-      ? { ...op, surface: "stage" as const }
-      : op,
-  );
+  return ops.map((op) => {
+    if (!isUserOnlyCapabilityId(op.capabilityId)) return op;
+    const next = { ...op, surface: "stage" as const };
+    if (op.size !== undefined) next.size = hostSlotSize(op.size);
+    if (op.color !== undefined) {
+      next.color =
+        HOST_SLOT_COLOR_HEX[hostSlotAccentFor(op.capabilityId, op.color)];
+    }
+    return next;
+  });
 }
 
 /** User-only ids that have an actual stage placement (place/update) in a

@@ -8,6 +8,7 @@ import {
   type OverlaySlots,
   type SlotEdit,
 } from "./app-shared";
+import { scopeCssToRoot } from "./css-scope";
 
 // ---- The orb dock: windows as JSON, the orb as the dock ----
 // Every window on the canvas is a JSON snapshot — its three
@@ -238,8 +239,6 @@ export const OV_BASE_CSS = [
 // on regardless, and the sheet re-enables the moment its tab
 // comes forward.
 export function scopeOvCss(css: string, tabId: string): string {
-  return css.replace(
-    /#ov-root(?![\w-])/g,
-    `[data-ov-root="${tabId}"]`,
-  );
+  const rootSelector = `[data-ov-root="${tabId.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+  return scopeCssToRoot(css, rootSelector);
 }

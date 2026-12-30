@@ -11597,11 +11597,18 @@ export function App() {
   const canvasCapabilityPlacements = placementsForSurface(
     capabilityPlacements,
     "canvas",
-  );
+  ).filter((placement) => !isUserOnlyCapabilityId(placement.capabilityId));
+  // Non-user-only stage placements stay in the stage layer; user-only stage
+  // placements render in the App-root trusted host layer (z-[75]) so authored
+  // canvas/widget/menu layers cannot cover or intercept them.
   const stageCapabilityPlacements = placementsForSurface(
     capabilityPlacements,
     "stage",
-  );
+  ).filter((placement) => !isUserOnlyCapabilityId(placement.capabilityId));
+  const hostSlotPlacements = placementsForSurface(
+    capabilityPlacements,
+    "stage",
+  ).filter((placement) => isUserOnlyCapabilityId(placement.capabilityId));
   const renderPlacementControl = (
     placement: CapabilityPlacement,
     i: number,
@@ -14718,6 +14725,18 @@ export function App() {
         onSayClick={onOvSayClick}
         onError={(message) => setNotice({ kind: "err", text: message })}
       />
+
+      {/* Trusted host-owned slots for user-only descriptors: App-root layer
+          above overlay widgets (z-[65]) and below the approval dialog
+          (z-[80]). Robot-authored canvas/widget HTML/CSS/JS never lives here;
+          the host renders the control, label, state, tokens, and bounds. The
+          layer itself ignores pointer events outside the controls. */}
+      <div
+        data-host-slot-layer
+        className="pointer-events-none fixed inset-0 z-[75]"
+      >
+        {hostSlotPlacements.map(renderPlacementControl)}
+      </div>
 
       {/* Chat page — the app's second page, a whole separate
           page over the canvas page (which stays mounted and
