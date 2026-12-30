@@ -168,6 +168,23 @@ test("placement orders are normalized to stage and stage placements are recogniz
   ).toEqual([]);
 });
 
+test("stage-routing checklist records the live proof closure with its scope", async () => {
+  const doc = await (await import("node:fs/promises")).readFile(
+    join(import.meta.dir, "..", "docs/capability-migration-checklist.md"),
+    "utf8",
+  );
+  expect(doc).toContain(
+    "The stage-routing fix and the avatar mute pair are **live-proven** with this scope",
+  );
+  expect(doc).toContain(
+    "on deployed blue `8491efe`, the user tested the deployed build: the Robot placed the avatar mute stage buttons and they work",
+  );
+  expect(doc).toContain(
+    "built-in/hardcoded look, expected until freeform host-slot work later",
+  );
+  expect(doc).not.toContain("Not yet proven on the live deployment");
+});
+
 test("stored/requested placements normalize user-only ids to the stage surface", () => {
   const doc = normalizeShellLayout({
     capabilities: {

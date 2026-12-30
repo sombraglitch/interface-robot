@@ -259,5 +259,10 @@ test("App wiring + checklist pins: existing setter, shell_layout ledger, USER_ON
   expect(doc).toContain("User-only avatar mute");
   expect(doc).toContain("(45 descriptor ids across 26 registry entries");
   expect(doc).toContain("**41 legacy** entries");
-  expect(doc).toContain("**descriptor · tested** (USER_ONLY_PERMISSION pair; throwaway phone-width stage-placement proof");
+  expect(doc).toContain("User-only avatar mute: `avatar.muteOn`, `avatar.muteOff` (row `avatar-mute`) — **descriptor · tested · live-proven**");
+  expect(doc).toContain("**descriptor · tested · live-proven** (USER_ONLY_PERMISSION pair; throwaway phone-width stage-placement proof");
+  expect(doc).toContain("live proof (2026-12-30, user-reported) on deployed blue `8491efe`");
+  expect(doc).toContain("the Robot placed the avatar mute stage buttons and the user confirmed they work");
+  expect(doc).toContain("hardcoded control look, expected until freeform host-slot work later");
+  expect(doc).not.toContain("not yet proven on the live deployment");
 });

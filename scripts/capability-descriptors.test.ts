@@ -817,7 +817,13 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(doc).toContain("User-only avatar mute");
   expect(rowFor("avatar-mute")).toContain("descriptor");
   expect(rowFor("avatar-mute")).toContain("tested");
-  expect(rowFor("avatar-mute")).not.toContain("live-proven");
+  expect(rowFor("avatar-mute")).toContain("live-proven");
+  expect(rowFor("avatar-mute")).toContain(
+    "user live proof 2026-12-30 on deployed blue `8491efe`: Robot placed the avatar mute stage buttons and they work",
+  );
+  expect(doc).toContain(
+    "hardcoded look expected until freeform host-slot later",
+  );
   expect(doc).toContain("Batch nine");
   expect(doc).toContain("feed.pause");
   expect(doc).toContain("feed.resume");
