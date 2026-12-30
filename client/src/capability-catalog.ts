@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through nine).
+// The built-in capability catalog (Slice A batches one through ten + user-only avatar mute).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -24,6 +24,7 @@ import { voiceCommandMeta } from "./voice-commands";
 import { clipboardCommandMeta } from "./clipboard-commands";
 import { chatmapCommandMeta } from "./chatmap-commands";
 import { feedCommandMeta } from "./feed-commands";
+import { avatarMuteCommandMeta } from "./avatar-mute-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -50,7 +51,8 @@ export type BuiltinCapabilityFamily =
   | "voice-chat"
   | "canvas-clipboard"
   | "chat-map"
-  | "feed";
+  | "feed"
+  | "avatar-mute";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -126,6 +128,7 @@ export interface BuiltinHostState {
   /** False when source === "none": both feed descriptors are inactive. */
   feedAvailable: boolean;
   feedRunning: boolean;
+  avatarMuted: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -183,6 +186,8 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.chatMapOpen;
     case "feed":
       return state.feedRunning;
+    case "avatar-mute":
+      return state.avatarMuted;
   }
 }
 
@@ -248,6 +253,7 @@ const labelFor = (id: string): string =>
   clipboardCommandMeta(id)?.label ??
   chatmapCommandMeta(id)?.label ??
   feedCommandMeta(id)?.label ??
+  avatarMuteCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -949,6 +955,39 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "running", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- User-only avatar mute: the orb's owner switch. USER_ONLY_PERMISSION
+  // (avatarSubset:false) refuses canvas, agent, and observer callers in the
+  // bridge; only caller "user" (user surface / stage placement) can invoke.
+  // Ledger is shell_layout.avatar.muted (persisted); Robot layout orders still
+  // cannot carry avatar.muted. No server action or migration. ----
+  {
+    id: "avatar.muteOn",
+    label: labelFor("avatar.muteOn"),
+    family: "avatar-mute",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "avatar muted (voice and observer comments off)",
+      inactiveMeans: "avatar unmuted",
+    },
+    params: {},
+    permission: USER_ONLY_PERMISSION,
+    ledger: { table: "shell_layout", key: "avatar.muted", persisted: true },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "avatar.muteOff",
+    label: labelFor("avatar.muteOff"),
+    family: "avatar-mute",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "avatar unmuted",
+      inactiveMeans: "avatar muted (voice and observer comments off)",
+    },
+    params: {},
+    permission: USER_ONLY_PERMISSION,
+    ledger: { table: "shell_layout", key: "avatar.muted", persisted: true },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];

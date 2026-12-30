@@ -80,6 +80,8 @@ const EXPECTED_IDS = [
   "chatmap.hide",
   "feed.pause",
   "feed.resume",
+  "avatar.muteOn",
+  "avatar.muteOff",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -97,7 +99,10 @@ test("built-in catalog covers the transcript proof + chat/canvas/menu/input batc
       explicitAsk: false,
       observer: false,
       avatarSubset:
-        spec.id !== "dock.library" && spec.id !== "dock.windows",
+        spec.id !== "dock.library" &&
+        spec.id !== "dock.windows" &&
+        spec.id !== "avatar.muteOn" &&
+        spec.id !== "avatar.muteOff",
       robotPasses: [],
     });
     expect(["shell_layout", "session", "chip_arrangement"]).toContain(
@@ -214,6 +219,7 @@ const stateForFamily = (
   chatMapOpen: spec.family === "chat-map" ? familyOn : false,
   feedAvailable: true,
   feedRunning: spec.family === "feed" ? familyOn : false,
+  avatarMuted: spec.family === "avatar-mute" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -243,6 +249,7 @@ test("paired descriptors are active only when their own target state is true", (
     chatMapOpen: false,
     feedAvailable: true,
     feedRunning: false,
+    avatarMuted: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -271,6 +278,7 @@ test("paired descriptors are active only when their own target state is true", (
     chatMapOpen: true,
     feedAvailable: true,
     feedRunning: true,
+    avatarMuted: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -316,6 +324,8 @@ test("paired descriptors are active only when their own target state is true", (
     "chatmap.hide": true,
     "feed.pause": true,
     "feed.resume": false,
+    "avatar.muteOn": false,
+    "avatar.muteOff": true,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -611,6 +621,11 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain('chatmapCommandHandlers["chatmap.hide"]()');
   expect(app).toContain("canvasClipboardOn: canvasClipboardOnRef.current");
   expect(app).toContain("chatMapOpen: chatMapOpenRef.current");
+  // User-only avatar mute pair (USER_ONLY_PERMISSION, shell_layout ledger).
+  expect(app).toContain('avatarMuteCommandHandlers["avatar.muteOn"]()');
+  expect(app).toContain('avatarMuteCommandHandlers["avatar.muteOff"]()');
+  expect(app).toContain("avatarMuted: avatarMutedRef.current");
+  expect(app).toContain("const avatarMutedRef = useRef(avatarMuted);");
   for (const forbidden of [
     "tracking.handOcclusionOn",
     "tracking.autoLabelOn",
@@ -799,6 +814,10 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   expect(rowFor("pause-resume")).toContain("live-proven");
   expect(doc).toContain("the user paused and unpaused the feed while the camera was rolling");
   expect(doc).toContain("camera-off inactive/no-op behavior was proven by the builder's isolated Lab widget proof, not separately user-reported");
+  expect(doc).toContain("User-only avatar mute");
+  expect(rowFor("avatar-mute")).toContain("descriptor");
+  expect(rowFor("avatar-mute")).toContain("tested");
+  expect(rowFor("avatar-mute")).not.toContain("live-proven");
   expect(doc).toContain("Batch nine");
   expect(doc).toContain("feed.pause");
   expect(doc).toContain("feed.resume");
@@ -885,6 +904,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     "canvas-clipboard": "canvas-clipboard",
     "chat-map": "chat-map",
     feed: "pause-resume",
+    "avatar-mute": "avatar-mute",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

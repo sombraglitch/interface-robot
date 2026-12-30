@@ -284,6 +284,11 @@ import {
   chatmapCommandMeta,
   type ChatmapCommandId,
 } from "./chatmap-commands";
+import {
+  AVATAR_MUTE_COMMAND_EVENT,
+  avatarMuteCommandMeta,
+  type AvatarMuteCommandId,
+} from "./avatar-mute-commands";
 import { updateCapabilityElement } from "./capability-dom";
 import { useChat } from "./use-chat";
 import { useTerminalWatch } from "./use-terminal-watch";
@@ -1791,6 +1796,10 @@ export function App() {
   // icon while muted. (Stage/pinch plumbing below simply keeps
   // reading "no embedded terminal" (false), as before.)
   const [avatarMuted, setAvatarMuted] = useState(false);
+  // Ref mirror for capability current() (avatar-mute user-only pair): reads
+  // host truth synchronously from the registration effect's closure.
+  const avatarMutedRef = useRef(avatarMuted);
+  avatarMutedRef.current = avatarMuted;
   // The orb's format: mirrored from the orb's remembered choice so the
   // settings menu can show and change it (voice skin.set stays the
   // orb's own path; both land on the same event).
@@ -2149,6 +2158,25 @@ export function App() {
     window.addEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
     return () => window.removeEventListener(OVERLAY_COMMAND_EVENT, onOverlayCommand);
   }, []);
+  // User-only avatar mute command seam. Compile-enforced Record; canvas,
+  // agent, and observer callers are refused before this is reached.
+  const avatarMuteCommandHandlers: Record<AvatarMuteCommandId, () => void> = {
+    "avatar.muteOn": () => setAvatarMuted(true),
+    "avatar.muteOff": () => setAvatarMuted(false),
+  };
+  const runAvatarMuteCommandRef = useRef<(id: AvatarMuteCommandId) => void>(() => {});
+  runAvatarMuteCommandRef.current = (id) => avatarMuteCommandHandlers[id]();
+  useEffect(() => {
+    const onAvatarMuteCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!avatarMuteCommandMeta(detail.command)) return;
+      runAvatarMuteCommandRef.current(detail.command as AvatarMuteCommandId);
+    };
+    window.addEventListener(AVATAR_MUTE_COMMAND_EVENT, onAvatarMuteCommand);
+    return () => window.removeEventListener(AVATAR_MUTE_COMMAND_EVENT, onAvatarMuteCommand);
+  }, []);
+
   // Batch eight command seams: canvas clipboard on/off and chat wiring map
   // show/hide. Compile-enforced Records like the other command tables.
   const clipboardCommandHandlers: Record<ClipboardCommandId, () => void> = {
@@ -4036,6 +4064,30 @@ export function App() {
           () => chatmapCommandHandlers["chatmap.hide"](),
           "chatMapOpen",
         ),
+      // User-only avatar mute pair: USER_ONLY_PERMISSION in the catalog means
+      // only caller "user" reaches these; the shell_layout ledger persists it.
+      "avatar.muteOn": () =>
+        runTargetedCapability({
+          prevActive: avatarMutedRef.current === true,
+          apply: () => avatarMuteCommandHandlers["avatar.muteOn"](),
+          state: { active: true, avatarMuted: true },
+          ledger: {
+            table: "shell_layout",
+            key: "avatar.muted",
+            persisted: true,
+          },
+        }),
+      "avatar.muteOff": () =>
+        runTargetedCapability({
+          prevActive: avatarMutedRef.current === false,
+          apply: () => avatarMuteCommandHandlers["avatar.muteOff"](),
+          state: { active: true, avatarMuted: false },
+          ledger: {
+            table: "shell_layout",
+            key: "avatar.muted",
+            persisted: true,
+          },
+        }),
       "inputbar.hide": () =>
         runSessionCapability(
           inputBarHiddenRef.current,
@@ -4241,6 +4293,7 @@ export function App() {
       chatMapOpen: chatMapOpenRef.current,
       feedAvailable: sourceRef.current !== "none",
       feedRunning: runningRef.current,
+      avatarMuted: avatarMutedRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -4317,6 +4370,12 @@ export function App() {
                                                           snapshot.feedRunning,
                                                       }
                                                     : spec.family ===
+                                                        "avatar-mute"
+                                                      ? {
+                                                          avatarMuted:
+                                                            snapshot.avatarMuted,
+                                                        }
+                                                      : spec.family ===
                                                         "canvas-clipboard"
                                                     ? {
                                                         canvasClipboardOn:
@@ -12066,6 +12125,7 @@ export function App() {
                 chatMapOpen: chatMapOpenRef.current,
                 feedAvailable: sourceRef.current !== "none",
                 feedRunning: runningRef.current,
+                avatarMuted: avatarMutedRef.current,
               }),
               // Deterministic compact index (id,name,label,capabilityId,x,y,
               // size,hidden) for the avatar's widget.command.* controls.

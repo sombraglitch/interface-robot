@@ -919,8 +919,8 @@ subject to the descriptor's subset and explicit-ask gates, and the host writes
 `camera.flashOff`, `panels.show`, `panels.hide`, `captures.open`,
 `captures.close`, `history.open`, `history.close`, `tracking.handOcclusionOff`,
 `tracking.autoLabelOff`, `voice.canvasOff`, `voice.chatOff`, `clipboard.on`,
-`clipboard.off`, `chatmap.show`, `chatmap.hide`, `feed.pause`, and `feed.resume`. For
-`feed.pause` / `feed.resume` are paired over the live feed's running state (session-only) and obey the explicit off-feed rule: when `source === "none"`, both descriptors are inactive and invoking either is an honest no-op — it never wakes the camera or starts a feed. For `transcript.toggle`, `active=true`
+`clipboard.off`, `chatmap.show`, `chatmap.hide`, `feed.pause`, `feed.resume`, `avatar.muteOn`, and `avatar.muteOff`. For
+`avatar.muteOn` / `avatar.muteOff` are user-only fenced (`avatarSubset:false`): canvas, agent, and observer callers are refused; only caller `"user"` (user surface / stage placement) can invoke, and the mute persists in `shell_layout.avatar.muted` (the Robot's layout order still has no `avatar.muted` field). `feed.pause` / `feed.resume` are paired over the live feed's running state (session-only) and obey the explicit off-feed rule: when `source === "none"`, both descriptors are inactive and invoking either is an honest no-op — it never wakes the camera or starts a feed. For `transcript.toggle`, `active=true`
 means transcript shown/ON and `active=false` means hidden/OFF. Authored CSS
 should derive its ON/OFF label and animation
 only from `[data-capability-active="true"|"false"]` / `aria-pressed` (or the

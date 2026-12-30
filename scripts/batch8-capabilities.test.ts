@@ -145,6 +145,7 @@ test("paired active semantics: on/off are opposites; defaults are clipboard off,
     chatMapOpen: false,
     feedAvailable: true,
     feedRunning: false,
+    avatarMuted: false,
   };
   const active = (state: BuiltinHostState, id: string) =>
     capabilityActive(BUILTIN_CAPABILITY_SPECS.find((s) => s.id === id)!, state);

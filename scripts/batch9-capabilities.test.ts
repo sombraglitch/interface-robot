@@ -100,6 +100,7 @@ test("active semantics: live running = resume active, paused = pause active, no 
     chatMapOpen: false,
     feedAvailable: true,
     feedRunning: true,
+    avatarMuted: false,
   };
   const active = (state: BuiltinHostState, id: string) =>
     capabilityActive(BUILTIN_CAPABILITY_SPECS.find((s) => s.id === id)!, state);
