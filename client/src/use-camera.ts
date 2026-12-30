@@ -585,12 +585,17 @@ export function useCamera(deps: UseCameraDeps) {
     (next: boolean) => {
       setRunning(next);
       const video = videoRef.current;
-      if ((source === "camera" || source === "video") && video) {
+      // Read sourceRef (kept current every render), never the `source`
+      // state captured at creation: the capability bridge holds this
+      // callback from its mount-time registration effect, and a stale
+      // "none" source would skip video.pause()/play() after the feed
+      // starts.
+      if ((sourceRef.current === "camera" || sourceRef.current === "video") && video) {
         if (next) void video.play().catch(() => undefined);
         else video.pause();
       }
     },
-    [source],
+    [],
   );
 
   const toggleRunning = useCallback(() => {

@@ -78,6 +78,8 @@ const EXPECTED_IDS = [
   "clipboard.off",
   "chatmap.show",
   "chatmap.hide",
+  "feed.pause",
+  "feed.resume",
 ];
 
 test("built-in catalog covers the transcript proof + chat/canvas/menu/input batch and preserves subsets", () => {
@@ -210,6 +212,8 @@ const stateForFamily = (
   chatAudioOn: spec.family === "voice-chat" ? familyOn : false,
   canvasClipboardOn: spec.family === "canvas-clipboard" ? familyOn : false,
   chatMapOpen: spec.family === "chat-map" ? familyOn : false,
+  feedAvailable: true,
+  feedRunning: spec.family === "feed" ? familyOn : false,
 });
 
 test("paired descriptors are active only when their own target state is true", () => {
@@ -237,6 +241,8 @@ test("paired descriptors are active only when their own target state is true", (
     chatAudioOn: false,
     canvasClipboardOn: false,
     chatMapOpen: false,
+    feedAvailable: true,
+    feedRunning: false,
   };
   const onState: BuiltinHostState = {
     ...offState,
@@ -263,6 +269,8 @@ test("paired descriptors are active only when their own target state is true", (
     chatAudioOn: true,
     canvasClipboardOn: true,
     chatMapOpen: true,
+    feedAvailable: true,
+    feedRunning: true,
   };
   const expectedOff: Record<string, boolean> = {
     "transcript.show": false,
@@ -306,6 +314,8 @@ test("paired descriptors are active only when their own target state is true", (
     "clipboard.off": true,
     "chatmap.show": false,
     "chatmap.hide": true,
+    "feed.pause": true,
+    "feed.resume": false,
   };
   // Explicit per-state expectations (not a blanket negation):
   // onState has every family on AND the dock open on the library
@@ -333,6 +343,14 @@ test("paired descriptors are active only when their own target state is true", (
   expect(expectedOff["basket.tray.show"]).toBe(true);
   expect(expectedOn["dock.library"]).toBe(true);
   expect(expectedOn["dock.windows"]).toBe(false);
+  // Explicit off-feed rule: both feed descriptors are inactive when no feed.
+  const feedPause = BUILTIN_CAPABILITY_SPECS.find((x) => x.id === "feed.pause")!;
+  const feedResume = BUILTIN_CAPABILITY_SPECS.find((x) => x.id === "feed.resume")!;
+  for (const base of [offState, onState]) {
+    const noFeed = { ...base, feedAvailable: false };
+    expect(capabilityActive(feedPause, noFeed)).toBe(false);
+    expect(capabilityActive(feedResume, noFeed)).toBe(false);
+  }
 });
 
 test("every catalog entry passes the shared descriptor contract table", async () => {
@@ -577,6 +595,15 @@ test("App registers every catalog id through defineCapability and existing handl
   expect(app).toContain("autoLabelOn: autoLabelOnRef.current");
   expect(app).toContain("voiceOn: voiceOnRef.current");
   expect(app).toContain("chatAudioOn: chatAudioOnRef.current");
+  // Batch nine: feed pause/resume through the existing running setter only,
+  // with the explicit off-feed no-op rule.
+  expect(app).toContain('feedCommandHandlers["feed.pause"]()');
+  expect(app).toContain('feedCommandHandlers["feed.resume"]()');
+  expect(app).toContain('"feed.pause": () => {');
+  expect(app).toContain("setRunningBoth(false)");
+  expect(app).toContain("setRunningBoth(true)");
+  expect(app).toContain("feedAvailable: sourceRef.current !== \"none\"");
+  expect(app).toContain("feedRunning: runningRef.current");
   // Batch eight: paired session toggles over existing setters.
   expect(app).toContain('clipboardCommandHandlers["clipboard.on"]()');
   expect(app).toContain('clipboardCommandHandlers["clipboard.off"]()');
@@ -764,6 +791,16 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   );
   expect(doc).toContain("2026-12-29 user live proof on the deployed green");
   expect(doc).not.toContain("not yet proven live");
+  // Batch nine: feed pair, descriptor · tested from the isolated Lab proof —
+  // not yet proven on the live deployment; explicit off-feed rule recorded.
+  expect(rowFor("pause-resume")).toContain("descriptor");
+  expect(rowFor("pause-resume")).toContain("tested");
+  expect(rowFor("pause-resume")).not.toContain("live-proven");
+  expect(doc).toContain("Batch nine");
+  expect(doc).toContain("feed.pause");
+  expect(doc).toContain("feed.resume");
+  expect(doc).toContain('source === "none"');
+  expect(doc).toContain("honest no-op");
   expect(doc).toContain("tracking.handOcclusionOff");
   expect(doc).toContain("tracking.autoLabelOff");
   expect(doc).toContain("voice.canvasOff");
@@ -844,6 +881,7 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
     "voice-chat": "voice-chat",
     "canvas-clipboard": "canvas-clipboard",
     "chat-map": "chat-map",
+    feed: "pause-resume",
   };
   for (const spec of BUILTIN_CAPABILITY_SPECS) {
     expect(rowFor(rowForFamily[spec.family]!), spec.id).toContain("descriptor");

@@ -269,6 +269,11 @@ import {
   type VoiceCommandId,
 } from "./voice-commands";
 import {
+  FEED_COMMAND_EVENT,
+  feedCommandMeta,
+  type FeedCommandId,
+} from "./feed-commands";
+import {
   CLIPBOARD_COMMAND_EVENT,
   clipboardCommandMeta,
   type ClipboardCommandId,
@@ -3957,6 +3962,50 @@ export function App() {
           state: { active: true, chatAudioOn: false },
           ledger: { table: "session", key: "chatAudioOn", persisted: false },
         }),
+      // Batch nine: feed pause/resume pair over the existing running setter.
+      // Explicit off-feed rule: with source === "none" both descriptors are
+      // inactive and invoking either is an honest no-op — it never wakes the
+      // camera or starts a feed.
+      "feed.pause": () => {
+        if (sourceRef.current === "none") {
+          return {
+            ok: true,
+            changed: false,
+            state: {
+              active: false,
+              feedAvailable: false,
+              running: runningRef.current,
+            },
+            ledger: { table: "session", key: "running", persisted: false },
+          };
+        }
+        return runTargetedCapability({
+          prevActive: runningRef.current === false,
+          apply: () => feedCommandHandlers["feed.pause"](),
+          state: { active: true, feedAvailable: true, running: false },
+          ledger: { table: "session", key: "running", persisted: false },
+        });
+      },
+      "feed.resume": () => {
+        if (sourceRef.current === "none") {
+          return {
+            ok: true,
+            changed: false,
+            state: {
+              active: false,
+              feedAvailable: false,
+              running: runningRef.current,
+            },
+            ledger: { table: "session", key: "running", persisted: false },
+          };
+        }
+        return runTargetedCapability({
+          prevActive: runningRef.current === true,
+          apply: () => feedCommandHandlers["feed.resume"](),
+          state: { active: true, feedAvailable: true, running: true },
+          ledger: { table: "session", key: "running", persisted: false },
+        });
+      },
       // Batch eight: paired session toggles over existing setters.
       "clipboard.on": () =>
         runSessionCapability(
@@ -4189,6 +4238,8 @@ export function App() {
       chatAudioOn: chatAudioOnRef.current,
       canvasClipboardOn: canvasClipboardOnRef.current,
       chatMapOpen: chatMapOpenRef.current,
+      feedAvailable: sourceRef.current !== "none",
+      feedRunning: runningRef.current,
     });
     const descriptors = BUILTIN_CAPABILITY_SPECS.map((spec) =>
       defineCapability({
@@ -4257,8 +4308,15 @@ export function App() {
                                                       chatAudioOn:
                                                         snapshot.chatAudioOn,
                                                     }
-                                                  : spec.family ===
-                                                      "canvas-clipboard"
+                                                  : spec.family === "feed"
+                                                    ? {
+                                                        feedAvailable:
+                                                          snapshot.feedAvailable,
+                                                        running:
+                                                          snapshot.feedRunning,
+                                                      }
+                                                    : spec.family ===
+                                                        "canvas-clipboard"
                                                     ? {
                                                         canvasClipboardOn:
                                                           snapshot.canvasClipboardOn,
@@ -6244,6 +6302,10 @@ export function App() {
     prepareProofCameraRef,
     performLookRef,
   });
+  // Ref mirror for capability current() (batch nine): live running state.
+  // feedAvailable gates both feed descriptors on source !== "none".
+  const runningRef = useRef(running);
+  runningRef.current = running;
 
   // ---- General-chain watchdog ----
   // The watchdog and endChain sat beside the placement
@@ -7465,6 +7527,32 @@ export function App() {
     };
     window.addEventListener(VOICE_COMMAND_EVENT, onVoiceCommand);
     return () => window.removeEventListener(VOICE_COMMAND_EVENT, onVoiceCommand);
+  }, []);
+
+  // Feed pause/resume command seam (batch nine). Off-feed is an honest
+  // no-op: source === "none" returns before touching running/video and
+  // never wakes the camera or starts a feed.
+  const feedCommandHandlers: Record<FeedCommandId, () => void> = {
+    "feed.pause": () => {
+      if (sourceRef.current === "none") return;
+      setRunningBoth(false);
+    },
+    "feed.resume": () => {
+      if (sourceRef.current === "none") return;
+      setRunningBoth(true);
+    },
+  };
+  const runFeedCommandRef = useRef<(id: FeedCommandId) => void>(() => {});
+  runFeedCommandRef.current = (id) => feedCommandHandlers[id]();
+  useEffect(() => {
+    const onFeedCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{ command?: unknown }>).detail;
+      if (typeof detail?.command !== "string") return;
+      if (!feedCommandMeta(detail.command)) return;
+      runFeedCommandRef.current(detail.command as FeedCommandId);
+    };
+    window.addEventListener(FEED_COMMAND_EVENT, onFeedCommand);
+    return () => window.removeEventListener(FEED_COMMAND_EVENT, onFeedCommand);
   }, []);
 
   // ---- tap to select, pinch to zoom, drag to pan ----
@@ -11964,6 +12052,8 @@ export function App() {
                 chatAudioOn: chatAudioOnRef.current,
                 canvasClipboardOn: canvasClipboardOnRef.current,
                 chatMapOpen: chatMapOpenRef.current,
+                feedAvailable: sourceRef.current !== "none",
+                feedRunning: runningRef.current,
               }),
               // Deterministic compact index (id,name,label,capabilityId,x,y,
               // size,hidden) for the avatar's widget.command.* controls.

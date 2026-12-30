@@ -1,4 +1,4 @@
-// The built-in capability catalog (Slice A batches one through eight).
+// The built-in capability catalog (Slice A batches one through nine).
 //
 // One plain-data spec per invokable capability: stable id (the same id the
 // existing command table uses), label, params, permission fence, and the
@@ -23,6 +23,7 @@ import { overlayCommandMeta } from "./overlay-commands";
 import { voiceCommandMeta } from "./voice-commands";
 import { clipboardCommandMeta } from "./clipboard-commands";
 import { chatmapCommandMeta } from "./chatmap-commands";
+import { feedCommandMeta } from "./feed-commands";
 
 export type BuiltinCapabilityFamily =
   | "transcript"
@@ -48,7 +49,8 @@ export type BuiltinCapabilityFamily =
   | "voice-canvas"
   | "voice-chat"
   | "canvas-clipboard"
-  | "chat-map";
+  | "chat-map"
+  | "feed";
 
 export interface CapabilityStateSemantics {
   activeMeans: string;
@@ -121,6 +123,9 @@ export interface BuiltinHostState {
   chatAudioOn: boolean;
   canvasClipboardOn: boolean;
   chatMapOpen: boolean;
+  /** False when source === "none": both feed descriptors are inactive. */
+  feedAvailable: boolean;
+  feedRunning: boolean;
 }
 
 /** The family's normal "on" state. */
@@ -176,6 +181,8 @@ function familyOn(spec: BuiltinCapabilitySpec, state: BuiltinHostState): boolean
       return state.canvasClipboardOn;
     case "chat-map":
       return state.chatMapOpen;
+    case "feed":
+      return state.feedRunning;
   }
 }
 
@@ -187,6 +194,9 @@ export function capabilityActive(
   spec: BuiltinCapabilitySpec,
   state: BuiltinHostState,
 ): boolean {
+  // Explicit off-feed rule: with no feed (source === "none") both
+  // feed.pause and feed.resume are inactive, whatever target they hold.
+  if (spec.family === "feed" && !state.feedAvailable) return false;
   const on = familyOn(spec, state);
   return spec.target === "on" ? on : !on;
 }
@@ -237,6 +247,7 @@ const labelFor = (id: string): string =>
   voiceCommandMeta(id)?.label ??
   clipboardCommandMeta(id)?.label ??
   chatmapCommandMeta(id)?.label ??
+  feedCommandMeta(id)?.label ??
   id;
 
 export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
@@ -903,6 +914,41 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     params: {},
     permission: SAFE_UI_PERMISSION,
     ledger: { table: "session", key: "chatMapOpen", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  // ---- Batch nine: the feed pause/resume pair only (the Camera tab's
+  // Pause feed row) over the existing running state/setter. Explicit
+  // off-feed rule: when source === "none" both descriptors are inactive
+  // and invoking either is an honest no-op — never wakes the camera or
+  // starts a feed. Same SAFE_UI pattern as earlier batches: the orb
+  // sanitizer has none of these ids, observer stays false, and current()
+  // reads live refs. ----
+  {
+    id: "feed.pause",
+    label: labelFor("feed.pause"),
+    family: "feed",
+    target: "off",
+    stateSemantics: {
+      activeMeans: "feed paused",
+      inactiveMeans: "feed running (or no feed)",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "running", persisted: false },
+    ack: STANDARD_CAPABILITY_ACK,
+  },
+  {
+    id: "feed.resume",
+    label: labelFor("feed.resume"),
+    family: "feed",
+    target: "on",
+    stateSemantics: {
+      activeMeans: "feed running",
+      inactiveMeans: "feed paused or no feed",
+    },
+    params: {},
+    permission: SAFE_UI_PERMISSION,
+    ledger: { table: "session", key: "running", persisted: false },
     ack: STANDARD_CAPABILITY_ACK,
   },
 ];
