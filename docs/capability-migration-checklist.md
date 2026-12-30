@@ -210,6 +210,18 @@ Audit classifications (2026-12-29) for the one remaining safe-next family added 
 - **Never canvas:** no destructive or wake action is exposed; the off-feed path is a guaranteed no-op.
 - **Proof record (2026-12-29):** `feed.pause` / `feed.resume` are **descriptor · tested · live-proven**. The builder's fresh isolated Lab overlay widget proof at phone width (390×844, functional scrollbar, two real authored `data-capability` buttons, host-written `data-capability-active`/`aria-pressed` state only, off-feed both inactive + honest no-op, live camera via fake device then both-sides pause/resume flips through the real bridge, reload restored session defaults with no local guessed state) passed first. **Live proof (2026-12-29, user-reported):** on the deployed green the user paused and unpaused the feed while the camera was rolling. Honest scope note: the camera-off inactive/no-op behavior was proven by the builder's isolated Lab widget proof, not separately user-reported.
 
+## Batch-ten mention-vs-command guard
+
+_No descriptor or count changes: still 43 descriptor ids across 25 registry entries, 42 legacy registry entries, 67 registry controls, and 62 actions._
+
+- **Built:** `isCameraControlMention(text)` in `client/src/capability-authoring.ts` plus an early route in `runCommand` (`client/src/App.tsx`, immediately after `isWidgetRemoveRequest` and before the local media/look/selfie/hide-feed/camera/flashlight/tracker/capture branches) sends questions and explanations ABOUT camera on/off, selfie, hide-feed, look, tracker, or capture to the Robot pass (`placeOverlay`) instead of executing them locally. Direct imperatives keep their existing local routes. Regression table: `scripts/camera-mention-routing.test.ts`.
+- **Fences preserved:** camera wake stays explicit (no new camera descriptors; direct local commands only; Robot camera orders stay instruction-gated by `gatedCameraOrder`); raw feed never becomes a canvas capability; observer stays false; mentioning never commands.
+- **Live proof (2026-12-29, user-reported):** the user proved on the deployed build:
+  - `what does camera on do` did not wake the camera;
+  - direct `turn camera off` executed the automated local branch;
+  - hypothetical `what happens if we turn camera off` did not execute.
+- **Builder throwaway proof (2026-12-29):** at 390×844 with a fake camera, mention phrases (`what does camera on do`, `what is selfie camera`, `what does look at this mean`, `how do I capture a still`, `what is body tracking`, `how does hide the feed work`, `is there a camera off button`) each called `placeOverlay` once, saved no capture/look, and left camera/feed state unchanged; direct commands (`camera on`, `hide the feed`, `show the feed`, `capture that`, `selfie camera`, `camera off`) never called `placeOverlay` and kept their local behavior.
+
 ## Security limits (non-negotiable)
 
 - `AVATAR_OBSERVER_COMMANDS` stays exactly the 9 self-expression ids; no descriptor may set `observer: true` for a stage/shell mutation.

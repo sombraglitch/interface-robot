@@ -15,6 +15,7 @@ test("questions/explanations about camera, selfie, hide-feed, look, tracker, cap
     // camera on/off
     "what does camera on do",
     "what does camera off do",
+    "what happens if we turn camera off",
     "is there a camera off button",
     "how do I turn the camera on",
     "how do I turn off the camera",
@@ -79,6 +80,7 @@ test("direct imperatives keep their local routes (not mentions)", () => {
     "turn off the camera",
     "turn the camera on",
     "turn the camera off",
+    "turn camera off",
     "start the camera",
     "stop the camera",
     "kill the camera",
@@ -198,4 +200,28 @@ test("App routes camera-control mentions to the Robot pass before every local ca
   expect(app).toContain("performLookRef.current?.({\n          reason: \"asked\"");
   expect(app).toContain("setActiveTracker(\"body\")");
   expect(app).toContain("captureTrack(track, viaVoice)");
+});
+
+test("batch-10 live proof is recorded in the checklist and matches the phrase table", async () => {
+  const doc = await readFile(
+    join(repoRoot, "docs/capability-migration-checklist.md"),
+    "utf8",
+  );
+  expect(doc).toContain("## Batch-ten mention-vs-command guard");
+  expect(doc).toContain(
+    "No descriptor or count changes: still 43 descriptor ids across 25 registry entries, 42 legacy registry entries, 67 registry controls, and 62 actions.",
+  );
+  expect(doc).toContain("`what does camera on do` did not wake the camera");
+  expect(doc).toContain(
+    "direct `turn camera off` executed the automated local branch",
+  );
+  expect(doc).toContain(
+    "hypothetical `what happens if we turn camera off` did not execute",
+  );
+  // The phrase table agrees with the three live-proven lines.
+  expect(isCameraControlMention("what does camera on do")).toBe(true);
+  expect(isCameraControlMention("turn camera off")).toBe(false);
+  expect(isCameraControlMention("what happens if we turn camera off")).toBe(
+    true,
+  );
 });
