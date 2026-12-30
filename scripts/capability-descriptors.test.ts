@@ -791,11 +791,14 @@ test("migration checklist covers exactly CONTROL_REGISTRY and marks batch one th
   );
   expect(doc).toContain("2026-12-29 user live proof on the deployed green");
   expect(doc).not.toContain("not yet proven live");
-  // Batch nine: feed pair, descriptor · tested from the isolated Lab proof —
-  // not yet proven on the live deployment; explicit off-feed rule recorded.
+  // Batch nine: feed pair, descriptor · tested · live-proven from the user's
+  // live proof (paused/unpaused while the camera was rolling); the camera-off
+  // inactive behavior was the builder's Lab proof, not separately user-reported.
   expect(rowFor("pause-resume")).toContain("descriptor");
   expect(rowFor("pause-resume")).toContain("tested");
-  expect(rowFor("pause-resume")).not.toContain("live-proven");
+  expect(rowFor("pause-resume")).toContain("live-proven");
+  expect(doc).toContain("the user paused and unpaused the feed while the camera was rolling");
+  expect(doc).toContain("camera-off inactive/no-op behavior was proven by the builder's isolated Lab widget proof, not separately user-reported");
   expect(doc).toContain("Batch nine");
   expect(doc).toContain("feed.pause");
   expect(doc).toContain("feed.resume");
