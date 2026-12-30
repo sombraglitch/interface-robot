@@ -213,6 +213,7 @@ import {
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
+  isCameraControlMention,
   isCapabilityAuthoringRequest,
   isWidgetRemoveRequest,
   mentionsPanelsDeck,
@@ -8339,6 +8340,17 @@ export function App() {
     // Direct canvas commands that name the canvas (or overlay/elements)
     // and no widget keep their local routes. See capability-authoring.ts.
     if (isWidgetRemoveRequest(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Questions/explanations ABOUT camera on/off, selfie, hide-feed, look,
+    // tracker, or capture controls are conversation, not commands: route
+    // them to the Interface Robot pass so they never execute locally (no
+    // camera wake, no hidden look, no capture, no tracker switch). Direct
+    // imperatives ("camera on", "hide the feed", "look at this", …) keep
+    // their local routes below. See capability-authoring.ts.
+    if (isCameraControlMention(text)) {
       placeOverlay(text, viaVoice);
       return;
     }

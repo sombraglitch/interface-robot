@@ -105,3 +105,54 @@ export function isWidgetRemoveRequest(
     WIDGET_REMOVE_VERB_RE.test(instruction)
   );
 }
+
+// ---- Camera / tracker / look / capture mention-vs-command guard ----
+// Local commands like "camera on", "selfie camera", "hide the feed", "look at
+// this", "body tracking", and "capture that" are matched by unanchored regexes
+// in App's runCommand. A question or explanation ABOUT one of those controls
+// ("what does camera on do", "what is selfie camera", "how does hide the feed
+// work") must not execute it: such mentions route to the Interface Robot pass
+// instead, and the Robot answers without touching the hardware. Direct
+// imperatives ("camera on", "hide the feed", "look at this", …) keep their
+// local behavior.
+const CAMERA_CONTROL_SUBJECT_RE =
+  /\b(camera|feed|selfie|lens|tracker|tracking|capture|captures|snapshot|snap|still|look|scan|photo|picture|mirror mode|tv mode)\b|\bcheck\s+this\s+out\b/i;
+
+// A sentence that asks about a control (or asks for an explanation), rather
+// than ordering it. Imperatives are checked separately so "can you turn the
+// camera on?" stays an imperative while "can you explain camera on?" is a
+// question.
+const MENTION_QUESTION_RE =
+  /^(what|what's|whats|how|why|does|do|is|are|where|when|which|who|can i|could i|should i|may i)\b/i;
+const MENTION_EXPLANATION_RE =
+  /\b(explain|explanation|meaning|means|define|definition|difference|versus|vs\.?|button|toggle|control|controls|capability|capabilities|descriptor|descriptors|documentation|docs)\b/i;
+
+// Leading phrase that orders a camera/tracker/look/capture action locally.
+// Politeness ("please", "can you") is stripped first; "can you explain" is
+// deliberately not an imperative.
+const IMPERATIVE_START_RE =
+  /^(turn\b|camera\s+(on|off)\b|start\b|stop\b|kill\b|selfie\b|front\s+camera\b|rear\s+camera\b|back\s+camera\b|flip\b|switch\b|swap\b|hide\b|show\b|unhide\b|bring\s+back\b|mirror\s+mode\b|tv\s+mode\b|look\b|scan\b|take\b|check\s+this\s+out\b|capture\b|snap\b|save\b|snapshot\b|grab\b|keep\b|store\b|next\b|cycle\b|change\b|body\b|pose\b|full[- ]body\b|hand\b|hands\b|face\b|object\b|rectangle\b|track\b|tracker\b|tracking\b|pause\b|resume\b|unpause\b|(do\s+not|don'?t)\b)/i;
+
+/** Whether `text` is a question/explanation ABOUT a camera, selfie, hide-feed,
+ *  look, tracker, or capture control (not an order). Such messages route to the
+ *  Interface Robot pass and never execute locally. Direct imperatives return
+ *  false so their local routes are preserved. */
+export function isCameraControlMention(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  const text = instruction.trim();
+  if (!text) return false;
+  if (!CAMERA_CONTROL_SUBJECT_RE.test(text)) return false;
+  const explanation = MENTION_EXPLANATION_RE.test(text);
+  const bare = text
+    .replace(
+      /^(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)+/i,
+      "",
+    )
+    .trim();
+  // A command with an explanation word ("camera on button", "hide feed
+  // toggle") is still an authoring/explanation ask, not an order.
+  if (IMPERATIVE_START_RE.test(bare) && !explanation) return false;
+  return MENTION_QUESTION_RE.test(text) || /\?$/.test(text) || explanation;
+}
