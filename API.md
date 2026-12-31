@@ -960,19 +960,49 @@ response = {
   dock: { mode: "windows" | "library" },
   avatar: { skin: "orb" | "retro" | "3d", scale: number, muted: boolean },
   capabilities: {
-    placements: Array<{
-      capabilityId: string,
-      surface: "canvas" | "stage",
-      x: number,
-      y: number,
-      size: number,
-      color: string,
-      label: string,
+    placements: Array<
+      | {
+          capabilityId: string,
+          surface: "stage",
+          accent: "accent" | "pin" | "danger" | "neutral",
+          size: "md" | "lg",
+          zone: string
+        }
+      | {
+          capabilityId: string,
+          surface: "canvas" | "stage",
+          x: number,
+          y: number,
+          size: number,
+          color: string,
+          label: string
+        }
+    >,
+    previewShells: Array<{
+      kind: "terminal" | "chat" | "camera",
+      surface: "stage",
+      accent: "accent" | "pin" | "danger" | "neutral",
+      size: "md" | "lg",
+      zone: "home" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "center"
     }>,
   },
   stored: boolean,
 }
 ```
+
+`capabilities.previewShells` is the formal UI Manager declaration for the
+terminal/chat/camera preview host primitive. Each entry may carry only
+`kind`, `surface: "stage"`, `accent`, `size`, and `zone`; the host resolves
+the label from the kind (`Terminal` / `Chat` / `Camera`), reads the live open
+state (`previewTerminalOpen` / `previewChatOpen` / `previewCameraOpen`), and
+persists the card's moved spot in the existing `chip_arrangement.preview`
+document (a persisted spot overrides the declaration's `zone` fallback). Raw
+CSS/HTML, hex colors, unknown kinds, and extra keys are rejected. The existing
+`preview.<kind>.open` / `preview.<kind>.close` descriptors remain the
+capability surface; `fullscreen` / `move` are fixed host command-table actions
+for the declared kind (never declaration-supplied command ids), and the
+camera preview stays feed-only (blank with no video / no `getUserMedia` when
+there is no feed or the feed is hidden).
 
 ### `saveShellLayout` → same · persists to `shell_layout`
 

@@ -12,6 +12,7 @@ import { TerminalScreen } from "./preview-text";
 import { PreviewShell } from "./preview-shell";
 import type { PreviewCommandId } from "./preview-commands";
 import type { PreviewSpot } from "./preview-drag";
+import type { PreviewShellDeclaration } from "./preview-piece";
 
 type PreviewStatus = "connecting" | "live" | "exited" | "gone" | "refused";
 
@@ -21,6 +22,7 @@ export function TerminalPreviewCard({
   cols,
   rows,
   spot,
+  declaration,
   onSpotChange,
   onCommand,
 }: {
@@ -33,6 +35,8 @@ export function TerminalPreviewCard({
   /** Persisted spot (left/top percents) from the chip arrangement;
    *  null = the default anchor beside the orb. */
   spot?: PreviewSpot | null;
+  /** UI Manager host-primitive declaration (kind + tokens only). */
+  declaration?: PreviewShellDeclaration;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
   /** Runs a preview command by id (close / fullscreen / move). */
@@ -150,6 +154,9 @@ export function TerminalPreviewCard({
       title={title}
       statusText={statusText}
       spot={spot}
+      accent={declaration?.accent}
+      size={declaration?.size}
+      zone={declaration?.zone}
       onSpotChange={onSpotChange}
       onCommand={onCommand}
     >

@@ -11,6 +11,7 @@
 import { useEffect, useRef } from "react";
 import { PreviewShell } from "./preview-shell";
 import type { PreviewCommandId } from "./preview-commands";
+import type { PreviewShellDeclaration } from "./preview-piece";
 import {
   cameraPreviewStatus,
   type CameraPreviewSource,
@@ -24,6 +25,7 @@ export function CameraPreviewCard({
   photoUrl,
   getStream,
   spot,
+  declaration,
   onSpotChange,
   onCommand,
 }: {
@@ -36,6 +38,8 @@ export function CameraPreviewCard({
   /** The stage video's live MediaStream, read at attach time. */
   getStream: () => MediaStream | null;
   spot?: PreviewSpot | null;
+  /** UI Manager host-primitive declaration (kind + tokens only). */
+  declaration?: PreviewShellDeclaration;
   onSpotChange?: (spot: PreviewSpot) => void;
   /** Runs a preview command by id (close / fullscreen / move). */
   onCommand: (id: PreviewCommandId, value?: string) => void;
@@ -65,9 +69,11 @@ export function CameraPreviewCard({
   return (
     <PreviewShell
       kind="camera"
-      title="Camera"
       statusText={statusText}
       spot={spot}
+      accent={declaration?.accent}
+      size={declaration?.size}
+      zone={declaration?.zone}
       onSpotChange={onSpotChange}
       onCommand={onCommand}
     >

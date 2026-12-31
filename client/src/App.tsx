@@ -184,6 +184,13 @@ import { TerminalPreviewCard } from "./preview-terminal";
 import { ChatPreviewCard } from "./preview-chat";
 import { CameraPreviewCard } from "./preview-camera";
 import {
+  DEFAULT_PREVIEW_SHELL_DECLARATIONS,
+  PREVIEW_SHELL_LABELS,
+  previewShellDeclarationFor,
+  previewSpotForDeclaration,
+  type PreviewShellDeclaration,
+} from "./preview-piece";
+import {
   INPUTBAR_COMMAND_EVENT,
   inputbarCommandMeta,
   type InputBarCommandId,
@@ -3724,7 +3731,10 @@ export function App() {
       };
       dock?: { mode?: "windows" | "library" };
       avatar?: { skin?: SkinId; scale?: number; muted?: boolean };
-      capabilities?: { placements?: CapabilityPlacement[] };
+      capabilities?: {
+        placements?: CapabilityPlacement[];
+        previewShells?: PreviewShellDeclaration[];
+      };
     }) => api.saveShellLayout(doc),
     onSuccess: (data) => {
       queryClient.setQueryData(["shell-layout"], data);
@@ -11648,6 +11658,45 @@ export function App() {
     capabilityPlacements,
     "stage",
   ).filter((placement) => isUserOnlyCapabilityId(placement.capabilityId));
+  // Preview shells are UI Manager-declared host primitives. The declaration
+  // carries only kind/surface/accent/size/zone; the host resolves the label,
+  // live open state, data dependency, and the existing chip_arrangement spot.
+  const previewShells =
+    shellLayoutQuery.data?.capabilities.previewShells ??
+    DEFAULT_PREVIEW_SHELL_DECLARATIONS;
+  const terminalPreviewDeclaration = previewShellDeclarationFor(
+    previewShells,
+    "terminal",
+  );
+  const chatPreviewDeclaration = previewShellDeclarationFor(
+    previewShells,
+    "chat",
+  );
+  const cameraPreviewDeclaration = previewShellDeclarationFor(
+    previewShells,
+    "camera",
+  );
+  const terminalPreviewEffectiveSpot =
+    terminalPreviewSpot ??
+    previewSpotForDeclaration(
+      terminalPreviewDeclaration,
+      inputBarViewport.w,
+      inputBarViewport.h,
+    );
+  const chatPreviewEffectiveSpot =
+    chatPreviewSpot ??
+    previewSpotForDeclaration(
+      chatPreviewDeclaration,
+      inputBarViewport.w,
+      inputBarViewport.h,
+    );
+  const cameraPreviewEffectiveSpot =
+    cameraPreviewSpot ??
+    previewSpotForDeclaration(
+      cameraPreviewDeclaration,
+      inputBarViewport.w,
+      inputBarViewport.h,
+    );
   const renderPlacementControl = (
     placement: CapabilityPlacement,
     i: number,
@@ -13368,6 +13417,7 @@ export function App() {
             robot, like the perch itself. */}
         {terminalPreviewOpen &&
           introDone &&
+          terminalPreviewDeclaration &&
           !(
             avatarShow != null &&
             !(
@@ -13377,16 +13427,18 @@ export function App() {
           ) && (
             <TerminalPreviewCard
               sessionId={previewSession?.id ?? null}
-              title={previewSession?.title ?? "Terminal"}
+              title={previewSession?.title ?? PREVIEW_SHELL_LABELS.terminal}
               cols={previewSession?.cols}
               rows={previewSession?.rows}
-              spot={terminalPreviewSpot}
+              spot={terminalPreviewEffectiveSpot}
+              declaration={terminalPreviewDeclaration}
               onSpotChange={persistTerminalPreviewSpot}
               onCommand={dispatchPreviewCommand}
             />
           )}
         {chatPreviewOpen &&
           introDone &&
+          chatPreviewDeclaration &&
           !(
             avatarShow != null &&
             !(
@@ -13396,13 +13448,15 @@ export function App() {
           ) && (
             <ChatPreviewCard
               entries={pageChat}
-              spot={chatPreviewSpot}
+              spot={chatPreviewEffectiveSpot}
+              declaration={chatPreviewDeclaration}
               onSpotChange={persistChatPreviewSpot}
               onCommand={dispatchPreviewCommand}
             />
           )}
         {cameraPreviewOpen &&
           introDone &&
+          cameraPreviewDeclaration &&
           !(
             avatarShow != null &&
             !(
@@ -13416,7 +13470,8 @@ export function App() {
               mirrored={mirrored}
               photoUrl={photoUrl}
               getStream={getFeedStream}
-              spot={cameraPreviewSpot}
+              spot={cameraPreviewEffectiveSpot}
+              declaration={cameraPreviewDeclaration}
               onSpotChange={persistCameraPreviewSpot}
               onCommand={dispatchPreviewCommand}
             />

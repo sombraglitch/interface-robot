@@ -14,7 +14,6 @@ import {
 import {
   dragPreviewPosition,
   PREVIEW_CARD_FALLBACK_HEIGHT,
-  previewCardWidthFor,
   previewDefaultPosition,
   previewPositionFromSpot,
   previewSpotFromPosition,
@@ -22,27 +21,47 @@ import {
   type PreviewPosition,
   type PreviewSpot,
 } from "./preview-drag";
+import {
+  HOST_SLOT_CSS_VARS,
+  type HostSlotAccent,
+  type HostSlotSizeToken,
+} from "./host-slot";
+import {
+  PREVIEW_SHELL_LABELS,
+  previewCardWidthForSize,
+  type PreviewPieceZone,
+} from "./preview-piece";
 
 export function PreviewShell({
   kind,
   title,
   statusText,
   spot,
+  accent,
+  size,
+  zone,
   onSpotChange,
   onCommand,
   children,
 }: {
   kind: PreviewKind;
-  title: string;
+  /** Optional override; otherwise the host resolves the label from `kind`. */
+  title?: string;
   statusText: string;
   /** Persisted spot (left/top percents); null = default anchor. */
   spot?: PreviewSpot | null;
+  accent?: HostSlotAccent;
+  size?: HostSlotSizeToken;
+  zone?: PreviewPieceZone;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
   /** Runs a preview command by its registry id (close / fullscreen / move). */
   onCommand: (id: PreviewCommandId, value?: string) => void;
   children: ReactNode;
 }) {
+  const resolvedTitle = title ?? PREVIEW_SHELL_LABELS[kind];
+  const accentToken: HostSlotAccent = accent ?? "neutral";
+  const sizeToken: HostSlotSizeToken = size ?? "md";
   const cardRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<PreviewPosition | null>(null);
   const dragRef = useRef<{
@@ -82,7 +101,7 @@ export function PreviewShell({
         kind,
         viewport.w,
         viewport.h,
-        rect.width || previewCardWidthFor(viewport.w),
+        rect.width || previewCardWidthForSize(viewport.w, sizeToken),
         rect.height || PREVIEW_CARD_FALLBACK_HEIGHT,
       );
       setPos((prev) =>
@@ -105,7 +124,7 @@ export function PreviewShell({
     setPos((prev) =>
       prev && prev.left === next.left && prev.top === next.top ? prev : next,
     );
-  }, [spot, kind, viewport.w, viewport.h]);
+  }, [spot, kind, sizeToken, viewport.w, viewport.h]);
 
   const onHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const card = cardRef.current;
@@ -182,12 +201,20 @@ export function PreviewShell({
     <div
       ref={cardRef}
       data-preview-card={kind}
-      style={pos ? { left: pos.left, top: pos.top, bottom: "auto" } : undefined}
+      data-preview-accent={accentToken}
+      data-preview-size={sizeToken}
+      data-preview-zone={zone ?? "home"}
+      data-preview-label-source="host"
+      style={{
+        ...(pos ? { left: pos.left, top: pos.top, bottom: "auto" } : {}),
+        width: previewCardWidthForSize(viewport.w, sizeToken),
+        borderColor: HOST_SLOT_CSS_VARS[accentToken],
+      }}
       className="fixed bottom-14 left-[7.5rem] z-[36] w-[min(320px,72vw)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-raised)] shadow-lg"
     >
       <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-1.5">
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-[var(--text)]">
-          {title}
+          {resolvedTitle}
         </span>
         <span className="shrink-0 font-mono text-[10px] text-[var(--dim)]">
           {statusText}

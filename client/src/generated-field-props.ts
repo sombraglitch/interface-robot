@@ -2158,6 +2158,9 @@ export const FIELDS = {
     "capabilities": {
       "placements": {
         "name": "placements"
+      },
+      "previewShells": {
+        "name": "previewShells"
       }
     }
   },

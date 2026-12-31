@@ -27,6 +27,13 @@ import {
   normalizeHostSlotDeclaration,
   type HostSlotDeclaration,
 } from "../../../client/src/host-slot";
+import {
+  DEFAULT_PREVIEW_SHELL_DECLARATIONS,
+  PREVIEW_PIECE_KINDS,
+  PREVIEW_PIECE_ZONES,
+  normalizePreviewShellDeclaration,
+  type PreviewShellDeclaration,
+} from "../../../client/src/preview-piece";
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
@@ -40,6 +47,16 @@ export const hostSlotDeclarationSchema = z.object({
   accent: z.enum(HOST_SLOT_ACCENTS),
   size: z.enum(HOST_SLOT_SIZES),
   zone: z.enum(HOST_SLOT_ZONES),
+});
+
+/** Formal UI Manager declaration for a preview-shell host primitive:
+ *  kind + surface stage + semantic accent/size/zone only. */
+export const previewShellDeclarationSchema = z.object({
+  kind: z.enum(PREVIEW_PIECE_KINDS),
+  surface: z.literal("stage"),
+  accent: z.enum(HOST_SLOT_ACCENTS),
+  size: z.enum(HOST_SLOT_SIZES),
+  zone: z.enum(PREVIEW_PIECE_ZONES),
 });
 
 /** One generic placed capability control on the freeform canvas/stage.
@@ -153,6 +170,7 @@ export const shellLayoutRequest = z.object({
   capabilities: section(
     z.object({
       placements: z.array(capabilityPlacementInputSchema).max(30).optional(),
+      previewShells: z.array(z.unknown()).max(6).optional(),
     }),
   ).optional(),
 });
@@ -186,6 +204,7 @@ export const shellLayoutDoc = z.object({
   }),
   capabilities: z.object({
     placements: z.array(capabilityPlacementSchema),
+    previewShells: z.array(previewShellDeclarationSchema),
   }),
 });
 
@@ -251,7 +270,10 @@ export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
   canvasPage: { mode: "solid", chipPos: null },
   dock: { mode: "windows" },
   avatar: { skin: "orb", scale: 1, muted: false },
-  capabilities: { placements: [...DEFAULT_CAPABILITY_PLACEMENTS] },
+  capabilities: {
+    placements: [...DEFAULT_CAPABILITY_PLACEMENTS],
+    previewShells: [...DEFAULT_PREVIEW_SHELL_DECLARATIONS],
+  },
 };
 
 function clampFontSize(n: number): number {
@@ -371,6 +393,22 @@ export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
           }
           cleaned.push(clean);
           if (cleaned.length >= 30) break;
+        }
+        return cleaned;
+      })(),
+      previewShells: (() => {
+        const rawShells =
+          src.capabilities?.previewShells ??
+          d.capabilities.previewShells;
+        const cleaned: PreviewShellDeclaration[] = [];
+        const seenKinds = new Set<string>();
+        for (const item of rawShells) {
+          const clean = normalizePreviewShellDeclaration(item);
+          if (!clean) continue;
+          if (seenKinds.has(clean.kind)) continue;
+          seenKinds.add(clean.kind);
+          cleaned.push(clean);
+          if (cleaned.length >= PREVIEW_PIECE_KINDS.length) break;
         }
         return cleaned;
       })(),

@@ -8,6 +8,7 @@
 import { PreviewShell } from "./preview-shell";
 import type { PreviewCommandId } from "./preview-commands";
 import type { PreviewSpot } from "./preview-drag";
+import type { PreviewShellDeclaration } from "./preview-piece";
 
 export interface ChatPreviewEntry {
   question: string;
@@ -19,12 +20,15 @@ export interface ChatPreviewEntry {
 export function ChatPreviewCard({
   entries,
   spot,
+  declaration,
   onSpotChange,
   onCommand,
 }: {
   entries: readonly ChatPreviewEntry[];
   /** Persisted spot (left/top percents); null = default anchor. */
   spot?: PreviewSpot | null;
+  /** UI Manager host-primitive declaration (kind + tokens only). */
+  declaration?: PreviewShellDeclaration;
   /** Called on drag end with the new persisted spot. */
   onSpotChange?: (spot: PreviewSpot) => void;
   /** Runs a preview command by id (close / fullscreen / move). */
@@ -35,13 +39,15 @@ export function ChatPreviewCard({
   return (
     <PreviewShell
       kind="chat"
-      title="Chat"
       statusText={
         entries.length === 0
           ? "empty"
           : `${entries.length} exchange${entries.length === 1 ? "" : "s"}`
       }
       spot={spot}
+      accent={declaration?.accent}
+      size={declaration?.size}
+      zone={declaration?.zone}
       onSpotChange={onSpotChange}
       onCommand={onCommand}
     >
