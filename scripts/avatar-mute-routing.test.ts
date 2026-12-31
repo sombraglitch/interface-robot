@@ -142,3 +142,25 @@ test("App routes avatar-mute mentions before the local avatar mute branch; direc
   );
   expect(voiceBranch).toBeGreaterThan(avatarBranch);
 });
+
+test("checklist records the a57b1a3 live proof closure honestly", async () => {
+  const doc = await readFile(
+    join(repoRoot, "docs/capability-migration-checklist.md"),
+    "utf8",
+  );
+  expect(doc).toContain(
+    "**Live proof closure (2026-12-30, user-reported):** on deployed blue `a57b1a3`, the user tested the exact phrase \"Create avatar mute stage buttons\" and reported it works.",
+  );
+  expect(doc).toContain(
+    "no separate tap, reload, state, or variant-phrase details were reported for this closure",
+  );
+  expect(doc).toContain(
+    "The builder proof above remains the evidence for the variants, direct mute/unmute, hypothetical routing, both host-slot placements, and reload persistence.",
+  );
+  expect(doc).not.toContain(
+    "Residual:** live green `05b7313` still runs the pre-fix client",
+  );
+  expect(doc).not.toContain(
+    "Host-slot hardening (2026-12-30, uncommitted)",
+  );
+});
