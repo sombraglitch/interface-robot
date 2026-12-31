@@ -206,3 +206,59 @@ export function isCameraControlMention(
   if (IMPERATIVE_START_RE.test(bare) && !explanation) return false;
   return MENTION_QUESTION_RE.test(text) || /\?$/.test(text) || explanation;
 }
+
+// ---- Avatar mute mention-vs-command guard ----
+// Direct commands ("mute avatar", "unmute the orb", "silence the avatar")
+// keep the local orb quiet switch. Authoring/placement requests ("Create
+// avatar mute stage buttons", "place avatar mute controls", "show the avatar
+// mute placement") and questions/hypotheticals ("what does mute avatar do",
+// "what happens if I mute the avatar", "avatar mute?") belong to the Robot
+// pass, which places host stage controls via capabilityPlacements and must
+// never mute as a side effect. Live regression on green 05b7313: "Create
+// avatar mute stage buttons" hit the local mute branch.
+const AVATAR_MUTE_SUBJECT_RE =
+  /\b(mute|mutes|muted|muting|unmute|unmutes|unmuted|unmuting|silence|silenced|silencing|quiet|quieted|quieting)\b[^.]*\b(avatar|orb)\b|\b(avatar|orb)\b[^.]*\b(mute|mutes|muted|muting|unmute|unmutes|unmuted|unmuting|silence|silenced|silencing|quiet|quieted|quieting)\b/i;
+
+const AVATAR_MUTE_AUTHORING_VERB_RE =
+  /\b(create|author|build|make|add|put|place|show|hide|remove|delete|erase|update|change|edit|move|resize|recolor|relabel|install|setup|set\s+up)\b/i;
+
+const AVATAR_MUTE_CONTROL_NOUN_RE =
+  /\b(button|buttons|control|controls|placement|placements|stage|panel|panels|switch|switches|toggle|toggles|widget|widgets|slot|slots|ui|capability|capabilities)\b/i;
+
+// Questions and hypotheticals (including conditionals that don't end with
+// a question mark). Polite imperatives ("can you mute…", "could you unmute…")
+// are deliberately not matched here so they keep the local direct route.
+const AVATAR_MUTE_QUESTION_RE =
+  /^(?:what|what's|whats|how|why|does|do|is|are|was|were|where|when|which|who|can i|could i|should i|may i|if|suppose|imagine)\b|\bwhat happens\b|\bwould\s+(?:it|muting|mute|unmute|silencing|quieting)\b|\bwill\s+(?:it|muting|mute|unmute)\b|\bhypothetical\b/i;
+
+/** Whether `text` is about avatar/orb mute in a way that belongs to the
+ *  Robot pass rather than the local mute switch: a create/place/add/show/
+ *  remove/... request, a control/button/placement/stage mention, or a
+ *  question/hypothetical. Direct commands return false so they stay local. */
+export function isAvatarMuteControlMention(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  const text = instruction.trim();
+  if (!text) return false;
+  if (!AVATAR_MUTE_SUBJECT_RE.test(text)) return false;
+  if (
+    AVATAR_MUTE_AUTHORING_VERB_RE.test(text) ||
+    AVATAR_MUTE_CONTROL_NOUN_RE.test(text)
+  ) {
+    return true;
+  }
+  const explanation = MENTION_EXPLANATION_RE.test(text);
+  const bare = text
+    .replace(
+      /^(?:please\s+|pls\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)+/i,
+      "",
+    )
+    .trim();
+  const directImperative =
+    /^(mute|unmute|silence|quiet)\b/i.test(bare) &&
+    !explanation &&
+    !AVATAR_MUTE_QUESTION_RE.test(text);
+  if (directImperative) return false;
+  return AVATAR_MUTE_QUESTION_RE.test(text) || /\?$/.test(text) || explanation;
+}

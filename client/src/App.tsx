@@ -213,6 +213,7 @@ import {
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
+  isAvatarMuteControlMention,
   isCameraControlMention,
   isCapabilityAuthoringRequest,
   isWidgetRemoveRequest,
@@ -8411,6 +8412,16 @@ export function App() {
     // imperatives ("camera on", "hide the feed", "look at this", …) keep
     // their local routes below. See capability-authoring.ts.
     if (isCameraControlMention(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Avatar mute controls follow the same mention-vs-command rule: a
+    // create/place/add/show/remove request or button/control/placement/stage
+    // wording, and any question/hypothetical, route to the Robot pass for
+    // host stage placements; they must never hit the local mute branch below.
+    // Direct "mute avatar" / "unmute avatar" stays local.
+    if (isAvatarMuteControlMention(text)) {
       placeOverlay(text, viaVoice);
       return;
     }
