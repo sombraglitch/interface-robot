@@ -213,6 +213,7 @@ import {
 } from "./preview-drag";
 import { isMenuRearrangeRequest, moveMenuItem } from "./menu-order";
 import {
+  classifyLocalInput,
   isAvatarMuteControlMention,
   isCameraControlMention,
   isCapabilityAuthoringRequest,
@@ -8422,6 +8423,17 @@ export function App() {
     // host stage placements; they must never hit the local mute branch below.
     // Direct "mute avatar" / "unmute avatar" stays local.
     if (isAvatarMuteControlMention(text)) {
+      placeOverlay(text, viaVoice);
+      return;
+    }
+
+    // Exact-bare local gate: after the mention/authoring guards, only a
+    // fully anchored allowlisted command (camera on/off, avatar mute/unmute,
+    // approval gates, live-AI/tracking/pause/resume safety, exact clear
+    // canvas/drawings, exact tab/select) may reach the loose local branches
+    // below. Everything else goes to the Robot intent pass, so prose,
+    // questions, and hypotheticals never execute local state changes.
+    if (classifyLocalInput(text) !== "local") {
       placeOverlay(text, viaVoice);
       return;
     }

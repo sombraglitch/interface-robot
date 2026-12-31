@@ -262,3 +262,170 @@ export function isAvatarMuteControlMention(
   if (directImperative) return false;
   return AVATAR_MUTE_QUESTION_RE.test(text) || /\?$/.test(text) || explanation;
 }
+
+// ---- Exact-bare local gate ----
+// After the G1–G6 mention/authoring guards, only fully anchored exact bare
+// commands (and the safety/direct commands that must stay local) may reach
+// the loose local regex branches. Everything else goes to the Robot intent
+// pass, so prose/questions/hypotheticals can never execute local state changes.
+// Trailing '?' is deliberately excluded: question-shaped text routes Robot.
+export type LocalInputClass = "local" | "robot";
+
+const LOCAL_POLITE =
+  "(?:please\\s+|pls\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+)?";
+const LOCAL_END = "[.!]?";
+
+export const LOCAL_EXACT_ALLOWLIST: readonly {
+  id: string;
+  pattern: RegExp;
+}[] = [
+  {
+    id: "camera.on",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:camera\\s+on|turn\\s+on\\s+the\\s+camera|start\\s+the\\s+camera)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "camera.off",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:camera\\s+off|turn\\s+off\\s+the\\s+camera|stop\\s+the\\s+camera|kill\\s+the\\s+camera)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "avatar.mute",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:mute|silence|quiet)\\s+(?:the\\s+)?(?:avatar|orb)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "avatar.unmute",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}unmute\\s+(?:the\\s+)?(?:avatar|orb)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "avatar.mute.reversed",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:the\\s+)?(?:avatar|orb)\\s+(?:mute|unmute|silence|quiet)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "approval.gates",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}approval\\s+gates?\\s+(?:on|off)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "live-ai.plain",
+    pattern:
+      /^(?:please\s+)?(?:can\s+you\s+)?(?:the\s+)?live\s*ai(?:\s+(?:on|off))?[.!]?$/i,
+  },
+  {
+    id: "live-ai.turn",
+    pattern:
+      /^(?:please\s+)?(?:turn|switch)\s+(?:on|off)\s+(?:the\s+)?live\s*ai[.!]?$/i,
+  },
+  {
+    id: "live-ai.turn.postfix",
+    pattern:
+      /^(?:please\s+)?(?:turn|switch)\s+(?:the\s+)?live\s*ai\s+(?:on|off)[.!]?$/i,
+  },
+  {
+    id: "live-ai.enable",
+    pattern:
+      /^(?:please\s+)?(?:enable|disable|arm)\s+(?:the\s+)?live\s*ai[.!]?$/i,
+  },
+  {
+    id: "live-ai.watching",
+    pattern: /^(?:please\s+)?(?:start|stop)\s+watching[.!]?$/i,
+  },
+  {
+    id: "tracking.on",
+    pattern:
+      /^(?:please\s+)?(?:can\s+you\s+)?(?:turn|switch)\s+on\s+(?:the\s+)?tracking[.!]?$/i,
+  },
+  {
+    id: "tracking.on.plain",
+    pattern: /^tracking on[.!]?$/i,
+  },
+  {
+    id: "tracking.off",
+    pattern:
+      /^(?:please\s+)?(?:tracking\s+off|stop\s+tracking|turn\s+off\s+(?:the\s+)?tracking|tracker\s+off|targeting\s+off|stop\s+targeting|cancel\s+targeting|turn\s+off\s+(?:the\s+)?targeting|untrack)[.!]?$/i,
+  },
+  {
+    id: "feed.pause",
+    pattern:
+      /^(?:pause|stop)(?:\s+the)?(?:\s+(?:feed|tracking|video))?[.!]?$/i,
+  },
+  {
+    id: "feed.resume",
+    pattern:
+      /^(?:resume|unpause|keep\s+going|start)(?:\s+the)?(?:\s+(?:feed|tracking))?[.!]?$/i,
+  },
+  {
+    id: "clear.canvas",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:clear|remove|erase)\\s+(?:the\\s+)?(?:canvas|overlay|screen|elements?)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "clear.drawings",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:clear|erase)\\s+(?:the\\s+)?(?:drawings?|marks?)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "tab.new",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:new\\s+tab|open\\s+another\\s+tab)${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "tab.close",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}close\\s+(?:the\\s+|this\\s+)?tab${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "tab.next",
+    pattern: new RegExp(
+      `^${LOCAL_POLITE}(?:next|switch)(?:\\s+to)?\\s+(?:the\\s+)?tab${LOCAL_END}$`,
+      "i",
+    ),
+  },
+  {
+    id: "track.select",
+    pattern:
+      /^(?:please\s+)?(?:select|highlight|show|open)?\s*(?:the\s+)?(?:rectangle|rect|track|box|number|#)\s*#?\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:one)?[.!]?$/i,
+  },
+];
+
+/** Exact-bare gate: true only for a fully anchored command in the allowlist
+ *  (no arbitrary prose, no question mark). Pure function, shared by the App
+ *  route and the tests. */
+export function isExactLocalCommand(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  const text = instruction.trim().replace(/\s+/g, " ");
+  if (!text) return false;
+  return LOCAL_EXACT_ALLOWLIST.some((entry) => entry.pattern.test(text));
+}
+
+/** Pure local-vs-Robot classifier used right after the G1–G6 guards. */
+export function classifyLocalInput(
+  instruction?: string | null,
+): LocalInputClass {
+  return isExactLocalCommand(instruction) ? "local" : "robot";
+}
