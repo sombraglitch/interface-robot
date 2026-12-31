@@ -309,7 +309,11 @@ test("checklist records the preview invariants and their scope", async () => {
     join(repoRoot, "docs/capability-migration-checklist.md"),
     "utf8",
   );
-  expect(doc).toContain("### Preview invariants fix (uncommitted)");
+  expect(doc).toContain("### Preview invariants fix");
+  expect(doc).not.toContain("### Preview invariants fix (uncommitted)");
+  expect(doc).toContain(
+    "_No descriptor, permission, registry, or action count changes: still 45 descriptor ids across 26 registry entries, 67 registry controls, and 62 actions._",
+  );
   expect(doc).toContain("One camera viewpoint:");
   expect(doc).toContain("data-stage-feed-suppressed=\"camera-preview\"");
   expect(doc).toContain("Camera preview open · stage feed hidden");
@@ -318,5 +322,11 @@ test("checklist records the preview invariants and their scope", async () => {
   expect(doc).toContain("CAMERA_PREVIEW_HONESTY_LINE");
   expect(doc).toContain(
     "direct preview ask without that qualifier keeps existing instructed-pass behavior",
+  );
+  expect(doc).toContain(
+    "**Live proof closure (2026-12-30, user-reported):** the user tested deployed blue `23cb3d7` (green rollback `981070e`) and reported both behaviors worked live: blank camera preview with explicit don't-turn-camera-on / no camera-on, and one camera viewpoint only (never fullscreen/stage plus preview duplicate).",
+  );
+  expect(doc).toContain(
+    "Scope: this records exactly those two reported behaviors; no separate tap, reload, or phrase-variant details were reported for this closure.",
   );
 });
