@@ -1,5 +1,5 @@
-// The avatar-mute commands: mute or unmute the orb's voice and observer
-// comments. User-only capability pair (USER_ONLY_PERMISSION): the App listens
+// The avatar-mute commands: mute or unmute the orb's voice, all bubbles, and
+// observer comments. User-only capability pair (USER_ONLY_PERMISSION): the App listens
 // for these ids on interface-robot:avatar-mute-command and runs them through
 // Record handlers keyed by AvatarMuteCommandId, so a registry row without a
 // handler is a compile error. Canvas, agent, and observer callers are refused
@@ -13,12 +13,12 @@ export const AVATAR_MUTE_COMMANDS = [
   {
     id: "avatar.muteOn",
     label: "Mute avatar",
-    aria: "Mute the avatar's voice and comments",
+    aria: "Mute the avatar's voice, bubbles, and comments",
   },
   {
     id: "avatar.muteOff",
     label: "Unmute avatar",
-    aria: "Unmute the avatar's voice and comments",
+    aria: "Unmute the avatar's voice, bubbles, and comments",
   },
 ] as const;
 

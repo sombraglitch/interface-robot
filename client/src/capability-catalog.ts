@@ -968,8 +968,8 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     family: "avatar-mute",
     target: "on",
     stateSemantics: {
-      activeMeans: "avatar muted (voice and observer comments off)",
-      inactiveMeans: "avatar unmuted",
+      activeMeans: "avatar muted (voice, all bubbles, and observer comments off)",
+      inactiveMeans: "avatar unmuted (voice and bubbles normal)",
     },
     params: {},
     permission: USER_ONLY_PERMISSION,
@@ -982,8 +982,8 @@ export const BUILTIN_CAPABILITY_SPECS: readonly BuiltinCapabilitySpec[] = [
     family: "avatar-mute",
     target: "off",
     stateSemantics: {
-      activeMeans: "avatar unmuted",
-      inactiveMeans: "avatar muted (voice and observer comments off)",
+      activeMeans: "avatar unmuted (voice and bubbles normal)",
+      inactiveMeans: "avatar muted (voice, all bubbles, and observer comments off)",
     },
     params: {},
     permission: USER_ONLY_PERMISSION,

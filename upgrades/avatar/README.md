@@ -60,7 +60,10 @@ mount, not a rewrite. One piece, done right, dropped in whole.
 - **Talking bubble + API voice.** Every reply lands in the bubble first
   and stays up after speaking, so a missed line is still readable. The
   bubble never depends on the voice working. Speech synthesis speaks
-  the reply; thinking shows animated dots in the bubble.
+  the reply; thinking shows animated dots in the bubble. While the host
+  avatar mute is on, **all** bubbles are suppressed (automated, model,
+  and observer) and nothing is spoken; unmuting restores normal bubbles
+  and voice.
 - **Pitch follows size.** Tiny orb squeaks (pitch up to ~1.5), normal
   size is the usual deep 0.55, huge/squished drops to a ~0.31 rumble.
   The orb comments out loud when its pitch class changes.
@@ -69,8 +72,10 @@ mount, not a rewrite. One piece, done right, dropped in whole.
   leave it. Past the size that fits the screen it **squishes** — height
   soft-caps while width keeps bulging, so it pancakes wider than tall
   with a strained face.
-- **Drag to move.** It stays where it's dropped. Size and position
-  persist in `localStorage` and are reported through `onSelfState`.
+- **Drag to move.** It stays where it's dropped and gives a simple
+  bounce on drop/move end (no canned position bubble). Size and position
+  persist in `localStorage` and are reported through `onSelfState`; the
+  position zone remains part of the model's self-state context only.
 - **Self-awareness.** The host measures the real rendered orb into an
   `AvatarSelfState` JSON snapshot — size (scale, label, px, squish),
   position (offset, zone, center %), state (mode, emotion, glitching),
@@ -189,7 +194,8 @@ Commenting rules, so the bystander doesn't become a heckler:
   the orb directly, or the Robot is presenting something, observer
   comments wait or drop.
 - **Bubble always, voice when it's worth it.** Same rule as direct
-  replies: the line lands in the talking bubble either way.
+  replies: the line lands in the talking bubble either way, unless the
+host avatar mute is on (which suppresses all bubbles and voice).
 
 ### "Hold on" — mute until the next poke
 
@@ -201,14 +207,15 @@ The user can shut the orb up, and it stays shut up:
   in the direct-talk transcript *before* any model call — muting must
   be instant and reliable, not a model's opinion. One short
   acknowledgment is allowed (*"Aight, quiet."*), then silence. A dimmed
-  / sleepy face and a bubble note show it's muted, so it never looks
-  broken.
+  / sleepy face shows it's muted (its mute class), so it never looks
+  broken; every bubble is suppressed while muted (automated, model, and
+  observer alike), so no position notice or reply card appears.
 - **It stays disabled until the next poke interaction.** No timer, no
   auto-wake, no observer event overrides the mute — a card popping up
   is not permission to talk. The poke is the user saying "you can talk
-  again": that poke wakes it (short *"I'm back."*), and the next press
-  is a normal mic press. Pinch/drag while muted still work silently —
-  only its voice and commentary are off.
+  again": that poke wakes it, and the next press is a normal mic press.
+  Pinch/drag while muted still work silently (drag still bounces) — its
+  voice and all bubbles/commentary are off, not just voice.
 - The same mute phrase typed in the input bar may also mute it (the
   host sees it in the observation feed), but the Robot still receives
   and handles that message normally — muting the avatar never mutes
@@ -305,7 +312,8 @@ The "hold on" mute is a `muted` flag carried in the avatar bridge
 state, not just component state inside the orb. That matters: the
 sidecar checks it **before** generating or delivering an observer
 comment (muted means no comment is produced at all, not produced and
-hidden), the shell can show the muted/sleepy state wherever the
+hidden), the orb also suppresses every automated/model/observer bubble
+and voice, the shell can show the muted/sleepy state wherever the
 avatar appears, and the mute survives a reload or remount because the
 bridge/sidecar holds it. Only a poke interaction — delivered through
 the bridge like any other poke — clears it. No timer, no observer

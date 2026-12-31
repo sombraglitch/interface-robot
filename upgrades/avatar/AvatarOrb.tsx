@@ -98,9 +98,9 @@ export interface AvatarOrbProps {
   greeting?: string;
   /** Show the JSON controls panel (self-state, size buttons, voice picker). */
   showControls?: boolean;
-  /** Host mute: no voice and no mic. A press is a poke that asks the host
-   *  to unmute instead (no burst, no listening); the bubble still shows
-   *  replies so a muted line stays readable. */
+  /** Host mute: no voice, no mic, and no bubbles (automated, model, or
+   *  observer). A press is a poke that asks the host to unmute instead (no
+   *  burst, no listening). */
   muted?: boolean;
   /** Called when a press happens while muted (the host clears its mute). */
   onUnmute?: () => void;
@@ -342,13 +342,21 @@ export function AvatarOrb({
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [offset, orbScale, bubbleKey, mode, skin]);
+  }, [offset, orbScale, bubbleKey, mode, skin, muted]);
   // Fade by a readable time (4-6s by length) counted from the line
   // itself: a later mode change (the voice finishing) must not restart
   // the clock, or the bubble would outlive its welcome.
   useEffect(() => {
+    if (muted) {
+      setBubbleVisible(false);
+      return;
+    }
     if (modeRef.current === "thinking") {
       setBubbleVisible(true);
+      return;
+    }
+    if (!bubbleText) {
+      setBubbleVisible(false);
       return;
     }
     setBubbleVisible(true);
@@ -356,11 +364,11 @@ export function AvatarOrb({
     const timer = window.setTimeout(() => setBubbleVisible(false), readableMs);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubbleKey]);
+  }, [bubbleKey, muted]);
   useEffect(() => {
-    // Thinking dots stay up until the reply replaces them.
-    if (mode === "thinking") setBubbleVisible(true);
-  }, [mode]);
+    // Thinking dots stay up until the reply replaces them (never while muted).
+    if (mode === "thinking" && !muted) setBubbleVisible(true);
+  }, [mode, muted]);
 
   const setModeBoth = useCallback((m: Mode) => {
     modeRef.current = m;
@@ -384,17 +392,21 @@ export function AvatarOrb({
     (window as WindowWithVoice).__irVoice?.stop();
   }, []);
 
-  // Muting cuts whatever is sounding right now.
+  // Muting cuts whatever is sounding right now and clears/hides the whole
+  // bubble surface (automated, model, and observer lines alike).
   useEffect(() => {
-    if (muted) cancelVoice();
+    if (!muted) return;
+    cancelVoice();
+    setBubbleVisible(false);
+    setBubbleText("");
   }, [muted, cancelVoice]);
 
   const speak = useCallback(
     (text: string) => {
+      // Muted suppresses every avatar bubble, not just voice.
+      if (mutedRef.current) return;
       setBubbleText(text);
       setBubbleKey((k) => k + 1);
-      // Muted: the line still lands in the bubble, but nothing sounds.
-      if (mutedRef.current) return;
       const bridge = (window as WindowWithVoice).__irVoice;
       if (!bridge) {
         setNotice("no voice is available here — read my bubble");
@@ -539,10 +551,12 @@ export function AvatarOrb({
     onSelfState?.(selfState);
   };
 
-  // Bubble-only line (no voice): the orb noticing itself changed.
+  // Bubble-only line (no voice): the orb noticing itself changed. Suppressed
+  // while muted; the visual emotion still changes.
   function noticeSelf(text: string, e: Emotion) {
     if (modeRef.current !== "idle") return;
     wearEmotion(e, 5000);
+    if (mutedRef.current) return;
     setBubbleText(text);
     setBubbleKey((k) => k + 1);
   }
@@ -618,12 +632,7 @@ export function AvatarOrb({
     }
   }
 
-  function applyPosition(
-    nextOffset: { x: number; y: number },
-    prevZoneOverride?: ReturnType<typeof describePositionZone>,
-  ) {
-    const prevZone =
-      prevZoneOverride ?? describePositionZone(offsetRef.current.x, offsetRef.current.y);
+  function applyPosition(nextOffset: { x: number; y: number }) {
     const clamped = clampOffset(nextOffset);
     setOffset(clamped);
     try {
@@ -632,15 +641,9 @@ export function AvatarOrb({
       // Position just won't persist on this browser.
     }
     reportRef.current(snapshotSelfState({ offset: clamped }));
-    const zone = describePositionZone(clamped.x, clamped.y);
-    if (zone !== prevZone) {
-      noticeSelf(
-        zone === "center"
-          ? "Home sweet center. Right where I belong."
-          : `Posted up ${zone.replace("-", " and ")} now. I see the whole screen from here.`,
-        zone === "center" ? "happy" : "curious",
-      );
-    }
+    // Position awareness stays in the self-state sent to the model; the
+    // visible feedback is a simple bounce on every drop / move end.
+    setBounceKey((k) => k + 1);
   }
 
   function moveToLabel(position: PositionLabel) {
@@ -996,7 +999,7 @@ export function AvatarOrb({
   // Observer comments from the host's observation feed: something
   // happened on screen (an input-bar send, a card, a delegation) and
   // the orb just reacts. It never routes anywhere and never does the
-  // work; a muted orb still shows the line in its bubble, silently.
+  // work; a muted orb suppresses the bubble (speak() returns early).
   useEffect(() => {
     const onObserve = (event: Event) => {
       const detail = (
@@ -1203,11 +1206,8 @@ export function AvatarOrb({
     setDragging(false);
     wake();
     if (press?.moved) {
-      // Dropped: stay here, remember the spot, report it, notice it.
-      applyPosition(
-        offsetRef.current,
-        describePositionZone(press.startOffset.x, press.startOffset.y),
-      );
+      // Dropped: stay here, remember the spot, report it, and bounce.
+      applyPosition(offsetRef.current);
     } else if (press && Date.now() - press.at < 700) {
       // A short, still press is a mic press.
       pressOrb(press.zone);
@@ -1576,11 +1576,15 @@ export function AvatarOrb({
           onPointerCancel={onOrbPointerUp}
         >
           {/* the agent's talking bubble: rides the orb, clamped on screen.
+              Suppressed entirely while muted (automated, model, and observer
+              lines); unmuted replies render normally.
               The outer box only positions (transform, never `left`, so the
               shrink-to-fit width cannot feed back into the clamp); the
               inner card keeps the pop animation. */}
+          {!muted && (thinking || bubbleText.trim().length > 0) && (
           <div
             ref={bubbleRef}
+            data-avatar-bubble
             className="pointer-events-none absolute z-20"
             style={{
               left: 0,
@@ -1634,6 +1638,7 @@ export function AvatarOrb({
               />
           </div>
           </div>
+          )}
 
           {/* listening rings */}
           <div className="relative flex items-center justify-center">
