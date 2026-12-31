@@ -252,4 +252,13 @@ test("checklist records the exact-bare gate, allowlist, and Robot route", async 
   expect(doc).toContain("how do I clear the canvas");
   expect(doc).toContain("tell me about camera off");
   expect(doc).toContain("tell me about avatar mute");
+  expect(doc).toContain(
+    "**Live proof closure (2026-12-30, user-reported):** on deployed green `efadfbb`, the user tested the exact-bare local gate and reported the last build worked.",
+  );
+  expect(doc).toContain(
+    "the user did not report which phrases were exercised or any separate tap, reload, or state details for this closure",
+  );
+  expect(doc).toContain(
+    "the builder proof above remains the evidence for the specific exact commands, swallow-phrase routing, and host-slot placement",
+  );
 });
