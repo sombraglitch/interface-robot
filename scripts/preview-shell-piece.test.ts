@@ -312,7 +312,7 @@ test("App/PreviewShell wire declarations, host-resolved labels/tokens, and chip_
   expect(app).toContain("declaration={cameraPreviewDeclaration}");
   expect(app).toContain("terminalPreviewOpen &&\n          introDone &&\n          terminalPreviewDeclaration");
   expect(app).toContain("chatPreviewOpen &&\n          introDone &&\n          chatPreviewDeclaration");
-  expect(app).toContain("cameraPreviewOpen &&\n          introDone &&\n          cameraPreviewDeclaration");
+  expect(app).toContain("cameraPreviewVisible && cameraPreviewDeclaration");
 
   expect(shell).toContain("PREVIEW_SHELL_LABELS[kind]");
   expect(shell).toContain("HOST_SLOT_CSS_VARS[accentToken]");

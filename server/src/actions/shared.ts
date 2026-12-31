@@ -61,17 +61,42 @@ export const cameraAction = z.enum([
 
 export type CameraAction = z.infer<typeof cameraAction>;
 
+/** An instruction that explicitly forbids turning the camera on (e.g.
+ *  "open the camera preview, but don't turn the camera on", "without
+ *  turning on the camera", "keep the camera off"). Used to deterministically
+ *  strip any camera-wake order from an otherwise instructed Robot pass. */
+const CAMERA_ON_REFUSAL_RE =
+  /\b(?:don'?t|do\s+not|never|must\s+not|should\s+not|shouldn'?t)\s+(?:turn|switch)\s+(?:the\s+|your\s+)?camera\s+on\b|\b(?:don'?t|do\s+not|never|must\s+not|should\s+not|shouldn'?t)\s+(?:turn|switch)\s+on\s+(?:the\s+|your\s+)?camera\b|\b(?:don'?t|do\s+not|never|must\s+not|should\s+not|shouldn'?t)\s+(?:start|wake|activate|enable|use)\s+(?:the\s+|your\s+)?camera\b|\bwithout\s+(?:turning\s+(?:on\s+)?(?:the\s+|your\s+)?camera|starting\s+(?:the\s+|your\s+)?camera|waking\s+(?:the\s+|your\s+)?camera|activating\s+(?:the\s+|your\s+)?camera|enabling\s+(?:the\s+|your\s+)?camera|using\s+(?:the\s+|your\s+)?camera|(?:the\s+|your\s+)?camera|turning\s+it\s+on)\b|\bkeep\s+(?:the\s+|your\s+)?camera\s+off\b|\b(?:the\s+|your\s+)?camera\s+(?:stays?|remains?|keeps?|must\s+stay|should\s+stay)\s+off\b|\b(?:the\s+|your\s+)?camera\s+off\b|\bno\s+camera\b/i;
+
+export function instructionForbidsCameraOn(
+  instruction?: string | null,
+): boolean {
+  return !!instruction && CAMERA_ON_REFUSAL_RE.test(instruction);
+}
+
 /** The camera-order gate: only an instructed pass (a user's ask
  *  being worked) may flip the camera. Automatic passes — a draw
  *  pass with no instruction, an intro-only setup pass, a failed
  *  step — have their orders dropped to "none" here, server-side,
- *  whatever the model returned. The charter in the prompt is the
- *  guidance; this is the lock. */
+ *  whatever the model returned. When the instruction explicitly
+ *  forbids turning the camera on, every wake/show order is forced to
+ *  "none" too (an explicit "off" may remain off). The charter in the
+ *  prompt is the guidance; this is the lock. */
 export function gatedCameraOrder(
   order: CameraAction | null | undefined,
   instructed: boolean,
+  instruction?: string | null,
 ): CameraAction {
-  return instructed ? (order ?? "none") : "none";
+  if (!instructed) return "none";
+  const next = order ?? "none";
+  if (
+    instructionForbidsCameraOn(instruction) &&
+    next !== "none" &&
+    next !== "off"
+  ) {
+    return "none";
+  }
+  return next;
 }
 
 // The tracking gate: in camera mode TRACKING IS OFF BY DEFAULT —

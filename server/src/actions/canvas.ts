@@ -108,6 +108,8 @@ const CANVAS_INVOKABLE_CAPABILITY_IDS = BUILTIN_CAPABILITY_IDS.filter(
   (id) => !USER_ONLY_CAPABILITY_IDS.includes(id),
 );
 export const CONNECTED_SLOT_BUTTONS_LINE = `CONNECTED SLOT BUTTONS: a <button data-capability="<id>">…</button> in the HTML slot invokes that registered host capability on tap — the host validates id/permission, runs the real handler, updates the button's aria-pressed and data-capability-active attributes, and fires interface-robot:capability-state so the button redraws. The JS slot has api.invokeCapability(id, params) for the same bridge. Descriptor-backed ids invokable from canvas slots and overlay widgets are currently: ${CANVAS_INVOKABLE_CAPABILITY_IDS.join(", ")}. ${userOnlyStagePlacementGuide()} Any other id (including a menu-control placement id such as panels or approval-gates) returns Unknown capability and changes nothing — menu controls placed through the placement ledger render their real row, but are not descriptor-backed unless a descriptor is registered. The canvas authors the button; the app owns the power — never build a dead lookalike button.`;
+export const CAMERA_PREVIEW_HONESTY_LINE =
+  "CAMERA PREVIEW vs CAMERA POWER: opening a camera preview is a view of the feed. If the user asks to open the camera preview WITHOUT forbidding camera power, you may treat that as an explicit request to see the camera and return camera:'on' (or 'selfie'/'rear') — and then say plainly in the narration/voice that you turned the camera on. If the user says not to turn the camera on, without turning it on, keep the camera off, or similar, NEVER return a camera order: the server forces it to 'none', the preview opens blank ('No camera feed'), and you must not call getUserMedia, wake the camera, or claim the card turned it on. While the camera preview is open the host suppresses the stage feed so there is exactly ONE camera viewpoint; fullscreen closes the preview before showing the canvas.";
 import {
   cleanTerminalAction,
   executeTerminalAction,
@@ -711,6 +713,7 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep it, replace it whole, or patch one exact snippet:",
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
+        CAMERA_PREVIEW_HONESTY_LINE,
         ...capabilityStatePrompt,
         ...overlayWidgetLines(overlayWidgets, args.instruction),
         ...memoryLines(args.memory),
@@ -1045,7 +1048,11 @@ export const canvasActions = {
         // Automatic passes (no user instruction) cannot flip the
         // camera — the order drops to "none" server-side, whatever
         // the model returned. The charter is guidance; this is the lock.
-        camera: gatedCameraOrder(result.camera ?? "none", !!args.instruction),
+        camera: gatedCameraOrder(
+          result.camera ?? "none",
+          !!args.instruction,
+          args.instruction,
+        ),
         // An instructed pass does the work — it never answers a
         // request (including an accepted offer) with another offer.
         offer: args.instruction ? null : (result.offer ?? null),
@@ -1312,6 +1319,7 @@ export const canvasActions = {
         "The overlay's current code — three slots (HTML, CSS, JS). Return one edit per slot: keep the slots the request doesn't touch; patch or replace the ones it does:",
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
+        CAMERA_PREVIEW_HONESTY_LINE,
         ...capabilityStatePrompt,
         ...overlayWidgetLines(overlayWidgets, args.instruction ?? args.chainOriginal),
         ...memoryLines(args.memory),
@@ -1711,6 +1719,7 @@ export const canvasActions = {
             : gatedCameraOrder(
                 result.camera ?? "none",
                 !((result.intro && !args.chainStep) || result.failed),
+                args.instruction ?? args.chainOriginal,
               ),
         // A placement is the user acting (often accepting an
         // offer) — it never returns an offer of its own.

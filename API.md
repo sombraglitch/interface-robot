@@ -1002,7 +1002,16 @@ CSS/HTML, hex colors, unknown kinds, and extra keys are rejected. The existing
 capability surface; `fullscreen` / `move` are fixed host command-table actions
 for the declared kind (never declaration-supplied command ids), and the
 camera preview stays feed-only (blank with no video / no `getUserMedia` when
-there is no feed or the feed is hidden).
+there is no feed or the feed is hidden). One camera viewpoint is enforced
+host-side: while the declared camera preview is mounted, the stage feed
+wrapper is hidden (`visibility: hidden`; the media element keeps playing and
+tracking keeps running) with a `Camera preview open · stage feed hidden`
+notice, and `preview.camera.fullscreen` closes the preview before handing off
+to the canvas page. When the instruction explicitly forbids turning the
+camera on (`instructionForbidsCameraOn`), `gatedCameraOrder` deterministically
+suppresses every camera-wake order from the Robot pass; a direct preview ask
+without that qualifier may still order the camera on and is required to
+announce it honestly.
 
 ### `saveShellLayout` → same · persists to `shell_layout`
 

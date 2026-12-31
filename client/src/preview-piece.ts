@@ -210,3 +210,35 @@ export function previewSpotForDeclaration(
     ) ?? null
   );
 }
+
+/** Camera viewpoint invariant: the host camera preview is actually mounted
+ *  only when it is open, declared, past the intro, and not hidden by an
+ *  avatar takeover. */
+export function cameraPreviewOwnsViewpoint(opts: {
+  cameraPreviewOpen: boolean;
+  declared: boolean;
+  introDone: boolean;
+  avatarTakeover: boolean;
+}): boolean {
+  return (
+    opts.cameraPreviewOpen &&
+    opts.declared &&
+    opts.introDone &&
+    !opts.avatarTakeover
+  );
+}
+
+/** Camera viewpoint invariant: while the host camera preview is visible and a
+ *  stage picture would otherwise be shown, suppress the stage feed (one camera
+ *  picture at a time). Blank/hidden previews need no suppression. */
+export function stageFeedSuppressedForCameraPreview(opts: {
+  cameraPreviewVisible: boolean;
+  source: "camera" | "photo" | "video" | "none";
+  feedHidden: boolean;
+}): boolean {
+  return (
+    opts.cameraPreviewVisible &&
+    opts.source !== "none" &&
+    !opts.feedHidden
+  );
+}

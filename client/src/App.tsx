@@ -186,8 +186,10 @@ import { CameraPreviewCard } from "./preview-camera";
 import {
   DEFAULT_PREVIEW_SHELL_DECLARATIONS,
   PREVIEW_SHELL_LABELS,
+  cameraPreviewOwnsViewpoint,
   previewShellDeclarationFor,
   previewSpotForDeclaration,
+  stageFeedSuppressedForCameraPreview,
   type PreviewShellDeclaration,
 } from "./preview-piece";
 import {
@@ -11697,6 +11699,26 @@ export function App() {
       inputBarViewport.w,
       inputBarViewport.h,
     );
+  // One camera viewpoint at a time: while the declared camera preview is
+  // actually mounted, suppress the stage feed picture (tracking and canvas
+  // overlays keep running; the media element keeps playing hidden).
+  const avatarTakeoverHidesPreview =
+    avatarShow != null &&
+    !(
+      avatarShow.intro === true &&
+      (avatarShow.mode === "stay" || avatarShow.mode === "drift")
+    );
+  const cameraPreviewVisible = cameraPreviewOwnsViewpoint({
+    cameraPreviewOpen,
+    declared: cameraPreviewDeclaration !== null,
+    introDone,
+    avatarTakeover: avatarTakeoverHidesPreview,
+  });
+  const stageFeedSuppressedByPreview = stageFeedSuppressedForCameraPreview({
+    cameraPreviewVisible,
+    source,
+    feedHidden: feedHiddenActive,
+  });
   const renderPlacementControl = (
     placement: CapabilityPlacement,
     i: number,
@@ -11854,9 +11876,14 @@ export function App() {
             while the TV shows only the canvas. */}
         <div
           ref={feedWrapRef}
+          data-stage-feed-suppressed={
+            stageFeedSuppressedByPreview ? "camera-preview" : undefined
+          }
           className="absolute inset-0"
           style={
-            feedHiddenActive ? { visibility: "hidden" } : undefined
+            feedHiddenActive || stageFeedSuppressedByPreview
+              ? { visibility: "hidden" }
+              : undefined
           }
         >
         <video
@@ -12021,6 +12048,17 @@ export function App() {
         })}
 
         </div>
+
+        {stageFeedSuppressedByPreview && (
+          <div
+            data-stage-feed-suppressed-notice
+            className="pointer-events-none absolute inset-x-0 top-3 z-[22] flex justify-center"
+          >
+            <span className="rounded-full border border-[var(--accent-dim)] bg-[rgba(6,10,7,0.88)] px-3 py-1.5 font-mono text-xs text-[var(--accent)] shadow-lg">
+              Camera preview open · stage feed hidden
+            </span>
+          </div>
+        )}
 
         {/* HTML overlay canvas — three code slots per open
             tab: the agent authors each window as real HTML,
@@ -13454,16 +13492,7 @@ export function App() {
               onCommand={dispatchPreviewCommand}
             />
           )}
-        {cameraPreviewOpen &&
-          introDone &&
-          cameraPreviewDeclaration &&
-          !(
-            avatarShow != null &&
-            !(
-              avatarShow.intro === true &&
-              (avatarShow.mode === "stay" || avatarShow.mode === "drift")
-            )
-          ) && (
+        {cameraPreviewVisible && cameraPreviewDeclaration && (
             <CameraPreviewCard
               source={source}
               feedHidden={feedHiddenActive}
