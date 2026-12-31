@@ -388,6 +388,9 @@ test("checklist records the formal host-slot declaration and proof", async () =>
     "utf8",
   );
   expect(doc).toContain(
+    "### First composition piece: formal host-slot declaration",
+  );
+  expect(doc).not.toContain(
     "### First composition piece: formal host-slot declaration (uncommitted)",
   );
   expect(doc).toContain(
@@ -400,4 +403,13 @@ test("checklist records the formal host-slot declaration and proof", async () =>
     "Robot `capabilityPlacements` remains the order channel",
   );
   expect(doc).toContain("the pass never pre-mutes");
+  expect(doc).toContain(
+    "**Live proof closure (2026-12-30, user-reported):** on deployed blue `ef9b72a`, the user tested the host-slot composition; their screenshot/report says the host-slot composition works and the Robot moved the mute/unmute buttons to different zones.",
+  );
+  expect(doc).toContain(
+    "no separate tap, reload, synthetic-click, CSS/JS isolation, or widget-cover details were reported in this closure",
+  );
+  expect(doc).toContain(
+    "The builder proof above remains the evidence for those.",
+  );
 });
