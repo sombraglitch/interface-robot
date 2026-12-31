@@ -2157,37 +2157,7 @@ export const FIELDS = {
     },
     "capabilities": {
       "placements": {
-        "capabilityId": {
-          "name": "capabilityId",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "surface": {
-          "name": "surface"
-        },
-        "x": {
-          "name": "x",
-          "type": "number",
-          "step": "any"
-        },
-        "y": {
-          "name": "y",
-          "type": "number",
-          "step": "any"
-        },
-        "size": {
-          "name": "size",
-          "type": "number",
-          "step": "any"
-        },
-        "color": {
-          "name": "color",
-          "maxLength": 32
-        },
-        "label": {
-          "name": "label",
-          "maxLength": 80
-        }
+        "name": "placements"
       }
     }
   },

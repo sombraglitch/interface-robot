@@ -8,9 +8,11 @@
 // bridge, not a special renderer case.
 //
 // User-only descriptors (USER_ONLY_PERMISSION) are rendered by the App-root
-// host layer as trusted, token-constrained controls: token palette/size,
-// clamped to reserved viewport bounds, 44px minimum touch target, and only a
-// trusted user gesture may activate them (a synthetic `.click()` is ignored).
+// host layer as trusted, UI Manager-declared host-slot pieces: only
+// capabilityId + surface stage + semantic accent/size/zone are stored; the
+// host resolves the label from the descriptor, reads live descriptor state,
+// clamps to reserved viewport bounds, enforces a 44px minimum touch target,
+// and only a trusted user gesture may activate the slot.
 import {
   useEffect,
   useRef,
@@ -27,17 +29,26 @@ import {
   HOST_SLOT_CSS_VARS,
   HOST_SLOT_EDGE_MARGIN,
   HOST_SLOT_MIN_TOUCH,
+  HOST_SLOT_ZONE_ANCHORS,
   clampHostSlotPosition,
   hostSlotAccentFor,
-  hostSlotSize,
+  hostSlotPx,
+  hostSlotSizeTokenFromPx,
+  hostSlotZoneFromPosition,
+  isHostSlotAccent,
+  isHostSlotSizeToken,
+  isHostSlotZone,
 } from "./host-slot";
 
 export function CapabilityPlacementControl({
   placement,
   onError,
+  hostStackIndex = 0,
 }: {
   placement: CapabilityPlacement;
   onError?: (message: string) => void;
+  /** Stack index when more than one host slot shares a reserved zone. */
+  hostStackIndex?: number;
 }) {
   const descriptor = getCapabilityDescriptor(placement.capabilityId);
   const userOnly = isUserOnlyCapabilityId(placement.capabilityId);
@@ -86,15 +97,45 @@ export function CapabilityPlacementControl({
 
   const state = descriptor.current();
   const active = state.active === true;
-  const label = placement.label.trim() || descriptor.label;
+  // Host resolves the label from the descriptor for user-only host slots;
+  // UI Manager declarations carry no label.
+  const label = userOnly
+    ? descriptor.label
+    : placement.label?.trim() || descriptor.label;
   const size = userOnly
-    ? hostSlotSize(placement.size)
-    : Math.min(80, Math.max(24, Math.round(placement.size || 44)));
+    ? hostSlotPx(placement.size)
+    : Math.min(
+        80,
+        Math.max(
+          24,
+          Math.round(
+            typeof placement.size === "number" ? placement.size : 44,
+          ),
+        ),
+      );
   const rawColor = /^#[0-9a-fA-F]{3,8}$/.test(placement.color || "")
     ? placement.color
     : "#3dff73";
-  const accent = hostSlotAccentFor(placement.capabilityId, placement.color);
+  const accent =
+    userOnly && isHostSlotAccent(placement.accent)
+      ? placement.accent
+      : hostSlotAccentFor(
+          placement.capabilityId,
+          typeof placement.color === "string" ? placement.color : undefined,
+        );
   const color = userOnly ? HOST_SLOT_CSS_VARS[accent] : rawColor;
+  const sizeToken =
+    userOnly &&
+    (isHostSlotSizeToken(placement.size)
+      ? placement.size
+      : hostSlotSizeTokenFromPx(
+          typeof placement.size === "number" ? placement.size : undefined,
+        ));
+  const zone =
+    userOnly &&
+    (isHostSlotZone(placement.zone)
+      ? placement.zone
+      : hostSlotZoneFromPosition(placement.x, placement.y));
   const switchW = userOnly
     ? Math.max(HOST_SLOT_MIN_TOUCH, Math.round(size * 1.25))
     : Math.max(36, Math.round(size * 1.25));
@@ -102,21 +143,36 @@ export function CapabilityPlacementControl({
     ? Math.max(HOST_SLOT_MIN_TOUCH, Math.round(size * 0.55))
     : Math.max(18, Math.round(size * 0.55));
   const thumb = Math.max(12, switchH - 6);
-  const position = userOnly
-    ? clampHostSlotPosition(
-        placement.x,
-        placement.y,
-        viewport,
-        {
-          width:
-            controlBox.width ||
-            Math.max(
-              HOST_SLOT_MIN_TOUCH,
-              Math.min(size * 4, viewport.width - HOST_SLOT_EDGE_MARGIN * 2),
-            ),
-          height: controlBox.height || size,
-        },
-      )
+
+  const basePosition =
+    userOnly && zone
+      ? clampHostSlotPosition(
+          HOST_SLOT_ZONE_ANCHORS[zone].x,
+          HOST_SLOT_ZONE_ANCHORS[zone].y,
+          viewport,
+          {
+            width:
+              controlBox.width ||
+              Math.max(
+                HOST_SLOT_MIN_TOUCH,
+                Math.min(size * 4, viewport.width - HOST_SLOT_EDGE_MARGIN * 2),
+              ),
+            height: controlBox.height || size,
+          },
+        )
+      : null;
+  const position = basePosition
+    ? {
+        ...basePosition,
+        top: Math.min(
+          basePosition.maxTop,
+          basePosition.top + hostStackIndex * (size + 8),
+        ),
+        clamped:
+          basePosition.clamped ||
+          basePosition.top + hostStackIndex * (size + 8) >
+            basePosition.maxTop,
+      }
     : null;
 
   const toggle = async () => {
@@ -161,11 +217,16 @@ export function CapabilityPlacementControl({
     <div
       ref={slotRef}
       data-capability-placement={placement.capabilityId}
-      data-capability-surface={placement.surface ?? "canvas"}
+      data-capability-surface={
+        userOnly ? "stage" : (placement.surface ?? "canvas")
+      }
       data-capability-active={active ? "true" : "false"}
       data-host-slot={userOnly ? "true" : undefined}
       data-host-slot-token={userOnly ? accent : undefined}
+      data-host-slot-size={sizeToken ?? undefined}
+      data-host-slot-zone={zone ?? undefined}
       data-host-slot-clamped={position?.clamped ? "true" : "false"}
+      data-host-slot-label-source={userOnly ? "descriptor" : undefined}
       style={
         userOnly && position
           ? {
@@ -180,8 +241,8 @@ export function CapabilityPlacementControl({
               borderColor: color,
             }
           : {
-              left: `${placement.x}%`,
-              top: `${placement.y}%`,
+              left: `${placement.x ?? 0}%`,
+              top: `${placement.y ?? 0}%`,
               minHeight: size,
               borderColor: color,
             }

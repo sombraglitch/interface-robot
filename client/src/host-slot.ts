@@ -7,6 +7,12 @@
 // arbitrary pixel positions/sizes. This module is plain data/functions,
 // importable from server code and tests too.
 
+import { isUserOnlyCapabilityId } from "./capability-catalog";
+import type {
+  CapabilityPlacement,
+  CapabilityPlacementOp,
+} from "./capability-bridge";
+
 export const HOST_SLOT_LAYER_Z = 75;
 export const HOST_SLOT_MIN_TOUCH = 44;
 export const HOST_SLOT_MAX_SIZE = 56;
@@ -22,6 +28,66 @@ export const HOST_SLOT_ACCENTS = [
   "neutral",
 ] as const;
 export type HostSlotAccent = (typeof HOST_SLOT_ACCENTS)[number];
+
+/** Semantic host size tokens (never arbitrary px). */
+export const HOST_SLOT_SIZES = ["md", "lg"] as const;
+export type HostSlotSizeToken = (typeof HOST_SLOT_SIZES)[number];
+export const HOST_SLOT_SIZE_PX: Record<HostSlotSizeToken, number> = {
+  md: 44,
+  lg: 56,
+};
+
+export const HOST_SLOT_ZONES = [
+  "top-left",
+  "top-center",
+  "top-right",
+  "middle-left",
+  "center",
+  "middle-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+] as const;
+export type HostSlotZone = (typeof HOST_SLOT_ZONES)[number];
+
+/** Percentage anchors for the reserved zone grid. The renderer still runs
+ *  the declaration through clampHostSlotPosition, so a zone can never push a
+ *  control outside the reserved viewport rectangle. */
+export const HOST_SLOT_ZONE_ANCHORS: Record<
+  HostSlotZone,
+  { x: number; y: number }
+> = {
+  "top-left": { x: 8, y: 8 },
+  "top-center": { x: 50, y: 8 },
+  "top-right": { x: 92, y: 8 },
+  "middle-left": { x: 8, y: 45 },
+  center: { x: 50, y: 45 },
+  "middle-right": { x: 92, y: 45 },
+  "bottom-left": { x: 8, y: 88 },
+  "bottom-center": { x: 50, y: 88 },
+  "bottom-right": { x: 92, y: 88 },
+};
+
+/** The only declaration shape a UI Manager may write for a host-slot
+ *  piece. There is deliberately no label/color/HTML/CSS/JS/x/y: the host
+ *  resolves the label from the descriptor, reads live state from
+ *  descriptor.current(), and persists state in the descriptor's existing
+ *  ledger (placements + avatar.muted for the avatar mute pair). */
+export interface HostSlotDeclaration {
+  capabilityId: string;
+  surface: "stage";
+  accent: HostSlotAccent;
+  size: HostSlotSizeToken;
+  zone: HostSlotZone;
+}
+
+export const HOST_SLOT_DECLARATION_KEYS = [
+  "capabilityId",
+  "surface",
+  "accent",
+  "size",
+  "zone",
+] as const;
 
 /** Host-owned palette (theme.css variables) and their concrete hex values.
  *  User-only placements are normalized to these tokens server-side and
@@ -73,6 +139,167 @@ export function isHostSlotAccent(value: unknown): value is HostSlotAccent {
     typeof value === "string" &&
     (HOST_SLOT_ACCENTS as readonly string[]).includes(value)
   );
+}
+
+export function isHostSlotSizeToken(
+  value: unknown,
+): value is HostSlotSizeToken {
+  return (
+    typeof value === "string" &&
+    (HOST_SLOT_SIZES as readonly string[]).includes(value)
+  );
+}
+
+export function isHostSlotZone(value: unknown): value is HostSlotZone {
+  return (
+    typeof value === "string" &&
+    (HOST_SLOT_ZONES as readonly string[]).includes(value)
+  );
+}
+
+/** Snap an arbitrary legacy pixel size to a semantic host size token. */
+export function hostSlotSizeTokenFromPx(
+  raw: number | undefined,
+): HostSlotSizeToken {
+  return hostSlotSize(raw) === HOST_SLOT_MAX_SIZE ? "lg" : "md";
+}
+
+/** Resolve a stored size token (or legacy numeric px) to host pixels. */
+export function hostSlotPx(raw: unknown): number {
+  if (isHostSlotSizeToken(raw)) return HOST_SLOT_SIZE_PX[raw];
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return hostSlotSize(raw);
+  }
+  return HOST_SLOT_MIN_TOUCH;
+}
+
+/** Map a legacy percentage position to the nearest reserved host zone. */
+export function hostSlotZoneFromPosition(
+  xPercent?: number,
+  yPercent?: number,
+): HostSlotZone {
+  const x =
+    typeof xPercent === "number" && Number.isFinite(xPercent)
+      ? clampPercent(xPercent)
+      : 20;
+  const y =
+    typeof yPercent === "number" && Number.isFinite(yPercent)
+      ? clampPercent(yPercent)
+      : 40;
+  const col = x < 34 ? "left" : x < 67 ? "center" : "right";
+  const row = y < 34 ? "top" : y < 67 ? "middle" : "bottom";
+  if (row === "middle" && col === "center") return "center";
+  return `${row}-${col}` as HostSlotZone;
+}
+
+/** Strict declaration normalizer: exactly capabilityId + surface stage +
+ *  semantic accent/size/zone. Any extra key (html/css/style/color/label/x/y),
+ *  arbitrary hex/string values, or unknown/non-user-only ids reject the whole
+ *  declaration (null). */
+export function normalizeHostSlotDeclaration(
+  raw: unknown,
+): HostSlotDeclaration | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (
+      !(HOST_SLOT_DECLARATION_KEYS as readonly string[]).includes(key)
+    ) {
+      return null;
+    }
+  }
+  if (typeof obj.capabilityId !== "string") return null;
+  const capabilityId = obj.capabilityId.trim();
+  if (!isUserOnlyCapabilityId(capabilityId)) return null;
+
+  // surface is canonically stage; older canvas declarations repair to stage.
+  if (
+    obj.surface !== undefined &&
+    obj.surface !== "stage" &&
+    obj.surface !== "canvas"
+  ) {
+    return null;
+  }
+
+  let accent: HostSlotAccent;
+  if (obj.accent === undefined) {
+    accent = hostSlotAccentFor(capabilityId);
+  } else if (isHostSlotAccent(obj.accent)) {
+    accent = obj.accent;
+  } else {
+    return null;
+  }
+
+  let size: HostSlotSizeToken;
+  if (obj.size === undefined) size = "md";
+  else if (isHostSlotSizeToken(obj.size)) size = obj.size;
+  else if (obj.size === HOST_SLOT_SIZE_PX.md) size = "md";
+  else if (obj.size === HOST_SLOT_SIZE_PX.lg) size = "lg";
+  else return null;
+
+  let zone: HostSlotZone;
+  if (obj.zone === undefined) zone = "top-left";
+  else if (isHostSlotZone(obj.zone)) zone = obj.zone;
+  else return null;
+
+  return { capabilityId, surface: "stage", accent, size, zone };
+}
+
+export function isHostSlotDeclaration(
+  value: unknown,
+): value is HostSlotDeclaration {
+  return normalizeHostSlotDeclaration(value) !== null;
+}
+
+/** Apply Robot placement-order ops for user-only descriptors to the
+ *  declaration array. `place`/`update` build the canonical five-field
+ *  declaration (deriving zone from legacy x/y and tokens from legacy
+ *  size/color); `label` is ignored because the host resolves the label.
+ *  Non-user-only entries and other host entries are preserved. */
+export function applyHostSlotPlacementOrder(
+  current: readonly CapabilityPlacement[],
+  ops: readonly CapabilityPlacementOp[],
+): CapabilityPlacement[] {
+  let next = [...current];
+  for (const op of ops) {
+    if (!isUserOnlyCapabilityId(op.capabilityId)) continue;
+    const capabilityId = op.capabilityId.trim();
+    if (op.op === "remove") {
+      next = next.filter((p) => p.capabilityId !== capabilityId);
+      continue;
+    }
+    const index = next.findIndex((p) => p.capabilityId === capabilityId);
+    const existing =
+      index >= 0 ? normalizeHostSlotDeclaration(next[index]) : null;
+    if (op.op === "update" && !existing) continue;
+    const accent =
+      typeof op.color === "string"
+        ? hostSlotAccentFor(capabilityId, op.color)
+        : (existing?.accent ?? hostSlotAccentFor(capabilityId));
+    const opSize = (op as { size?: unknown }).size;
+    const size =
+      opSize !== undefined
+        ? typeof opSize === "number" && Number.isFinite(opSize)
+          ? hostSlotSizeTokenFromPx(opSize)
+          : opSize === "lg"
+            ? "lg"
+            : "md"
+        : (existing?.size ?? "md");
+    const zone =
+      op.x !== undefined || op.y !== undefined
+        ? hostSlotZoneFromPosition(op.x ?? 20, op.y ?? 40)
+        : (existing?.zone ?? "top-left");
+    const declaration: HostSlotDeclaration = {
+      capabilityId,
+      surface: "stage",
+      accent,
+      size,
+      zone,
+    };
+    if (index >= 0) next[index] = declaration;
+    else next.push(declaration);
+  }
+  return next.slice(0, 30);
 }
 
 export interface HostSlotViewport {

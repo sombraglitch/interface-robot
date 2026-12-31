@@ -45,18 +45,25 @@ export interface CapabilityState {
   [key: string]: unknown;
 }
 
-/** One placed capability control on the freeform canvas. Stored in the
- *  shell_layout document under `capabilities.placements`. */
+/** One placed capability control on the freeform canvas or the host stage.
+ *  Generic placements live in `shell_layout.capabilities.placements` with
+ *  x/y/size/color/label; user-only entries are canonical host-slot
+ *  declarations with only capabilityId, surface:"stage", accent, size token,
+ *  and zone (see client/src/host-slot.ts). */
 export interface CapabilityPlacement {
   capabilityId: string;
   /** "canvas" (default) belongs to the freeform canvas layer and hides/shows
-   *  with canvasHidden; "stage" is reserved for always-on stage UI. */
+   *  with canvasHidden; "stage" renders on the stage/host layer. */
   surface?: "canvas" | "stage";
-  x: number;
-  y: number;
-  size: number;
-  color: string;
-  label: string;
+  x?: number;
+  y?: number;
+  /** Generic placements use px; host slots use the semantic "md" | "lg". */
+  size?: number | "md" | "lg";
+  color?: string;
+  label?: string;
+  /** Host-slot semantic tokens (user-only declarations only). */
+  accent?: "accent" | "pin" | "danger" | "neutral";
+  zone?: string;
 }
 
 /** Placements visible right now: canvas placements hide with the canvas;
@@ -125,6 +132,9 @@ export function applyCapabilityPlacementOrder(
       const index = next.findIndex((p) => p.capabilityId === op.capabilityId);
       if (index < 0) continue;
       const cur = next[index]!;
+      const curX = typeof cur.x === "number" ? cur.x : 20;
+      const curY = typeof cur.y === "number" ? cur.y : 40;
+      const curSize = typeof cur.size === "number" ? cur.size : 44;
       next[index] = {
         capabilityId: cur.capabilityId,
         surface:
@@ -136,25 +146,25 @@ export function applyCapabilityPlacementOrder(
         x:
           typeof op.x === "number" && Number.isFinite(op.x)
             ? Math.round(clampPlacementNumber(op.x, 0, 100) * 10) / 10
-            : cur.x,
+            : curX,
         y:
           typeof op.y === "number" && Number.isFinite(op.y)
             ? Math.round(clampPlacementNumber(op.y, 0, 100) * 10) / 10
-            : cur.y,
+            : curY,
         size:
           typeof op.size === "number" && Number.isFinite(op.size)
             ? Math.min(80, Math.max(24, Math.round(op.size)))
-            : cur.size,
+            : curSize,
         color:
           op.color !== undefined
             ? cleanPlacementColor(op.color, "#3dff73")
-            : cur.color,
+            : (cur.color ?? "#3dff73"),
         label:
           typeof op.label === "string"
             ? op.label.trim()
               ? op.label.trim().slice(0, 80)
-              : (resolvedLabel ?? cur.label)
-            : cur.label,
+              : (resolvedLabel ?? cur.label ?? "")
+            : (cur.label ?? resolvedLabel ?? ""),
       };
       continue;
     }

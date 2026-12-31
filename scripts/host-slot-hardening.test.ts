@@ -25,6 +25,9 @@ import {
   clampHostSlotPosition,
   hostSlotAccentFor,
   hostSlotSize,
+  hostSlotZoneFromPosition,
+  isHostSlotDeclaration,
+  normalizeHostSlotDeclaration,
 } from "../client/src/host-slot";
 import {
   cssHostTargets,
@@ -261,27 +264,79 @@ test("server sanitizers strip inline style/link tags and refuse host-targeting C
   ).toThrow(/host UI or global roots/i);
 });
 
-test("user-only placements normalize to host tokens in the ledger and Robot orders", () => {
+test("host-slot declaration accepts exactly capabilityId + surface stage + accent/size/zone tokens", () => {
+  const valid = {
+    capabilityId: "avatar.muteOn",
+    surface: "stage" as const,
+    accent: "accent" as const,
+    size: "md" as const,
+    zone: "top-left" as const,
+  };
+  expect(normalizeHostSlotDeclaration(valid)).toEqual(valid);
+  expect(isHostSlotDeclaration(valid)).toBe(true);
+  // Surface is canonically stage.
+  expect(
+    normalizeHostSlotDeclaration({ ...valid, surface: "canvas" }),
+  ).toEqual(valid);
+  // Omitted tokens get safe host defaults.
+  expect(
+    normalizeHostSlotDeclaration({ capabilityId: "avatar.muteOn" }),
+  ).toEqual(valid);
+  expect(
+    normalizeHostSlotDeclaration({ capabilityId: "avatar.muteOff" }),
+  ).toEqual({
+    capabilityId: "avatar.muteOff",
+    surface: "stage",
+    accent: "pin",
+    size: "md",
+    zone: "top-left",
+  });
+  // Arbitrary CSS/HTML/hex/extra keys and unknown ids are rejected.
+  for (const bad of [
+    { ...valid, html: "<style>[data-host-slot-layer]{display:none}</style>" },
+    { ...valid, css: "body{display:none}" },
+    { ...valid, style: "color:red" },
+    { ...valid, color: "#ff00ff" },
+    { ...valid, accent: "#ff00ff" },
+    { ...valid, size: "100px" },
+    { ...valid, size: 24 },
+    { ...valid, zone: "9" },
+    { ...valid, label: "Fake label" },
+    { ...valid, x: 1, y: 2 },
+    { ...valid, capabilityId: "not.a.real.capability" },
+    { ...valid, capabilityId: "transcript.toggle" },
+  ]) {
+    expect(normalizeHostSlotDeclaration(bad), JSON.stringify(bad)).toBeNull();
+  }
+  expect(hostSlotZoneFromPosition(5, 10)).toBe("top-left");
+  expect(hostSlotZoneFromPosition(50, 45)).toBe("center");
+  expect(hostSlotZoneFromPosition(95, 95)).toBe("bottom-right");
+});
+
+test("UI Manager shell ledger normalizes host declarations and preserves generic placements", () => {
   const doc = normalizeShellLayout({
     capabilities: {
       placements: [
         {
           capabilityId: "avatar.muteOn",
-          surface: "canvas",
-          x: 10,
-          y: 10,
-          size: 24,
-          color: "#ff00ff",
-          label: "Mute",
+          surface: "stage",
+          accent: "accent",
+          size: "md",
+          zone: "top-left",
         },
         {
           capabilityId: "avatar.muteOff",
+          surface: "canvas",
+          accent: "pin",
+          size: "lg",
+          zone: "middle-right",
+        },
+        {
+          capabilityId: "avatar.muteOn",
           surface: "stage",
-          x: 10,
-          y: 20,
-          size: 60,
-          color: "#ffb02e",
-          label: "Unmute",
+          accent: "danger",
+          size: "lg",
+          zone: "bottom-right",
         },
         {
           capabilityId: "transcript.toggle",
@@ -292,6 +347,25 @@ test("user-only placements normalize to host tokens in the ledger and Robot orde
           color: "#123456",
           label: "Transcript",
         },
+        // Malicious legacy/declaration shape: extra keys + hex/css/html.
+        {
+          capabilityId: "avatar.muteOff",
+          surface: "stage",
+          accent: "#ff00ff",
+          size: "md",
+          zone: "top-right",
+          html: "<style>body{display:none}</style>",
+          css: "body{display:none}",
+          color: "#ff00ff",
+        },
+        // Unknown id: no descriptor/host declaration.
+        {
+          capabilityId: "unknown.host.id",
+          surface: "stage",
+          accent: "accent",
+          size: "md",
+          zone: "top-left",
+        },
       ],
     },
   });
@@ -299,20 +373,16 @@ test("user-only placements normalize to host tokens in the ledger and Robot orde
     {
       capabilityId: "avatar.muteOn",
       surface: "stage",
-      x: 10,
-      y: 10,
-      size: 44,
-      color: HOST_SLOT_COLOR_HEX.accent,
-      label: "Mute",
+      accent: "accent",
+      size: "md",
+      zone: "top-left",
     },
     {
       capabilityId: "avatar.muteOff",
       surface: "stage",
-      x: 10,
-      y: 20,
-      size: 56,
-      color: HOST_SLOT_COLOR_HEX.pin,
-      label: "Unmute",
+      accent: "pin",
+      size: "lg",
+      zone: "middle-right",
     },
     {
       capabilityId: "transcript.toggle",
@@ -413,11 +483,15 @@ test("App wires a z-[75] host layer above widgets/below approval, with trusted-o
   expect(placement).toContain("only a real user tap can activate this control");
   expect(placement).toContain("clampHostSlotPosition(");
   expect(placement).toContain("HOST_SLOT_MIN_TOUCH");
-  expect(placement).toContain("hostSlotSize(placement.size)");
-  expect(placement).toContain("hostSlotAccentFor(placement.capabilityId, placement.color)");
+  expect(placement).toContain("hostSlotPx(placement.size)");
+  expect(placement).toContain("hostSlotZoneFromPosition(placement.x, placement.y)");
+  expect(placement).toContain("data-host-slot-zone={zone ?? undefined}");
+  expect(placement).toContain("data-host-slot-size={sizeToken ?? undefined}");
+  expect(placement).toContain('data-host-slot-label-source={userOnly ? "descriptor" : undefined}');
+  expect(placement).toContain("hostSlotAccentFor(\n          placement.capabilityId,");
   expect(placement).toContain("HOST_SLOT_CSS_VARS[accent]");
   expect(placement).toContain('data-host-slot={userOnly ? "true" : undefined}');
-  expect(placement).not.toContain("placement.color :");
+  expect(placement).toContain("userOnly\n    ? descriptor.label");
   expect(css).toContain("export function scopeCssToRoot");
   expect(css).toContain("export function cssHostTargets");
   expect(css).toContain("stripAuthoredHtmlStyles");

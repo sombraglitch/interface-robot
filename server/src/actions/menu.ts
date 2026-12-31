@@ -115,8 +115,10 @@ export function menuArrangementLines(
     label?: string;
     x?: number;
     y?: number;
-    size?: number;
+    size?: number | string;
     color?: string;
+    accent?: string;
+    zone?: string;
   }[] = [],
 ): string[] {
   const byId = new Map(CONTROL_REGISTRY.map((def) => [def.id, def] as const));

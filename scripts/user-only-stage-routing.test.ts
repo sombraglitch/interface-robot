@@ -185,18 +185,16 @@ test("stage-routing checklist records the live proof closure with its scope", as
   expect(doc).not.toContain("Not yet proven on the live deployment");
 });
 
-test("stored/requested placements normalize user-only ids to the stage surface", () => {
+test("stored/requested placements keep canonical host declarations on the stage", () => {
   const doc = normalizeShellLayout({
     capabilities: {
       placements: [
         {
           capabilityId: "avatar.muteOn",
           surface: "canvas",
-          x: 10,
-          y: 10,
-          size: 44,
-          color: "#3dff73",
-          label: "Mute",
+          accent: "accent",
+          size: "md",
+          zone: "top-left",
         },
         {
           capabilityId: "transcript.toggle",
@@ -210,9 +208,23 @@ test("stored/requested placements normalize user-only ids to the stage surface",
       ],
     },
   });
-  expect(doc.capabilities.placements.map((p) => [p.capabilityId, p.surface])).toEqual([
-    ["avatar.muteOn", "stage"],
-    ["transcript.toggle", "canvas"],
+  expect(doc.capabilities.placements).toEqual([
+    {
+      capabilityId: "avatar.muteOn",
+      surface: "stage",
+      accent: "accent",
+      size: "md",
+      zone: "top-left",
+    },
+    {
+      capabilityId: "transcript.toggle",
+      surface: "canvas",
+      x: 6,
+      y: 18,
+      size: 44,
+      color: "#3dff73",
+      label: "Transcript",
+    },
   ]);
 });
 

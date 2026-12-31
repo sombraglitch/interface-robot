@@ -21,23 +21,32 @@ import {
 } from "../../../upgrades/avatar/action-library";
 import { isUserOnlyCapabilityId } from "../../../client/src/capability-catalog";
 import {
-  HOST_SLOT_COLOR_HEX,
-  hostSlotAccentFor,
-  hostSlotSize,
+  HOST_SLOT_ACCENTS,
+  HOST_SLOT_SIZES,
+  HOST_SLOT_ZONES,
+  normalizeHostSlotDeclaration,
+  type HostSlotDeclaration,
 } from "../../../client/src/host-slot";
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
-/** One placed capability control on the freeform canvas. The renderer is
- *  generic: it looks the descriptor up by capabilityId, reads current state
- *  through it, and invokes the same capability id. Coordinates are percents
- *  of the freeform stage (0-100); size is the control height in px; color is
- *  a hex accent; label overrides the descriptor label when non-empty. */
-export const capabilityPlacementSchema = z.object({
+/** Formal UI Manager declaration for a host-slot piece: only capabilityId,
+ *  surface:"stage", semantic accent/size/zone. The host resolves the label
+ *  from the descriptor, reads live descriptor state, and persists state in
+ *  the descriptor's existing ledger (avatar.muted for the avatar mute pair). */
+export const hostSlotDeclarationSchema = z.object({
   capabilityId: z.string().trim().min(1).max(80),
-  // "canvas" placements belong to the freeform canvas layer (they hide/show
-  // with canvasHidden); "stage" is reserved for future always-on stage UI.
-  // Existing placements default to canvas.
+  surface: z.literal("stage"),
+  accent: z.enum(HOST_SLOT_ACCENTS),
+  size: z.enum(HOST_SLOT_SIZES),
+  zone: z.enum(HOST_SLOT_ZONES),
+});
+
+/** One generic placed capability control on the freeform canvas/stage.
+ *  Coordinates are percents (0-100); size is px; color is hex; label
+ *  overrides the descriptor label when non-empty. */
+export const genericCapabilityPlacementSchema = z.object({
+  capabilityId: z.string().trim().min(1).max(80),
   surface: z.enum(["canvas", "stage"]).default("canvas"),
   x: z.number().finite(),
   y: z.number().finite(),
@@ -45,6 +54,17 @@ export const capabilityPlacementSchema = z.object({
   color: z.string().max(32).default("#3dff73"),
   label: z.string().max(80).default(""),
 });
+
+/** A stored placement is either a formal host-slot declaration (user-only)
+ *  or a generic canvas/stage placement. */
+export const capabilityPlacementSchema = z.union([
+  hostSlotDeclarationSchema,
+  genericCapabilityPlacementSchema,
+]);
+
+/** Loose request shape: normalization decides which entries are valid and
+ *  rejects forbidden keys/values explicitly instead of stripping them first. */
+const capabilityPlacementInputSchema = z.unknown();
 
 export const DEFAULT_CAPABILITY_PLACEMENTS = [
   {
@@ -132,7 +152,7 @@ export const shellLayoutRequest = z.object({
   ).optional(),
   capabilities: section(
     z.object({
-      placements: z.array(capabilityPlacementSchema).max(30).optional(),
+      placements: z.array(capabilityPlacementInputSchema).max(30).optional(),
     }),
   ).optional(),
 });
@@ -240,40 +260,43 @@ function clampFontSize(n: number): number {
 
 const PLACEMENT_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 
-function cleanPlacement(p: {
-  capabilityId: string;
-  surface?: string;
-  x: number;
-  y: number;
-  size: number;
-  color?: string;
-  label?: string;
-}) {
-  const clamp = (n: number) => Math.min(100, Math.max(0, n));
+function cleanPlacement(
+  raw: unknown,
+): HostSlotDeclaration | z.infer<typeof genericCapabilityPlacementSchema> | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const p = raw as Record<string, unknown>;
+  if ("html" in p || "css" in p || "js" in p || "style" in p) return null;
+  if (typeof p.capabilityId !== "string") return null;
   const capabilityId = p.capabilityId.trim().slice(0, 80);
-  const userOnly = isUserOnlyCapabilityId(capabilityId);
+  if (!capabilityId) return null;
+
+  if (isUserOnlyCapabilityId(capabilityId)) {
+    // Formal host-slot declaration: exactly capabilityId + surface stage +
+    // semantic accent/size/zone. Extra keys, hex/CSS values, or unknown
+    // tokens reject the entry.
+    return normalizeHostSlotDeclaration({ ...p, capabilityId });
+  }
+
+  // A declaration-shaped object for an unknown/non-user-only id is rejected.
+  if ("accent" in p || "zone" in p || typeof p.size === "string") return null;
+
+  const x = typeof p.x === "number" && Number.isFinite(p.x) ? p.x : null;
+  const y = typeof p.y === "number" && Number.isFinite(p.y) ? p.y : null;
+  const size =
+    typeof p.size === "number" && Number.isFinite(p.size) ? p.size : null;
+  if (x === null || y === null || size === null) return null;
+  const clamp = (n: number) => Math.min(100, Math.max(0, n));
   return {
     capabilityId,
-    // User-only descriptors invoke only from a host stage placement, so any
-    // stored/requested canvas surface for one normalizes to stage.
-    surface: userOnly
-      ? ("stage" as const)
-      : p.surface === "stage"
-        ? ("stage" as const)
-        : ("canvas" as const),
-    x: Math.round(clamp(p.x) * 10) / 10,
-    y: Math.round(clamp(p.y) * 10) / 10,
-    // User-only host slots are token-constrained: host size steps (44px
-    // minimum touch target) and the host palette hex for that semantic token.
-    size: userOnly
-      ? hostSlotSize(p.size)
-      : Math.min(80, Math.max(24, Math.round(p.size))),
-    color: userOnly
-      ? HOST_SLOT_COLOR_HEX[hostSlotAccentFor(capabilityId, p.color)]
-      : typeof p.color === "string" && PLACEMENT_COLOR_RE.test(p.color)
+    surface: p.surface === "stage" ? ("stage" as const) : ("canvas" as const),
+    x: Math.round(clamp(x) * 10) / 10,
+    y: Math.round(clamp(y) * 10) / 10,
+    size: Math.min(80, Math.max(24, Math.round(size))),
+    color:
+      typeof p.color === "string" && PLACEMENT_COLOR_RE.test(p.color)
         ? p.color.toLowerCase()
         : "#3dff73",
-    label: (p.label ?? "").trim().slice(0, 80),
+    label: typeof p.label === "string" ? p.label.trim().slice(0, 80) : "",
   };
 }
 
@@ -332,10 +355,25 @@ export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
       muted: src.avatar?.muted ?? d.avatar.muted,
     },
     capabilities: {
-      placements: (
-        src.capabilities?.placements ??
-        d.capabilities.placements
-      ).map(cleanPlacement),
+      placements: (() => {
+        const rawPlacements =
+          src.capabilities?.placements ?? d.capabilities.placements;
+        const cleaned: Array<
+          HostSlotDeclaration | z.infer<typeof genericCapabilityPlacementSchema>
+        > = [];
+        const seenHostIds = new Set<string>();
+        for (const item of rawPlacements) {
+          const clean = cleanPlacement(item);
+          if (!clean) continue;
+          if (isUserOnlyCapabilityId(clean.capabilityId)) {
+            if (seenHostIds.has(clean.capabilityId)) continue;
+            seenHostIds.add(clean.capabilityId);
+          }
+          cleaned.push(clean);
+          if (cleaned.length >= 30) break;
+        }
+        return cleaned;
+      })(),
     },
   };
 }
@@ -383,8 +421,8 @@ export const shellActions = {
       const current = await loadShellLayout(ctx);
       const parsed = shellLayoutRequest.safeParse(args);
       const src = parsed.success ? parsed.data : {};
-      const merged: ShellLayoutDoc = {
-        version: 1,
+      const merged = {
+        version: 1 as const,
         chat: { ...current.chat, ...(src.chat ?? {}) },
         canvas: { ...current.canvas, ...(src.canvas ?? {}) },
         terminal: { ...current.terminal, ...(src.terminal ?? {}) },

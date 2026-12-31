@@ -241,6 +241,7 @@ import {
   isUserOnlyCapabilityId,
   type BuiltinHostState,
 } from "./capability-catalog";
+import { applyHostSlotPlacementOrder } from "./host-slot";
 import { CapabilityPlacementControl } from "./capability-placement";
 import { OverlayWidgetLayer } from "./overlay-widget-layer";
 import {
@@ -1469,18 +1470,33 @@ export function App() {
         CONTROL_REGISTRY.find(
           (def) => def.id === id && def.tab !== "stage",
         )?.label;
-      setCapabilityPlacements((prev) =>
-        applyCapabilityPlacementOrder(prev, ops, resolveLabel),
-      );
+      setCapabilityPlacements((prev) => {
+        const genericOps = ops.filter(
+          (op) => !isUserOnlyCapabilityId(op.capabilityId),
+        );
+        const hostOps = ops.filter((op) =>
+          isUserOnlyCapabilityId(op.capabilityId),
+        );
+        let next =
+          genericOps.length > 0
+            ? applyCapabilityPlacementOrder(prev, genericOps, resolveLabel)
+            : prev;
+        if (hostOps.length > 0) {
+          next = applyHostSlotPlacementOrder(next, hostOps);
+        }
+        return next;
+      });
       const last = ops[ops.length - 1];
       const lastLabel = last ? resolveLabel(last.capabilityId) : undefined;
       if (last && (last.op === "remove" || lastLabel)) {
+        const hostSlot =
+          last !== undefined && isUserOnlyCapabilityId(last.capabilityId);
         setNotice({
           kind: "ok",
           text:
             last.op === "remove"
-              ? `Removed ${lastLabel ?? last.capabilityId} from the canvas.`
-              : `Placed ${lastLabel} on the canvas.`,
+              ? `Removed ${lastLabel ?? last.capabilityId} from the ${hostSlot ? "stage" : "canvas"}.`
+              : `Placed ${lastLabel} on the ${hostSlot ? "stage" : "canvas"}.`,
         });
       }
     },
@@ -11650,6 +11666,9 @@ export function App() {
         <CapabilityPlacementControl
           key={key}
           placement={placement}
+          hostStackIndex={
+            isUserOnlyCapabilityId(placement.capabilityId) ? i : 0
+          }
           onError={(message) => setNotice({ kind: "err", text: message })}
         />
       );
@@ -11661,15 +11680,19 @@ export function App() {
       (item) => item.tab !== "stage" && item.id === placement.capabilityId,
     );
     if (!def) return null;
-    const color = /^#[0-9a-fA-F]{3,8}$/.test(placement.color)
+    const color = /^#[0-9a-fA-F]{3,8}$/.test(placement.color ?? "")
       ? placement.color
       : "#3dff73";
     const stageW = stageSize.w || window.innerWidth;
     const stageH = stageSize.h || window.innerHeight;
     const maxLeft = Math.max(8, stageW - Math.min(360, stageW * 0.92) - 8);
     const maxTop = Math.max(8, stageH - 88);
-    const left = Math.min(Math.max(8, (placement.x / 100) * stageW), maxLeft);
-    const top = Math.min(Math.max(8, (placement.y / 100) * stageH), maxTop);
+    const px = typeof placement.x === "number" ? placement.x : 20;
+    const py = typeof placement.y === "number" ? placement.y : 40;
+    const psize =
+      typeof placement.size === "number" ? placement.size : 44;
+    const left = Math.min(Math.max(8, (px / 100) * stageW), maxLeft);
+    const top = Math.min(Math.max(8, (py / 100) * stageH), maxTop);
     return (
       <div
         key={key}
@@ -11679,7 +11702,7 @@ export function App() {
         style={{
           left,
           top,
-          minHeight: placement.size,
+          minHeight: psize,
           borderColor: color,
         }}
         className="pointer-events-auto absolute z-[19] w-[min(360px,92vw)] overflow-hidden rounded-2xl border bg-[var(--surface)]/95 shadow-lg backdrop-blur-sm"
