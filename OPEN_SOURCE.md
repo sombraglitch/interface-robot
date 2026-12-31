@@ -22,6 +22,45 @@ Interface Robot's own code is licensed under the MIT License
 (see `LICENSE` in the repository root). Third-party components
 below remain under their own licenses.
 
+## Research references and attribution (not shipped)
+
+This project learned shape and concepts from outside research, but no
+source code from these projects was copied or adapted into this repository.
+Interface Robot's own vocabulary is used throughout (`host slot`, `preview
+shell`, `host primitive`, `capability bridge`, `App-root host layer`, etc.); a
+tracked-file audit found no external project-specific names to rename in
+code, comments, docs, or tests.
+
+### Dependencies used
+
+- None of the research projects listed below are dependencies.
+- The only VM used in research was **`quickjs-emscripten@0.32.0` (MIT)**,
+installed solely in a throwaway `/tmp/opencode/interface-robot-isolation-proof`
+directory. It is not in `package.json`, `bun.lock`, or the repository, and no
+repo dependency was added.
+- The isolation proof is throwaway `/tmp` only: no repo dependency or code was
+added.
+
+### Code adapted or copied with license notice
+
+- **None.** No code or assets were copied or adapted from Capturia, Moi,
+reearth/zushi, Google A2UI, or quickjs-emscripten.
+
+### Concept / shape inspiration
+
+| Project | License | Attribution / use |
+|---|---|---|
+| Capturia | MIT | Concept and shape inspiration only; no code copied or adapted. |
+| Moi | Elastic License 2.0 | Concepts only; no code copied or adapted; not a dependency. |
+| Google A2UI | Apache-2.0 | Concept and shape reference for declarative agent-to-interface pieces; no code copied or adapted. |
+| reearth/zushi | Unresolved / ambiguous — package says MIT, but no LICENSE file was present | Research reference for the QuickJS VM plus opaque-origin sandboxed-iframe boundary; no code or dependency adopted. |
+
+### Research reference only
+
+| Project / component | Version | License | Attribution / use |
+|---|---|---|---|
+| quickjs-emscripten | 0.32.0 | MIT | Throwaway `/tmp/opencode/interface-robot-isolation-proof` proof only; not a repo dependency and no repo code added. Its package ships a `LICENSE` file (`The MIT License`, Jake Teton-Landis). |
+
 ## Shipped in the repo (npm dependencies, see `package.json`)
 
 | Component | Version (pinned in deps) | License | Upstream |
