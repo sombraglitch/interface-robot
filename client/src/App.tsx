@@ -260,6 +260,7 @@ import {
   DEFAULT_CHROME_PIECE_DECLARATIONS,
   DEFAULT_INPUTBAR_DECLARATION,
   chromePieceDeclarationFor,
+  inputBarTintToAccent,
   normalizeChromePieceDeclarations,
   type ChromePieceDeclaration,
 } from "./chrome-piece";
@@ -2041,6 +2042,9 @@ export function App() {
     y: number;
   } | null>(null);
   const [inputBarColor, setInputBarColor] = useState<string | null>(null);
+  const inputBarColorRef = useRef<string | null>(inputBarColor);
+  inputBarColorRef.current = inputBarColor;
+  const recolorInputBarDeclarationRef = useRef<(tint: string) => void>(() => {});
   const inputBarRef = useRef<HTMLFormElement | null>(null);
   const [inputBarDragPos, setInputBarDragPos] =
     useState<PreviewPosition | null>(null);
@@ -2088,6 +2092,7 @@ export function App() {
       if (!color || !(color in CHIP_COLOR_HEX)) return;
       const name = color as "default" | "green" | "amber" | "pink" | "blue";
       persistInputBar({ color: name === "default" ? null : name });
+      recolorInputBarDeclarationRef.current(name);
     },
   };
   const runInputBarCommandRef = useRef<
@@ -4652,6 +4657,13 @@ export function App() {
           } catch {}
         }
       } catch {}
+      if (
+        cleanedChrome?.some((decl) => decl.kind === "inputbar") &&
+        inputBarColorRef.current !== null
+      ) {
+        setInputBarColor(null);
+        saveChipArrangementMutateRef.current({ inputBar: { color: null } });
+      }
       saveShellLayoutMutateRef.current({
         ...shellOrder,
         ...(cleanedChrome && cleanedChrome.length > 0
@@ -11684,14 +11696,10 @@ export function App() {
   const inputBarDeclaration =
     chromePieceDeclarationFor(chromePieces, "inputbar") ??
     DEFAULT_INPUTBAR_DECLARATION;
-  // Preserve legacy chip_arrangement tint as the user override; otherwise
-  // (or with no legacy tint) the host inputbar declaration picks the accent.
+  // Host declaration is the canonical accent source.
+  // Legacy chip_arrangement.inputBar.color stays stored but does not override.
   // The bar background stays transparent.
-  const inputBarLegacyColorHex = inputBarColor
-    ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
-    : null;
-  const inputBarColorHex = inputBarLegacyColorHex ??
-    HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent];
+  const inputBarColorHex = HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent];
   const inputBarAccent = inputBarAccentStyle(inputBarColorHex) as CSSProperties | null;
   const inputBarWidth = inputBarWidthFor(inputBarViewport.w, inputBarDeclaration.size);
   const inputBarHeight =
@@ -11736,6 +11744,23 @@ export function App() {
     "data-chrome-piece-size": inputBarDeclaration.size,
     "data-chrome-piece-zone": inputBarDeclaration.zone,
   } as const;
+  recolorInputBarDeclarationRef.current = (tint: string) => {
+    const accent = inputBarTintToAccent(tint);
+    const base =
+      chromePieces.length > 0 ?
+chromePieces : DEFAULT_CHROME_PIECE_DECLARATIONS;
+    const hasInputBar = base.some((decl) => decl.kind === "inputbar");
+    const next = hasInputBar
+      ?
+base.map((decl) =>
+          decl.kind === "inputbar" ?
+{ ...decl, accent } : decl,
+        )
+      : [...base, { ...DEFAULT_INPUTBAR_DECLARATION, accent }];
+    saveShellLayoutMutateRef.current({
+      capabilities: { chromePieces: next },
+    });
+  };
   const terminalPreviewEffectiveSpot =
     terminalPreviewSpot ??
     previewSpotForDeclaration(

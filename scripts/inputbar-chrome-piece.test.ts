@@ -21,6 +21,7 @@ import {
   TRANSCRIPT_CHROME_GUIDE,
   inputBarChromeActionRequest,
   inputBarChromeRelevant,
+  inputBarTintToAccent,
   chromePieceRelevant,
   chromePiecePromptLines,
   normalizeChromePieceDeclaration,
@@ -196,9 +197,15 @@ test("inputbar width token keeps md = 560/92vw and adds lg = 680/96vw", () => {
   expect(inputBarWidthFor(390, "lg")).toBeCloseTo(390 * 0.96, 5);
   expect(inputBarWidthFor(1280, "md")).toBe(560);
   expect(inputBarWidthFor(1280, "lg")).toBe(680);
+  // Legacy recolor names map onto the closed semantic accent tokens.
+  expect(inputBarTintToAccent("default")).toBe("accent");
+  expect(inputBarTintToAccent("green")).toBe("accent");
+  expect(inputBarTintToAccent("amber")).toBe("pin");
+  expect(inputBarTintToAccent("pink")).toBe("danger");
+  expect(inputBarTintToAccent("blue")).toBe("neutral");
 });
 
-test("App renders the inputbar primitive from declaration tokens and keeps legacy tint/transparent/host behavior", async () => {
+test("App renders the inputbar primitive from declaration tokens with declaration accent precedence", async () => {
   const app = await readFile(join(repoRoot, "client/src/App.tsx"), "utf8");
   expect(app).toContain('chromePieceDeclarationFor(chromePieces, "inputbar")');
   expect(app).toContain("DEFAULT_INPUTBAR_DECLARATION");
@@ -207,7 +214,15 @@ test("App renders the inputbar primitive from declaration tokens and keeps legac
   expect(app).toContain("HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent]");
   expect(app).toContain("inputBarAccentStyle(inputBarColorHex)");
   expect(app).not.toContain("backgroundColor: inputBarColorHex");
-  expect(app).toContain("inputBarLegacyColorHex ??");
+  expect(app).toContain(
+    "const inputBarColorHex = HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent];",
+  );
+  expect(app).not.toContain("inputBarLegacyColorHex");
+  expect(app).toContain("recolorInputBarDeclarationRef.current(name);");
+  expect(app).toContain("inputBarTintToAccent(tint)");
+  expect(app).toContain(
+    "saveChipArrangementMutateRef.current({ inputBar: { color: null } });",
+  );
   expect(app).toContain('id="chat-question"');
   expect(app).toContain('aria-label="Send question or command"');
   expect(app).toContain('aria-label="Show input bar"');

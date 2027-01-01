@@ -332,6 +332,21 @@ export function chromeNoOrderLine(
   return CHROME_PIECE_NO_ORDER_LINE;
 }
 
+export const INPUTBAR_TINT_ACCENTS: Record<string, ChromePieceAccent> = {
+  default: "accent",
+  green: "accent",
+  amber: "pin",
+  pink: "danger",
+  blue: "neutral",
+};
+
+export function inputBarTintToAccent(tint?: string | null): ChromePieceAccent {
+  const key = tint ?
+tint.toLowerCase() : "default";
+  return INPUTBAR_TINT_ACCENTS[key] ?
+INPUTBAR_TINT_ACCENTS[key] : "accent";
+}
+
 function formatChromeDeclaration(decl: ChromePieceDeclaration): string {
   const parts = [
     decl.kind,
