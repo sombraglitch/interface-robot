@@ -224,9 +224,22 @@ export const INPUT_BAR_MAX_WIDTH = 560;
 export const INPUT_BAR_WIDTH_FRACTION = 0.92;
 export const INPUT_BAR_FALLBACK_HEIGHT = 58;
 
-/** The input bar's fixed width for a viewport: `min(560px, 92vw)`. */
-export function inputBarWidthFor(viewportW: number): number {
-  return Math.min(INPUT_BAR_MAX_WIDTH, viewportW * INPUT_BAR_WIDTH_FRACTION);
+/** Semantic input-bar width tokens: md preserves the original
+ *  `min(560px, 92vw)`; lg is the wider host step `min(680px, 96vw)`. */
+export const INPUT_BAR_WIDTH_TOKENS = {
+  md: { maxWidth: INPUT_BAR_MAX_WIDTH, widthFraction: INPUT_BAR_WIDTH_FRACTION },
+  lg: { maxWidth: 680, widthFraction: 0.96 },
+} as const;
+export type InputBarSizeToken = keyof typeof INPUT_BAR_WIDTH_TOKENS;
+
+/** The input bar's fixed width for a viewport:
+ *  `md` = `min(560px, 92vw)`, `lg` = `min(680px, 96vw)`. */
+export function inputBarWidthFor(
+  viewportW: number,
+  size: InputBarSizeToken = "md",
+): number {
+  const token = INPUT_BAR_WIDTH_TOKENS[size] ?? INPUT_BAR_WIDTH_TOKENS.md;
+  return Math.min(token.maxWidth, viewportW * token.widthFraction);
 }
 
 /** CSS custom-property map for the input bar's recolor: tints the bar's

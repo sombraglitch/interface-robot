@@ -251,12 +251,14 @@ import {
   type BuiltinHostState,
 } from "./capability-catalog";
 import {
+  HOST_SLOT_COLOR_HEX,
   HOST_SLOT_CSS_VARS,
   applyHostSlotPlacementOrder,
 } from "./host-slot";
 import {
   CHROME_PIECE_MAX_HEIGHT,
   DEFAULT_CHROME_PIECE_DECLARATIONS,
+  DEFAULT_INPUTBAR_DECLARATION,
   chromePieceDeclarationFor,
   normalizeChromePieceDeclarations,
   type ChromePieceDeclaration,
@@ -2312,42 +2314,6 @@ export function App() {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {}
   };
-  const inputBarColorHex = inputBarColor
-    ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
-    : null;
-  const inputBarAccent = inputBarAccentStyle(inputBarColorHex) as CSSProperties | null;
-  const inputBarWidth = inputBarWidthFor(inputBarViewport.w);
-  const inputBarHeight =
-    inputBarRef.current?.getBoundingClientRect().height ||
-    INPUT_BAR_FALLBACK_HEIGHT;
-  const inputBarClamped = inputBarSpot
-    ? inputBarPositionFromSpot(
-        inputBarSpot,
-        inputBarViewport.w,
-        inputBarViewport.h,
-        inputBarWidth,
-        inputBarHeight,
-      )
-    : null;
-  const inputBarStyle: CSSProperties | undefined = inputBarDragPos
-    ? {
-        position: "fixed",
-        left: inputBarDragPos.left,
-        top: inputBarDragPos.top,
-        width: inputBarWidth,
-        zIndex: 36,
-        ...(inputBarAccent ?? {}),
-      }
-    : inputBarClamped
-      ? {
-          position: "fixed",
-          left: inputBarClamped.left,
-          top: inputBarClamped.top,
-          width: inputBarWidth,
-          zIndex: 36,
-          ...(inputBarAccent ?? {}),
-        }
-      : inputBarAccent ?? undefined;
   // The basket tray and its restore pill share one draggable spot (saved in
   // chip_arrangement.basketTray as centre percents). The tray is rendered at
   // the root, above the chat page, so a basketed chat chip can always be
@@ -11715,6 +11681,61 @@ export function App() {
     transcriptDeclaration ?
       CHROME_PIECE_MAX_HEIGHT[transcriptDeclaration.size]
       : CHROME_PIECE_MAX_HEIGHT.md;
+  const inputBarDeclaration =
+    chromePieceDeclarationFor(chromePieces, "inputbar") ??
+    DEFAULT_INPUTBAR_DECLARATION;
+  // Preserve legacy chip_arrangement tint as the user override; otherwise
+  // (or with no legacy tint) the host inputbar declaration picks the accent.
+  // The bar background stays transparent.
+  const inputBarLegacyColorHex = inputBarColor
+    ? (CHIP_COLOR_HEX[inputBarColor] ?? null)
+    : null;
+  const inputBarColorHex = inputBarLegacyColorHex ??
+    HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent];
+  const inputBarAccent = inputBarAccentStyle(inputBarColorHex) as CSSProperties | null;
+  const inputBarWidth = inputBarWidthFor(inputBarViewport.w, inputBarDeclaration.size);
+  const inputBarHeight =
+    inputBarRef.current?.getBoundingClientRect().height ||
+    INPUT_BAR_FALLBACK_HEIGHT;
+  const inputBarClamped = inputBarSpot
+    ? inputBarPositionFromSpot(
+        inputBarSpot,
+        inputBarViewport.w,
+        inputBarViewport.h,
+        inputBarWidth,
+        inputBarHeight,
+      )
+    : null;
+  const inputBarStyle: CSSProperties | undefined = inputBarDragPos
+    ? {
+        position: "fixed",
+        left: inputBarDragPos.left,
+        top: inputBarDragPos.top,
+        width: inputBarWidth,
+        zIndex: 36,
+        ...(inputBarAccent ?? {}),
+      }
+    : inputBarClamped
+      ? {
+          position: "fixed",
+          left: inputBarClamped.left,
+          top: inputBarClamped.top,
+          width: inputBarWidth,
+          zIndex: 36,
+          ...(inputBarAccent ?? {}),
+        }
+      : {
+          width: "100%",
+          maxWidth: inputBarWidth,
+          ...(inputBarAccent ?? {}),
+        };
+  const inputBarChromeAttrs = {
+    "data-chrome-piece": "inputbar",
+    "data-chrome-piece-surface": inputBarDeclaration.surface,
+    "data-chrome-piece-accent": inputBarDeclaration.accent,
+    "data-chrome-piece-size": inputBarDeclaration.size,
+    "data-chrome-piece-zone": inputBarDeclaration.zone,
+  } as const;
   const terminalPreviewEffectiveSpot =
     terminalPreviewSpot ??
     previewSpotForDeclaration(
@@ -14588,6 +14609,7 @@ export function App() {
         <form
           ref={inputBarRef}
           style={inputBarStyle}
+          {...inputBarChromeAttrs}
           className="flex items-center gap-2 py-2"
           onSubmit={(e) => {
             e.preventDefault();
@@ -14716,6 +14738,7 @@ export function App() {
           <button
             type="button"
             aria-label="Show input bar"
+            {...inputBarChromeAttrs}
             onClick={() => setInputBarHidden(false)}
             className="mx-auto flex items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 font-mono text-xs text-[var(--dim)]"
           >

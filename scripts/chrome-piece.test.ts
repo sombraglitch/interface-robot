@@ -20,6 +20,7 @@ import {
   CHROME_PIECE_SURFACES,
   CHROME_PIECE_ZONES,
   DEFAULT_CHROME_PIECE_DECLARATIONS,
+  DEFAULT_INPUTBAR_DECLARATION,
   DEFAULT_TRANSCRIPT_DECLARATION,
   chromePieceDeclarationFor,
   normalizeChromePieceDeclaration,
@@ -48,8 +49,8 @@ function freePort(): number {
   return port;
 }
 
-test("chrome piece constants and strict normalizer: transcript/shell/tokens only", () => {
-  expect(CHROME_PIECE_KINDS).toEqual(["transcript"]);
+test("chrome piece constants and strict normalizer: transcript+inputbar/shell/tokens only", () => {
+  expect(CHROME_PIECE_KINDS).toEqual(["transcript", "inputbar"]);
   expect(CHROME_PIECE_SURFACES).toEqual(["shell"]);
   expect(CHROME_PIECE_ACCENTS).toEqual([
     "accent",
@@ -62,7 +63,15 @@ test("chrome piece constants and strict normalizer: transcript/shell/tokens only
   expect(CHROME_PIECE_MAX_HEIGHT).toEqual({ md: "11rem", lg: "16rem" });
   expect(DEFAULT_CHROME_PIECE_DECLARATIONS).toEqual([
     DEFAULT_TRANSCRIPT_DECLARATION,
+    DEFAULT_INPUTBAR_DECLARATION,
   ]);
+  expect(DEFAULT_INPUTBAR_DECLARATION).toEqual({
+    kind: "inputbar",
+    surface: "shell",
+    accent: "accent",
+    size: "md",
+    zone: "home",
+  });
   expect(DEFAULT_TRANSCRIPT_DECLARATION).toEqual({
     kind: "transcript",
     surface: "shell",
@@ -96,12 +105,29 @@ test("chrome piece constants and strict normalizer: transcript/shell/tokens only
   expect(normalizeChromePieceDeclaration({ kind: "transcript" })).toEqual(
     DEFAULT_TRANSCRIPT_DECLARATION,
   );
+  expect(normalizeChromePieceDeclaration({ kind: "inputbar" })).toEqual(
+    DEFAULT_INPUTBAR_DECLARATION,
+  );
+  expect(
+    normalizeChromePieceDeclaration({
+      kind: "inputbar",
+      surface: "shell",
+      accent: "pin",
+      size: "lg",
+      zone: "home",
+    }),
+  ).toEqual({
+    kind: "inputbar",
+    surface: "shell",
+    accent: "pin",
+    size: "lg",
+    zone: "home",
+  });
 
   for (const bad of [
     null,
     "transcript",
     [],
-    { kind: "inputbar" },
     { kind: "unknown" },
     { surface: "stage" },
     { surface: "canvas" },
@@ -167,19 +193,27 @@ test("declaration list rejects invalid/duplicate kinds and keeps the first valid
       size: "lg",
       zone: "home",
     },
+    {
+      kind: "inputbar",
+      surface: "shell",
+      accent: "accent",
+      size: "md",
+      zone: "home",
+    },
   ]);
   expect(normalizeChromePieceDeclarations([])).toEqual([
     DEFAULT_TRANSCRIPT_DECLARATION,
+    DEFAULT_INPUTBAR_DECLARATION,
   ]);
   expect(normalizeChromePieceDeclarations("garbage")).toEqual([
     DEFAULT_TRANSCRIPT_DECLARATION,
+    DEFAULT_INPUTBAR_DECLARATION,
   ]);
   expect(
     normalizeChromePieceDeclarations([
-      { kind: "inputbar", surface: "shell", accent: "accent", size: "md", zone: "home" },
       { kind: "transcript", css: "body{display:none}" },
     ]),
-  ).toEqual([DEFAULT_TRANSCRIPT_DECLARATION]);
+  ).toEqual([DEFAULT_TRANSCRIPT_DECLARATION, DEFAULT_INPUTBAR_DECLARATION]);
   expect(
     chromePieceDeclarationFor(DEFAULT_CHROME_PIECE_DECLARATIONS, "transcript"),
   ).toEqual(DEFAULT_TRANSCRIPT_DECLARATION);
@@ -218,6 +252,7 @@ test("shell layout defaults and normalization keep transcriptHidden separate fro
       size: "lg",
       zone: "home",
     },
+    DEFAULT_INPUTBAR_DECLARATION,
   ]);
 
   // Malicious/invalid extras are rejected, not stripped into a usable entry.
@@ -247,12 +282,13 @@ test("shell layout defaults and normalization keep transcriptHidden separate fro
   });
   expect(rejected.capabilities.chromePieces).toEqual([
     DEFAULT_TRANSCRIPT_DECLARATION,
+    DEFAULT_INPUTBAR_DECLARATION,
   ]);
   expect(rejected.chat.transcriptHidden).toBe(true);
   expect(
     normalizeShellLayout({ capabilities: { chromePieces: [] } }).capabilities
       .chromePieces,
-  ).toEqual([DEFAULT_TRANSCRIPT_DECLARATION]);
+  ).toEqual([DEFAULT_TRANSCRIPT_DECLARATION, DEFAULT_INPUTBAR_DECLARATION]);
 });
 
 test("Robot layout order carries strict chromePieces and drops invalid entries", () => {
@@ -328,11 +364,21 @@ test("App renders the transcript primitive from declaration tokens and keeps act
   expect(app).toContain('entry.status === "answered"');
   expect(app).toContain('entry.status === "failed"');
 
-  // Input bar is not touched by this slice.
+  // Input bar host primitive: declaration tokens, legacy tint override,
+  // transparent background, and host-owned text/send/menu/voice behavior.
+  expect(app).toContain('chromePieceDeclarationFor(chromePieces, "inputbar")');
+  expect(app).toContain("DEFAULT_INPUTBAR_DECLARATION");
+  expect(app).toContain('"data-chrome-piece": "inputbar"');
+  expect(app).toContain("{...inputBarChromeAttrs}");
+  expect(app).toContain("inputBarWidthFor(inputBarViewport.w, inputBarDeclaration.size)");
+  expect(app).toContain("HOST_SLOT_COLOR_HEX[inputBarDeclaration.accent]");
+  expect(app).toContain("inputBarAccentStyle(inputBarColorHex)");
+  expect(app).not.toContain("backgroundColor: inputBarColorHex");
   expect(app).toContain('id="chat-question"');
   expect(app).toContain("<form");
   expect(app).toContain('aria-label="Send question or command"');
   expect(app).toContain('"Listening… say a command"');
+  expect(app).toContain('aria-label="Show input bar"');
   // Chat page stays separate.
   expect(app).toContain('id="page-chat-input"');
   expect(app).toContain("sendPageChat(");
@@ -522,6 +568,13 @@ test(
           size: "lg",
           zone: "home",
         },
+        {
+          kind: "inputbar",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
+          zone: "home",
+        },
       ]);
       const partial = await post("saveShellLayout", { canvas: { hidden: true } });
       expect(partial.capabilities.chromePieces).toEqual(
@@ -541,6 +594,13 @@ test(
       expect(emptySaved.capabilities.chromePieces).toEqual([
         {
           kind: "transcript",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
+          zone: "home",
+        },
+        {
+          kind: "inputbar",
           surface: "shell",
           accent: "accent",
           size: "md",
@@ -571,6 +631,13 @@ test(
       expect(invalidSaved.capabilities.chromePieces).toEqual([
         {
           kind: "transcript",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
+          zone: "home",
+        },
+        {
+          kind: "inputbar",
           surface: "shell",
           accent: "accent",
           size: "md",

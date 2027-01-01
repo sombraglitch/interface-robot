@@ -17,7 +17,7 @@ import {
   TRANSCRIPT_CHROME_NO_ORDER_LINE,
   chromePiecePromptLines,
   transcriptChromeActionRequest,
-  transcriptChromeRelevant,
+  chromePieceRelevant,
 } from "../client/src/chrome-piece";
 import { classifyLocalInput } from "../client/src/capability-authoring";
 
@@ -46,7 +46,7 @@ test("chrome-piece relevance/action predicates cover both live phrases and not q
     "declare a chrome piece",
     "what is the transcript accent?",
   ]) {
-    expect(transcriptChromeRelevant(phrase), phrase).toBe(true);
+    expect(chromePieceRelevant(phrase), phrase).toBe(true);
   }
   for (const phrase of [
     "make a card",
@@ -54,7 +54,7 @@ test("chrome-piece relevance/action predicates cover both live phrases and not q
     "what is 2 + 2?",
     "",
   ]) {
-    expect(transcriptChromeRelevant(phrase), phrase).toBe(false);
+    expect(chromePieceRelevant(phrase), phrase).toBe(false);
   }
 
   for (const phrase of [
@@ -120,8 +120,8 @@ test("source pins: both passes inject guide/state and enforce the no-order guard
     "utf8",
   );
   expect(canvas.match(/chromePiecePromptLines\(/g)?.length).toBe(2);
-  expect(canvas.match(/transcriptChromeRelevant\(/g)?.length).toBe(2);
-  expect(canvas.match(/transcriptChromeGuard\(\{/g)?.length).toBe(2);
+  expect(canvas.match(/chromePieceRelevant\(/g)?.length).toBe(2);
+  expect(canvas.match(/chromePieceGuard\(\{/g)?.length).toBe(2);
   expect(canvas).toContain(
     "...chromePrompt,",
   );
@@ -343,6 +343,13 @@ await post("saveShellLayout", {
           size: "md",
           zone: "home",
         },
+        {
+          kind: "inputbar",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
+          zone: "home",
+        },
       ]);
 
       // ---- Live phrase 2: Robot emits the valid layout.chromePieces order ----
@@ -380,6 +387,13 @@ await post("saveShellLayout", {
           size: "lg",
           zone: "home",
         },
+        {
+          kind: "inputbar",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
+          zone: "home",
+        },
       ]);
       expect((await post("getShellLayout", {})).capabilities.chromePieces).toEqual([
         {
@@ -387,6 +401,13 @@ await post("saveShellLayout", {
           surface: "shell",
           accent: "pin",
           size: "lg",
+          zone: "home",
+        },
+        {
+          kind: "inputbar",
+          surface: "shell",
+          accent: "accent",
+          size: "md",
           zone: "home",
         },
       ]);

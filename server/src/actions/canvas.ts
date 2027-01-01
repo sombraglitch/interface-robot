@@ -27,10 +27,10 @@ import {
 import { BUILTIN_CAPABILITY_IDS } from "../../../client/src/capability-catalog";
 import {
   DEFAULT_CHROME_PIECE_DECLARATIONS,
-  TRANSCRIPT_CHROME_NO_ORDER_LINE,
+  chromeNoOrderLine,
   chromePiecePromptLines,
-  transcriptChromeActionRequest,
-  transcriptChromeRelevant,
+  requestedChromeKinds,
+  chromePieceRelevant,
 } from "../../../client/src/chrome-piece";
 import {
   USER_ONLY_CAPABILITY_IDS,
@@ -220,17 +220,19 @@ function userOnlyGuardNote(ids: string[]): string {
   return `Canvas slot edits dropped: ${ids.join(", ")} ${ids.length === 1 ? "is a user-only descriptor" : "are user-only descriptors"} that can only be used from a host stage placement (capabilityPlacements surface:'stage'), not canvas/widget HTML/JS.`;
 }
 
-/** Deterministic guard for transcript chrome asks.
-The real transcript is
- *  host-rendered, so a Robot reply must carry a valid layout.chromePieces order
- *  rather than a canvas card/widget.
-If no order was emitted, drop canvas/widget
- *  edits and replace narration with an honest nothing-changed line. */
-function transcriptChromeGuard(args: {
+/** Deterministic guard for chrome-piece asks.
+The real transcript and input
+ *  bar are host-rendered, so a Robot reply must carry a valid
+ *  layout.chromePieces order for every requested kind rather than a canvas
+ *  card/widget.
+If the requested order was not emitted, drop canvas/widget edits
+ *  and replace narration with an honest nothing-changed line. */
+function chromePieceGuard(args: {
   instruction?: string | null;
   layout: ReturnType<typeof cleanLayoutOrder>;
 }) {
-  if (!transcriptChromeActionRequest(args.instruction)) {
+  const targets = requestedChromeKinds(args.instruction);
+  if (targets.length === 0) {
     return {
       active: false,
       hasOrder: false,
@@ -239,21 +241,22 @@ function transcriptChromeGuard(args: {
       honestLine: null as string | null,
     };
   }
-  const hasOrder = !!args.layout?.chromePieces?.some(
-    (decl) => decl.kind === "transcript",
+  const declared = new Set(
+    (args.layout?.chromePieces ?? []).map((decl) => decl.kind),
   );
+  const missing = targets.filter((kind) => !declared.has(kind));
   return {
     active: true,
-    hasOrder,
+    hasOrder: missing.length === 0,
     dropSlots: true,
     dropWidgets: true,
-    honestLine: hasOrder ?
-null : TRANSCRIPT_CHROME_NO_ORDER_LINE,
+    honestLine: missing.length > 0 ?
+chromeNoOrderLine(missing) : null,
   };
 }
 
-function transcriptChromeGuardNote(): string {
-  return "Canvas slot edits dropped: transcript styling/declaration is host-rendered through layout.chromePieces (kind:'transcript', surface:'shell', accent/size/zone tokens), not a canvas card or widget.";
+function chromePieceGuardNote(): string {
+  return "Canvas slot edits dropped: transcript/input bar chrome is host-rendered through layout.chromePieces (kind:'transcript'|'inputbar', surface:'shell', accent/size/zone tokens), not a canvas card or widget.";
 }
 
 export const drawResponse = z.object({
@@ -725,7 +728,7 @@ export const canvasActions = {
         slotsHtml: args.slots.html,
       });
       const capabilityAuthoring = capabilityAuthoringRelevant(args.instruction);
-      const chromeRelevant = transcriptChromeRelevant(args.instruction);
+      const chromeRelevant = chromePieceRelevant(args.instruction);
       const shellLayoutDoc =
         capabilityIds.has("ins-menu") || capabilityAuthoring || chromeRelevant
           ?
@@ -1049,7 +1052,7 @@ chromePiecePromptLines(
       const candidateLayout = args.instruction
         ? cleanLayoutOrder(result.layout)
         : null;
-      const chromeGuard = transcriptChromeGuard({
+      const chromeGuard = chromePieceGuard({
         instruction: args.instruction,
         layout: candidateLayout,
       });
@@ -1099,7 +1102,7 @@ chromePiecePromptLines(
           ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
           : []),
         ...(chromeGuard.dropSlots && slotsChanged(candidateSlotEdits)
-          ? [transcriptChromeGuardNote()]
+          ? [chromePieceGuardNote()]
           : []),
         ...(widgetGuardNote ? [widgetGuardNote] : []),
       ];
@@ -1322,7 +1325,7 @@ chromePiecePromptLines(
       });
       const instructionText = args.instruction ?? args.chainOriginal;
       const capabilityAuthoring = capabilityAuthoringRelevant(instructionText);
-      const chromeRelevant = transcriptChromeRelevant(instructionText);
+      const chromeRelevant = chromePieceRelevant(instructionText);
       const shellLayoutDoc =
         capabilityIds.has("ins-menu") || capabilityAuthoring || chromeRelevant
           ?
@@ -1733,7 +1736,7 @@ chromePiecePromptLines(
       const candidateLayout = widgetOpsAllowed
         ? cleanLayoutOrder(result.layout)
         : null;
-      const chromeGuard = transcriptChromeGuard({
+      const chromeGuard = chromePieceGuard({
         instruction: args.instruction ?? args.chainOriginal,
         layout: candidateLayout,
       });
@@ -1783,7 +1786,7 @@ chromePiecePromptLines(
           ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
           : []),
         ...(chromeGuard.dropSlots && slotsChanged(candidateSlotEdits)
-          ? [transcriptChromeGuardNote()]
+          ? [chromePieceGuardNote()]
           : []),
         ...(widgetGuardNote ? [widgetGuardNote] : []),
       ];

@@ -1,9 +1,11 @@
 // Formal UI Manager declarations for host-rendered shell chrome.
 //
-// Slice 1 covers the canvas transcript only. Future chrome (the input bar)
-// extends the same closed five-field contract without accepting arbitrary
-// labels, text, HTML, CSS, or hex colors.
-export const CHROME_PIECE_KINDS = ["transcript"] as const;
+// Two kinds: "transcript" and "inputbar".
+// Each declaration is exactly
+// { kind, surface, accent, size, zone }.
+// Never label, text, HTML, CSS, JS,
+// hex color, or pixel coordinates.
+export const CHROME_PIECE_KINDS = ["transcript", "inputbar"] as const;
 export type ChromePieceKind = (typeof CHROME_PIECE_KINDS)[number];
 
 export const CHROME_PIECE_SURFACES = ["shell"] as const;
@@ -47,16 +49,33 @@ export const DEFAULT_TRANSCRIPT_DECLARATION: ChromePieceDeclaration = {
   zone: "home",
 };
 
-/** Missing legacy documents normalize to this single declaration. */
-export const DEFAULT_CHROME_PIECE_DECLARATIONS: readonly ChromePieceDeclaration[] =
-  [DEFAULT_TRANSCRIPT_DECLARATION];
+export const DEFAULT_INPUTBAR_DECLARATION: ChromePieceDeclaration = {
+  kind: "inputbar",
+  surface: "shell",
+  accent: "accent",
+  size: "md",
+  zone: "home",
+};
 
-/** Host size tokens: md is the existing max-h-44 (11rem), lg is max-h-64
- *  (16rem). Never arbitrary pixels. */
+/** Missing/empty/invalid-only declarations normalize to both mandatory pieces.
+*/
+export const DEFAULT_CHROME_PIECE_DECLARATIONS: readonly ChromePieceDeclaration[] =
+  [DEFAULT_TRANSCRIPT_DECLARATION, DEFAULT_INPUTBAR_DECLARATION];
+
+/** Transcript size tokens: md = 11rem (max-h-44), lg = 16rem (max-h-64). */
 export const CHROME_PIECE_MAX_HEIGHT: Record<ChromePieceSize, string> = {
   md: "11rem",
   lg: "16rem",
 };
+
+export function defaultChromePieceDeclaration(
+  kind: ChromePieceKind,
+): ChromePieceDeclaration {
+  return kind === "inputbar"
+    ?
+DEFAULT_INPUTBAR_DECLARATION
+    : DEFAULT_TRANSCRIPT_DECLARATION;
+}
 
 export function isChromePieceKind(value: unknown): value is ChromePieceKind {
   return (
@@ -82,43 +101,39 @@ export function isChromePieceAccent(
 }
 
 /** Strict declaration normalizer: exactly kind + surface shell + semantic
- *  accent/size/zone. Missing fields get the legacy transcript defaults;
- *  extra keys (label/html/css/style/color/x/y/...), unknown kind/tokens,
- *  raw hex, and non-transcript kinds are rejected (null). */
+ *  accent/size/zone.
+Extra keys, invalid tokens/hex, unknown kinds return null.
+*/
 export function normalizeChromePieceDeclaration(
   raw: unknown,
 ): ChromePieceDeclaration | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
-    if (
-      !(CHROME_PIECE_DECLARATION_KEYS as readonly string[]).includes(key)
-    ) {
-      return null;
-    }
+    const allowed = (CHROME_PIECE_DECLARATION_KEYS as readonly string[]).includes(
+      key,
+    );
+    if (!allowed) return null;
   }
-  const kind = obj.kind ?? "transcript";
+  const kind = obj.kind ??
+"transcript";
   if (!isChromePieceKind(kind)) return null;
-
-  const surface = obj.surface ?? "shell";
+  const surface = obj.surface ??
+"shell";
   if (surface !== "shell") return null;
-
-  const accent = obj.accent ?? "accent";
+  const accent = obj.accent ??
+"accent";
   if (!isChromePieceAccent(accent)) return null;
-
-  const size = obj.size ?? "md";
+  const size = obj.size ??
+"md";
   if (!isChromePieceSize(size)) return null;
-
-  const zone = obj.zone ?? "home";
+  const zone = obj.zone ??
+"home";
   if (zone !== "home") return null;
-
   return { kind, surface, accent, size, zone };
 }
 
-/** Strict valid entries only: invalid entries and duplicate kinds are dropped
- *  (first valid declaration wins), with no fallback.
- *  Used by the Robot layout
- *  order channel so an empty/invalid order changes nothing.
+/** Strict valid entries only (no fallback), for the Robot order channel.
 */
 export function validChromePieceDeclarations(
   raw: unknown,
@@ -137,29 +152,31 @@ export function validChromePieceDeclarations(
   return out;
 }
 
-/** Normalize a declaration list, rejecting invalid entries and duplicate
- *  kinds (first valid declaration wins).
- *  This slice has one allowed kind.
- *  Empty or invalid-only input falls back to the non-deletable transcript
- *  default (accent, md, home zone, shell surface), exactly like a missing
- *  legacy field. */
+/** Stored declaration list normalizer: drops invalid entries and duplicate
+ *  kinds (first valid wins), then fills every missing mandatory kind with
+ *  its default.
+Empty or invalid-only input returns both transcript and inputbar.
+*/
 export function normalizeChromePieceDeclarations(
   raw: unknown,
 ): ChromePieceDeclaration[] {
   const valid = validChromePieceDeclarations(raw);
-  return valid.length > 0 ? valid : [DEFAULT_TRANSCRIPT_DECLARATION];
+  const byKind = new Map(valid.map((decl) => [decl.kind, decl] as const));
+  return CHROME_PIECE_KINDS.map((kind) => {
+    return byKind.get(kind) ??
+defaultChromePieceDeclaration(kind);
+  });
 }
 
 export function chromePieceDeclarationFor(
   declarations: readonly ChromePieceDeclaration[] | null | undefined,
   kind: ChromePieceKind,
 ): ChromePieceDeclaration | null {
-  return declarations?.find((decl) => decl.kind === kind) ?? null;
+  const hit = declarations?.find((decl) => decl.kind === kind);
+  return hit ??
+null;
 }
 
-/** Whether an ask is about the real host-rendered transcript chrome piece
- *  (transcript styling/size/accent/declaration or the words "chrome piece").
- *  Used to inject the declaration guide + current state into Robot passes. */
 export function transcriptChromeRelevant(
   instruction?: string | null,
 ): boolean {
@@ -169,11 +186,31 @@ export function transcriptChromeRelevant(
   return /\btranscript\b/i.test(text) || /\bchrome\s*pieces?\b/i.test(text);
 }
 
-const TRANSCRIPT_CHROME_ACTION_RE =
-  /\b(make|set|change|update|style|restyle|resize|declare|enlarge|shrink|large|larger|lg|small|smaller|md|taller|shorter|bigger|big|pin|danger|neutral|accent|orange|amber|red|green)\b/i;
+export function inputBarChromeRelevant(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  const text = instruction.trim();
+  if (!text) return false;
+  return /\binput\s*bar\b/i.test(text) || /\bchrome\s*pieces?\b/i.test(text);
+}
 
-/** Whether the instruction asks to change or declare the transcript chrome
- *  piece (not merely a question about it). */
+export function chromePieceRelevant(instruction?: string | null): boolean {
+  return (
+    transcriptChromeRelevant(instruction) ||
+    inputBarChromeRelevant(instruction)
+  );
+}
+
+const CHROME_ACTION_RE =
+  /\b(make|set|change|update|style|restyle|resize|declare|enlarge|shrink|large|larger|lg|medium|small|smaller|md|taller|shorter|bigger|big|pin|danger|neutral|accent|orange|amber|red|green)\b/i;
+
+function isChromeQuestion(instruction: string): boolean {
+  const questionStart =
+    /^(what|what's|whats|how|why|does|do|is|are|was|were|where|when|which|who|can i|could i|should i|may i)\b/i;
+  return questionStart.test(instruction) || /\?\s*$/.test(instruction);
+}
+
 export function transcriptChromeActionRequest(
   instruction?: string | null,
 ): boolean {
@@ -181,40 +218,146 @@ export function transcriptChromeActionRequest(
   const text = instruction.trim();
   if (!text) return false;
   if (!transcriptChromeRelevant(text)) return false;
-  if (
-    /^(what|what's|whats|how|why|does|do|is|are|was|were|where|when|which|who|can i|could i|should i|may i)\b/i.test(
-      text,
-    ) ||
-    /\?\s*$/.test(text)
-  ) {
-    return false;
-  }
-  return TRANSCRIPT_CHROME_ACTION_RE.test(text);
+  if (isChromeQuestion(text)) return false;
+  return CHROME_ACTION_RE.test(text);
 }
 
-export const TRANSCRIPT_CHROME_GUIDE =
-  "TRANSCRIPT CHROME PIECE (host-rendered REAL transcript): when the user asks to change the real transcript's look/size/accent or to declare a transcript chrome piece (words like large, lg, taller, pin, accent, declare), DO NOT build a canvas card, HTML/CSS/JS lookalike, or transcript.toggle button. Return the `layout` field with `chromePieces: [{ kind:'transcript', surface:'shell', accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }]` and keep all three slot edits on 'keep' unless the user also asked for a separate canvas piece. Token meanings: `accent`=theme green accent; `pin`=theme amber/orange accent token (NOT a pinned position); `danger`=red accent; `neutral`=neutral text; `size:'md'`=11rem (current max-h-44), `size:'lg'`=taller 16rem (max-h-64); `zone:'home'` only (docked above the input bar; there are no other positions). Never claim the transcript was declared or changed unless you actually returned a valid `layout.chromePieces` order that the host can apply; if you did not, say plainly that nothing changed.";
+export function inputBarChromeActionRequest(
+  instruction?: string | null,
+): boolean {
+  if (!instruction) return false;
+  const text = instruction.trim();
+  if (!text) return false;
+  if (!inputBarChromeRelevant(text)) return false;
+  if (isChromeQuestion(text)) return false;
+  return CHROME_ACTION_RE.test(text);
+}
 
-export const TRANSCRIPT_CHROME_NO_ORDER_LINE =
-  "I didn't change the transcript declaration — nothing changed. The real transcript is host-rendered: restyling it needs a valid layout.chromePieces order ({ kind:'transcript', surface:'shell', accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }), never a canvas card. I'll only say it changed after that valid order is emitted and applied.";
+export function chromePieceActionRequest(
+  instruction?: string | null,
+): boolean {
+  return (
+    transcriptChromeActionRequest(instruction) ||
+    inputBarChromeActionRequest(instruction)
+  );
+}
 
-/** Prompt lines carrying the exact transcript declaration shape, token
- *  meanings, and the current stored declaration (host truth). */
+export function requestedChromeKinds(
+  instruction?: string | null,
+): ChromePieceKind[] {
+  if (!instruction || !chromePieceActionRequest(instruction)) return [];
+  const text = instruction.trim();
+  const kinds: ChromePieceKind[] = [];
+  if (/\btranscript\b/i.test(text)) kinds.push("transcript");
+  if (/\binput\s*bar\b/i.test(text)) kinds.push("inputbar");
+  if (kinds.length === 0 && /\bchrome\s*pieces?\b/i.test(text)) {
+    return [...CHROME_PIECE_KINDS];
+  }
+  return kinds;
+}
+
+const GUIDE_PARTS = [
+  "TRANSCRIPT CHROME PIECE (host-rendered REAL transcript):",
+  "when the user asks to change the real transcript's look/size/accent",
+  "or to declare a transcript chrome piece (large, lg, taller, pin, accent,",
+  "declare), DO NOT build a canvas card, HTML/CSS/JS lookalike, or",
+  "transcript.toggle button. Return the `layout` field with",
+  "`chromePieces: [{ kind:'transcript', surface:'shell',",
+  "accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }]`",
+  "and keep all three slot edits on 'keep' unless the user also asked for a",
+  "separate canvas piece.",
+  "Token meanings: `accent`=theme green accent;",
+  "`pin`=theme amber/orange accent token (NOT a pinned position);",
+  "`danger`=red accent; `neutral`=neutral text;",
+  "`size:'md'`=11rem (current max-h-44),",
+  "`size:'lg'`=taller 16rem (max-h-64);",
+  "`zone:'home'` only (docked above the input bar; there are no other positions).",
+  "Never claim the transcript was declared or changed unless you actually",
+  "returned a valid `layout.chromePieces` order that the host can apply;",
+  "if you did not, say plainly that nothing changed.",
+  "INPUT BAR CHROME PIECE (host-rendered REAL input bar):",
+  "the input bar is mandatory and cannot be removed. When asked to change",
+  "its accent/size or declare it, return the same `layout` field with",
+  "`chromePieces: [{ kind:'inputbar', surface:'shell',",
+  "accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }]`",
+  "and keep all three slot edits on 'keep'; NEVER build a canvas card or",
+  "lookalike for the input bar. For the input bar, `size:'md'` is the current",
+  "width (560px, max 92vw) and `size:'lg'` is wider (680px, max 96vw);",
+  "accent/size/zone token meanings are the same (`pin` is the amber/orange",
+  "accent token, NOT a pinned position; `zone:'home'` only).",
+  "Hiding/showing remains inputbar.hide/inputbar.show session state —",
+  "the declaration never removes it. Never claim the input bar declaration",
+  "was changed unless you actually returned a valid `layout.chromePieces`",
+  "order; otherwise say plainly that nothing changed.",
+];
+export const TRANSCRIPT_CHROME_GUIDE = GUIDE_PARTS.join(" ");
+export const CHROME_PIECE_GUIDE = TRANSCRIPT_CHROME_GUIDE;
+
+export const TRANSCRIPT_CHROME_NO_ORDER_LINE = [
+  "I didn't change the transcript declaration — nothing changed.",
+  "The real transcript is host-rendered: restyling it needs a valid",
+  "layout.chromePieces order ({ kind:'transcript', surface:'shell',",
+  "accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }),",
+  "never a canvas card. I'll only say it changed after that valid order is",
+  "emitted and applied.",
+].join(" ");
+
+export const INPUTBAR_CHROME_NO_ORDER_LINE = [
+  "I didn't change the input bar declaration — nothing changed.",
+  "The real input bar is host-rendered and mandatory: restyling it needs a",
+  "valid layout.chromePieces order ({ kind:'inputbar', surface:'shell',",
+  "accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }),",
+  "never a canvas card. I'll only say it changed after that valid order is",
+  "emitted and applied.",
+].join(" ");
+
+export const CHROME_PIECE_NO_ORDER_LINE = [
+  "I didn't change the transcript or input bar declarations — nothing changed.",
+  "Both are host-rendered: restyling them needs a valid layout.chromePieces",
+  "order ({ kind:'transcript'|'inputbar', surface:'shell',",
+  "accent:'accent'|'pin'|'danger'|'neutral', size:'md'|'lg', zone:'home' }),",
+  "never a canvas card. I'll only say it changed after that valid order is",
+  "emitted and applied.",
+].join(" ");
+
+export function chromeNoOrderLine(
+  kinds: readonly ChromePieceKind[],
+): string {
+  if (kinds.length === 1 && kinds[0] === "inputbar") {
+    return INPUTBAR_CHROME_NO_ORDER_LINE;
+  }
+  if (kinds.length === 1 && kinds[0] === "transcript") {
+    return TRANSCRIPT_CHROME_NO_ORDER_LINE;
+  }
+  return CHROME_PIECE_NO_ORDER_LINE;
+}
+
+function formatChromeDeclaration(decl: ChromePieceDeclaration): string {
+  const parts = [
+    decl.kind,
+    `surface=${decl.surface}`,
+    `accent=${decl.accent}`,
+    `size=${decl.size}`,
+    `zone=${decl.zone}`,
+  ];
+  return parts.join(" · ");
+}
+
 export function chromePiecePromptLines(
   current: readonly ChromePieceDeclaration[] | null | undefined,
 ): string[] {
-  const declarations =
-    current && current.length > 0
-      ?
-current
-      : DEFAULT_CHROME_PIECE_DECLARATIONS;
+  const safe =
+    current && current.length > 0 ?
+current : DEFAULT_CHROME_PIECE_DECLARATIONS;
+  const transcript =
+    safe.find((d) => d.kind === "transcript") ??
+DEFAULT_TRANSCRIPT_DECLARATION;
+  const inputbar =
+    safe.find((d) => d.kind === "inputbar") ??
+DEFAULT_INPUTBAR_DECLARATION;
   return [
     TRANSCRIPT_CHROME_GUIDE,
-    `CURRENT TRANSCRIPT CHROME DECLARATION (host truth, exact five fields): ${declarations
-      .map(
-        (d) =>
-          `${d.kind} · surface=${d.surface} · accent=${d.accent} · size=${d.size} · zone=${d.zone}`,
-      )
-      .join(" | ")}`,
+    `CURRENT TRANSCRIPT CHROME DECLARATION (host truth, exact five fields): ${formatChromeDeclaration(transcript)}`,
+    `CURRENT INPUT BAR CHROME DECLARATION (host truth, exact five fields): ${formatChromeDeclaration(inputbar)}`,
   ];
 }

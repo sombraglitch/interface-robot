@@ -80,7 +80,7 @@ test("App applies the input-bar tint through --accent, never a backgroundColor",
   expect(src).toContain("inputBarAccentStyle(inputBarColorHex)");
   expect(src).not.toContain("backgroundColor: inputBarColorHex");
   const start = src.indexOf("const inputBarStyle");
-  const end = src.indexOf("// The basket tray", start);
+  const end = src.indexOf("const inputBarChromeAttrs", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
   expect(src.slice(start, end)).not.toContain("backgroundColor");
