@@ -407,3 +407,22 @@ await post("saveShellLayout", {
   },
   { timeout: 60_000 },
 );
+
+test("checklist records the 824daf3 live proof closure honestly", async () => {
+  const doc = await readFile(
+    join(repoRoot, "docs/capability-migration-checklist.md"),
+    "utf8",
+  );
+  expect(doc).toContain(
+    "**Live proof closure (2026-12-31, user-reported):** on deployed green `824daf3`, the user tested `\"make transcript large/pin accent\"`: the real canvas transcript changed to pin/orange with no canvas card (screenshot evidence), while the size max-height was not visibly different with short content.",
+  );
+  expect(doc).toContain(
+    "The user then tested `\"medium/accent\"`, which changed the real transcript back to green.",
+  );
+  expect(doc).toContain(
+    "Scope: this records exactly those reported observations; no transcript hide/show, reload, or visible size-change-with-short-content behavior was reported in this closure.",
+  );
+  expect(doc).toContain(
+    "The builder mock/phone proof above remains the evidence for the `md`/`lg` max-height token mapping (`11rem`/`16rem`), hide/show reload persistence, and host-owned retry/listen controls.",
+  );
+});
