@@ -26,6 +26,13 @@ import {
 } from "./capability-index";
 import { BUILTIN_CAPABILITY_IDS } from "../../../client/src/capability-catalog";
 import {
+  DEFAULT_CHROME_PIECE_DECLARATIONS,
+  TRANSCRIPT_CHROME_NO_ORDER_LINE,
+  chromePiecePromptLines,
+  transcriptChromeActionRequest,
+  transcriptChromeRelevant,
+} from "../../../client/src/chrome-piece";
+import {
   USER_ONLY_CAPABILITY_IDS,
   forceUserOnlyStagePlacements,
   userOnlyCapabilityIdsInSlotEdits,
@@ -211,6 +218,42 @@ function userOnlyGuardLine(ids: string[], placedIds: string[]): string {
 
 function userOnlyGuardNote(ids: string[]): string {
   return `Canvas slot edits dropped: ${ids.join(", ")} ${ids.length === 1 ? "is a user-only descriptor" : "are user-only descriptors"} that can only be used from a host stage placement (capabilityPlacements surface:'stage'), not canvas/widget HTML/JS.`;
+}
+
+/** Deterministic guard for transcript chrome asks.
+The real transcript is
+ *  host-rendered, so a Robot reply must carry a valid layout.chromePieces order
+ *  rather than a canvas card/widget.
+If no order was emitted, drop canvas/widget
+ *  edits and replace narration with an honest nothing-changed line. */
+function transcriptChromeGuard(args: {
+  instruction?: string | null;
+  layout: ReturnType<typeof cleanLayoutOrder>;
+}) {
+  if (!transcriptChromeActionRequest(args.instruction)) {
+    return {
+      active: false,
+      hasOrder: false,
+      dropSlots: false,
+      dropWidgets: false,
+      honestLine: null as string | null,
+    };
+  }
+  const hasOrder = !!args.layout?.chromePieces?.some(
+    (decl) => decl.kind === "transcript",
+  );
+  return {
+    active: true,
+    hasOrder,
+    dropSlots: true,
+    dropWidgets: true,
+    honestLine: hasOrder ?
+null : TRANSCRIPT_CHROME_NO_ORDER_LINE,
+  };
+}
+
+function transcriptChromeGuardNote(): string {
+  return "Canvas slot edits dropped: transcript styling/declaration is host-rendered through layout.chromePieces (kind:'transcript', surface:'shell', accent/size/zone tokens), not a canvas card or widget.";
 }
 
 export const drawResponse = z.object({
@@ -682,9 +725,11 @@ export const canvasActions = {
         slotsHtml: args.slots.html,
       });
       const capabilityAuthoring = capabilityAuthoringRelevant(args.instruction);
+      const chromeRelevant = transcriptChromeRelevant(args.instruction);
       const shellLayoutDoc =
-        capabilityIds.has("ins-menu") || capabilityAuthoring
-          ? await loadShellLayout(ctx)
+        capabilityIds.has("ins-menu") || capabilityAuthoring || chromeRelevant
+          ?
+await loadShellLayout(ctx)
           : null;
       const menuLines =
         capabilityIds.has("ins-menu") && shellLayoutDoc
@@ -702,6 +747,13 @@ export const canvasActions = {
               dockMode: shellLayoutDoc.dock.mode,
             })
           : [];
+      const chromePrompt = chromeRelevant
+        ?
+chromePiecePromptLines(
+            shellLayoutDoc?.capabilities.chromePieces ??
+              DEFAULT_CHROME_PIECE_DECLARATIONS,
+          )
+        : [];
       const lines = [
         "The attached image is a COMPOSITE snapshot of the live camera feed: the camera frame with everything on screen composited on top of it exactly as it renders — the tracking boxes, your drawn marks, and your HTML/CSS/JS overlay as the user actually sees it. You can see your own work in it. You are the drawing layer of the app's one tracking mode. The app's tracker already boxes things it finds (an on-device object detector names the ones it knows; an edge detector catches the rest), but YOU decide what in the scene is worth marking: you choose what gets marked, how many marks to draw (usually 2-7, never more than 10), what shape each mark takes, and what color it is. Your marks are drawn live over the feed and you re-decide them each pass.",
         "Your canvas is the WHOLE frame: a mark does not need a tracked rectangle. Leave anchorTrackIds empty and bodyPart null and the mark's 0-1000 grid covers the whole frame, so you can draw anywhere on screen — corners, open space, the scene as a whole (a caption tag, a frame around everything, an arrow crossing the screen). The user does not have to pick a rectangle first.",
@@ -714,6 +766,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         CAMERA_PREVIEW_HONESTY_LINE,
+        ...chromePrompt,
         ...capabilityStatePrompt,
         ...overlayWidgetLines(overlayWidgets, args.instruction),
         ...memoryLines(args.memory),
@@ -993,8 +1046,15 @@ export const canvasActions = {
           ? (result.capabilityPlacements ?? null)
           : null,
       });
+      const candidateLayout = args.instruction
+        ? cleanLayoutOrder(result.layout)
+        : null;
+      const chromeGuard = transcriptChromeGuard({
+        instruction: args.instruction,
+        layout: candidateLayout,
+      });
       const appliedWidgetOps =
-        args.instruction && !userOnlyGuard.blockAll
+        args.instruction && !userOnlyGuard.blockAll && !chromeGuard.dropWidgets
           ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
           : null;
       const userOnlyLine = userOnlyGuard.blockSlots
@@ -1007,12 +1067,13 @@ export const canvasActions = {
                 ),
           )
         : null;
+      const guardLine = userOnlyLine ?? chromeGuard.honestLine;
       let honestReply = reconcileWidgetOpsReply(
         appliedWidgetOps,
-        userOnlyLine ?? result.narration,
-        userOnlyLine
+        guardLine ?? result.narration,
+        guardLine
           ? (result.voice ?? "").trim()
-            ? userOnlyLine
+            ? guardLine
             : ""
           : (result.voice ?? ""),
       );
@@ -1029,13 +1090,16 @@ export const canvasActions = {
       }
       const slotEdits = slotEditsAndNotes(
         args.slots,
-        userOnlyGuard.blockSlots
+        userOnlyGuard.blockSlots || chromeGuard.dropSlots
           ? KEEP_ALL_EDITS
           : candidateSlotEdits,
       );
       const slotNoteAdditions = [
         ...(userOnlyGuard.blockSlots
           ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
+          : []),
+        ...(chromeGuard.dropSlots && slotsChanged(candidateSlotEdits)
+          ? [transcriptChromeGuardNote()]
           : []),
         ...(widgetGuardNote ? [widgetGuardNote] : []),
       ];
@@ -1100,7 +1164,7 @@ export const canvasActions = {
         overlayWidgetOps: appliedWidgetOps,
         // The shell layout order: same rule, cleaned so no mute flip
         // can ride along.
-        layout: args.instruction ? cleanLayoutOrder(result.layout) : null,
+        layout: candidateLayout,
       };
     },
   }),
@@ -1258,9 +1322,11 @@ export const canvasActions = {
       });
       const instructionText = args.instruction ?? args.chainOriginal;
       const capabilityAuthoring = capabilityAuthoringRelevant(instructionText);
+      const chromeRelevant = transcriptChromeRelevant(instructionText);
       const shellLayoutDoc =
-        capabilityIds.has("ins-menu") || capabilityAuthoring
-          ? await loadShellLayout(ctx)
+        capabilityIds.has("ins-menu") || capabilityAuthoring || chromeRelevant
+          ?
+await loadShellLayout(ctx)
           : null;
       const menuLines =
         capabilityIds.has("ins-menu") && shellLayoutDoc
@@ -1278,6 +1344,13 @@ export const canvasActions = {
               dockMode: shellLayoutDoc.dock.mode,
             })
           : [];
+      const chromePrompt = chromeRelevant
+        ?
+chromePiecePromptLines(
+            shellLayoutDoc?.capabilities.chromePieces ??
+              DEFAULT_CHROME_PIECE_DECLARATIONS,
+          )
+        : [];
       const lines = [
         args.look
           ? "The attached image is the still you just snapped on a LOOK: the raw camera frame exactly as the lens saw it, with nothing composited on top — no tracking boxes, no overlay, and the user never saw this picture. Your current canvas is described in the slot code below; judge the scene from the still and your work from the code."
@@ -1320,6 +1393,7 @@ export const canvasActions = {
         slotsText,
         CONNECTED_SLOT_BUTTONS_LINE,
         CAMERA_PREVIEW_HONESTY_LINE,
+        ...chromePrompt,
         ...capabilityStatePrompt,
         ...overlayWidgetLines(overlayWidgets, args.instruction ?? args.chainOriginal),
         ...memoryLines(args.memory),
@@ -1656,8 +1730,15 @@ export const canvasActions = {
           ? (result.capabilityPlacements ?? null)
           : null,
       });
+      const candidateLayout = widgetOpsAllowed
+        ? cleanLayoutOrder(result.layout)
+        : null;
+      const chromeGuard = transcriptChromeGuard({
+        instruction: args.instruction ?? args.chainOriginal,
+        layout: candidateLayout,
+      });
       const appliedWidgetOps =
-        widgetOpsAllowed && !userOnlyGuard.blockAll
+        widgetOpsAllowed && !userOnlyGuard.blockAll && !chromeGuard.dropWidgets
           ? await applyOverlayWidgetOps(ctx, result.overlayWidgetOps ?? null)
           : null;
       const userOnlyLine = userOnlyGuard.blockSlots
@@ -1670,12 +1751,13 @@ export const canvasActions = {
                 ),
           )
         : null;
+      const guardLine = userOnlyLine ?? chromeGuard.honestLine;
       let honestReply = reconcileWidgetOpsReply(
         appliedWidgetOps,
-        userOnlyLine ?? result.narration,
-        userOnlyLine
+        guardLine ?? result.narration,
+        guardLine
           ? (result.voice ?? "").trim()
-            ? userOnlyLine
+            ? guardLine
             : ""
           : (result.voice ?? ""),
       );
@@ -1692,13 +1774,16 @@ export const canvasActions = {
       }
       const slotEdits = slotEditsAndNotes(
         args.slots,
-        userOnlyGuard.blockSlots
+        userOnlyGuard.blockSlots || chromeGuard.dropSlots
           ? KEEP_ALL_EDITS
           : candidateSlotEdits,
       );
       const slotNoteAdditions = [
         ...(userOnlyGuard.blockSlots
           ? [userOnlyGuardNote(userOnlyGuard.offendingIds)]
+          : []),
+        ...(chromeGuard.dropSlots && slotsChanged(candidateSlotEdits)
+          ? [transcriptChromeGuardNote()]
           : []),
         ...(widgetGuardNote ? [widgetGuardNote] : []),
       ];
@@ -1794,10 +1879,7 @@ export const canvasActions = {
         overlayWidgetOps: appliedWidgetOps,
         // The shell layout order: same gating as the menu, cleaned so
         // no mute flip can ride along.
-        layout:
-          (result.intro && !args.chainStep) || result.failed
-            ? null
-            : cleanLayoutOrder(result.layout),
+        layout: candidateLayout,
         // The general chain: a planning pass hands back the
         // steps still to run and the client works them one at a
         // time. A chain-step pass never re-plans — any steps it

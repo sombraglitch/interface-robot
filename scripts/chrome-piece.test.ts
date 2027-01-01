@@ -290,10 +290,14 @@ test("Robot layout order carries strict chromePieces and drops invalid entries",
   });
   expect(
     cleanLayoutOrder({ chromePieces: [{ kind: "transcript", css: "x" }] }),
-  ).toEqual({ chromePieces: [DEFAULT_TRANSCRIPT_DECLARATION] });
-  expect(cleanLayoutOrder({ chromePieces: [] })).toEqual({
-    chromePieces: [DEFAULT_TRANSCRIPT_DECLARATION],
-  });
+  ).toBeNull();
+  expect(cleanLayoutOrder({ chromePieces: [] })).toBeNull();
+  expect(
+    cleanLayoutOrder({
+      chat: { transcriptHidden: false },
+      chromePieces: [{ kind: "transcript", css: "x" }],
+    }),
+  ).toEqual({ chat: { transcriptHidden: false } });
   expect(cleanLayoutOrder({})).toBeNull();
   expect(cleanLayoutOrder(null)).toBeNull();
 });

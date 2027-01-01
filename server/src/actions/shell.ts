@@ -42,6 +42,7 @@ import {
   CHROME_PIECE_ZONES,
   DEFAULT_CHROME_PIECE_DECLARATIONS,
   normalizeChromePieceDeclarations,
+  validChromePieceDeclarations,
   type ChromePieceDeclaration,
 } from "../../../client/src/chrome-piece";
 
@@ -294,9 +295,11 @@ export function cleanLayoutOrder(raw: unknown): LayoutOrder | null {
   if (o.dock && Object.keys(o.dock).length > 0) out.dock = o.dock;
   if (o.avatar && Object.keys(o.avatar).length > 0) out.avatar = o.avatar;
   if (rawChrome !== undefined) {
-    // Empty/invalid-only input falls back to the default transcript piece;
-    // the core chrome piece is never deletable by a bad declaration.
-    out.chromePieces = normalizeChromePieceDeclarations(rawChrome);
+    // Robot order channel: keep only valid entries.
+    // Empty/invalid-only order
+    // is omitted so it changes nothing (the stored declaration stays).
+    const validChrome = validChromePieceDeclarations(rawChrome);
+    if (validChrome.length > 0) out.chromePieces = validChrome;
   }
   return Object.keys(out).length > 0 ? out : null;
 }
