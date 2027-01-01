@@ -985,6 +985,13 @@ response = {
       size: "md" | "lg",
       zone: "home" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "center"
     }>,
+    chromePieces: Array<{
+      kind: "transcript",
+      surface: "shell",
+      accent: "accent" | "pin" | "danger" | "neutral",
+      size: "md" | "lg",
+      zone: "home"
+    }>,
   },
   stored: boolean,
 }
@@ -1012,6 +1019,8 @@ camera on (`instructionForbidsCameraOn`), `gatedCameraOrder` deterministically
 suppresses every camera-wake order from the Robot pass; a direct preview ask
 without that qualifier may still order the camera on and is required to
 announce it honestly.
+
+`capabilities.chromePieces` is the formal UI Manager declaration for host-rendered shell chrome. Slice 1 accepts only `kind: "transcript"`, with `surface: "shell"`, semantic `accent` (`accent` / `pin` / `danger` / `neutral`), `size` (`md` / `lg`), and `zone: "home"` — no label, text, HTML/CSS/JS, hex color, or pixel coordinates. Extra keys, invalid tokens, unknown/non-transcript kinds, and duplicate kinds are rejected/dropped; a document missing `chromePieces`, an explicit empty list, or a list with only invalid declarations defaults to `{ kind: "transcript", surface: "shell", accent: "accent", size: "md", zone: "home" }` — the core transcript piece is not deletable by an empty or invalid declaration. The host renders the transcript primitive from those tokens (accent via `theme.css` variables; `md` = 11rem / `max-h-44`, `lg` = 16rem / `max-h-64`; `zone: "home"` docked above the input bar). `shell_layout.chat.transcriptHidden` remains the persisted visibility state, `chatLog` remains session-only (12-entry cap), and entry status/sources/retry/listen stay host-owned. Robot `layout.chromePieces` uses the same strict five-field declaration; automatic draws and intro/failed steps drop layout orders.
 
 ### `saveShellLayout` → same · persists to `shell_layout`
 

@@ -331,6 +331,7 @@ export interface UsePassesDeps {
       };
       dock?: { mode?: "windows" | "library" };
       avatar?: { skin?: "orb" | "retro" | "3d"; scale?: number };
+      chromePieces?: unknown[];
     } | null;
   }) => void;
 }

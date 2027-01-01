@@ -34,6 +34,16 @@ import {
   normalizePreviewShellDeclaration,
   type PreviewShellDeclaration,
 } from "../../../client/src/preview-piece";
+import {
+  CHROME_PIECE_ACCENTS,
+  CHROME_PIECE_KINDS,
+  CHROME_PIECE_SIZES,
+  CHROME_PIECE_SURFACES,
+  CHROME_PIECE_ZONES,
+  DEFAULT_CHROME_PIECE_DECLARATIONS,
+  normalizeChromePieceDeclarations,
+  type ChromePieceDeclaration,
+} from "../../../client/src/chrome-piece";
 
 const section = <S extends z.ZodTypeAny>(schema: S) => schema.optional();
 
@@ -57,6 +67,17 @@ export const previewShellDeclarationSchema = z.object({
   accent: z.enum(HOST_SLOT_ACCENTS),
   size: z.enum(HOST_SLOT_SIZES),
   zone: z.enum(PREVIEW_PIECE_ZONES),
+});
+
+/** Formal UI Manager declaration for host-rendered shell chrome. Slice 1:
+ *  kind must be "transcript", surface "shell", accent/size/zone semantic
+ *  tokens only — never label/text/html/css/hex. */
+export const chromePieceDeclarationSchema = z.object({
+  kind: z.enum(CHROME_PIECE_KINDS),
+  surface: z.enum(CHROME_PIECE_SURFACES),
+  accent: z.enum(CHROME_PIECE_ACCENTS),
+  size: z.enum(CHROME_PIECE_SIZES),
+  zone: z.enum(CHROME_PIECE_ZONES),
 });
 
 /** One generic placed capability control on the freeform canvas/stage.
@@ -171,6 +192,7 @@ export const shellLayoutRequest = z.object({
     z.object({
       placements: z.array(capabilityPlacementInputSchema).max(30).optional(),
       previewShells: z.array(z.unknown()).max(6).optional(),
+      chromePieces: z.array(z.unknown()).max(2).optional(),
     }),
   ).optional(),
 });
@@ -205,6 +227,7 @@ export const shellLayoutDoc = z.object({
   capabilities: z.object({
     placements: z.array(capabilityPlacementSchema),
     previewShells: z.array(previewShellDeclarationSchema),
+    chromePieces: z.array(chromePieceDeclarationSchema),
   }),
 });
 
@@ -238,17 +261,29 @@ export const layoutOrder = z.object({
       scale: z.number().finite().optional(),
     })
     .optional(),
+  // Robot arrangement channel for host-rendered shell chrome. Automatic
+  // passes and intro-only/failed steps drop the whole layout order.
+  chromePieces: z.array(z.unknown()).max(2).optional(),
 });
 
-export type LayoutOrder = z.infer<typeof layoutOrder>;
+export type LayoutOrder = Omit<
+  z.infer<typeof layoutOrder>,
+  "chromePieces"
+> & {
+  chromePieces?: ChromePieceDeclaration[];
+};
 
-/** Clean a pass's layout order: re-parse against the muted-free schema and
- *  drop empty sections, so what reaches the client can never carry a mute
- *  flip (or an empty shell). Null in, null out. */
-export function cleanLayoutOrder(
-  raw: LayoutOrder | null | undefined,
-): LayoutOrder | null {
+/** Clean a pass's layout order: re-parse against the muted-free schema,
+ *  normalize any robot-declared chrome pieces through the strict chrome
+ *  normalizer, and drop empty sections, so what reaches the client can never
+ *  carry a mute flip, arbitrary chrome markup, or an empty shell.
+Null in, null out. */
+export function cleanLayoutOrder(raw: unknown): LayoutOrder | null {
   if (!raw) return null;
+  const rawChrome =
+    typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as { chromePieces?: unknown }).chromePieces
+      : undefined;
   const parsed = layoutOrder.safeParse(raw);
   if (!parsed.success) return null;
   const o = parsed.data;
@@ -258,6 +293,11 @@ export function cleanLayoutOrder(
   if (o.terminal && Object.keys(o.terminal).length > 0) out.terminal = o.terminal;
   if (o.dock && Object.keys(o.dock).length > 0) out.dock = o.dock;
   if (o.avatar && Object.keys(o.avatar).length > 0) out.avatar = o.avatar;
+  if (rawChrome !== undefined) {
+    // Empty/invalid-only input falls back to the default transcript piece;
+    // the core chrome piece is never deletable by a bad declaration.
+    out.chromePieces = normalizeChromePieceDeclarations(rawChrome);
+  }
   return Object.keys(out).length > 0 ? out : null;
 }
 
@@ -273,6 +313,7 @@ export const SHELL_LAYOUT_DEFAULTS: ShellLayoutDoc = {
   capabilities: {
     placements: [...DEFAULT_CAPABILITY_PLACEMENTS],
     previewShells: [...DEFAULT_PREVIEW_SHELL_DECLARATIONS],
+    chromePieces: [...DEFAULT_CHROME_PIECE_DECLARATIONS],
   },
 };
 
@@ -411,6 +452,12 @@ export function normalizeShellLayout(raw: unknown): ShellLayoutDoc {
           if (cleaned.length >= PREVIEW_PIECE_KINDS.length) break;
         }
         return cleaned;
+      })(),
+      chromePieces: (() => {
+        const rawPieces =
+          src.capabilities?.chromePieces ??
+          d.capabilities.chromePieces;
+        return normalizeChromePieceDeclarations(rawPieces);
       })(),
     },
   };

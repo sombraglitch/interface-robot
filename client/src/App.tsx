@@ -250,7 +250,17 @@ import {
   isUserOnlyCapabilityId,
   type BuiltinHostState,
 } from "./capability-catalog";
-import { applyHostSlotPlacementOrder } from "./host-slot";
+import {
+  HOST_SLOT_CSS_VARS,
+  applyHostSlotPlacementOrder,
+} from "./host-slot";
+import {
+  CHROME_PIECE_MAX_HEIGHT,
+  DEFAULT_CHROME_PIECE_DECLARATIONS,
+  chromePieceDeclarationFor,
+  normalizeChromePieceDeclarations,
+  type ChromePieceDeclaration,
+} from "./chrome-piece";
 import { CapabilityPlacementControl } from "./capability-placement";
 import { OverlayWidgetLayer } from "./overlay-widget-layer";
 import {
@@ -3736,6 +3746,7 @@ export function App() {
       capabilities?: {
         placements?: CapabilityPlacement[];
         previewShells?: PreviewShellDeclaration[];
+        chromePieces?: ChromePieceDeclaration[];
       };
     }) => api.saveShellLayout(doc),
     onSuccess: (data) => {
@@ -4610,10 +4621,16 @@ export function App() {
         };
         dock?: { mode?: "windows" | "library" };
         avatar?: { skin?: SkinId; scale?: number };
+        chromePieces?: unknown[];
       } | null;
     }) => {
       const order = data.layout;
       if (!order) return;
+      const { chromePieces: rawChromePieces, ...shellOrder } = order;
+      const cleanedChrome =
+        rawChromePieces !== undefined
+          ? normalizeChromePieceDeclarations(rawChromePieces)
+          : undefined;
       if (order.chat?.page === "chat") showChatPage();
       else if (order.chat?.page === "canvas") showCanvasPage();
       if (order.chat?.transcriptHidden !== undefined) {
@@ -4669,7 +4686,12 @@ export function App() {
           } catch {}
         }
       } catch {}
-      saveShellLayoutMutateRef.current(order);
+      saveShellLayoutMutateRef.current({
+        ...shellOrder,
+        ...(cleanedChrome && cleanedChrome.length > 0
+          ? { capabilities: { chromePieces: cleanedChrome } }
+          : {}),
+      });
     },
     [showChatPage, showCanvasPage, avatarSkin],
   );
@@ -11678,6 +11700,21 @@ export function App() {
     previewShells,
     "camera",
   );
+  // Host-rendered shell chrome declarations; slice 1 covers transcript only.
+  const chromePieces =
+    shellLayoutQuery.data?.capabilities.chromePieces ??
+    DEFAULT_CHROME_PIECE_DECLARATIONS;
+  const transcriptDeclaration =
+    chromePieceDeclarationFor(chromePieces, "transcript") ??
+    DEFAULT_CHROME_PIECE_DECLARATIONS[0]!;
+  const transcriptAccentVar =
+    transcriptDeclaration ?
+      HOST_SLOT_CSS_VARS[transcriptDeclaration.accent]
+      : HOST_SLOT_CSS_VARS.accent;
+  const transcriptMaxHeight =
+    transcriptDeclaration ?
+      CHROME_PIECE_MAX_HEIGHT[transcriptDeclaration.size]
+      : CHROME_PIECE_MAX_HEIGHT.md;
   const terminalPreviewEffectiveSpot =
     terminalPreviewSpot ??
     previewSpotForDeclaration(
@@ -14396,11 +14433,19 @@ export function App() {
             </div>
           </div>
         )}
-        {chatLog.length > 0 && !fullyMinimized && (
-          <>
+        {transcriptDeclaration && chatLog.length > 0 && !fullyMinimized && (
+          <section
+            data-chrome-piece="transcript"
+            data-chrome-piece-surface={transcriptDeclaration.surface}
+            data-chrome-piece-accent={transcriptDeclaration.accent}
+            data-chrome-piece-size={transcriptDeclaration.size}
+            data-chrome-piece-zone={transcriptDeclaration.zone}
+            style={{ "--chrome-accent": transcriptAccentVar } as CSSProperties}
+          >
             <button
               type="button"
               aria-expanded={!transcriptHidden}
+              style={{ color: transcriptAccentVar }}
               aria-label={
                 transcriptHidden
                   ? "Show the chat transcript"
@@ -14434,6 +14479,7 @@ export function App() {
             ref={chatLogRef}
             aria-label="Chat transcript"
             className="max-h-44 overflow-y-auto pt-2"
+            style={{ maxHeight: transcriptMaxHeight }}
           >
             <ul className="flex flex-col gap-2">
               {chatLog.map((entry) => (
@@ -14445,12 +14491,16 @@ export function App() {
                     {entry.question}
                   </p>
                   {entry.status === "pending" && (
-                    <p className="mt-0.5 flex items-center gap-2 font-mono text-xs text-[var(--accent)]">
+                    <p
+                      className="mt-0.5 flex items-center gap-2 font-mono text-xs text-[var(--accent)]"
+                      style={{ color: transcriptAccentVar }}
+                    >
                       <span
                         aria-hidden
                         className="inline-block h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]"
                         style={{
                           animation: "track-pulse 1s ease-in-out infinite",
+                          backgroundColor: transcriptAccentVar,
                         }}
                       />
                       Thinking…
@@ -14458,9 +14508,15 @@ export function App() {
                   )}
                   {entry.status === "answered" && (
                     <>
-                    <div className="mt-1 flex items-start gap-2 rounded-lg border border-[var(--accent-dim)] bg-[var(--surface-raised)] px-2.5 py-2">
+                    <div
+                      className="mt-1 flex items-start gap-2 rounded-lg border border-[var(--accent-dim)] bg-[var(--surface-raised)] px-2.5 py-2"
+                      style={{ borderColor: transcriptAccentVar }}
+                    >
                       <p className="min-w-0 flex-1 whitespace-pre-line text-sm leading-relaxed">
-                        <span className="mr-1.5 font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent)]">
+                        <span
+                          className="mr-1.5 font-mono text-xs font-bold uppercase tracking-wide text-[var(--accent)]"
+                          style={{ color: transcriptAccentVar }}
+                        >
                           {entry.label}
                         </span>
                         {entry.answer}
@@ -14472,6 +14528,7 @@ export function App() {
                           speakVoice(`${entry.label ?? ""}. ${entry.answer ?? ""}`)
                         }
                         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] text-[var(--accent)]"
+                        style={{ color: transcriptAccentVar }}
                       >
                         <svg
                           aria-hidden
@@ -14520,7 +14577,7 @@ export function App() {
             </ul>
           </div>
             )}
-          </>
+          </section>
         )}
         {askError && (
           <p role="alert" className="pt-2 text-sm text-[var(--danger)]">

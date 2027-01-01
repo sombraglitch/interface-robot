@@ -2161,6 +2161,9 @@ export const FIELDS = {
       },
       "previewShells": {
         "name": "previewShells"
+      },
+      "chromePieces": {
+        "name": "chromePieces"
       }
     }
   },
