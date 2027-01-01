@@ -11,6 +11,22 @@ import "./theme.css";
 
 const MODE_KEY = "interface-robot.terminal-app.mode";
 
+/** Composed onto the robot app page (same-origin iframe, toggled
+ *  by the robot's >_ chip): the ⌗ chip posts "back" to the parent
+ *  instead of navigating, the parent can ask for Termux mode by
+ *  postMessage, and the terminal service worker stays unregistered
+ *  (the parent document's worker already owns this scope). */
+const EMBEDDED_IN_ROBOT = (() => {
+  try {
+    return (
+      new URLSearchParams(window.location.search).has("embedded") ||
+      window.parent !== window.self
+    );
+  } catch {
+    return false;
+  }
+})();
+
 /** small = inset window with header/session tabs/controls,
  *  termux = clean fullscreen (no header/tabs) + extra keys. */
 type TerminalDisplayMode = "small" | "termux";
@@ -45,6 +61,39 @@ function TerminalApp() {
     } catch {}
   }, [mode]);
 
+  const [focusRequest, setFocusRequest] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
+
+  // Parent (robot app) messages while composed: mode asks
+  // (chip/stage long-press = Termux mode) and goto-tab (a driver
+  // turn's proof tab — switch sessions to it).
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      const data = ev.data as {
+        type?: unknown;
+        mode?: unknown;
+        sessionId?: unknown;
+      } | null;
+      if (
+        data?.type === "interface-terminal:set-mode" &&
+        (data.mode === "termux" || data.mode === "small")
+      ) {
+        setMode(data.mode);
+      }
+      if (
+        data?.type === "interface-terminal:goto-tab" &&
+        typeof data.sessionId === "string"
+      ) {
+        setFocusRequest({ id: data.sessionId, nonce: Date.now() });
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
   // The one chip: tap returns to the robot app; long-press toggles
   // clean fullscreen (Termux: no header/tabs) <-> small window with
   // all controls.
@@ -68,6 +117,7 @@ function TerminalApp() {
         clipboardAllowed
         fullscreen={mode !== "small"}
         termuxMode={mode === "termux"}
+        focusRequest={focusRequest}
       />
       {/* One chip only, the same in both sizes: tap returns to the
           robot app; long-press toggles clean fullscreen <-> small.
@@ -101,6 +151,17 @@ function TerminalApp() {
             const lp = sizeLongPressRef.current;
             sizeLongPressRef.current = null;
             if (lp?.fired) return; // Long-press already toggled size.
+            // Composed onto the robot page: toggle back by message,
+            // no navigation and no new page.
+            if (EMBEDDED_IN_ROBOT) {
+              try {
+                window.parent.postMessage(
+                  { type: "interface-terminal:back" },
+                  window.location.origin,
+                );
+              } catch {}
+              return;
+            }
             // Carry the robot intro-seen flag (same-origin only in
             // effect) so returning does not replay the boot intro.
             try {
@@ -130,7 +191,7 @@ createRoot(rootEl).render(
   </StrictMode>,
 );
 
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !EMBEDDED_IN_ROBOT) {
   window.addEventListener("load", () => {
     const underTerminalPath = window.location.pathname.startsWith("/terminal");
     navigator.serviceWorker

@@ -166,6 +166,10 @@ export interface UsePassesDeps {
    *  with every build pass as standing context so terminal
    *  work needs no magic word (see terminalLines server-side). */
   terminalOpenRef: RefObject<boolean>;
+  /** A driver turn produced its visible proof tab: remember it
+   *  (App lights the activity dot; the terminal itself opens
+   *  only when the user toggles it, landing on this tab). */
+  onDriverTab?: (tabId: string) => void;
   applyTrackingOrderRef: RefObject<
     (order: "on" | "off" | null) => void
   >;
@@ -329,6 +333,7 @@ export function usePasses(deps: UsePassesDeps) {
     trackingOnRef,
     activeTrackerRef,
     terminalOpenRef,
+    onDriverTab,
     applyTrackingOrderRef,
     applyTrackingOrder,
     applyTrackerOrder,
@@ -2003,10 +2008,48 @@ export function usePasses(deps: UsePassesDeps) {
       question: string;
       entryId: number;
       history: { question: string; answer: string }[];
-    }) =>
-      withAskTimeout(
+    }) => {
+      // OpenCode driver mode (Settings, experimental): the simple
+      // lane routes through driverReply instead of quickReply.
+      // The server gates the real driver behind its env switch
+      // and seam-falls-back otherwise, so the envelope lands
+      // either way; normalized here to the {answer, intro} shape
+      // onSuccess already performs (avatar beat first, exactly
+      // like the fast lane). Visualizer beats stay server-side
+      // in this wiring step — the simple lane never builds.
+      let driverOn = false;
+      try {
+        driverOn =
+          window.localStorage.getItem("interface-robot.driver-mode") ===
+          "session";
+      } catch {}
+      if (driverOn) {
+        const data = await withAskTimeout(
+          api.driverReply({
+            userText: vars.question,
+            contextLines: vars.history
+              .slice(-4)
+              .map((h) => `Q: ${h.question}\nA: ${h.answer}`),
+          }),
+        );
+        return {
+          answer: data.envelope.interface.reply,
+          intro: data.envelope.avatar,
+          driverSource: data.source,
+          visualizer: data.envelope.visualizer,
+          driverTabId: data.driverTabId,
+        };
+      }
+      const q = await withAskTimeout(
         api.quickReply({ message: vars.question, history: vars.history }),
-      ),
+      );
+      return {
+        answer: q.answer,
+        intro: q.intro,
+        visualizer: undefined,
+        driverTabId: undefined,
+      };
+    },
     onSuccess: (data, vars) => {
       // A held intro reveal from an earlier reply lands before
       // this reply is processed — held work always precedes
@@ -2031,13 +2074,47 @@ export function usePasses(deps: UsePassesDeps) {
         intro: true,
         mode: data.intro.mode,
       });
+      // Driver visualizer beat (only the driver lane produces
+      // one): applied through the same primitives a placement
+      // landing uses — tracking orders, slot edits onto the live
+      // canvas, annotations, persist on change. Avatar takeover
+      // is deliberately skipped here: the intro above already
+      // owns the stage on this lane.
+      let driverVoice = "";
+      const viz = data.visualizer;
+      if (viz && viz.kind !== "none") {
+        const response = viz.response;
+        driverVoice = response.voice;
+        applyTrackingOrder(response.tracking);
+        applyTrackerOrder(response.tracker);
+        applyTargeting(response.targeting);
+        const prevSlots = slotsRef.current;
+        const applied = applySlotEdits(prevSlots, response.slots);
+        const nextSlots = {
+          ...applied,
+          html: stampLookPhoto(applied.html, null),
+        };
+        setDrawings(response.annotations);
+        setSlots(nextSlots);
+        if (
+          nextSlots.html !== prevSlots.html ||
+          nextSlots.css !== prevSlots.css ||
+          nextSlots.js !== prevSlots.js
+        ) {
+          persistSlots(nextSlots, response.narration);
+        }
+      }
+      // Visible proof: open the composed terminal on the driver
+      // tab so the background work is watchable live.
+      if (data.driverTabId) onDriverTab?.(data.driverTabId);
       if (speakResultRef.current) {
         speakResultRef.current = false;
         // The avatar is the speaker: the line it performs is
         // what gets said aloud, exactly as on a placement
-        // intro pass. The full answer text is in the
-        // transcript, settled above.
-        speakVoice(data.intro.line);
+        // intro pass (a driver visualizer voice slot wins over
+        // the intro line when present, as on placement intros).
+        // The full answer text is in the transcript, settled above.
+        speakVoice(driverVoice || data.intro.line);
       }
     },
     onError: (e, vars) => {

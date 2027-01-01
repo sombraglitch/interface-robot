@@ -12,6 +12,7 @@ import { subscribeCanvasChanges } from "./canvas-events";
 import { importDelegationSlots } from "./actions/canvas-state";
 import { Actions } from "./actions";
 import { terminalHost } from "./actions/terminal-host";
+import { createMcpHandler } from "./mcp";
 import { getBlobStore } from "./blobs";
 import { createCtx } from "./ctx";
 import { migrateDb } from "./db";
@@ -94,6 +95,32 @@ async function handleAction(req: Request): Promise<Response> {
   }
   return Response.json(parsedResponse.data);
 }
+
+// MCP attach surface (capability roadmap P1a wiring): tools are
+// generated from the Actions registry; dispatch is read-class
+// only (enforced in mcp.ts via the manifest classes) and runs the
+// same zod-validated handlers as POST /actions.
+const handleMcp = createMcpHandler(async (name, args) => {
+  const definition = (Actions as Record<string, unknown>)[name] as
+    | {
+        request: { safeParse: (v: unknown) => unknown };
+        handler: (
+          ctx: ReturnType<typeof createCtx>,
+          args: never,
+        ) => Promise<unknown>;
+      }
+    | undefined;
+  if (!definition) throw new Error(`Unknown tool "${name}".`);
+  const parsed = definition.request.safeParse(args) as {
+    success: boolean;
+    data?: unknown;
+    error?: { issues: unknown[] };
+  };
+  if (!parsed.success) {
+    throw new Error(`Invalid arguments for "${name}".`);
+  }
+  return definition.handler(createCtx(), parsed.data as never);
+});
 
 async function handleBlob(pathname: string): Promise<Response> {
   const key = decodeURIComponent(pathname.slice("/blobs/".length));
@@ -210,6 +237,7 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     const url = new URL(req.url);
     if (
       (url.pathname.startsWith("/actions") ||
+        url.pathname === "/mcp" ||
         url.pathname === "/events/canvas" ||
         url.pathname.startsWith("/terminal/")) &&
       !browserRequestAllowed(req)
@@ -266,6 +294,9 @@ const server: ReturnType<typeof Bun.serve> = Bun.serve({
     }
     if (url.pathname === "/actions" && req.method === "POST") {
       return handleAction(req);
+    }
+    if (url.pathname === "/mcp") {
+      return handleMcp(req);
     }
     if (url.pathname === "/health") {
       return Response.json({ ok: true });

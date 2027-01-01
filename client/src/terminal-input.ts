@@ -181,24 +181,194 @@ export function applyTerminalModifiers(
   data: string,
   modifiers: { ctrl: boolean; alt: boolean },
 ) {
-  const single = Array.from(data).length === 1;
-  const ctrlUsed = modifiers.ctrl && single;
-  const altUsed = modifiers.alt &&
-    (single || /^\x1b(?:O[A-DFH]|\[[0-9;]*[A-DFH~])$/.test(data));
+  const codepoints = Array.from(data);
+  const single = codepoints.length === 1;
+  // Android IMEs deliver word commits (predictive insert, composition
+  // commit) as one multi-char onData burst: sticky modifiers apply to
+  // its first character. Multi-word / whitespace / control-bearing
+  // bursts are pastes and never consume a modifier; ESC-led data
+  // (mouse reports, terminal replies, nav sequences) never consumes
+  // Ctrl (Alt still prefixes the nav sequences it recognizes).
+  const commitLike = codepoints.length > 0 &&
+    !data.startsWith("\x1b") && !/[\s\x00-\x1f\x7f]/.test(data);
+  const ctrlUsed = modifiers.ctrl && !data.startsWith("\x1b") &&
+    (single || commitLike);
+  const altUsed = modifiers.alt && data.length > 0 &&
+    (single || commitLike || /^\x1b(?:O[A-DFH]|\[[0-9;]*[A-DFH~])$/.test(data));
   if (ctrlUsed) {
-    const upper = data.toUpperCase();
-    if (data === " ") data = "\0";
-    else if (data === "?") data = "\x7f";
+    const [first = "", ...rest] = codepoints;
+    const upper = first.toUpperCase();
+    let mapped = first;
+    if (first === " ") mapped = "\0";
+    else if (first === "?") mapped = "\x7f";
     else if (/^[@A-Z[\]\\^_]$/.test(upper)) {
-      data = String.fromCharCode(upper.charCodeAt(0) & 0x1f);
+      mapped = String.fromCharCode(upper.charCodeAt(0) & 0x1f);
     }
+    data = mapped + rest.join("");
   }
   return { data: altUsed ? `\x1b${data}` : data, ctrlUsed, altUsed };
 }
 
+/** Bounded FIFO for keystrokes typed while the terminal socket is
+ *  down (reconnect blips), flushed in order on the next open.
+ *  Oldest chunks drop past the cap so a long outage cannot grow
+ *  memory without bound on the phone; a single oversize chunk keeps
+ *  its tail. Paste/multi-line bursts are queued whole like any
+ *  other input — ordering with the PTY is what matters. */
+export function createTerminalInputQueue(maxChars = 8192) {
+  let chunks: string[] = [];
+  let chars = 0;
+  return {
+    push(data: string) {
+      if (!data) return;
+      chunks.push(data);
+      chars += data.length;
+      while (chars > maxChars && chunks.length > 1) {
+        const oldest = chunks.shift();
+        if (oldest === undefined) break;
+        chars -= oldest.length;
+      }
+      const only = chunks[0];
+      if (chars > maxChars && only !== undefined) {
+        chunks[0] = only.slice(chars - maxChars);
+        chars = maxChars;
+      }
+    },
+    drain(): string[] {
+      const out = chunks;
+      chunks = [];
+      chars = 0;
+      return out;
+    },
+    pendingChars: () => chars,
+  };
+}
+
+/** Keeps xterm's hidden helper textarea from accumulating typed
+ *  text. xterm 6 only clears it on Enter/Ctrl+C; characters that
+ *  bypass its preventDefault (the A–Z keypress hack, IME insertText
+ *  commits, paste residue — upstream xtermjs/xterm.js#6078/#6259)
+ *  pile up and are later re-emitted wholesale when a keyCode-229
+ *  keystroke (dictation, IME-active punctuation/space) triggers
+ *  CompositionHelper._handleAnyTextareaChanges — the user sees the
+ *  prompt/line duplicated. Clearing after each sent burst, and
+ *  never while composing, removes the accumulation at the source:
+ *  the deferred diff then only ever sees freshly inserted text.
+ *  The compositionend flag flip is itself deferred one tick so it
+ *  lands after xterm's own finalize timer (registered earlier)
+ *  has read the textarea. Injectable clock mirrors the touch
+ *  controller ports for browser-free tests. */
+export function createTerminalTextareaJanitor(ports: {
+  textarea: Pick<HTMLTextAreaElement, "value" | "addEventListener" | "removeEventListener">;
+  after: (ms: number, callback: () => void) => () => void;
+}) {
+  let composing = false;
+  let cancelClear: (() => void) | null = null;
+  let cancelFlip: (() => void) | null = null;
+  const onCompositionStart = () => {
+    composing = true;
+    cancelClear?.();
+    cancelClear = null;
+    cancelFlip?.();
+    cancelFlip = null;
+  };
+  const onCompositionEnd = () => {
+    cancelFlip?.();
+    cancelFlip = ports.after(0, () => {
+      cancelFlip = null;
+      composing = false;
+    });
+  };
+  ports.textarea.addEventListener("compositionstart", onCompositionStart);
+  ports.textarea.addEventListener("compositionend", onCompositionEnd);
+  return {
+    /** Call after input derived from the textarea was sent onward. */
+    noteDataSent() {
+      if (composing) return;
+      cancelClear?.();
+      cancelClear = ports.after(0, () => {
+        cancelClear = null;
+        if (!composing) ports.textarea.value = "";
+      });
+    },
+    dispose() {
+      ports.textarea.removeEventListener("compositionstart", onCompositionStart);
+      ports.textarea.removeEventListener("compositionend", onCompositionEnd);
+      cancelClear?.();
+      cancelFlip?.();
+      cancelClear = null;
+      cancelFlip = null;
+    },
+  };
+}
+
+/** Coalesces PTY output frames into one write per animation frame
+ *  (plus a 100ms timer fallback for hidden pages where rAF pauses,
+ *  and an immediate flush at the size cap). Fast output otherwise
+ *  arrives as hundreds of tiny WS messages, each a separate
+ *  term.write + render pass — on the phone that queue is what lags
+ *  echo and janks TUIs. drop() discards pending bytes: used on
+ *  replay-start, where the host is about to resend scrollback into
+ *  a reset screen and stale pre-disconnect bytes would duplicate.
+ *  Schedulers are injected like the touch ports for tests. */
+export function createTerminalOutputBatcher(ports: {
+  write: (bytes: Uint8Array) => void;
+  after: (ms: number, callback: () => void) => () => void;
+  requestFrame: (callback: () => void) => () => void;
+  onFlush?: () => void;
+  maxBytes?: number;
+}) {
+  const maxBytes = ports.maxBytes ?? 128 * 1024;
+  let chunks: Uint8Array[] = [];
+  let pending = 0;
+  let cancelFrame: (() => void) | null = null;
+  let cancelTimer: (() => void) | null = null;
+  const disarm = () => {
+    cancelFrame?.();
+    cancelTimer?.();
+    cancelFrame = null;
+    cancelTimer = null;
+  };
+  const flush = () => {
+    disarm();
+    if (chunks.length === 0) return;
+    const merged = new Uint8Array(pending);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    chunks = [];
+    pending = 0;
+    ports.write(merged);
+    ports.onFlush?.();
+  };
+  const arm = () => {
+    if (cancelFrame || cancelTimer) return;
+    cancelFrame = ports.requestFrame(flush);
+    cancelTimer = ports.after(100, flush);
+  };
+  return {
+    push(chunk: Uint8Array) {
+      if (chunk.byteLength === 0) return;
+      chunks.push(chunk);
+      pending += chunk.byteLength;
+      if (pending >= maxBytes) flush();
+      else arm();
+    },
+    flush,
+    drop() {
+      disarm();
+      chunks = [];
+      pending = 0;
+    },
+    pendingBytes: () => pending,
+  };
+}
+
 type TouchTerminal = Pick<Terminal,
   "element" | "textarea" | "cols" | "rows" | "buffer" | "modes" |
-  "focus" | "select" | "clearSelection" | "scrollLines"
+  "focus" | "blur" | "select" | "clearSelection" | "scrollLines"
 >;
 
 export function bindTerminalTouchInput(
@@ -223,7 +393,12 @@ export function bindTerminalTouchInput(
     tap: (point) => {
       term.clearSelection();
       if (term.modes.mouseTrackingMode === "none") {
-        term.focus(); // A shell tap still types; Termux mode uses inputMode=none.
+        // A shell tap raises the keyboard even in Termux mode, where
+        // inputMode starts as "none" (setTerminalKeyboard does the
+        // blur/focus edge Android needs to show it). Scrolls and
+        // long-press selection never take this tap path, so accidental
+        // summons stay limited to deliberate taps.
+        setTerminalKeyboard(term, true);
         return;
       }
       // A TUI button is not a text field. Do not raise the keyboard,

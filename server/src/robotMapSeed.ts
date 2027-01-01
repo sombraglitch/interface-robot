@@ -65,12 +65,14 @@ export const SEED_NODES: SeedNode[] = [
   N("ins-templates", "Template catalog", "instruction", "TEMPLATE_GUIDE — proven window shapes kept as editable code under a JSON manifest (client/src/templates/); the agent may select a template and fill its fields instead of hand-writing slot code, and may always choose freeform instead. The catalog spliced into this set is generated from the manifest each pass; cutting this wire returns the robot to pure freeform."),
   N("ins-terminal", "Terminal instructions", "instruction", "TERMINAL_GUIDE — the agent's terminal channel: type into live PTY sessions and read their screens back, through terminalAction. The full instructions live on the Terminal tool piece and are injected only when the terminal is in play (the ask names it), with the live session list and gates state; ordinary passes pay nothing for the capability."),
   N("ins-chat", "Chat-mode instructions", "instruction", "Chat mode's own instruction set: a separate plain chat page, read-only toward the canvas — answers about the app and the platform, builds nothing on the canvas, and lights up this wiring map when the talk turns to how the robot works."),
+  N("ins-driver", "Driver instructions", "instruction", "DRIVER_GUIDE — the pre-instructions for the OpenCode driver instance behind the input bar (capability roadmap P2): compose every response in three beats (avatar intro first so it feels instant, then interface reply, then visualizer work), answer with ONLY the {avatar, interface, visualizer} JSON envelope, ground every id in a read, and let the approval gates say no out loud. Wired into pass-driver alongside the broad instruction set it may draw on."),
   N("ins-cartridge", "Cartridge explainer", "instruction", "CARTRIDGE_GUIDE — what a cartridge is (a folder with manifest, entry files, and its own state, served by the sidecar), how it differs from the orb dock's stored windows, and that the window→cartridge migration has not happened yet."),
 
   // ---- Brain passes: the server actions that run inference. ----
   N("pass-place", "placeOverlay", "pass", "The main build pass: put something on the screen at the user's request (or take a named piece off). Composes the most guides of any pass; opens as a show."),
   N("pass-draw", "drawFrame", "pass", "Drawing pass over one full-frame snapshot: freely chooses what to mark anywhere on screen and how — labels, outlines, pieces over the feed."),
   N("pass-quick", "quickReply", "pass", "The fast lane for a simple conversational message in the chat bar: one inference, an intro-style avatar reaction, no build."),
+  N("pass-driver", "driverReply (planned)", "pass", "The input-bar driver pass (capability roadmap P2, unwired): frames the user's turn with the ins-driver pre-instructions plus capability summary into the OpenCode driver instance's terminal session, reads the staged envelope back, and validates it against the same schemas the seam passes return — avatar beat first, then interface, then visualizer. Seam passes remain the fallback."),
   N("pass-chat", "chatReply", "pass", "Answers one message in chat mode — the separate chat page with its own instruction set. Runs on the ins-chat instruction set from the stored map document, and reads that same document, so its answers (and the pieces it lights up) follow Marco's edits to the diagram."),
   N("pass-region", "askAboutRegion", "pass", "Answers a question about a cropped region of the camera feed, as one turn of a continuing conversation."),
   N("pass-scene", "askAboutScene", "pass", "Answers a question about the whole camera scene — 'what is that?' with no rectangle picked."),
@@ -155,6 +157,20 @@ export const SEED_EDGES: SeedEdge[] = [
   E("ins-targeting", "pass-draw"),
   E("ins-avatar", "pass-quick"), E("ins-quick-intro", "pass-quick"),
   E("ins-chat", "pass-chat"), E("ins-cartridge", "pass-chat"),
+  // Driver pass wires (capability roadmap P2): the broad set the
+  // driver instance may draw on, mirroring GUIDE_WIRING's
+  // pass-driver entries — the chat page's own guide stays out.
+  E("ins-driver", "pass-driver", "driver turn"),
+  E("ins-slot", "pass-driver"), E("ins-sense", "pass-driver"),
+  E("ins-charter", "pass-driver"), E("ins-look", "pass-driver"),
+  E("ins-tracking", "pass-driver"), E("ins-tracker", "pass-driver"),
+  E("ins-targeting", "pass-driver"), E("ins-next-step", "pass-driver"),
+  E("ins-avatar", "pass-driver"), E("ins-balance", "pass-driver"),
+  E("ins-show", "pass-driver"), E("ins-quick-intro", "pass-driver"),
+  E("ins-visual-answer", "pass-driver"), E("ins-video", "pass-driver"),
+  E("ins-wallpaper", "pass-driver"), E("ins-dock", "pass-driver"),
+  E("ins-library", "pass-driver"), E("ins-templates", "pass-driver"),
+  E("ins-terminal", "pass-driver"), E("ins-cartridge", "pass-driver"),
   E("ins-charter", "pass-analyze-frame"), E("ins-next-step", "pass-analyze-frame"),
   E("ins-tracking", "pass-analyze-frame"), E("ins-tracker", "pass-analyze-frame"),
   E("ins-targeting", "pass-analyze-frame"),
@@ -246,5 +262,5 @@ export function buildSeedMap() {
     perKind.set(n.kind, i + 1);
     return { ...n, x: COLUMN_X[n.kind], y: i * 72 };
   });
-  return { version: 6, nodes, edges: SEED_EDGES };
+  return { version: 8, nodes, edges: SEED_EDGES };
 }

@@ -2044,5 +2044,17 @@ export const FIELDS = {
       "min": 200,
       "max": 20000
     }
+  },
+  "driverReply": {
+    "userText": {
+      "name": "userText",
+      "minLength": 1,
+      "required": true,
+      "maxLength": 4000
+    },
+    "contextLines": {
+      "name": "contextLines",
+      "maxLength": 2000
+    }
   }
 };

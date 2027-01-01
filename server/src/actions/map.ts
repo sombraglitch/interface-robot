@@ -17,6 +17,7 @@ import {
   CARTRIDGE_GUIDE,
   CHAT_GUIDE,
   DOCK_GUIDE,
+  DRIVER_GUIDE,
   LIBRARY_GUIDE,
   LOOK_GUIDE,
   NEXT_STEP_GUIDE,
@@ -199,6 +200,7 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
   "ins-video": VIDEO_GUIDE,
   "ins-wallpaper": WALLPAPER_GUIDE,
   "ins-dock": DOCK_GUIDE,
+  "ins-driver": DRIVER_GUIDE,
   "ins-library": LIBRARY_GUIDE,
   "ins-templates": TEMPLATE_GUIDE,
   "ins-terminal": TERMINAL_GUIDE,
@@ -218,31 +220,37 @@ export const GUIDE_DEFAULTS: Record<string, string> = {
  *  the v1→v2 upgrade reconciles stored documents to; after
  *  that, the document's wires are Marco's to change. */
 export const GUIDE_WIRING: Record<string, string[]> = {
-  "ins-slot": ["pass-place", "pass-draw"],
-  "ins-sense": ["pass-place", "pass-draw"],
-  "ins-charter": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
-  "ins-look": ["pass-place"],
-  "ins-tracking": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
-  "ins-tracker": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
-  "ins-targeting": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section"],
-  "ins-next-step": ["pass-draw", "pass-analyze-frame", "pass-analyze-section"],
-  "ins-avatar": ["pass-place", "pass-draw", "pass-quick"],
-  "ins-balance": ["pass-place"],
-  "ins-show": ["pass-place"],
-  "ins-quick-intro": ["pass-quick"],
-  "ins-visual-answer": ["pass-place"],
-  "ins-video": ["pass-place", "pass-draw"],
-  "ins-wallpaper": ["pass-place", "pass-draw"],
-  "ins-dock": ["pass-place", "pass-draw"],
-  "ins-library": ["pass-place", "pass-draw"],
-  "ins-templates": ["pass-place", "pass-draw"],
-  "ins-terminal": ["pass-place", "pass-draw"],
+  "ins-slot": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-sense": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-charter": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section", "pass-driver"],
+  "ins-look": ["pass-place", "pass-driver"],
+  "ins-tracking": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section", "pass-driver"],
+  "ins-tracker": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section", "pass-driver"],
+  "ins-targeting": ["pass-place", "pass-draw", "pass-analyze-frame", "pass-analyze-section", "pass-driver"],
+  "ins-next-step": ["pass-draw", "pass-analyze-frame", "pass-analyze-section", "pass-driver"],
+  "ins-avatar": ["pass-place", "pass-draw", "pass-quick", "pass-driver"],
+  "ins-balance": ["pass-place", "pass-driver"],
+  "ins-show": ["pass-place", "pass-driver"],
+  "ins-quick-intro": ["pass-quick", "pass-driver"],
+  "ins-visual-answer": ["pass-place", "pass-driver"],
+  "ins-video": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-wallpaper": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-dock": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-library": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-templates": ["pass-place", "pass-draw", "pass-driver"],
+  "ins-terminal": ["pass-place", "pass-draw", "pass-driver"],
   "ins-chat": ["pass-chat"],
-  "ins-cartridge": ["pass-chat"],
+  "ins-cartridge": ["pass-chat", "pass-driver"],
+  // Capability roadmap P2: the driver pass (input bar -> OpenCode
+  // driver instance) receives the broad instruction set — every
+  // guide above except the chat page's own — composed per turn by
+  // loadGuides exactly like the seam passes.
+  "ins-driver": ["pass-driver"],
 };
 
 export const GUIDE_WIRE_LABELS: Record<string, string> = {
   "ins-look->pass-place": "look pass",
+  "ins-driver->pass-driver": "driver turn",
   "ins-tracker->pass-place": "tracking lines",
 };
 
@@ -362,6 +370,41 @@ function addTerminalPieces(map: RobotMapDoc): RobotMapDoc {
   return { ...map, version: 6, nodes, edges };
 }
 
+/** Capability roadmap P2 (v8): the driver pass and its instruction
+ *  set join the ledger — pass-driver (input bar -> OpenCode driver
+ *  instance, unwired until driverReply lands) and ins-driver (the
+ *  staged-beat pre-instructions). Existing stored documents gain
+ *  the pieces + their wires once; after that they are the owner's
+ *  to edit like every other piece. */
+const DRIVER_PIECES = ["ins-driver", "pass-driver"];
+
+function addDriverPieces(map: RobotMapDoc): RobotMapDoc {
+  const nodes = [...map.nodes];
+  const ids = new Set(nodes.map((n) => n.id));
+  for (const id of DRIVER_PIECES) {
+    if (ids.has(id)) continue;
+    const seed = SEED_NODES.find((n) => n.id === id);
+    if (!seed) continue;
+    const sameKind = nodes.filter((n) => n.kind === seed.kind);
+    nodes.push({
+      ...seed,
+      x: sameKind[0]?.x ?? 0,
+      y: sameKind.reduce((max, n) => Math.max(max, n.y), -72) + 72,
+    });
+    ids.add(id);
+  }
+  const edges = [...map.edges];
+  const have = new Set(edges.map((e) => `${e.from}->${e.to}`));
+  for (const e of SEED_EDGES) {
+    if (!DRIVER_PIECES.includes(e.from) && !DRIVER_PIECES.includes(e.to))
+      continue;
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    if (have.has(`${e.from}->${e.to}`)) continue;
+    edges.push(e);
+  }
+  return { ...map, version: 8, nodes, edges };
+}
+
 /** Audit fix (pre-open-source): the seed's pass set listed speakReply
  *  (TTS, no inference) and omitted saveCapture (vision inference), and
  *  storage omitted the approval_gate_state table. Version 7 replaces
@@ -396,11 +439,14 @@ function addCapturePassAndApprovals(map: RobotMapDoc): RobotMapDoc {
     if (have.has(`${e.from}->${e.to}`)) continue;
     edges.push(e);
   }
-  return { ...map, version: 7, nodes, edges };
+  // Chain into the v8 driver pieces so every upgrade path that
+  // funnels through here (all <7 paths) lands on the current doc.
+  return addDriverPieces({ ...map, version: 7, nodes, edges });
 }
 
 export function upgradeMapDoc(map: RobotMapDoc): RobotMapDoc {
-  if (map.version >= 7) return map;
+  if (map.version >= 8) return map;
+  if (map.version >= 7) return addDriverPieces(map);
   if (map.version >= 6) return addCapturePassAndApprovals(map);
   if (map.version >= 5)
     return addCapturePassAndApprovals(addTerminalPieces(map));

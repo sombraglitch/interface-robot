@@ -4,6 +4,9 @@ import { describe, expect, test } from "bun:test";
 import {
   applyTerminalModifiers,
   bindTerminalTouchInput,
+  createTerminalInputQueue,
+  createTerminalOutputBatcher,
+  createTerminalTextareaJanitor,
   createTerminalTouchController,
   dispatchTerminalTap,
   resetTerminalInputState,
@@ -37,6 +40,77 @@ function gestureHarness(selection = false) {
   return {
     ...controller, grid, taps, scrolls, selections, timers,
     hold: () => { for (const callback of [...timers]) callback(); },
+  };
+}
+
+function janitorHarness() {
+  const listeners = new Map<string, Set<() => void>>();
+  const textarea = {
+    value: "",
+    addEventListener: (type: string, fn: () => void) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(fn);
+    },
+    removeEventListener: (type: string, fn: () => void) => {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  const timers: Array<() => void> = [];
+  const janitor = createTerminalTextareaJanitor({
+    textarea: textarea as never,
+    after: (_ms, cb) => {
+      timers.push(cb);
+      return () => {
+        const i = timers.indexOf(cb);
+        if (i >= 0) timers.splice(i, 1);
+      };
+    },
+  });
+  const emit = (type: string) => {
+    for (const fn of [...(listeners.get(type) ?? [])]) fn();
+  };
+  const flush = () => {
+    while (timers.length) timers.shift()!();
+  };
+  return { janitor, textarea, emit, flush, listeners };
+}
+
+function batcherHarness(maxBytes?: number) {
+  const writes: Uint8Array[] = [];
+  let flushCount = 0;
+  const frames: Array<() => void> = [];
+  const timers: Array<() => void> = [];
+  const batcher = createTerminalOutputBatcher({
+    write: (b) => writes.push(b),
+    after: (_ms, cb) => {
+      timers.push(cb);
+      return () => {
+        const i = timers.indexOf(cb);
+        if (i >= 0) timers.splice(i, 1);
+      };
+    },
+    requestFrame: (cb) => {
+      frames.push(cb);
+      return () => {
+        const i = frames.indexOf(cb);
+        if (i >= 0) frames.splice(i, 1);
+      };
+    },
+    onFlush: () => {
+      flushCount += 1;
+    },
+    maxBytes,
+  });
+  return {
+    batcher,
+    writes,
+    flushCount: () => flushCount,
+    runFrames: () => {
+      while (frames.length) frames.shift()!();
+    },
+    runTimers: () => {
+      while (timers.length) timers.shift()!();
+    },
   };
 }
 
@@ -226,6 +300,120 @@ describe("terminal protocol and keyboard controls", () => {
     expect(applyTerminalModifiers("c", { ctrl: true, alt: true }).data).toBe("\x1b\x03");
   });
 
+  test("IME word commits consume sticky modifiers on the first character only", () => {
+    // Gboard predictive/composition commits arrive as one multi-char
+    // burst; the rest of the word must pass through untouched.
+    expect(applyTerminalModifiers("copy", { ctrl: true, alt: false })).toEqual({
+      data: "\x03opy", ctrlUsed: true, altUsed: false,
+    });
+    expect(applyTerminalModifiers("word", { ctrl: false, alt: true })).toEqual({
+      data: "\x1bword", ctrlUsed: false, altUsed: true,
+    });
+    expect(applyTerminalModifiers("jump", { ctrl: true, alt: true })).toEqual({
+      data: "\x1b\nump", ctrlUsed: true, altUsed: true,
+    });
+    // A multi-word paste still never consumes a modifier.
+    expect(applyTerminalModifiers("two words", { ctrl: true, alt: true })).toEqual({
+      data: "two words", ctrlUsed: false, altUsed: false,
+    });
+  });
+
+  test("reconnect input queue preserves order, drains once, and caps at the budget", () => {
+    const q = createTerminalInputQueue(10);
+    q.push("ab");
+    q.push("cd");
+    expect(q.pendingChars()).toBe(4);
+    expect(q.drain()).toEqual(["ab", "cd"]);
+    expect(q.pendingChars()).toBe(0);
+    expect(q.drain()).toEqual([]);
+    // Oldest chunks drop past the cap; a single oversize chunk keeps its tail.
+    q.push("0123456789");
+    q.push("xy");
+    expect(q.drain()).toEqual(["xy"]);
+    q.push("0123456789ABCDEF");
+    expect(q.drain()).toEqual(["6789ABCDEF"]);
+    q.push("");
+    expect(q.pendingChars()).toBe(0);
+  });
+
+  test("textarea janitor clears accumulated text after a sent burst, paste residue included", () => {
+    const h = janitorHarness();
+    h.textarea.value = "Hello ";
+    h.janitor.noteDataSent();
+    // Paste residue lands after the send (browser default action),
+    // before the deferred clear runs.
+    h.textarea.value = "Hello pasted";
+    h.flush();
+    expect(h.textarea.value).toBe("");
+  });
+
+  test("textarea janitor never clears mid-composition and re-enables after the deferred flip", () => {
+    const h = janitorHarness();
+    h.emit("compositionstart");
+    h.textarea.value = "Dictated phrase";
+    h.janitor.noteDataSent();
+    h.flush();
+    expect(h.textarea.value).toBe("Dictated phrase");
+    h.emit("compositionend");
+    // Flip is deferred a tick (after xterm's finalize reads the
+    // textarea), so an immediate note still counts as composing.
+    h.janitor.noteDataSent();
+    h.flush();
+    expect(h.textarea.value).toBe("Dictated phrase");
+    h.janitor.noteDataSent();
+    h.flush();
+    expect(h.textarea.value).toBe("");
+  });
+
+  test("textarea janitor dispose removes listeners and cancels the pending clear", () => {
+    const h = janitorHarness();
+    h.textarea.value = "typed";
+    h.janitor.noteDataSent();
+    h.janitor.dispose();
+    expect(h.listeners.get("compositionstart")?.size).toBe(0);
+    expect(h.listeners.get("compositionend")?.size).toBe(0);
+    h.flush();
+    expect(h.textarea.value).toBe("typed");
+  });
+
+  test("output batcher coalesces frames into one write per animation frame", () => {
+    const h = batcherHarness();
+    h.batcher.push(new Uint8Array([1, 2]));
+    h.batcher.push(new Uint8Array([3]));
+    expect(h.writes).toEqual([]);
+    expect(h.batcher.pendingBytes()).toBe(3);
+    h.runFrames();
+    expect(h.writes.map((w) => [...w])).toEqual([[1, 2, 3]]);
+    expect(h.flushCount()).toBe(1);
+    // The 100ms fallback timer was disarmed by the frame flush.
+    h.runTimers();
+    expect(h.writes).toHaveLength(1);
+  });
+
+  test("output batcher flushes at the size cap and via the timer fallback", () => {
+    const capped = batcherHarness(4);
+    capped.batcher.push(new Uint8Array([1, 2, 3]));
+    expect(capped.writes).toEqual([]);
+    capped.batcher.push(new Uint8Array([4, 5]));
+    expect(capped.writes.map((w) => [...w])).toEqual([[1, 2, 3, 4, 5]]);
+
+    const hidden = batcherHarness();
+    hidden.batcher.push(new Uint8Array([9]));
+    hidden.runTimers(); // rAF paused on a hidden page; timer delivers.
+    expect(hidden.writes.map((w) => [...w])).toEqual([[9]]);
+  });
+
+  test("output batcher drop discards pending bytes (replay-start path)", () => {
+    const h = batcherHarness();
+    h.batcher.push(new Uint8Array([1, 2, 3]));
+    h.batcher.drop();
+    expect(h.batcher.pendingBytes()).toBe(0);
+    h.runFrames();
+    h.runTimers();
+    expect(h.writes).toEqual([]);
+    expect(h.flushCount()).toBe(0);
+  });
+
   test("mouse reports and terminal replies do not consume sticky modifiers", () => {
     for (const data of ["\x1b[<0;10;4M", "\x1b[<0;10;4m", "\x1b[10;4R", "pasted text"]) {
       expect(applyTerminalModifiers(data, { ctrl: true, alt: true })).toEqual({
@@ -324,6 +512,7 @@ function bindingHarness(mouseMode = "drag", bufferType = "alternate") {
     modes: { mouseTrackingMode: mouseMode },
     buffer: { active: { type: bufferType, viewportY: 0 } },
     focus: () => focus.push("focus"),
+    blur: () => focus.push("blur"),
     clearSelection: () => {},
     select: () => {},
     scrollLines: (n: number) => scroll.push(n),
@@ -376,11 +565,15 @@ describe("production touch binding", () => {
     h.cleanup();
   });
 
-  test("shell taps still focus for typing; shell swipes scroll local history", () => {
+  test("shell taps raise the keyboard for typing; shell swipes scroll local history", () => {
     const h = bindingHarness("none", "normal");
-    h.emit("touchstart", { touches: [h.touch()] });
+    h.term.textarea.inputMode = "none"; // Termux mode starts suppressed
+    const start = h.emit("touchstart", { touches: [h.touch()] });
+    expect(start.defaultPrevented).toBe(true);
     h.emit("touchend", { changedTouches: [h.touch()] });
-    expect(h.focus).toEqual(["focus"]);
+    // blur/focus edge (Android keyboard-summon pattern) + unsuppressed.
+    expect(h.focus).toEqual(["blur", "focus"]);
+    expect(h.term.textarea.inputMode).toBe("text");
     h.emit("touchstart", { touches: [h.touch(36, 104)] });
     h.emit("touchend", { changedTouches: [h.touch(36, 44)] });
     expect(h.scroll).toEqual([3]);

@@ -47,6 +47,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -55,6 +56,9 @@ import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
   bindTerminalTouchInput,
+  createTerminalInputQueue,
+  createTerminalOutputBatcher,
+  createTerminalTextareaJanitor,
   resetTerminalInputState,
   restoreTerminalMouse,
   setTerminalKeyboard,
@@ -269,6 +273,8 @@ function TerminalSessionView({
   selectionModeRef.current = selectionMode;
   const termuxModeRef = useRef(termuxMode);
   termuxModeRef.current = termuxMode;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
   const sessionId = session.id;
 
@@ -288,6 +294,11 @@ function TerminalSessionView({
     let searchAddon: import("@xterm/addon-search").SearchAddon | null = null;
     let cleanupTouch = () => {};
     let resizeObserver: ResizeObserver | null = null;
+    let resizeTimer: number | null = null;
+    let janitor: ReturnType<typeof createTerminalTextareaJanitor> | null = null;
+    let outputBatcher: ReturnType<typeof createTerminalOutputBatcher> | null = null;
+    let janitorTextarea: HTMLTextAreaElement | null = null;
+    let onDictationEnd: (() => void) | null = null;
     let lastCols = 0;
     let lastRows = 0;
 
@@ -299,10 +310,20 @@ function TerminalSessionView({
         ws.send(JSON.stringify(frame));
       }
     };
+    // Keystrokes typed during a reconnect blip queue here (bounded)
+    // and flush in order on the next open — typed-ahead input is no
+    // longer silently eaten. Flushed only into this same session.
+    const inputQueue = createTerminalInputQueue();
     const sendInput = (data: string) => {
-      // Input while the socket is down is dropped, never
-      // queued into whatever session comes back (protocol).
-      sendFrame({ type: "input", data });
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        sendFrame({ type: "input", data });
+        // The burst has left; let the janitor clear xterm's hidden
+        // textarea (next tick) so typed text cannot accumulate and
+        // re-emit on the next IME/dictation keystroke.
+        janitor?.noteDataSent();
+      } else if (data) {
+        inputQueue.push(data);
+      }
     };
     const sendResize = () => {
       if (!term) return;
@@ -325,8 +346,13 @@ function TerminalSessionView({
         lastCols = 0;
         lastRows = 0;
         // Resize first, before any input (protocol): the PTY
-        // sizes itself to this window, then replay lands.
+        // sizes itself to this window, then replay lands, then
+        // anything typed during the reconnect flushes in order.
         sendResize();
+        for (const queued of inputQueue.drain()) {
+          sendFrame({ type: "input", data: queued });
+        }
+        janitor?.noteDataSent();
         pingTimer = window.setInterval(
           () => sendFrame({ type: "ping" }),
           25000,
@@ -347,8 +373,10 @@ function TerminalSessionView({
           }
           switch (msg.type) {
             case "replay-start":
-              // The host is about to replay scrollback: reset
-              // so the screen rebuilds instead of duplicating.
+              // The host is about to replay scrollback: drop any
+              // batched pre-disconnect bytes, then reset so the
+              // screen rebuilds instead of duplicating.
+              outputBatcher?.drop();
               term?.reset();
               break;
             case "replay-end":
@@ -379,8 +407,11 @@ function TerminalSessionView({
             ? new Uint8Array(ev.data)
             : null;
         if (bytes && term) {
-          term.write(bytes);
-          callbacksRef.current.onOutput(sessionId);
+          if (outputBatcher) outputBatcher.push(bytes);
+          else {
+            term.write(bytes);
+            callbacksRef.current.onOutput(sessionId);
+          }
         }
       };
       ws.onclose = (ev: CloseEvent) => {
@@ -453,12 +484,68 @@ function TerminalSessionView({
       });
       term.open(container);
       termRef.current = term;
+      // Rendering maturity, both lazy and failure-isolated: Unicode
+      // 11 width rules (emoji/CJK alignment in TUIs), and the WebGL
+      // renderer when this WebView offers WebGL2 (DOM renderer stays
+      // otherwise; a lost GL context disposes back to DOM).
+      try {
+        const { Unicode11Addon } = await import("@xterm/addon-unicode11");
+        if (disposed) return;
+        term.loadAddon(new Unicode11Addon());
+        term.unicode.activeVersion = "11";
+      } catch {
+        // Built-in unicode version stays.
+      }
+      try {
+        const { WebglAddon } = await import("@xterm/addon-webgl");
+        if (disposed) return;
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose());
+        term.loadAddon(webgl);
+      } catch {
+        // No WebGL2 here — DOM renderer stays.
+      }
+      outputBatcher = createTerminalOutputBatcher({
+        write: (bytes) => term?.write(bytes),
+        after: (ms, callback) => {
+          const id = window.setTimeout(callback, ms);
+          return () => window.clearTimeout(id);
+        },
+        requestFrame: (callback) => {
+          const id = window.requestAnimationFrame(callback);
+          return () => window.cancelAnimationFrame(id);
+        },
+        onFlush: () => callbacksRef.current.onOutput(sessionId),
+      });
       if (term.textarea) {
         // In Termux mode a tap is allowed to reach xterm for
         // scrolling and selection, but must not summon the phone
         // keyboard. The explicit ⌨ key temporarily changes this
         // back to "text".
         term.textarea.inputMode = termuxModeRef.current ? "none" : "";
+        janitorTextarea = term.textarea;
+        janitor = createTerminalTextareaJanitor({
+          textarea: term.textarea,
+          after: (ms, callback) => {
+            const id = window.setTimeout(callback, ms);
+            return () => window.clearTimeout(id);
+          },
+        });
+        // Voice dictation ending can leave the helper textarea
+        // blurred to <body> on Android WebView (focus "jumps out" of
+        // the OpenCode input bar). If the keyboard was meant to be
+        // up (inputMode not suppressed) and focus went nowhere,
+        // restore it; a deliberate tap onto another element stands.
+        onDictationEnd = () => {
+          if (!janitorTextarea || janitorTextarea.inputMode === "none") return;
+          window.setTimeout(() => {
+            if (disposed || !activeRef.current) return;
+            if (document.activeElement === document.body) {
+              termRef.current?.focus();
+            }
+          }, 60);
+        };
+        term.textarea.addEventListener("compositionend", onDictationEnd);
       }
       const doFit = () => {
         try {
@@ -527,7 +614,13 @@ function TerminalSessionView({
       cleanupTouch = bindTerminalTouchInput(
         container, term, () => selectionModeRef.current,
       );
-      resizeObserver = new ResizeObserver(() => doFit());
+      // Trailing debounce: keyboard show/hide animates the viewport
+      // through a stream of resizes — fit (+ PTY resize) once the
+      // size settles instead of resizing mid-animation.
+      resizeObserver = new ResizeObserver(() => {
+        if (resizeTimer != null) window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(doFit, 120);
+      });
       resizeObserver.observe(container);
       connect();
     })();
@@ -539,12 +632,18 @@ function TerminalSessionView({
       if (pingTimer != null) window.clearInterval(pingTimer);
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       resizeObserver?.disconnect();
+      if (resizeTimer != null) window.clearTimeout(resizeTimer);
       try {
         ws?.close();
       } catch {
         // already closed
       }
       cleanupTouch();
+      outputBatcher?.drop();
+      janitor?.dispose();
+      if (onDictationEnd && janitorTextarea) {
+        janitorTextarea.removeEventListener("compositionend", onDictationEnd);
+      }
       searchAddon?.dispose();
       term?.dispose();
       termRef.current = null;
@@ -665,6 +764,12 @@ export function TerminalWindow({
     }
   });
   const [copied, setCopied] = useState(false);
+  const [tabsOpen, setTabsOpen] = useState(false);
+  // The sessions drawer is the Termux-mode tab surface; leaving
+  // Termux mode (strip visible again) dismisses it.
+  useEffect(() => {
+    if (!termuxMode) setTabsOpen(false);
+  }, [termuxMode]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchStatus, setSearchStatus] = useState<{ index: number; count: number } | null>(null);
@@ -719,6 +824,7 @@ export function TerminalWindow({
       applyRegistry(data);
       setActiveId(data.session.id);
       setErrorLine(null);
+      setTabsOpen(false);
     },
     onError: (e) => {
       setErrorLine(
@@ -982,6 +1088,53 @@ export function TerminalWindow({
     ctrlRef.current = next;
     setCtrlArmed(next);
   };
+
+  // Hold-to-repeat for key-row buttons (arrows, symbols, PgUp/Dn…):
+  // press fires on click as before; holding ~400ms starts repeating
+  // at 80ms (Termux-style), and the click that ends the hold is
+  // swallowed so the final repeat isn't doubled. Toggle keys
+  // (⌨/MOUSE/RESET/CTRL/ALT/COPY) never repeat.
+  const keyRepeatRef = useRef<{
+    delay: number | null;
+    interval: number | null;
+    fired: boolean;
+  }>({ delay: null, interval: null, fired: false });
+  const stopKeyRepeat = useCallback(() => {
+    const r = keyRepeatRef.current;
+    if (r.delay != null) window.clearTimeout(r.delay);
+    if (r.interval != null) window.clearInterval(r.interval);
+    r.delay = null;
+    r.interval = null;
+  }, []);
+  useEffect(() => stopKeyRepeat, [stopKeyRepeat]);
+  const pressProps = (act: () => void, repeat = false) => ({
+    onPointerDown: (e: ReactPointerEvent) => {
+      e.preventDefault();
+      if (!repeat) return;
+      stopKeyRepeat();
+      keyRepeatRef.current.fired = false;
+      keyRepeatRef.current.delay = window.setTimeout(() => {
+        keyRepeatRef.current.fired = true;
+        act();
+        keyRepeatRef.current.interval = window.setInterval(act, 80);
+      }, 400);
+    },
+    onPointerUp: () => stopKeyRepeat(),
+    onPointerLeave: () => stopKeyRepeat(),
+    onPointerCancel: () => stopKeyRepeat(),
+    onClick: () => {
+      if (keyRepeatRef.current.fired) {
+        keyRepeatRef.current.fired = false;
+        return;
+      }
+      act();
+    },
+  });
+  const repeatableKeyLabels = new Set([
+    "ENTER", "ESC", "TAB", "HOME", "↑", "END", "PGUP", "↓", "PGDN",
+    "←", "→", "-", "/", ":", ";", "|", "$", "%", "'", '"', ".", ",",
+    "Enter", "Esc", "Tab",
+  ]);
 
   const keysLive = !!host?.available && activeConn === "live";
   const stateDot = (s: TerminalSession): string => {
@@ -1427,6 +1580,183 @@ export function TerminalWindow({
         />
       </div>
 
+      {/* Sessions drawer (Termux mode): the tab strip is hidden in
+          clean fullscreen, so this sheet is the visible door to
+          switch / rename / kill sessions and open new ones — a
+          button (TABS in the extra-keys row), never a gesture-only
+          path. Handlers are the tab strip's own; small mode keeps
+          using the strip above. */}
+      {tabsOpen && termuxMode && (
+        <div
+          className="absolute inset-0 z-[25] flex flex-col justify-end bg-black/70"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTabsOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-label="Terminal sessions"
+            className="flex max-h-[78%] flex-col rounded-t-2xl border-t border-[var(--border)] bg-[var(--surface)]"
+          >
+            <div className="flex items-center gap-2 border-b border-[var(--border)] px-3 py-2">
+              <span className="font-mono text-xs font-bold text-[var(--text)]">
+                Sessions
+              </span>
+              <span className="flex-1" />
+              <select
+                aria-label="Folder for the next new session"
+                title="Folder for the next new session"
+                value={newSessionCwd}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setNewSessionCwd(v);
+                  try {
+                    window.localStorage.setItem(
+                      "interface-robot.terminal-cwd",
+                      v,
+                    );
+                  } catch {}
+                }}
+                className="h-9 max-w-28 shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-[11px] text-[var(--dim)]"
+              >
+                <option value="">Project folder</option>
+                <option value="/tmp/opencode">/tmp/opencode</option>
+                <option value="/root">/root</option>
+                <option value="/data/data/com.termux/files/home">
+                  Termux home
+                </option>
+              </select>
+              <button
+                type="button"
+                aria-label="Close sessions list"
+                onClick={() => setTabsOpen(false)}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg)] text-base text-[var(--dim)]"
+              >
+                ×
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
+              {sessions.length === 0 ? (
+                <p className="px-2 py-3 text-xs leading-snug text-[var(--dim)]">
+                  No sessions yet — open one below.
+                </p>
+              ) : (
+                sessions.map((s) => {
+                  const isActive = activeSession?.id === s.id;
+                  const armed = armedCloseId === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`mb-1 flex items-center gap-2 rounded-xl border px-2.5 py-2 ${
+                        isActive
+                          ? "border-[var(--accent)] bg-[var(--accent-dim)]"
+                          : "border-[var(--border)] bg-[var(--surface-raised)]"
+                      }`}
+                    >
+                      <span
+                        aria-hidden
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ background: stateDot(s) }}
+                      />
+                      {editingId === s.id ? (
+                        <input
+                          autoFocus
+                          value={renameDraft}
+                          aria-label={`Rename ${s.title} session`}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              commitRename(s.id);
+                            } else if (e.key === "Escape") {
+                              setEditingId(null);
+                            }
+                          }}
+                          onBlur={() => commitRename(s.id)}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="min-w-0 flex-1 rounded bg-black px-1.5 py-1 font-mono text-xs font-bold text-[var(--text)] outline-none ring-1 ring-[var(--accent)]"
+                        />
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Switch to terminal session ${s.title}${s.owner === "agent" ? " (agent)" : ""}`}
+                            aria-pressed={isActive}
+                            onClick={() => {
+                              pickTab(s.id);
+                              setTabsOpen(false);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left font-mono text-xs font-bold text-[var(--text)]"
+                          >
+                            <span className="truncate">{s.title}</span>
+                            {s.owner === "agent" && (
+                              <span className="shrink-0 rounded-full border border-[var(--pin)] px-1 py-px font-mono text-[9px] font-bold uppercase tracking-wide text-[var(--pin)]">
+                                agent
+                              </span>
+                            )}
+                            {tabActivity[s.id] && !isActive && (
+                              <span
+                                aria-hidden
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--pin)]"
+                                style={{
+                                  animation: "track-pulse 1s ease-in-out infinite",
+                                }}
+                              />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Rename ${s.title} session`}
+                            onClick={() => startRename(s)}
+                            className="shrink-0 rounded px-1.5 text-[var(--dim)]"
+                          >
+                            ✎
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={
+                          armed
+                            ? `Confirm closing ${s.title} — this kills its process`
+                            : `Close ${s.title} session`
+                        }
+                        disabled={closeMutation.isPending}
+                        onClick={() => closeTab(s.id)}
+                        className={`shrink-0 rounded px-1.5 font-mono text-sm font-bold ${
+                          armed
+                            ? "bg-[var(--danger)] text-black"
+                            : "text-[var(--dim)]"
+                        }`}
+                      >
+                        {armed ? "Kill?" : "×"}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border)] px-3 py-2.5">
+              {presetButton("Shell", {})}
+              {presetButton("OpenCode", {
+                title: "OpenCode",
+                command: "opencode",
+              })}
+              {presetButton("Agent", { owner: "agent" })}
+              <span className="flex-1" />
+              <button
+                type="button"
+                aria-label="Done — back to the terminal"
+                onClick={() => setTabsOpen(false)}
+                className="rounded-full border border-[var(--accent-dim)] bg-[var(--accent-dim)] px-3 py-1.5 font-mono text-xs font-bold text-[var(--text)]"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {errorLine && (
         <p
           role="alert"
@@ -1452,6 +1782,12 @@ export function TerminalWindow({
                 label: "⌨",
                 aria: "Toggle phone keyboard",
                 act: toggleKeyboard,
+              },
+              {
+                label: "TABS",
+                aria: "Open sessions list — switch, rename, close, or open a new session",
+                act: () => setTabsOpen(true),
+                always: true,
               },
               { label: "MOUSE", aria: "Restore application mouse clicks", act: restoreMouse },
               { label: "RESET", aria: "Reset terminal controls", act: resetControls },
@@ -1501,11 +1837,10 @@ export function TerminalWindow({
               type="button"
               aria-label={k.aria}
               aria-pressed={"armed" in k ? k.armed : undefined}
-              disabled={!keysLive}
-              // Preserve focus, but activate only on click: starting a
-              // horizontal swipe over ESC must not send ESC to the TUI.
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={k.act}
+              disabled={!keysLive && !("always" in k && k.always)}
+              // Preserve focus; activate on click (a swipe starting
+              // over a key must not send it); holding a key key repeats.
+              {...pressProps(k.act, repeatableKeyLabels.has(k.label))}
               className={`h-10 min-w-11 shrink-0 rounded-md border px-2.5 font-mono text-[13px] font-bold disabled:opacity-45 ${
                 "armed" in k && k.armed
                   ? "border-[var(--accent)] bg-[var(--accent-dim)] text-white"
@@ -1543,8 +1878,7 @@ export function TerminalWindow({
             type="button"
             aria-label={k.aria}
             disabled={!keysLive}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={k.act}
+            {...pressProps(k.act, repeatableKeyLabels.has(k.label))}
             className="h-9 min-w-11 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 font-mono text-xs font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}
@@ -1589,8 +1923,7 @@ export function TerminalWindow({
             type="button"
             aria-label={k.aria}
             disabled={!keysLive}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => sendArrow(k.letter)}
+            {...pressProps(() => sendArrow(k.letter), true)}
             className="h-9 w-10 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg)] font-mono text-sm font-bold text-[var(--text)] disabled:opacity-45"
           >
             {k.label}

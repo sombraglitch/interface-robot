@@ -182,10 +182,20 @@ function serviceConfigPath(env: Env): string {
 
 async function discoverBaseUrl(env: Env): Promise<string> {
   if (env.OPENCODE_SERVICE_URL) return env.OPENCODE_SERVICE_URL.replace(/\/$/, "");
-  const { stdout } = await promisify(execFile)("opencode", [
-    "service",
-    "status",
-  ]);
+  const exec = promisify(execFile);
+  let stdout: string;
+  try {
+    ({ stdout } = await exec("opencode", ["service", "status"]));
+  } catch (err) {
+    // Boot-detached / non-login shells may not carry ~/.opencode/bin
+    // on PATH (verified 2026-12-18: boot-started robot server lost
+    // the Muse fallback to ENOENT). Retry the well-known location.
+    if ((err as { code?: unknown })?.code !== "ENOENT") throw err;
+    ({ stdout } = await exec(join(homedir(), ".opencode", "bin", "opencode"), [
+      "service",
+      "status",
+    ]));
+  }
   const url = stdout
     .split("\n")
     .map((line) => line.trim())

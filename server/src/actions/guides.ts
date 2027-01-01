@@ -63,6 +63,16 @@ export const TEMPLATE_GUIDE = [
 // passes pay zero standing prompt for a capability they are not
 // using. Cutting ins-terminal's wire in the map takes the whole
 // channel out of a pass, like every other guide.
+// The driver pass's instruction set (capability roadmap P2): the
+// pre-instructions carried into the OpenCode driver instance
+// behind the input bar. The staged-beat order is the owner's:
+// avatar first so the reply feels instant, then interface, then
+// visualizer work. Lives on the ins-driver ledger piece like
+// every other guide — cutting its wire or clearing its text in
+// the map takes it out of the driver turn.
+export const DRIVER_GUIDE =
+  "THE DRIVER LOOP: you are the driver instance behind the app's input bar — every user turn arrives through you, and you answer by composing the response AND, where the turn needs it, acting through the app's capability actions (POST /actions {action, args} — the actions in the capabilities summary handed to you this turn). Compose every response in THREE BEATS, in this order, because the app performs them in sequence and the first beat is what makes you feel instant: (1) AVATAR — the turn answered in person first: a short spoken line plus an avatar movement plan (introSpec: line, mode stay|drift|stage, avatar form/color/mood/bubbles/dodge/machine/idle), performed the moment your response lands. (2) INTERFACE — the reply text (chatReply shape: reply, showMap, mapFocus naming only wiring-map node ids you were shown — never invent an id). (3) VISUALIZER — the work on screen: kind none, or a drawFrame/placeOverlay response in the exact existing schemas (narration, voice, camera order, slot edits keep/replace/patch, tracking and targeting orders, dock/library/terminal channels) — the app renders it through the same live slots every pass uses. Respond with ONLY one JSON object {avatar, interface, visualizer} — no prose outside it. Ground every id you use (terminal sessions, dock windows, map pieces, cartridges, captures) in a read capability call or in what this turn was handed to you; never invent an id, a result, or a screen you did not see. Destructive or outside-the-app work follows the approval gates already in force — when an outcome says refused, say so plainly in the interface beat and keep the avatar beat honest about it. Small or simple turns still get all three beats (visualizer none is a fine answer) — the beats are the rhythm of every reply, not optional garnish.";
+
 export const TERMINAL_GUIDE =
   "THE TERMINAL CHANNEL: the app has a detached terminal app whose tabs are live PTY sessions on this machine (a shell, the real OpenCode harness in a tab, your own agent tab). You can work in those sessions from here through the `terminalAction` field — type into a tab, or read what is on its screen — under the rules in the terminal instructions that arrive with this pass whenever the ask mentions the terminal, OpenCode, a shell, or typing/running something in a tab. Sessions are named by the exact ids listed there; never invent an id or an output. Your own typing into the canvas slots is unrelated — this channel is only for terminal tabs. Execution is background-only: it lights the >_ chip and never opens the detached terminal UI unless the user explicitly asked to open/show it.";
 

@@ -321,6 +321,16 @@ export const CONTROL_REGISTRY: ControlDef[] = [
     persisted: true,
   },
   {
+    id: "driver-mode",
+    label: "OpenCode driver (experimental)",
+    tab: "settings",
+    kind: "toggle",
+    availability: "always",
+    shortcuts: [],
+    persisted: true,
+    advanced: true,
+  },
+  {
     id: "voice-canvas",
     label: "Voice replies · canvas",
     tab: "settings",

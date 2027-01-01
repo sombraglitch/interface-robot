@@ -895,6 +895,19 @@ export function App() {
     },
     placeholderData: () => ({ enabled: loadApprovalGatesMirror() }),
   });
+  // OpenCode driver mode (capability roadmap P2): when on, the
+  // simple-conversation lane routes through the driverReply
+  // action (server env INTERFACE_ROBOT_DRIVER=session enables
+  // the real driver; otherwise the server seam-falls-back and
+  // the reply is identical). Persisted on-device only — the
+  // server env remains the master switch.
+  const [driverModeOn, setDriverModeOn] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("interface-robot.driver-mode") === "session";
+    } catch {
+      return false;
+    }
+  });
   const approvalGatesOn = approvalGatesQuery.data?.enabled ?? false;
   const approvalGatesOnRef = useRef(approvalGatesOn);
   approvalGatesOnRef.current = approvalGatesOn;
@@ -962,24 +975,76 @@ export function App() {
       termLongPressRef.current = null;
     }
   };
-  /** Open the detached terminal app in its own tab/task. The robot app
-   *  keeps the original >_ chip (session badge + activity dot); the
-   *  terminal UI itself now lives only in terminal-main.tsx. */
-  function openDetachedTerminal(mode?: "termux") {
+  // Detached terminal, composed onto this page: the terminal app
+  // (terminal-main.tsx) runs in a same-origin iframe mounted over
+  // the stage — no new tab/page. Toggling back/forth is the
+  // iframe's ⌗ chip (postMessage "back") vs the >_ chip here. The
+  // iframe stays mounted once opened (hidden while away), so its
+  // WS sessions keep streaming behind the robot. First open may
+  // start in Termux mode (chip/stage long-press) via the #termux
+  // hash; later mode asks ride postMessage (queued until load).
+  const [terminalComposedOpen, setTerminalComposedOpen] = useState(false);
+  const [terminalComposedEverOpened, setTerminalComposedEverOpened] =
+    useState(false);
+  const [terminalInitialTermux, setTerminalInitialTermux] = useState(false);
+  const terminalFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const terminalPendingModeRef = useRef<"termux" | null>(null);
+  // A driver turn's proof tab: remembered silently (activity dot
+  // lit by the caller) and landed on only when the user opens
+  // the terminal themselves — never auto-opened.
+  const pendingDriverTabRef = useRef<string | null>(null);
+  const terminalFrameLoadedRef = useRef(false);
+  const postTerminalMode = (mode: "termux") => {
     try {
-      window.open(
-        `/terminal.html${mode === "termux" ? "#termux" : ""}`,
-        "_blank",
-        "noopener,noreferrer",
+      terminalFrameRef.current?.contentWindow?.postMessage(
+        { type: "interface-terminal:set-mode", mode },
+        window.location.origin,
       );
     } catch {}
+  };
+  function showComposedTerminal(mode?: "termux") {
+    setTerminalActivity(false);
+    if (mode === "termux") {
+      terminalPendingModeRef.current = "termux";
+      if (terminalComposedEverOpened) postTerminalMode("termux");
+      else setTerminalInitialTermux(true);
+    }
+    setTerminalComposedEverOpened(true);
+    setTerminalComposedOpen(true);
+    // The user opened the terminal themselves: land on the
+    // remembered driver proof tab if the frame already loaded
+    // (otherwise the iframe onLoad consumes the pending tab).
+    if (pendingDriverTabRef.current && terminalFrameLoadedRef.current) {
+      const tabId = pendingDriverTabRef.current;
+      pendingDriverTabRef.current = null;
+      try {
+        terminalFrameRef.current?.contentWindow?.postMessage(
+          { type: "interface-terminal:goto-tab", sessionId: tabId },
+          window.location.origin,
+        );
+      } catch {}
+    }
     try {
       navigator.vibrate?.(mode === "termux" ? 40 : 20);
     } catch {}
   }
-  // Stage long-press used to enter the embedded Termux mode; now it
-  // opens the detached terminal straight in Termux mode.
-  const enterTerminalMode = () => openDetachedTerminal("termux");
+  const hideComposedTerminal = useCallback(() => {
+    setTerminalComposedOpen(false);
+  }, []);
+  // (pendingDriverTabRef is declared with the composed-terminal
+  // refs above; see openDriverTab handling there.)
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      const data = ev.data as { type?: unknown } | null;
+      if (data?.type === "interface-terminal:back") hideComposedTerminal();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [hideComposedTerminal]);
+  // Stage long-press enters the composed detached terminal in
+  // Termux mode, same page.
+  const enterTerminalMode = () => showComposedTerminal("termux");
   /** Mirror for the passes: the embedded window is retired, so this
    *  stays false — terminal work is named per ask or arrives as an
    *  explicit terminalAction, and applyTerminalResult lights the
@@ -4347,6 +4412,14 @@ export function App() {
     trackingOnRef,
     activeTrackerRef,
     terminalOpenRef,
+    onDriverTab: (tabId: string) => {
+      // Background proof, not a hijack: light the chip's activity
+      // dot and remember the tab. The terminal opens only when
+      // the user toggles it (chip/menu/voice all funnel through
+      // showComposedTerminal, which lands on this tab then).
+      setTerminalActivity(true);
+      pendingDriverTabRef.current = tabId;
+    },
     applyTrackingOrderRef,
     applyTrackingOrder,
     applyTrackerOrder,
@@ -5475,21 +5548,20 @@ export function App() {
       return;
     }
 
-    // Detached terminal app up / away: opening it here is the same
-    // door as the >_ chip and the menu row. It lives in its own
-    // tab/task, so "close" only clears the chip's activity dot —
-    // the app and its sessions keep running until you switch away.
+    // Composed detached terminal up / away: opening it here is the
+    // same door as the >_ chip and the menu row — same page, no new
+    // tab. "Close" puts the composition away (hidden, still
+    // mounted); its sessions keep running behind the robot.
     if (
       /\b(open|show|bring up|pull up)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(open|up)\b/.test(t)
     ) {
-      setTerminalActivity(false);
-      openDetachedTerminal();
+      showComposedTerminal();
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Detached terminal app opening — tabs are live sessions on this machine."
-          : "Detached terminal app opening — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
+          ? "Terminal opening here on the same page — tap its ⌗ chip to come back; tabs are live sessions on this machine."
+          : "Terminal opening here on the same page — tabs are sessions. The terminal host is off here, so the tabs are remembered only; enable TERMINAL_HOST=pty on the server to run them live.",
       });
       return;
     }
@@ -5497,12 +5569,13 @@ export function App() {
       /\b(close|hide|put away)\b[^.]*\bterminal\b/.test(t) ||
       /\bterminal\s+(close|away|down)\b/.test(t)
     ) {
+      hideComposedTerminal();
       setTerminalActivity(false);
       setNotice({
         kind: "ok",
         text: terminalSessionsQuery.data?.host.available
-          ? "Detached terminal stays open in its own tab — switch back when you want it; its sessions keep running."
-          : "Detached terminal stays open in its own tab — its tabs stay remembered for your computer version, where they run live.",
+          ? "Terminal put away on this page — its sessions keep running; the >_ chip brings it back."
+          : "Terminal put away on this page — its tabs stay remembered for your computer version, where they run live.",
       });
       return;
     }
@@ -7148,12 +7221,11 @@ export function App() {
             }
           >
             <MenuSwitch
-              label="Open detached terminal app"
-              on={false}
+              label="Open terminal (same page)"
+              on={terminalComposedOpen}
               onToggle={() => {
                 setMenuOpen(false);
-                setTerminalActivity(false);
-                openDetachedTerminal();
+                showComposedTerminal();
               }}
             />
           </MenuRowShell>
@@ -7345,6 +7417,43 @@ export function App() {
                   text: next
                     ? "Approval gates on — the agent asks before edits, shell, web, and browser actions again. Saved, so it stays on next session."
                     : "Approval gates off — the agent runs computer and external actions without asking. Saved, so it stays off next session; flip this back whenever you want the prompts back.",
+                });
+              }}
+            />
+          </MenuRowShell>
+        );
+      case "driver-mode":
+        return (
+          <MenuRowShell
+            label={def.label}
+            sub={
+              driverModeOn
+                ? `Simple chat turns route through the OpenCode driver when the server enables it · ${saved}`
+                : `Simple chat turns use the built-in fast lane · ${saved}`
+            }
+          >
+            <MenuSwitch
+              label={
+                driverModeOn
+                  ? "OpenCode driver on — simple chat turns go through driverReply"
+                  : "OpenCode driver off — simple chat turns use the built-in fast lane"
+              }
+              on={driverModeOn}
+              onToggle={() => {
+                const next = !driverModeOn;
+                setDriverModeOn(next);
+                try {
+                  if (next) {
+                    window.localStorage.setItem("interface-robot.driver-mode", "session");
+                  } else {
+                    window.localStorage.removeItem("interface-robot.driver-mode");
+                  }
+                } catch {}
+                setNotice({
+                  kind: "ok",
+                  text: next
+                    ? "OpenCode driver on for simple chat turns — if the server has not enabled INTERFACE_ROBOT_DRIVER=session, replies seam-fallback and feel the same."
+                    : "OpenCode driver off — simple chat turns are back on the built-in fast lane.",
                 });
               }}
             />
@@ -8083,10 +8192,45 @@ export function App() {
             })}
 
 
-        {/* Embedded terminal retired: TerminalWindow now mounts only
-            in the detached terminal app (terminal-main.tsx). The >_
-            chip below opens that app; robot delegation still runs
-            server-side against the same PTY host. */}
+        {/* Composed detached terminal: the separate terminal app
+            document (terminal-main.tsx) mounted same-origin over
+            the stage in an iframe — same page, no new tab. Its ⌗
+            chip toggles back here via postMessage; hidden (never
+            unmounted) while away so sessions keep streaming. */}
+        {terminalComposedEverOpened && (
+          <div
+            className="fixed inset-0 z-[70] bg-black"
+            style={{
+              visibility: terminalComposedOpen ? undefined : "hidden",
+            }}
+            aria-hidden={!terminalComposedOpen}
+            inert={!terminalComposedOpen}
+          >
+            <iframe
+              ref={terminalFrameRef}
+              title="Terminal"
+              src={`/terminal.html?embedded=1${terminalInitialTermux ? "#termux" : ""}`}
+              className="h-full w-full border-0"
+              onLoad={() => {
+                terminalFrameLoadedRef.current = true;
+                if (terminalPendingModeRef.current === "termux") {
+                  terminalPendingModeRef.current = null;
+                  postTerminalMode("termux");
+                }
+                if (pendingDriverTabRef.current) {
+                  const tabId = pendingDriverTabRef.current;
+                  pendingDriverTabRef.current = null;
+                  try {
+                    terminalFrameRef.current?.contentWindow?.postMessage(
+                      { type: "interface-terminal:goto-tab", sessionId: tabId },
+                      window.location.origin,
+                    );
+                  } catch {}
+                }
+              }}
+            />
+          </div>
+        )}
 
         {/* The look's scan sweep: while the robot looks, the
             feed is hidden and this sweep crosses the blank
@@ -9479,22 +9623,20 @@ export function App() {
             renderChatChip above. */}
         {introDone && renderChatChip()}
         {/* Terminal chip: the original >_ chip, kept as the door to
-            the detached terminal app. Tap opens the detached app;
-            long-press opens it in Termux mode. Its badge counts
-            sessions; the amber dot is agent output in a tab — the
-            agent visibly working outside the interface. Like the
-            dock chip, it appears only once the intro settles. */}
+            the detached terminal app composed onto this page.
+            Tap toggles the composed terminal on (its own ⌗ chip
+            toggles back); long-press opens it in Termux mode. Its
+            badge counts sessions; the amber dot is agent output
+            in a tab — the agent visibly working outside the
+            interface. Like the dock chip, it appears only once
+            the intro settles. */}
         {introDone && (
           <TerminalChip
-            detached
-            open={false}
+            open={terminalComposedOpen}
             sessionCount={terminalSessionCount}
             activity={terminalActivity}
-            onToggle={() => {
-              setTerminalActivity(false);
-              openDetachedTerminal();
-            }}
-            onLongPress={() => openDetachedTerminal("termux")}
+            onToggle={() => showComposedTerminal()}
+            onLongPress={() => showComposedTerminal("termux")}
           />
         )}
         {/* Thinking chip — the FALLBACK working line: while a
@@ -10565,12 +10707,18 @@ export function App() {
                   <div key={def.id}>{renderMenuControl(def)}</div>
                 ))}
               </div>
-              {menuTab === "windows" && (
+              {CONTROL_REGISTRY.some(
+                (def) => def.tab === menuTab && def.advanced,
+              ) && (
                 <div className="border-t border-[var(--border)]">
                   <button
                     type="button"
                     aria-expanded={menuAdvancedOpen}
-                    aria-label="Toggle advanced window controls"
+                    aria-label={
+                      menuTab === "windows"
+                        ? "Toggle advanced window controls"
+                        : "Toggle advanced settings"
+                    }
                     onClick={() => setMenuAdvancedOpen((o) => !o)}
                     className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
                   >
@@ -10578,7 +10726,9 @@ export function App() {
                       Advanced
                     </span>
                     <span className="text-xs text-[var(--dim)]">
-                      Code slots · canvas memory · targeting JSON
+                      {menuTab === "windows"
+                        ? "Code slots · canvas memory · targeting JSON"
+                        : "Experimental"}
                     </span>
                     <span
                       aria-hidden
@@ -10596,7 +10746,7 @@ export function App() {
                   {menuAdvancedOpen && (
                     <div className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
                       {CONTROL_REGISTRY.filter(
-                        (def) => def.tab === "windows" && def.advanced,
+                        (def) => def.tab === menuTab && def.advanced,
                       ).map((def) => (
                         <div key={def.id}>{renderMenuControl(def)}</div>
                       ))}

@@ -214,6 +214,7 @@ import { canvasActions } from "./actions/canvas";
 import { canvasStateActions } from "./actions/canvas-state";
 import { chatActions } from "./actions/chat";
 import { dockActions } from "./actions/dock";
+import { driverActions } from "./actions/driver";
 import { mapActions } from "./actions/map";
 import { settingsActions } from "./actions/settings";
 import { terminalActions } from "./actions/terminal";
@@ -266,4 +267,5 @@ export const Actions = {
   renameTerminalSession: terminalActions.renameTerminalSession,
   terminalWrite: terminalActions.terminalWrite,
   terminalRead: terminalActions.terminalRead,
+  driverReply: driverActions.driverReply,
 } satisfies ActionsModule;
