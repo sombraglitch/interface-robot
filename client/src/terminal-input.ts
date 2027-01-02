@@ -142,6 +142,21 @@ export function setTerminalKeyboard(
   else term.blur();
 }
 
+/** Whether a font-size change should resize its terminal now
+ *  or wait for activation. The window fans a font-size change
+ *  out to every session handle; resizing a hidden tab fits it
+ *  and sends its PTY a SIGWINCH, so the background TUI repaints
+ *  for nobody and again on return. Hidden tabs defer: the
+ *  pending size lives in the window's font-size state, and the
+ *  activation path applies it before its fit — one resize, at
+ *  the moment the tab is actually seen. Pure gate so the rule
+ *  is unit-testable without a browser. */
+export type FontSizeApplication = "resize-now" | "defer-to-activation";
+
+export function fontSizeApplicationFor(active: boolean): FontSizeApplication {
+  return active ? "resize-now" : "defer-to-activation";
+}
+
 export function terminalNavigationKey(
   key: "A" | "B" | "C" | "D" | "H" | "F",
   application: boolean,
