@@ -55,6 +55,7 @@ import type { OverlaySlots } from "./app-shared";
 import {
   applyTerminalModifiers,
   bindTerminalTouchInput,
+  fontSizeApplicationFor,
   resetTerminalInputState,
   restoreTerminalMouse,
   setTerminalKeyboard,
@@ -269,6 +270,8 @@ function TerminalSessionView({
   selectionModeRef.current = selectionMode;
   const termuxModeRef = useRef(termuxMode);
   termuxModeRef.current = termuxMode;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const termRef = useRef<import("@xterm/xterm").Terminal | null>(null);
   const sessionId = session.id;
 
@@ -516,6 +519,12 @@ function TerminalSessionView({
           term?.modes.applicationCursorKeysMode ?? false,
         setFontSize: (px) => {
           if (!term) return;
+          // Hidden tabs defer (fontSizeApplicationFor): no fit
+          // and no PTY resize while unseen — the activation
+          // effect applies the pending size, then fits once.
+          if (fontSizeApplicationFor(activeRef.current) !== "resize-now") {
+            return;
+          }
           term.options.fontSize = px;
           doFit();
         },
@@ -565,11 +574,16 @@ function TerminalSessionView({
   }, [termuxMode]);
 
   // Coming forward: the grid may have changed while hidden
-  // (rotation, keyboard) — refit and tell the PTY.
+  // (rotation, keyboard, a deferred font-size change) — apply
+  // the pending font size first, then refit and tell the PTY.
   useEffect(() => {
     if (!active) {
       termRef.current?.blur();
       return;
+    }
+    const term = termRef.current;
+    if (term && term.options.fontSize !== fontSizeRef.current) {
+      term.options.fontSize = fontSizeRef.current;
     }
     const raf = requestAnimationFrame(() => fitRef.current?.());
     return () => cancelAnimationFrame(raf);
@@ -1024,7 +1038,7 @@ export function TerminalWindow({
           ? "fixed inset-0 z-[38] flex flex-col overflow-hidden bg-black"
           : fullscreen
             ? "absolute inset-0 z-[35] flex flex-col overflow-hidden bg-[rgba(5,8,7,0.97)]"
-            : "absolute inset-x-2 bottom-14 top-12 z-[35] flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[rgba(5,8,7,0.97)] shadow-[0_18px_50px_rgba(0,0,0,0.6)] backdrop-blur-sm sm:inset-x-6 md:left-1/2 md:right-auto md:top-16 md:w-[min(880px,94vw)] md:-translate-x-1/2"
+            : "absolute inset-x-2 bottom-14 top-12 z-[35] flex flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[rgba(5,8,7,0.97)] shadow-[0_18px_50px_rgba(0,0,0,0.6)] sm:inset-x-6 md:left-1/2 md:right-auto md:top-16 md:w-[min(880px,94vw)] md:-translate-x-1/2"
       }
       style={{
         visibility: open ? undefined : "hidden",
@@ -1452,6 +1466,22 @@ export function TerminalWindow({
                 label: "⌨",
                 aria: "Toggle phone keyboard",
                 act: toggleKeyboard,
+              },
+              // Font size lives in the header in small mode, but
+              // Termux mode hides the header — these mirror the
+              // header A−/A+ (same bounds) so the size is reachable
+              // in clean fullscreen too. Always enabled (clamped).
+              {
+                label: "A−",
+                aria: "Decrease terminal font size",
+                act: () => setFontSize((px) => Math.max(10, px - 1)),
+                always: true,
+              },
+              {
+                label: "A+",
+                aria: "Increase terminal font size",
+                act: () => setFontSize((px) => Math.min(20, px + 1)),
+                always: true,
               },
               { label: "MOUSE", aria: "Restore application mouse clicks", act: restoreMouse },
               { label: "RESET", aria: "Reset terminal controls", act: resetControls },

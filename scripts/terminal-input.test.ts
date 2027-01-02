@@ -6,6 +6,7 @@ import {
   bindTerminalTouchInput,
   createTerminalTouchController,
   dispatchTerminalTap,
+  fontSizeApplicationFor,
   resetTerminalInputState,
   restoreTerminalMouse,
   setTerminalKeyboard,
@@ -247,6 +248,15 @@ describe("terminal protocol and keyboard controls", () => {
     setTerminalKeyboard(term as any, false);
     expect(actions).toEqual(["blur", "focus", "blur"]);
     expect(term.textarea.inputMode).toBe("none");
+  });
+
+  test("font-size changes resize only the active view; hidden views defer to activation", () => {
+    // A font-size change fanned out to every session handle must
+    // fit + SIGWINCH the active tab now, and leave hidden tabs
+    // untouched (no fit, no PTY resize) until they come forward,
+    // where the pending size is applied before the fit.
+    expect(fontSizeApplicationFor(true)).toBe("resize-now");
+    expect(fontSizeApplicationFor(false)).toBe("defer-to-activation");
   });
 
   test("arrows and Home/End honor application cursor mode", () => {
