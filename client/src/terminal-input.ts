@@ -251,20 +251,47 @@ export function createTerminalInputQueue(maxChars = 8192) {
  *  pile up and are later re-emitted wholesale when a keyCode-229
  *  keystroke (dictation, IME-active punctuation/space) triggers
  *  CompositionHelper._handleAnyTextareaChanges — the user sees the
- *  prompt/line duplicated. Clearing after each sent burst, and
- *  never while composing, removes the accumulation at the source:
- *  the deferred diff then only ever sees freshly inserted text.
- *  The compositionend flag flip is itself deferred one tick so it
- *  lands after xterm's own finalize timer (registered earlier)
- *  has read the textarea. Injectable clock mirrors the touch
- *  controller ports for browser-free tests. */
+ *  prompt/line duplicated.
+ *
+ *  STRUCTURAL TIMING (why the clear is synchronous, and why a
+ *  send noted mid-composition is cleared at the flip):
+ *  xterm's deferred diff registers its timer at keydown time —
+ *  BEFORE any after(0) clear we could register at send time —
+ *  so a deferred clear always loses to it and the just-inserted
+ *  text (a space, say) is sent twice. Clearing synchronously in
+ *  noteDataSent, in the same stack as the send, is the only
+ *  ordering that beats that timer: the diff then reads an empty
+ *  textarea against its empty snapshot and sends nothing.
+ *  Composition commits are the mirror hole: xterm's finalize
+ *  timer fires while this janitor still counts as composing
+ *  (the flip is deferred behind it, by design, so finalize reads
+ *  the textarea first), so that send cannot clear yet — it is
+ *  remembered and cleared by the flip callback itself, which
+ *  runs after finalize's read. Without that, committed text is
+ *  retained and poisons the next diff's snapshot. A deferred,
+ *  generation-guarded backstop remains for paste residue (text
+ *  the browser inserts AFTER the send/stack), and its generation
+ *  guard keeps it from clearing text a later send has superseded.
+ *  Injectable clock mirrors the touch controller ports for
+ *  browser-free tests. */
 export function createTerminalTextareaJanitor(ports: {
   textarea: Pick<HTMLTextAreaElement, "value" | "addEventListener" | "removeEventListener">;
   after: (ms: number, callback: () => void) => () => void;
 }) {
   let composing = false;
+  let clearPendingAtFlip = false;
+  let clearGeneration = 0;
   let cancelClear: (() => void) | null = null;
   let cancelFlip: (() => void) | null = null;
+  const scheduleBackstopClear = (generation: number) => {
+    cancelClear?.();
+    cancelClear = ports.after(0, () => {
+      cancelClear = null;
+      if (generation === clearGeneration && !composing) {
+        ports.textarea.value = "";
+      }
+    });
+  };
   const onCompositionStart = () => {
     composing = true;
     cancelClear?.();
@@ -277,6 +304,14 @@ export function createTerminalTextareaJanitor(ports: {
     cancelFlip = ports.after(0, () => {
       cancelFlip = null;
       composing = false;
+      // The flip lands after xterm's finalize timer has read the
+      // textarea (registered earlier, at compositionend), so a
+      // send noted during the lag window can clear safely here.
+      if (clearPendingAtFlip) {
+        clearPendingAtFlip = false;
+        clearGeneration += 1;
+        ports.textarea.value = "";
+      }
     });
   };
   ports.textarea.addEventListener("compositionstart", onCompositionStart);
@@ -284,12 +319,16 @@ export function createTerminalTextareaJanitor(ports: {
   return {
     /** Call after input derived from the textarea was sent onward. */
     noteDataSent() {
-      if (composing) return;
-      cancelClear?.();
-      cancelClear = ports.after(0, () => {
-        cancelClear = null;
-        if (!composing) ports.textarea.value = "";
-      });
+      clearGeneration += 1;
+      if (composing) {
+        clearPendingAtFlip = true;
+        return;
+      }
+      // Synchronous, in the send's own stack: xterm's deferred
+      // diff timer (registered at keydown, before this send)
+      // reads the textarea after us either way.
+      ports.textarea.value = "";
+      scheduleBackstopClear(clearGeneration);
     },
     dispose() {
       ports.textarea.removeEventListener("compositionstart", onCompositionStart);
@@ -298,6 +337,7 @@ export function createTerminalTextareaJanitor(ports: {
       cancelFlip?.();
       cancelClear = null;
       cancelFlip = null;
+      clearPendingAtFlip = false;
     },
   };
 }

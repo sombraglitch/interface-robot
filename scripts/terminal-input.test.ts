@@ -347,7 +347,56 @@ describe("terminal protocol and keyboard controls", () => {
     expect(h.textarea.value).toBe("");
   });
 
-  test("textarea janitor never clears mid-composition and re-enables after the deferred flip", () => {
+  // Faithful simulation of xterm 6's two deferred textarea readers
+  // (CompositionHelper in the bundle): a 229-keydown registers a
+  // diff timer FIRST (snapshot now, read value later), and an
+  // insertText input event sends synchronously in between. Any
+  // after(0) clear registered at send time therefore loses to the
+  // diff timer registered at keydown — the duplicate follows.
+  test("IME space duplicate: insertText send + deferred diff must not send the space twice", () => {
+    const h = janitorHarness();
+    const sent: string[] = [];
+    // Android shape (#6259): keydown 229 snapshots the textarea,
+    // the IME inserts the space, _inputEvent sends it, then the
+    // deferred diff runs and must find nothing new.
+    const snapshot = h.textarea.value; // "" — clean textarea
+    h.textarea.value = " ";
+    sent.push(" "); // _inputEvent insertText send
+    h.janitor.noteDataSent();
+    // xterm's deferred _handleAnyTextareaChanges read:
+    const t = h.textarea.value;
+    const diff = t.replace(snapshot, "");
+    if (t.length > snapshot.length) sent.push(diff);
+    else if (t.length < snapshot.length) sent.push("\x7f");
+    expect(sent).toEqual([" "]);
+  });
+
+  test("composition-commit retention: text sent during the flip lag must not poison the next diff", () => {
+    const h = janitorHarness();
+    const sent: string[] = ["hi "];
+    // Composition of "hi " commits: xterm's finalize timer sends
+    // it while this janitor still counts as composing (its flip
+    // is deferred behind xterm's finalize timer), so the send is
+    // noted mid-lag. The flip must then clear the committed text.
+    h.emit("compositionstart");
+    h.textarea.value = "hi ";
+    h.janitor.noteDataSent();
+    h.emit("compositionend");
+    h.flush();
+    expect(h.textarea.value).toBe("");
+    // Next word's first char: snapshot, insertText send, diff.
+    const snapshot = h.textarea.value;
+    h.textarea.value = snapshot + "a";
+    sent.push("a"); // _inputEvent send
+    h.janitor.noteDataSent();
+    const t = h.textarea.value;
+    const diff = t.replace(snapshot, "");
+    if (t.length > snapshot.length) sent.push(diff);
+    else if (t.length < snapshot.length) sent.push("\x7f");
+    expect(sent).toEqual(["hi ", "a"]);
+  });
+
+  test("textarea janitor never clears mid-composition; the deferred flip clears the lag-window send and re-enables sync clearing", () => {
     const h = janitorHarness();
     h.emit("compositionstart");
     h.textarea.value = "Dictated phrase";
@@ -356,19 +405,25 @@ describe("terminal protocol and keyboard controls", () => {
     expect(h.textarea.value).toBe("Dictated phrase");
     h.emit("compositionend");
     // Flip is deferred a tick (after xterm's finalize reads the
-    // textarea), so an immediate note still counts as composing.
+    // textarea), so an immediate note still counts as composing
+    // and is remembered rather than dropped.
     h.janitor.noteDataSent();
-    h.flush();
     expect(h.textarea.value).toBe("Dictated phrase");
-    h.janitor.noteDataSent();
     h.flush();
+    // The flip has landed: the lag-window send is cleared by it,
+    // and later sends clear synchronously again.
+    expect(h.textarea.value).toBe("");
+    h.textarea.value = "again";
+    h.janitor.noteDataSent();
     expect(h.textarea.value).toBe("");
   });
 
   test("textarea janitor dispose removes listeners and cancels the pending clear", () => {
     const h = janitorHarness();
-    h.textarea.value = "typed";
     h.janitor.noteDataSent();
+    // Residue arriving after the send (the backstop's job) must
+    // survive dispose: no clear may run after disposal.
+    h.textarea.value = "typed";
     h.janitor.dispose();
     expect(h.listeners.get("compositionstart")?.size).toBe(0);
     expect(h.listeners.get("compositionend")?.size).toBe(0);
